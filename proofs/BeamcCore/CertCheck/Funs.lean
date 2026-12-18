@@ -45575,26 +45575,36 @@ def certcheck_mach.path_check.exit_block
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop0.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 0:
@@ -45602,12 +45612,11 @@ def certcheck_mach.path_check.src_row_loop0.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop0
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop0.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop0.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 1:
@@ -45653,26 +45662,36 @@ def certcheck_mach.path_check.src_row_loop1
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop2.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 2:
@@ -45680,12 +45699,11 @@ def certcheck_mach.path_check.src_row_loop2.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop2
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop2.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop2.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 3:
@@ -45731,26 +45749,36 @@ def certcheck_mach.path_check.src_row_loop3
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop4.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 4:
@@ -45758,12 +45786,11 @@ def certcheck_mach.path_check.src_row_loop4.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop4
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop4.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop4.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 5:
@@ -45809,26 +45836,36 @@ def certcheck_mach.path_check.src_row_loop5
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop6.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 6:
@@ -45836,12 +45873,11 @@ def certcheck_mach.path_check.src_row_loop6.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop6
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop6.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop6.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 7:
@@ -45887,26 +45923,36 @@ def certcheck_mach.path_check.src_row_loop7
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop8.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 8:
@@ -45914,12 +45960,11 @@ def certcheck_mach.path_check.src_row_loop8.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop8
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop8.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop8.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 9:
@@ -45965,26 +46010,36 @@ def certcheck_mach.path_check.src_row_loop9
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop10.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 10:
@@ -45992,12 +46047,11 @@ def certcheck_mach.path_check.src_row_loop10.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop10
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop10.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop10.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 11:
@@ -46043,26 +46097,36 @@ def certcheck_mach.path_check.src_row_loop11
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop12.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 12:
@@ -46070,12 +46134,11 @@ def certcheck_mach.path_check.src_row_loop12.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop12
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop12.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop12.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 13:
@@ -46121,26 +46184,36 @@ def certcheck_mach.path_check.src_row_loop13
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop14.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 14:
@@ -46148,12 +46221,11 @@ def certcheck_mach.path_check.src_row_loop14.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop14
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop14.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop14.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 15:
@@ -46199,26 +46271,36 @@ def certcheck_mach.path_check.src_row_loop15
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop16.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 16:
@@ -46226,12 +46308,11 @@ def certcheck_mach.path_check.src_row_loop16.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop16
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop16.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop16.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 17:
@@ -46277,26 +46358,36 @@ def certcheck_mach.path_check.src_row_loop17
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop18.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 18:
@@ -46304,12 +46395,11 @@ def certcheck_mach.path_check.src_row_loop18.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop18
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop18.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop18.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 19:
@@ -46355,26 +46445,36 @@ def certcheck_mach.path_check.src_row_loop19
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop20.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 20:
@@ -46382,12 +46482,11 @@ def certcheck_mach.path_check.src_row_loop20.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop20
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop20.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop20.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 21:
@@ -46433,26 +46532,36 @@ def certcheck_mach.path_check.src_row_loop21
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop22.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 22:
@@ -46460,12 +46569,11 @@ def certcheck_mach.path_check.src_row_loop22.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop22
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop22.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop22.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 23:
@@ -46511,26 +46619,36 @@ def certcheck_mach.path_check.src_row_loop23
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop24.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 24:
@@ -46538,12 +46656,11 @@ def certcheck_mach.path_check.src_row_loop24.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop24
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop24.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop24.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 25:
@@ -46589,26 +46706,36 @@ def certcheck_mach.path_check.src_row_loop25
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop26.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 26:
@@ -46616,12 +46743,11 @@ def certcheck_mach.path_check.src_row_loop26.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop26
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop26.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop26.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 27:
@@ -46667,26 +46793,36 @@ def certcheck_mach.path_check.src_row_loop27
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop28.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 28:
@@ -46694,12 +46830,11 @@ def certcheck_mach.path_check.src_row_loop28.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop28
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop28.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop28.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 29:
@@ -46745,26 +46880,36 @@ def certcheck_mach.path_check.src_row_loop29
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop30.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 30:
@@ -46772,12 +46917,11 @@ def certcheck_mach.path_check.src_row_loop30.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop30
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop30.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop30.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 31:
@@ -46823,26 +46967,36 @@ def certcheck_mach.path_check.src_row_loop31
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop32.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 32:
@@ -46850,12 +47004,11 @@ def certcheck_mach.path_check.src_row_loop32.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop32
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop32.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop32.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 33:
@@ -46901,26 +47054,36 @@ def certcheck_mach.path_check.src_row_loop33
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop34.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 34:
@@ -46928,12 +47091,11 @@ def certcheck_mach.path_check.src_row_loop34.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop34
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop34.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop34.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 35:
@@ -46979,26 +47141,36 @@ def certcheck_mach.path_check.src_row_loop35
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop36.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 36:
@@ -47006,12 +47178,11 @@ def certcheck_mach.path_check.src_row_loop36.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop36
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop36.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop36.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 37:
@@ -47057,26 +47228,36 @@ def certcheck_mach.path_check.src_row_loop37
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop38.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 38:
@@ -47084,12 +47265,11 @@ def certcheck_mach.path_check.src_row_loop38.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop38
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop38.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop38.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 39:
@@ -47135,26 +47315,36 @@ def certcheck_mach.path_check.src_row_loop39
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop40.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 40:
@@ -47162,12 +47352,11 @@ def certcheck_mach.path_check.src_row_loop40.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop40
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop40.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop40.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 41:
@@ -47213,26 +47402,36 @@ def certcheck_mach.path_check.src_row_loop41
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop42.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 42:
@@ -47240,12 +47439,11 @@ def certcheck_mach.path_check.src_row_loop42.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop42
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop42.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop42.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 43:
@@ -47291,26 +47489,36 @@ def certcheck_mach.path_check.src_row_loop43
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop44.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 44:
@@ -47318,12 +47526,11 @@ def certcheck_mach.path_check.src_row_loop44.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop44
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop44.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop44.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 45:
@@ -47369,26 +47576,36 @@ def certcheck_mach.path_check.src_row_loop45
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop46.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 46:
@@ -47396,12 +47613,11 @@ def certcheck_mach.path_check.src_row_loop46.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop46
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop46.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop46.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 47:
@@ -47447,26 +47663,36 @@ def certcheck_mach.path_check.src_row_loop47
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop48.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 48:
@@ -47474,12 +47700,11 @@ def certcheck_mach.path_check.src_row_loop48.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop48
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop48.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop48.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 49:
@@ -47525,26 +47750,36 @@ def certcheck_mach.path_check.src_row_loop49
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop50.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 50:
@@ -47552,12 +47787,11 @@ def certcheck_mach.path_check.src_row_loop50.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop50
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop50.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop50.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 51:
@@ -47603,26 +47837,36 @@ def certcheck_mach.path_check.src_row_loop51
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop52.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 52:
@@ -47630,12 +47874,11 @@ def certcheck_mach.path_check.src_row_loop52.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop52
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop52.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop52.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 53:
@@ -47681,26 +47924,36 @@ def certcheck_mach.path_check.src_row_loop53
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop54.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 54:
@@ -47708,12 +47961,11 @@ def certcheck_mach.path_check.src_row_loop54.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop54
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop54.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop54.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 55:
@@ -47759,26 +48011,36 @@ def certcheck_mach.path_check.src_row_loop55
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop56.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 56:
@@ -47786,12 +48048,11 @@ def certcheck_mach.path_check.src_row_loop56.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop56
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop56.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop56.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 57:
@@ -47837,26 +48098,36 @@ def certcheck_mach.path_check.src_row_loop57
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop58.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 58:
@@ -47864,12 +48135,11 @@ def certcheck_mach.path_check.src_row_loop58.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop58
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop58.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop58.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 59:
@@ -47915,26 +48185,36 @@ def certcheck_mach.path_check.src_row_loop59
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.src_row_loop60.body
-  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
-  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
   Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
     certcheck_mach.path_check.P)
   := do
   let i := alloc.vec.Vec.len v
   if d < i
   then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
     let (vi, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
         Std.U32)) v d
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let u ← lift (UScalar.cast .Usize vi)
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        ps.env i2
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
     let d1 ← d + 1#usize
-    let v1 := index_mut_back i1
-    ok (cont ({ ps with env := v1 }, d1))
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
   else ok (done ps)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop 60:
@@ -47942,12 +48222,11 @@ def certcheck_mach.path_check.src_row_loop60.body
 @[rust_loop]
 def certcheck_mach.path_check.src_row_loop60
   (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
-  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  (d : Std.Usize) :
   Result certcheck_mach.path_check.P
   := do
   loop
-    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop60.body v res ps1
-      d1)
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop60.body v ps1 d1)
     (ps, d)
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 61:
@@ -47986,6 +48265,2703 @@ def certcheck_mach.path_check.src_row_loop61
   := do
   loop
     (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop61.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 62:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop62.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 62:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop62
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop62.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 63:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop63.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 63:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop63
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop63.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 64:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop64.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 64:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop64
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop64.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 65:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop65.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 65:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop65
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop65.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 66:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop66.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 66:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop66
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop66.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 67:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop67.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 67:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop67
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop67.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 68:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop68.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 68:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop68
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop68.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 69:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop69.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 69:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop69
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop69.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 70:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop70.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 70:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop70
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop70.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 71:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop71.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 71:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop71
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop71.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 72:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop72.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 72:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop72
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop72.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 73:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop73.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 73:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop73
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop73.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 74:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop74.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 74:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop74
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop74.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 75:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop75.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 75:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop75
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop75.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 76:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop76.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 76:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop76
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop76.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 77:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop77.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 77:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop77
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop77.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 78:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop78.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 78:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop78
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop78.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 79:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop79.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 79:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop79
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop79.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 80:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop80.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 80:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop80
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop80.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 81:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop81.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 81:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop81
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop81.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 82:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop82.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 82:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop82
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop82.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 83:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop83.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 83:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop83
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop83.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 84:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop84.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 84:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop84
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop84.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 85:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop85.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 85:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop85
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop85.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 86:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop86.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 86:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop86
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop86.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 87:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop87.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 87:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop87
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop87.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 88:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop88.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 88:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop88
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop88.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 89:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop89.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 89:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop89
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop89.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 90:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop90.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 90:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop90
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop90.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 91:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop91.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 91:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop91
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop91.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 92:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop92.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 92:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop92
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop92.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 93:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop93.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 93:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop93
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop93.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 94:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop94.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 94:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop94
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop94.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 95:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop95.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 95:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop95
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop95.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 96:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop96.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 96:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop96
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop96.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 97:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop97.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 97:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop97
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop97.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 98:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop98.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 98:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop98
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop98.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 99:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop99.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 99:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop99
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop99.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 100:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop100.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 100:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop100
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop100.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 101:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop101.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 101:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop101
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop101.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 102:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop102.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 102:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop102
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop102.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 103:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop103.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 103:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop103
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop103.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 104:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop104.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 104:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop104
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop104.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 105:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop105.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 105:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop105
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop105.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 106:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop106.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 106:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop106
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop106.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 107:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop107.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 107:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop107
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop107.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 108:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop108.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 108:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop108
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop108.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 109:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop109.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 109:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop109
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop109.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 110:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop110.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 110:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop110
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop110.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 111:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop111.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 111:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop111
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop111.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 112:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop112.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 112:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop112
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop112.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 113:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop113.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 113:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop113
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop113.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 114:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop114.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 114:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop114
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop114.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 115:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop115.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 115:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop115
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop115.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 116:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop116.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 116:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop116
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop116.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 117:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop117.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 117:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop117
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop117.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 118:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop118.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 118:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop118
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop118.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 119:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop119.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 119:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop119
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop119.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 120:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop120.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 120:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop120
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop120.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 121:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop121.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 121:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop121
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop121.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 122:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop122.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (ps : certcheck_mach.path_check.P)
+  (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let u ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env u
+    let i1 := alloc.vec.Vec.len ps.readable
+    let (v1, v2) ←
+      if u < i1
+      then
+        do
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            ps.readable u
+        let v3 := index_mut_back1 false
+        let v4 := index_mut_back ssa_sym.sym.NONE
+        ok (v4, v3)
+      else let v3 := index_mut_back ssa_sym.sym.NONE
+           ok (v3, ps.readable)
+    let d1 ← d + 1#usize
+    ok (cont ({ ps with env := v1, readable := v2 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 122:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop122
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop122.body v ps1 d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 123:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop123.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 123:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop123
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop123.body v res ps1
       d1)
     (ps, d)
 
@@ -48160,8 +51136,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop0 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48169,7 +51148,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop0 ps2
+                              certcheck_mach.path_check.src_row_loop1 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48213,8 +51192,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop2 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48222,7 +51204,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop1 ps2
+                              certcheck_mach.path_check.src_row_loop3 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48375,8 +51357,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop4 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48384,7 +51369,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop2 ps2
+                              certcheck_mach.path_check.src_row_loop5 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48428,8 +51413,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop6 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48437,7 +51425,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop3 ps2
+                              certcheck_mach.path_check.src_row_loop7 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48590,8 +51578,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop8 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48599,7 +51590,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop4 ps2
+                              certcheck_mach.path_check.src_row_loop9 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48643,8 +51634,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop10 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48652,7 +51646,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop5 ps2
+                              certcheck_mach.path_check.src_row_loop11 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48805,8 +51799,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop12 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48814,7 +51811,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop6 ps2
+                              certcheck_mach.path_check.src_row_loop13 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -48858,8 +51855,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop14 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -48867,7 +51867,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop7 ps2
+                              certcheck_mach.path_check.src_row_loop15 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49020,8 +52020,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop16 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49029,7 +52032,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop8 ps2
+                              certcheck_mach.path_check.src_row_loop17 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49073,8 +52076,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop18 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49082,7 +52088,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop9 ps2
+                              certcheck_mach.path_check.src_row_loop19 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49235,8 +52241,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop20 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49244,7 +52253,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop10 ps2
+                              certcheck_mach.path_check.src_row_loop21 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49288,8 +52297,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop22 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49297,7 +52309,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop11 ps2
+                              certcheck_mach.path_check.src_row_loop23 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49450,8 +52462,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop24 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49459,7 +52474,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop12 ps2
+                              certcheck_mach.path_check.src_row_loop25 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49503,8 +52518,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop26 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49512,7 +52530,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop13 ps2
+                              certcheck_mach.path_check.src_row_loop27 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49665,8 +52683,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop28 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49674,7 +52695,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop14 ps2
+                              certcheck_mach.path_check.src_row_loop29 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49718,8 +52739,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop30 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49727,7 +52751,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop15 ps2
+                              certcheck_mach.path_check.src_row_loop31 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49880,8 +52904,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop32 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49889,7 +52916,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop16 ps2
+                              certcheck_mach.path_check.src_row_loop33 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -49933,8 +52960,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop34 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -49942,7 +52972,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop17 ps2
+                              certcheck_mach.path_check.src_row_loop35 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50095,8 +53125,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop36 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50104,7 +53137,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop18 ps2
+                              certcheck_mach.path_check.src_row_loop37 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50148,8 +53181,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop38 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50157,7 +53193,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop19 ps2
+                              certcheck_mach.path_check.src_row_loop39 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50310,8 +53346,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop40 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50319,7 +53358,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop20 ps2
+                              certcheck_mach.path_check.src_row_loop41 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50363,8 +53402,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop42 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50372,7 +53414,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop21 ps2
+                              certcheck_mach.path_check.src_row_loop43 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50525,8 +53567,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop44 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50534,7 +53579,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop22 ps2
+                              certcheck_mach.path_check.src_row_loop45 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50578,8 +53623,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop46 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50587,7 +53635,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop23 ps2
+                              certcheck_mach.path_check.src_row_loop47 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50740,8 +53788,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop48 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50749,7 +53800,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop24 ps2
+                              certcheck_mach.path_check.src_row_loop49 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50793,8 +53844,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop50 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50802,7 +53856,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop25 ps2
+                              certcheck_mach.path_check.src_row_loop51 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -50955,8 +54009,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop52 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -50964,7 +54021,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop26 ps2
+                              certcheck_mach.path_check.src_row_loop53 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51008,8 +54065,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop54 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51017,7 +54077,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop27 ps2
+                              certcheck_mach.path_check.src_row_loop55 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51170,8 +54230,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop56 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51179,7 +54242,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop28 ps2
+                              certcheck_mach.path_check.src_row_loop57 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51223,8 +54286,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop58 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51232,7 +54298,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop29 ps2
+                              certcheck_mach.path_check.src_row_loop59 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51385,8 +54451,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop60 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51394,7 +54463,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop30 ps2
+                              certcheck_mach.path_check.src_row_loop61 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51438,8 +54507,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop62 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51447,7 +54519,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop31 ps2
+                              certcheck_mach.path_check.src_row_loop63 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51600,8 +54672,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop64 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51609,7 +54684,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop32 ps2
+                              certcheck_mach.path_check.src_row_loop65 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51653,8 +54728,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop66 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51662,7 +54740,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop33 ps2
+                              certcheck_mach.path_check.src_row_loop67 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51815,8 +54893,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop68 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51824,7 +54905,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop34 ps2
+                              certcheck_mach.path_check.src_row_loop69 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -51868,8 +54949,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop70 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -51877,7 +54961,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop35 ps2
+                              certcheck_mach.path_check.src_row_loop71 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52030,8 +55114,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop72 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52039,7 +55126,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop36 ps2
+                              certcheck_mach.path_check.src_row_loop73 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52083,8 +55170,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop74 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52092,7 +55182,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop37 ps2
+                              certcheck_mach.path_check.src_row_loop75 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52251,8 +55341,11 @@ def certcheck_mach.path_check.src_row
                               handler takes work1
                           if ex = certcheck_mach.path_check.EXC_RAISED
                           then
+                            let ps3 ←
+                              certcheck_mach.path_check.src_row_loop76 ps2
+                                s4.defs 0#usize
                             ok (certcheck_mach.path_check.RowOut.Left handler
-                              (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                              (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                           else
                             if ex != opt_verify.VALID
                             then
@@ -52260,7 +55353,7 @@ def certcheck_mach.path_check.src_row
                                 ps2, work2)
                             else
                               let ps3 ←
-                                certcheck_mach.path_check.src_row_loop38 ps2
+                                certcheck_mach.path_check.src_row_loop77 ps2
                                   s4.defs r 0#usize
                               ok (certcheck_mach.path_check.RowOut.Next, ar4,
                                 ps3, work2)
@@ -52304,8 +55397,11 @@ def certcheck_mach.path_check.src_row
                               handler takes work1
                           if ex = certcheck_mach.path_check.EXC_RAISED
                           then
+                            let ps3 ←
+                              certcheck_mach.path_check.src_row_loop78 ps2
+                                s4.defs 0#usize
                             ok (certcheck_mach.path_check.RowOut.Left handler
-                              (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                              (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                           else
                             if ex != opt_verify.VALID
                             then
@@ -52313,7 +55409,7 @@ def certcheck_mach.path_check.src_row
                                 ps2, work2)
                             else
                               let ps3 ←
-                                certcheck_mach.path_check.src_row_loop39 ps2
+                                certcheck_mach.path_check.src_row_loop79 ps2
                                   s4.defs r 0#usize
                               ok (certcheck_mach.path_check.RowOut.Next, ar4,
                                 ps3, work2)
@@ -52469,8 +55565,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop80 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52478,7 +55577,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop40 ps2
+                              certcheck_mach.path_check.src_row_loop81 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52522,8 +55621,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop82 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52531,7 +55633,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop41 ps2
+                              certcheck_mach.path_check.src_row_loop83 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52901,8 +56003,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop84 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52910,7 +56015,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop42 ps2
+                              certcheck_mach.path_check.src_row_loop85 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -52954,8 +56059,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop86 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -52963,7 +56071,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop43 ps2
+                              certcheck_mach.path_check.src_row_loop87 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53116,8 +56224,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop88 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53125,7 +56236,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop44 ps2
+                              certcheck_mach.path_check.src_row_loop89 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53169,8 +56280,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop90 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53178,7 +56292,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop45 ps2
+                              certcheck_mach.path_check.src_row_loop91 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53336,8 +56450,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop92 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53345,7 +56462,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop46 ps2
+                              certcheck_mach.path_check.src_row_loop93 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53390,8 +56507,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop94 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53399,7 +56519,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop47 ps2
+                              certcheck_mach.path_check.src_row_loop95 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53552,8 +56672,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop96 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53561,7 +56684,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop48 ps2
+                              certcheck_mach.path_check.src_row_loop97 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53605,8 +56728,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop98 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53614,7 +56740,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop49 ps2
+                              certcheck_mach.path_check.src_row_loop99 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53767,8 +56893,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop100 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53776,7 +56905,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop50 ps2
+                              certcheck_mach.path_check.src_row_loop101 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53820,8 +56949,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop102 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53829,7 +56961,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop51 ps2
+                              certcheck_mach.path_check.src_row_loop103 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -53982,8 +57114,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop104 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -53991,7 +57126,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop52 ps2
+                              certcheck_mach.path_check.src_row_loop105 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54035,8 +57170,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop106 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54044,7 +57182,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop53 ps2
+                              certcheck_mach.path_check.src_row_loop107 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54197,8 +57335,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop108 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54206,7 +57347,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop54 ps2
+                              certcheck_mach.path_check.src_row_loop109 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54250,8 +57391,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop110 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54259,7 +57403,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop55 ps2
+                              certcheck_mach.path_check.src_row_loop111 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54412,8 +57556,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop112 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54421,7 +57568,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop56 ps2
+                              certcheck_mach.path_check.src_row_loop113 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54465,8 +57612,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop114 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54474,7 +57624,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop57 ps2
+                              certcheck_mach.path_check.src_row_loop115 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54627,8 +57777,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop116 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54636,7 +57789,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop58 ps2
+                              certcheck_mach.path_check.src_row_loop117 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54680,8 +57833,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop118 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54689,7 +57845,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop59 ps2
+                              certcheck_mach.path_check.src_row_loop119 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54842,8 +57998,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop120 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54851,7 +58010,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop60 ps2
+                              certcheck_mach.path_check.src_row_loop121 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
@@ -54895,8 +58054,11 @@ def certcheck_mach.path_check.src_row
                             handler takes work1
                         if ex = certcheck_mach.path_check.EXC_RAISED
                         then
+                          let ps3 ←
+                            certcheck_mach.path_check.src_row_loop122 ps2
+                              s3.defs 0#usize
                           ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps2, work2)
+                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                         else
                           if ex != opt_verify.VALID
                           then
@@ -54904,7 +58066,7 @@ def certcheck_mach.path_check.src_row
                               ps2, work2)
                           else
                             let ps3 ←
-                              certcheck_mach.path_check.src_row_loop61 ps2
+                              certcheck_mach.path_check.src_row_loop123 ps2
                                 s3.defs r 0#usize
                             ok (certcheck_mach.path_check.RowOut.Next, ar4,
                               ps3, work2)
