@@ -32952,6 +32952,43 @@ def ssa.program.apply_bif
       else ok false
     else ok false
 
+/-- [beamc_core::ssa::program::bif_named_callee]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bif_named_callee
+  (lifted : ssa.SsaProgram) (callee : ssa.FuncId) : Result Bool := do
+  let c ← lift (UScalar.cast .Usize callee)
+  let i := alloc.vec.Vec.len lifted.functions
+  if c < i
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) lifted.functions c
+    let m ← lift (UScalar.cast .Usize f.mod_atom)
+    let n ← lift (UScalar.cast .Usize f.fun_atom)
+    let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq f.id callee
+    if b
+    then
+      let i1 := alloc.vec.Vec.len lifted.atom_table
+      if m < i1
+      then
+        let i2 := alloc.vec.Vec.len lifted.atom_table
+        if n < i2
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table m
+          let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+          let s2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table n
+          let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+          let i3 ← lift (UScalar.cast .U32 f.arity)
+          ssa.bifs.resolves_to_bif s1 s3 i3
+        else ok true
+      else ok true
+    else ok true
+  else ok true
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
@@ -32992,7 +33029,8 @@ def ssa.program.refused_instr
   | ssa.SsaInstr.MakeCons _ _ _ => ok false
   | ssa.SsaInstr.ConsHead _ _ => ok false
   | ssa.SsaInstr.ConsTail _ _ => ok false
-  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ callee _ _ =>
+    ssa.program.bif_named_callee lifted callee
   | ssa.SsaInstr.CallBif _ mod_atom fun_atom args exc =>
     let b := core.option.Option.is_some exc
     let b1 ← ssa.program.caught_send lifted mod_atom fun_atom b
@@ -33234,7 +33272,8 @@ def ssa.program.refused_block
     | ssa.SsaTerm.Return _ => ok false
     | ssa.SsaTerm.Jump _ _ => ok false
     | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
-    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect callee _ =>
+      ssa.program.bif_named_callee lifted callee
     | ssa.SsaTerm.Raise _ _ => ok false
     | ssa.SsaTerm.Unreachable => ok false
     | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
@@ -35763,7 +35802,7 @@ def ssa.program.check_narrow
             then
               let ce ←
                 ssa.program.lerr (toStr
-                  "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+                  "fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build")
               ok (core.result.Result.Err ce)
             else
               let t ← ssa.program.first_untabled_module prog

@@ -1489,10 +1489,11 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 /// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too.
+/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
+        SsaInstr::CallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         SsaInstr::ConstSmall { dst, .. } => {
             let d = dst.0 as usize;
             if d < val_types.len() {
@@ -1522,6 +1523,30 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
         _ => false,
+    }
+}
+
+/// A direct call's callee (`CallDirect`, `TailCallDirect`) whose own name (its module, function and
+/// arity) resolves BIF first (`resolves_to_bif`), or a callee outside the program's functions
+/// (fail-closed). OTP's loader replaces a BIF's stub by the BIF, so a local call to such a function
+/// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`). A cross-module
+/// direct call never names such a function (`visible_exports` drops its export), so this refuses
+/// the local calls to it. Scope narrowing: for the direct-BIF overrides of Erlang wrappers
+/// (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`) OTP runs the module's Erlang code too, so
+/// those local calls are refused without a mismatch (hello88: `binary:bin_to_list/2,3`).
+fn bif_named_callee(lifted: &SsaProgram, callee: FuncId) -> bool {
+    let c = callee.0 as usize;
+    if c < lifted.functions.len() {
+        let f = &lifted.functions[c];
+        let m = f.mod_atom as usize;
+        let n = f.fun_atom as usize;
+        if f.id == callee && m < lifted.atom_table.len() && n < lifted.atom_table.len() {
+            resolves_to_bif(&lifted.atom_table[m], &lifted.atom_table[n], f.arity as u32)
+        } else {
+            true
+        }
+    } else {
+        true
     }
 }
 
@@ -1594,6 +1619,7 @@ fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock
             fun_atom,
             args,
         } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
+        SsaTerm::TailCallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         _ => false,
     };
     let mut k = 0;
@@ -2332,8 +2358,10 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
 ///   values, bitstrings within their bytes, no native record);
-/// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
-///   module exports a closed-world override name;
+/// - no direct call names a function whose own name resolves BIF first (`bif_named_callee`,
+///   `LOCAL-CALL-BIF-STUB`);
+/// - every function range passes `range_ok` (`F0-FUNCTION`), and no module exports a closed-world
+///   override name (a module named `erlang` is accepted);
 /// - no module's atom table names an atom twice (`U1`);
 /// - every module's tables pass `tables_narrow`: no lambda (`FunT`), native record declarations
 ///   (`Recs`), atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
@@ -2365,7 +2393,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -3033,6 +3061,53 @@ mod literal_move_tests {
         assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
         assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
         assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+}
+
+#[cfg(test)]
+mod local_bif_call_tests {
+    use super::*;
+    use crate::ssa::{BlockId, CallConv, SsaBlock, ValId};
+
+    fn function(id: u32, m: u32, f: u32, arity: u16) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(id),
+            mod_atom: m,
+            fun_atom: f,
+            arity,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![],
+            blocks: alloc::vec![],
+            val_types: alloc::vec![],
+        }
+    }
+
+    /// LOCAL-CALL-BIF-STUB: a direct call (and a direct tail call) whose callee's own name resolves
+    /// BIF first (an OTP BIF or a direct-BIF override) is refused; any other callee is kept; a
+    /// callee outside the program's functions is refused (fail-closed).
+    #[test]
+    fn direct_calls_to_bif_named_functions_are_refused() {
+        let names = ["lists", "reverse", "m", "f", "binary", "bin_to_list"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            functions: alloc::vec![function(0, 0, 1, 2), function(1, 2, 3, 1), function(2, 4, 5, 3)],
+            ..SsaProgram::default()
+        };
+        let call = |c: u32| SsaInstr::CallDirect { dsts: alloc::vec![ValId(0)], callee: FuncId(c), args: alloc::vec![], exc: None };
+        assert!(refused_instr(&p, &[], &call(0)));
+        assert!(!refused_instr(&p, &[], &call(1)));
+        assert!(refused_instr(&p, &[], &call(2)));
+        assert!(refused_instr(&p, &[], &call(3)));
+        let tail = |c: u32| SsaBlock {
+            id: BlockId(0),
+            params: alloc::vec![],
+            instrs: alloc::vec![],
+            term: SsaTerm::TailCallDirect { callee: FuncId(c), args: alloc::vec![] },
+        };
+        assert!(refused_block(&p, &[], &tail(0)));
+        assert!(!refused_block(&p, &[], &tail(1)));
+        assert!(refused_block(&p, &[], &tail(2)));
     }
 }
 

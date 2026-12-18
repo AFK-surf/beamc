@@ -105,9 +105,11 @@ theorem resolveRecords_of_not_pending (table : Nat → Nat → Option RecordLayo
 
 /-- **The compiler's BIF-first predicate on linked names** (`ssa::bifs::resolves_to_bif`, the
 same extracted function the lifter's `visible_exports` reads, `LiftVisibleExports.ShadowedN`): the
-module and function atoms `m` / `f` name an OTP BIF or a direct-BIF override, arity `a`. OTP's
-loader replaces a module's stub for such a name with the BIF (`erlang:get_module_info/1,2`,
-`erlang:apply/2,3`, ...), so the module's own export of the name is never a call or spawn target. -/
+module and function atoms `m` / `f` name an OTP BIF or a direct-BIF override, arity `a`. For an
+OTP BIF, OTP's loader replaces a module's stub for the name with the BIF (`erlang:get_module_info/1,2`,
+`erlang:apply/2,3`, ...), so the module's own export of the name is never a call or spawn target. The
+set also holds 17 names OTP runs as Erlang code (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`):
+for those the module's export is replaced by beamc's builtin by design (TCB `META-LOAD`). -/
 def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
   match link.names[m]?, link.names[f]? with
   | some sm, some sf =>
@@ -131,7 +133,8 @@ private def combine (link : Frontend.Linkage) (table : Nat → Nat → Option Re
     exports := fun m f a =>
       -- A name the lifter shadows (`bifShadowed`, `visible_exports`) is not the module's export:
       -- it resolves as for a module outside the program, as in the lifted program's link
-      -- (`linkExternal`). OTP's loader replaces such stubs by the BIF; a program's `erlang`
+      -- (`linkExternal`). For an OTP BIF, OTP's loader replaces such stubs by the BIF (for the 17
+      -- direct-BIF overrides of Erlang code beamc's builtin replaces them, TCB `META-LOAD`); a program's `erlang`
       -- module's `apply/2,3` stubs are never entered (beamrt unwraps `erlang:apply/2,3` before any
       -- export, `exports.rs:1593`; the reference semantics in `invokeExport`).
       match entries.lookup m with

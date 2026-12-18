@@ -66,8 +66,8 @@ open BeamcCore.Opt BeamcProofs.Spec
 
 /-- **Named premise (`NO-APPLY-FACT-NOT-THREADED`, OPEN, owner G7).** Under the pass contract, no
 linked callee of the program is `erlang:apply/2,3` to the runtime (`CalleesNotApply`). Discharge:
-thread the certified checker's `NO-ERLANG-MODULE` (`NarrowFacts`: no module is named `erlang`)
-here with the contract's atom table (`BuiltinReturns`: `runtime.atomNames = atoms`). -/
+thread the lifter's shadowing facts (a program's `erlang:apply/2,3` export is shadowed since #1649:
+`source_export_not_apply`, `core_exports_not_shadowed`) here with the contract's atom table (`BuiltinReturns`: `runtime.atomNames = atoms`). -/
 def ContractCalleesNotApply (contract : ∀ {World : Type}, Runtime World → Prop) (p : ssa.SsaProgram) : Prop :=
   ∀ {World : Type} (runtime : Runtime World), contract runtime → CalleesNotApply runtime p
 

@@ -23,8 +23,9 @@ structure InstalledReplayChecks {state : State World}
   edgesFit : ∀ graph, ssa.verify.build_segments active.fn = ok graph → graph.slist.val.length < 2 ^ 32
   transfers : ReferenceTransferInput active.code runtime active.fi core
   builtins : BifDestinationFacts active.code runtime active.fi
-  /-- No linked callee is `erlang:apply/2,3` to the runtime (`NO-ERLANG-MODULE` in the certified
-  build), so a cross-module import of a program function enters it directly. -/
+  /-- No linked callee is `erlang:apply/2,3` to the runtime (in the certified build a program's
+  `erlang:apply/2,3` export is shadowed, #1649), so a cross-module import of a program function
+  enters it directly. -/
   calleesNotApply : CalleesNotApply runtime core
   float : ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args fail},
     active.fn.blocks.val[row]? = some block →
