@@ -269,10 +269,11 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT).
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
+/// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
@@ -349,6 +350,14 @@ pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
         fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
+    // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
+    // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
+    // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b). The
+    // segment producer has its own rule for it (T13, `RtResult::Own`: an `Own` row carries no calling-convention columns, `rt_entries_invariants`).
+    RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
+        fail_sentinel: None, barrier: 0 },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

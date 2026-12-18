@@ -58507,7 +58507,7 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 14#usize) := do
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 15#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -58516,7 +58516,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 14#usize [
+    (Array.make 15#usize [
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
         kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
@@ -58754,6 +58754,23 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := true,
         fail_sentinel := (some 0#u64),
         barrier := mach_verify.linear.table.BAR_CALL_APPLY
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       }
       ])
 

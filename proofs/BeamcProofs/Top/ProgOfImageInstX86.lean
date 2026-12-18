@@ -675,6 +675,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   refine
     { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
+      atomCount := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
       xret := ?_, funIndexAt := fun g => ?_ }
@@ -747,6 +748,9 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     rw [hsm', hto]; exact this
   · intro n
     show st.mach.atom_table.val.getD n "" = obj.atoms.getD n ""
+    rw [hat]
+    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatoms, hatab]
+  · show st.mach.atom_table.val.length ≤ obj.atoms.length
     rw [hat]
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatoms, hatab]
   · show (st.mach.functions.val.map (·.ops.val)).length = obj.funcs.length

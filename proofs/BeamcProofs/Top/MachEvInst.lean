@@ -135,6 +135,7 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
     i.prog.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
   modAtom : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
+  atomCount : i.prog.atomCount = st.mach.atom_table.val.length
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
