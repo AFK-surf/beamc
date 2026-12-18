@@ -93,8 +93,8 @@ pub const ERR_GC_ROOTS: u16 = 22;
 /// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
 /// `-frame_size`, or a function that saves CSRs with no frame.
 pub const ERR_FRAME: u16 = 23;
-/// The non-tail packed-MFA resolver to a target that is not a builtin (`ssa::bifs::resolves_to_bif`
-/// of the constant MFA): an export's callee runs at the `CallInd`, under its own safepoint, which
+/// The non-tail packed-MFA resolver to a target that is not an admitted builtin (`f0_builtin` of
+/// the constant MFA): an export's callee runs at the `CallInd`, under its own safepoint, which
 /// the folded barrier does not describe (E2-APPLYMFA-RESTATE, Fable 12-18 01:31); refused.
 pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 
@@ -1564,11 +1564,13 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 Some(x) => x,
                 None => (0, 0, 0),
             };
-            // Only a builtin target (the constant MFA, the runtime's BIF-first order): the call
+            // Only an admitted builtin target (the constant MFA in `ADMITTED`, `f0_builtin`: the
+            // model's builtin branch, `RowSem.applyMfa`'s `F0Builtin`, and the runtime gate's
+            // list, R-RT-BIF-GATE; every row is an OTP BIF, resolved before the exports): the call
             // runs inside the resolver, collecting under the resolver's safepoint, and the
             // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
             // unknown target (`undef`): refused.
-            if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || !crate::ssa::bifs::resolves_to_bif(&atoms[m as usize], &atoms[f as usize], n) {
+            if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[f as usize], n as usize) {
                 return Err(ERR_PACKED_MFA_NONTAIL);
             }
             let args = xreg_words(ar, n)?;
@@ -2653,9 +2655,9 @@ mod tests {
         mf(ops, 16, 1, Vec::new())
     }
 
-    /// The atoms of the packed-MFA tests: `erlang:abs/1` is a builtin, `m:f/2` is not.
+    /// The atoms of the packed-MFA tests: `erlang:display/1` is an admitted builtin, `m:f/2` is not.
     fn mfa_atoms() -> Vec<String> {
-        alloc::vec![String::from("erlang"), String::from("abs"), String::from("m"), String::from("f")]
+        alloc::vec![String::from("erlang"), String::from("display"), String::from("m"), String::from("f")]
     }
 
     fn run_atoms(m: &PhysMachFunction) -> Result<SegOut, u16> {
@@ -2679,7 +2681,7 @@ mod tests {
         ]
     }
 
-    /// `erlang:abs/1`, a builtin.
+    /// `erlang:display/1`, an admitted builtin.
     fn builtin_call() -> Vec<MachOp> {
         packed_call(0, 1, 1)
     }
