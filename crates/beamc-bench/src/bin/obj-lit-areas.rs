@@ -116,9 +116,14 @@ fn program_of(obj: &[u8]) -> Result<CompiledProgram, String> {
             if info & 0xffff_ffff != 1 {
                 return Err(format!(".rela.data.rel.ro: relocation type {} is not R_X86_64_64", info & 0xffff_ffff));
             }
+            let symbol = names.get((info >> 32) as usize).ok_or("relocation symbol index")?.clone();
+            if symbol.is_empty() {
+                // a section symbol (or an unnamed one): the decoder resolves relocations by name
+                return Err(format!(".rela.data.rel.ro: the relocation at {} names no symbol", rd(obj, e, 8)?));
+            }
             relro_relocs.push(Relocation {
                 offset: u32::try_from(rd(obj, e, 8)?).map_err(|_| "relocation offset")?,
-                symbol: names.get((info >> 32) as usize).ok_or("relocation symbol index")?.clone(),
+                symbol,
                 kind: RelocKind::Abs64,
                 addend: rd(obj, e + 16, 8)? as i64,
             });

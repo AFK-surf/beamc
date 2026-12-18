@@ -57,6 +57,26 @@ build "$out/twin-ld.lld" "$out/beamc-twin"
 (cd "$root" && cargo build --release -q -p beamc-bench --bin obj-lit-areas) || die "obj-lit-areas build failed"
 
 # (erl may print warnings, e.g. a missing libsctp, on stdout: take the marked line)
+# Self-check of obj-lit-areas (E P2 on #1957): on a production build of twinlit.erl (small enough
+# that its literal stream stays unpacked), the areas decoded from the linked object equal the
+# driver's own dump of the areas the checker decoded (BEAMC_DUMP_LITERAL_AREAS): ro and storage
+# word for word, both non-empty. (`pure_offset` is the dump's pre-glue offset, reported only.)
+mkdir -p "$out/self/ldmap" && ln -sf "$here/ld-map.sh" "$out/self/ldmap/cc"
+ldmap=$(cd "$out/self/ldmap" && pwd)
+erlc -o "$out/self" "$here/twinlit.erl" || die "erlc twinlit"
+PATH="$ldmap:$PATH" LITPROBE_MAP="$out/self/t.map" LITPROBE_OBJ="$out/self/linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/self/dump.json" \
+  "$out/beamc-cert" --target x86_64-linux --emit exe --keep-symbols --entry twinlit:main/0 --runtime "$rt" \
+  -o "$out/self/t.exe" "$out/self/twinlit.beam" > "$out/self/build.log" 2>&1 || { tail -5 "$out/self/build.log"; die "self-check build failed"; }
+"$target/release/obj-lit-areas" "$out/self/linked.o" > "$out/self/obj.json" || die "self-check: obj-lit-areas fails on the production object"
+python3 - "$out/self/dump.json" "$out/self/obj.json" <<'PY' || die "self-check: obj-lit-areas disagrees with the driver's dump"
+import json, sys
+d, o = (json.load(open(p)) for p in sys.argv[1:3])
+same = d["ro"] == o["ro"] and d["storage"] == o["storage"]
+refs = sum(1 for e in d["storage"] if "imm" not in e)
+print(f"#SELFCHECK obj-lit-areas {'agrees' if same else 'DISAGREES'} with BEAMC_DUMP_LITERAL_AREAS: ro {len(d['ro'])} words, "
+      f"storage {len(d['storage'])} words ({refs} references); pure_offset dump {d['pure_offset']} object {o['pure_offset']}")
+sys.exit(0 if same and d["ro"] and d["storage"] else 1)
+PY
 otp=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
 [ -d "$otp/lib" ] || die "no OTP root ($otp)"
 case "$prog" in
@@ -86,12 +106,11 @@ fi
 echo "twin link arguments (the certified link's; the twin adds -Map, the symbol file drops --strip-all):"
 sed 's/^/  /' "$out/cap/lld-argv.txt"
 python3 "$here/twin_gate.py" "$out/cert.exe" "$out/twin.exe" "$out/cap/symfile" -o "$out/gate.json" || exit 1
-if ! "$target/release/obj-lit-areas" "$out/cap/program.o" > "$out/areas.json" 2> "$out/areas.err"; then
-  cat "$out/areas.err"
-  grep -q "missing literal area\|no beamc_pure_literals" "$out/areas.err" && {
-    echo "#TWIN unreached: no literal area in $prog's object"; exit 4; }
-  die "the literal areas of $prog's object do not decode"
-fi
+# unreached only when the image has no literal symbol (gate's count); with literal symbols every
+# later failure is an error of the probe (E P2 on #1957), not a reason to call the rows unreached
+nlit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["symbols"]["literal_symbols"])' "$out/gate.json")
+if [ "$nlit" = 0 ]; then echo "#TWIN unreached: no literal symbol in $prog's image"; exit 4; fi
+"$target/release/obj-lit-areas" "$out/cap/program.o" > "$out/areas.json" || die "the literal areas of $prog's object do not decode"
 python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); sys.exit(0 if a["ro"] and a["storage"] else 1)' "$out/areas.json" || {
   echo "#TWIN unreached: an empty literal area in $prog ($(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print("ro", len(a["ro"]), "storage", len(a["storage"]))' "$out/areas.json"))"; exit 4; }
 (cd "$out/wd" && python3 "$here/linkdata.py" --obj "$out/cap/program.o" --map "$out/cap/twin.map" \

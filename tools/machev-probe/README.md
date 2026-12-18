@@ -158,9 +158,13 @@ the link read (`program.o`). `twin_gate.py` must pass, else nothing is measured 
   one address inside a segment the twin and the certified image share.
 The literal areas come from `program.o` through the checker's own decoder (`beamc-bench`
 `obj-lit-areas`: it rebuilds `.rodata`, `.data.rel.ro`, its relocations, the literal BSS size and
-the symbols from the ELF object, and calls `encode::verify::literal_areas`); `linkdata.py --symfile`
-then runs the twin image. `twin.sh` exits 4 (unreached, the rows stay open) when the certified build
-refuses the program or the image has no literal symbol in `.rodata` or `.bss` or an empty area.
+the symbols from the ELF object, and calls `encode::verify::literal_areas`; a header relocation naming
+no symbol is an error). Before it is trusted, `twin.sh` checks it on a production build of
+`twinlit.erl` (small enough that its literal stream stays unpacked): the areas decoded from the
+linked object must equal the driver's own `BEAMC_DUMP_LITERAL_AREAS`, both areas non-empty. `linkdata.py --symfile`
+then runs the twin image. `twin.sh` exits 4 (unreached, the rows stay open) only when the certified
+build refuses the program, the gate counts no literal symbol, or a decoded area is empty; any other
+failure after that is an error (exit 2).
 Readings at `7980bb31` (12-18): the gate passes on `f0` (4 segments; no literal symbol, so
 unreached); hello88 is refused by the certified build (`ssa_lift`: `application:load1/2`
 `call_ext`), so both rows wait for the +87 chain.
