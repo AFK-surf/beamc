@@ -1648,6 +1648,10 @@ fn end_of(s: &Segment, step: u32) -> Option<SegEnd> {
 /// Advance the walk of segment `s` from `cur` to the next event, following `choices`
 /// (0 = `then` / no failure, 1 = `else` / failure exit). The segment must have passed
 /// `seg::check_segment` (indices increase, so the walk terminates).
+// Separate arms in the B_BIFCMP barrier (BITMAP-PROVENANCE, then the writes): two independent
+// refusal reasons, and `apply_writes` runs only when the first is false; the shape Aeneas
+// translates (no `||` of calls).
+#[allow(clippy::if_same_then_else)]
 pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32], cur: &mut Cursor) -> Ev {
     let mut ev = Ev::Bad(CM_SEGMENT);
     let mut running = true;
