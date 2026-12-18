@@ -1,12 +1,24 @@
 # Layer 1: BACKEND-COMPOSE = the BackendSim deliverables (Lean) + these premises (non-mechanical).
 # P-REPR (G2) and MachEv (G1) are sub-tasks 1-2 of V2's decomposition of `simulates` (WEIGHTS) and
 # are counted there; the byte facts of call / runtime / frame ops are the MachEv layer.
+# Moved out of OPEN (lead 12-18 10:00 / 10:08, V5): not referenced by the headline's closure. This is not "proved".
+# Criterion (exact fully qualified names, each present on main): none of BeamcProofs.Sim.SsaToMach.gc_preserves_full,
+# .SafepointRelFull, .SelectionRoots, .SelectionRootsSound, .covers_full_of_selection, .checked_stack_maps_full,
+# .P_RA_ROOTS and BeamcProofs.EncodeVerify.EncodedFacts is among the 60,081 constants reachable from endToEnd_all through
+# types and values (proofs included) (main 77566fd7c, Lean tree = the G7 pin tree; ComposeDeps run r5, script and output
+# in the PR body); they have no user outside the GC files and EncodeVerifyFacts (Fable's read, 12-18). What the
+# headline uses instead, row by row:
+#   P-SPREL, P-OPND, GC-WITNESS-BIND, GC-USE (the GC proof over safepoint relations, gc_preserves_full): the F0
+#     route runs no such proof; a collection is a runtime row (RowSat's Relocated / RT-COLLECT-CONTRACT, trusted
+#     META-RT, probe RT-COLLECT-DIFF), and the F0 first hop relates native and MachEv states with its own frame
+#     relation (Sim/F0), not through the GC witnesses.
+#   ENCODE-WITNESS-BIND (EncodedFacts): the F0 route instantiates the address map itself (Top/NativeInstX86.lean:64,
+#     :78-80, instX86_opAddr).
+# A widening toward b1 (hello88) that brings one of these back onto the headline's path (e.g. GC root soundness for a
+# general, non-F0 backend route) re-registers the row, with its owner, in that PR. ISA-DET's and ENV-BIND's x86-64
+# halves are proved and used (named in their rows), so only their AArch64 halves stay (A64, paused: the headline's
+# AArch64 half is vacuous, CERT-X86-ONLY).
 #kind list keyed
-["P-SPREL", "P-SPREL: root locations hold the current values (SafepointRelFull; value part of P-RA-LIVE)"]
-["P-OPND", "P-OPND: operands of a safepoint call are not roots"]
-["GC-WITNESS-BIND", "binding the GC witnesses (spAt, place, frameRA, frames) to native states"]
-["ENCODE-WITNESS-BIND", "binding the ENCODE witness opAddr to the image layout the selection's groups run over (B2, V1.9: verify_encoded soundness supplies the real opAddr and non-empty byte spans; until then opAddr is a free witness and an empty span meets block). Stated as EncodedFacts (BeamcProofs/EncodeVerifyFacts): step and label addresses are verify_encoded's step_addrs output; its proof depends on B2 (step_addrs gives an outlined step's call site, not its stub) and lands after B2)"]
-["GC-USE", "using gc_preserves_full with the coverage GcCovered hands over"]
-["ENV-BIND", "binding the Mach env (prims, syms, div configuration) to the image's tables and patched fields (B2, V1.9 field checks; V2 for the call/ret env switch in MachEv)"]
-["ISA-DET", "using ISA determinism to match every native run: x86/A64 LTS are deterministic within the EffPre fragment (x86_step_det / a64_step_det; the only nondeterministic rules, the NaN self-subtractions, are excluded by binEnabled: x86_floatSD_not_nanSelf / a64_fpBin_not_nanSelf), and star_nil_comparable turns a block's run into every run"]
+["ENV-BIND", "ENV-BIND (A64, paused; x86-64 half proved and used: the first hop takes DivRem / LeaSym / PrimDesc / FloatNeg under the instance's env, Top/NativeDispatchX86.lean:386-388 envOp_plan with X86OpFacts.envLayout / envConsts (:84-90), the instance's constants x86ConstsOf (Top/NativeInstX86.lean:40-47), nativeMachEv_x86's leaSym_instX86 (Top/NativeStmtX86.lean:160)): binding the A64 Mach env (prims, syms, div configuration) to the image's tables and patched fields. Open only while the headline's AArch64 half is vacuous (CERT-X86-ONLY); comes back with the AArch64 backend."]
+["ISA-DET", "ISA-DET (A64, paused; x86 half proved: Sim.x86_step_det, reachable from endToEnd_all): using A64 ISA determinism to match every native run: the A64 LTS is deterministic within the EffPre fragment (a64_step_det; the only nondeterministic rule, the NaN self-subtraction, is excluded by binEnabled: a64_fpBin_not_nanSelf), and star_nil_comparable turns a block's run into every run. Open only while the headline's AArch64 half is vacuous (CERT-X86-ONLY); comes back with the AArch64 backend."]
 ["ISA-MACHEV-REL", "ISA-MACHEV-REL (Front B, B1 #1163): the first hop's state relation IsaMachEvRelX86 / IsaMachEvRelA64 (Sim/MachToIsa/IsaMachEvRel.lean) is not instantiated on F0: its pc clause reads prog.retAddr, which F0's progS still sets to 0 (#1155), so any statement over related pairs is vacuous on F0 until B5 defines progS.retAddr as the opAddr from stepsF0 + text_offset and G1 (the ISA-level ExportBoot.entered clauses) gives the boot state as a related pair"]
