@@ -117,7 +117,7 @@ def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
         let df ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf
         BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df (UScalar.ofNatCore (ty := .U32) a h)
       match r with
-      | Aeneas.Std.Result.ok b => b
+      | .ok b => b
       | _ => false
     else false
   | _, _ => false
