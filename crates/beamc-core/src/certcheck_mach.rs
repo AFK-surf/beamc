@@ -6605,11 +6605,27 @@ mod path_check {
         }
     }
 
-    /// U2: the one decision whether the selected value's node `v` is a tuple (`TypeTest(Tuple)`,
-    /// `OP_TYPE_TEST + 12` as `instr_sym` builds it), pushed to source 3. `0`: refused; `1`: a
+    /// The number of keys `src_switch` decides: none after a non-tuple (`t != 1`), keys `0..=a`
+    /// for arm `a < n`, all `n` for the default.
+    fn switch_last(t: u8, a: usize, n: usize) -> usize {
+        if t != 1 {
+            0
+        } else if a < n {
+            a + 1
+        } else {
+            n
+        }
+    }
+
+    /// U2: for a tuple-arity switch (`ta`; an exact switch gives `1`), the one decision whether
+    /// the selected value's node `v` is a tuple (`TypeTest(Tuple)`, `OP_TYPE_TEST + 12` as
+    /// `instr_sym` builds it), pushed to source 3. `0`: refused; `1`: a
     /// tuple (the keys follow); `2`: not a tuple, only for the default arm (`dflt`): the src
     /// select takes the default on a non-tuple, and no key decision follows.
-    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, v: u32, dflt: bool, work: &mut u64) -> u8 {
+    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, dflt: bool, work: &mut u64) -> u8 {
+        if !ta {
+            return 1;
+        }
         let cond = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
         match next_dec(ps, px) {
             Some(d) => {
@@ -6638,10 +6654,8 @@ mod path_check {
     /// `val` is decided a tuple; decided not a tuple, only the default arm is accepted, with no
     /// key decision. A path that decides neither is refused (fail-closed).
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        // The two switch kinds (`Exact`, `TupleArity`): no other kind exists.
         let ta = kind == crate::ssa::SwitchKind::TupleArity;
-        if kind != crate::ssa::SwitchKind::Exact && !ta {
-            return SrcOut::Bad(CC_UNDEF);
-        }
         // The selected value is a `Term`: each case's `Op(OP_CMP, v, key)` is `opSig 200`,
         // both operands `Term` (rule 9 `TypedOps`); the key nodes (`Int` / `AtomC`) are.
         // `TestArity(v, n)` / `TypeTest(Tuple)(v)`: one `Term` operand (the key an `Int`).
@@ -6661,20 +6675,16 @@ mod path_check {
         if v == NONE {
             return SrcOut::Bad(CC_UNLISTED);
         }
-        // U2: a tuple-arity switch first decides that the value is a tuple.
-        let mut ok = true;
-        let mut keys = true;
-        if ta {
-            let t = switch_is_tuple(ar, ps, px, v, a == n, work);
-            if ar.overflow {
-                return SrcOut::Bad(REJECT_SIZE);
-            }
-            ok = t != 0;
-            keys = t == 1;
+        // U2: a tuple-arity switch first decides whether the value is a tuple (helpers, no
+        // branch here: Aeneas would copy the loop into each arm of a branch before it).
+        let t = switch_is_tuple(ar, ps, px, ta, v, a == n, work);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
         }
+        let mut ok = t != 0;
         // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default; none
         // after a non-tuple.
-        let last = if !keys { 0 } else if a < n { a + 1 } else { n };
+        let last = switch_last(t, a, n);
         // No early return inside the loop (Aeneas): a failed decision stops the walk through `ok`.
         let mut j = 0;
         while ok && j < last {
