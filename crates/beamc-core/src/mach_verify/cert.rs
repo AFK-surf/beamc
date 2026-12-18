@@ -1696,7 +1696,12 @@ pub fn check_func_struct(
         return Err(CertReject { why: 59, row: 0 });
     }
     let a = arch_of(target);
-    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+    // Reason 64, cut form: the parameter count is the entry block's. The strict route also
+    // requires every parameter in an argument register (`nparams <= c_args`, the boot's lanes);
+    // the cut route places parameters past the argument registers in the context's x-register
+    // words (`certcheck_mach::cut_args_fit` / `cut_abi`, refused `CUT_ABI` beyond them), so that
+    // bound is not repeated here (the boot's model of those words: G7 BOOT-ARGS-CTXWORDS).
+    if mf.nparams as usize != f.blocks[0].params.len() {
         return Err(CertReject { why: 64, row: 0 });
     }
     if !entry_params_term(f) {
@@ -1774,7 +1779,7 @@ pub fn check_func_struct(
     if !frame_depth_ok(&fx) {
         return Err(CertReject { why: 61, row: 0 });
     }
-    if !pinned_safe_ok(&fx) {
+    if !pinned_safe_cut(&fx) {
         return Err(CertReject { why: 62, row: 0 });
     }
     if !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
@@ -1784,6 +1789,26 @@ pub fn check_func_struct(
         return Err(CertReject { why: 66, row: 0 });
     }
     Ok(())
+}
+
+/// Reason 62, cut form (`PINNED-SAFE` but the heap top): no local op writes SP, `ctx` or the
+/// return-address register, and none writes a configuration register. A write of the heap top
+/// (the inline allocation's `Add heap, imm`) is the cut checker's to judge: it accepts a heap
+/// register write only as `heap0 + k` within the room the heap check gave
+/// (`certcheck_mach::heap_reg_rises` / `heap_bump_ok`), so the strict route's blanket refusal is
+/// not repeated here.
+fn pinned_safe_cut(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = local_dst(&fx.mf.ops[k]);
+        let cfg = writes_config(&fx.mf.ops[k]);
+        if cfg || (d != NO_REG && d != fx.a.heap && pinned(&fx.a, d)) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
@@ -2450,8 +2475,8 @@ mod struct_tests {
     }
 
     /// CUT-STRUCT-UNCHECKED: a well-formed function passes; a wrong parameter count (64), a label
-    /// bound twice (54), a frame of the wrong parity (55), a write of a pinned register (62) and a
-    /// function index out of range (51) are refused with the strict route's reason codes.
+    /// bound twice (54), a frame of the wrong parity (55), a write of SP (62) and a function index
+    /// out of range (51); a heap-top bump passes are refused with the strict route's reason codes.
     #[test]
     fn structural_checks_refuse_with_the_strict_codes() {
         let p = low();
@@ -2468,6 +2493,10 @@ mod struct_tests {
         // `rsp` (4) is pinned.
         let m = mf(alloc::vec![MachOp::MovRI { dst: 4, imm: 0 }, MachOp::Trap], 0);
         assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), Err(62));
+        // The heap top (r13) is the cut checker's (`heap_reg_rises`): the inline allocation's
+        // bump passes the structural check.
+        let bump = mf(alloc::vec![MachOp::AluRI { op: crate::mach::AluOp::Add, dst: 13, imm: 16 }, MachOp::Trap], 0);
+        assert_eq!(check_func_struct(&p, 0, t, &bump), Ok(()));
         assert_eq!(check_func_struct(&p, 1, t, &m).map_err(|e| e.why), Err(51));
     }
 }
