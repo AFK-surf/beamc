@@ -162,9 +162,8 @@ theorem frameLoc_congr {u u' : State W} (hfr : u'.frames = u.frames) (hen : u'.e
 /-- **`EdgeKeeps` of a step that only grows the heap view** and writes none of the caller's words. -/
 theorem edgeKeeps_of_le {s u u' : State W}
     (hctx : u'.m.regs arch.ctxReg = u.m.regs arch.ctxReg)
-    (hsp : u'.m.regs arch.spReg = u.m.regs arch.spReg)
-    (hproc : u'.proc = u.proc) (hfr : u'.frames = u.frames) (hen : u'.entered = u.entered)
-    (hfn : u'.func = u.func) (hlo : u'.stackLo = u.stackLo)
+    (hproc : u'.proc = u.proc) (hfr : u'.frames = u.frames) (hlo : u'.stackLo = u.stackLo)
+    (hfl : ∀ j base x, frameLoc arch prog u' j base x = frameLoc arch prog u j base x)
     (hle : HeapView.Le (heapView arch prog u) (heapView arch prog u'))
     (hstack : ∀ a, InStack arch s a → a % 8 = 0 →
       u'.m.mem.read64 (BitVec.ofNat 64 a) = u.m.mem.read64 (BitVec.ofNat 64 a))
@@ -174,7 +173,6 @@ theorem edgeKeeps_of_le {s u u' : State W}
       u'.read (frameLoc arch prog u 0 0 (.reg r)) = u.read (frameLoc arch prog u 0 0 (.reg r)))
     (hlim : ctxWord abi u' .stackLimit = ctxWord abi u .stackLimit) :
     EdgeKeeps arch abi prog s u u' := by
-  have hfl := frameLoc_congr (prog := prog) hfr hen hfn hsp
   have hll : ∀ i x, lvlLoc arch prog u' 1 i x = lvlLoc arch prog u 1 i x := by
     intro i x
     unfold lvlLoc; simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, hfr]
@@ -212,7 +210,7 @@ theorem edgeKeeps_localOp {s t : State W} {m' : MState} (b : Bool)
       t.m.mem.read64 (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit))) :
     EdgeKeeps arch abi prog s (frameView b t) (frameView b { t with m := m' }) := by
   cases b <;>
-  exact edgeKeeps_of_le hctx hsp rfl rfl rfl rfl rfl hle hstack hroot hcsr hlim
+  exact edgeKeeps_of_le hctx rfl rfl rfl (frameLoc_congr rfl rfl rfl hsp) hle hstack hroot hcsr hlim
 
 /-! ## `FrameEnter`: the frame goes up, the callee's CSR save slots take the caller's CSRs
 
@@ -431,5 +429,72 @@ theorem edgeKeeps_frameExit {s t : State W} {frame : Nat} {m' : MState}
     have hcw : ctxWord abi { t with m := m', entered := false } .stackLimit =
         ctxWord abi t .stackLimit := by unfold ctxWord; rw [show ({ t with m := m', entered := false } : State W).m.mem = t.m.mem from hmem]
     refine ⟨rfl, ?_, ?_⟩ <;> rw [hcw] <;> first | exact h | exact le_refl _
+
+/-! ## Tail jumps to a function: the callee's activation goes on as another function
+
+`TailJmpFunc` (`tailFunc`) keeps the memory and every register off the architecture's scratch set
+(`TailPost`), and runs from a frame that is down (`entered := false`, after its `FrameExit`; the walk's
+`Up` is false on both sides). Seen from the caller nothing moves. -/
+
+/-- **`EdgeKeeps` of `tailFunc`** (frame down on both sides). Premises: `ctx`, the heap register and
+the caller's register roots and CSRs are off the scratch set `arch.havoc` (arch facts). -/
+theorem edgeKeeps_tailFunc {s t : State W} {f : Nat} {m' : MState} {env : MachConsts}
+    (post : TailPost arch t.m env m')
+    (hctx : arch.ctxReg ∉ arch.havoc) (hheap : arch.heapReg ∉ arch.havoc)
+    (hreg : ∀ i r, i ≤ s.frames.length → FLoc.reg r ∈ rowAt prog s i → r ∉ arch.havoc)
+    (hcsr : ∀ r ∈ arch.csrs, r ∉ arch.havoc) :
+    EdgeKeeps arch abi prog s (frameView false t)
+      (frameView false { t with m := m', func := f, entered := false }) := by
+  obtain ⟨hregs, hmem, -⟩ := post
+  change EdgeKeeps arch abi prog s { t with entered := false }
+    { t with m := m', func := f, entered := false }
+  have hfl : ∀ j base x, frameLoc arch prog { t with m := m', func := f, entered := false } j base x =
+      frameLoc arch prog { t with entered := false } j base x := by
+    intro j base x
+    cases x with
+    | slot off => rfl
+    | reg r =>
+      have hy : youngerFrames arch { t with m := m', func := f, entered := false } j =
+          youngerFrames arch { t with entered := false } j := by
+        simp [youngerFrames]
+      show (match (youngerFrames arch _ j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+        | some a => Loc.slot a | none => Loc.reg r) =
+        (match (youngerFrames arch { t with entered := false } j).findSome?
+            (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+        | some a => Loc.slot a | none => Loc.reg r)
+      rw [hy]
+  have hle : HeapView.Le (heapView arch prog { t with entered := false })
+      (heapView arch prog { t with m := m', func := f, entered := false }) := by
+    have : heapView arch prog { t with m := m', func := f, entered := false } =
+        heapView arch prog { t with entered := false } := by
+      unfold heapView; simp only [hmem, hregs _ hheap]
+    rw [this]; exact ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩
+  have hrd : ∀ l, (∀ r, l = .reg r → r ∉ arch.havoc) →
+      State.read { t with m := m', func := f, entered := false } l = State.read { t with entered := false } l := by
+    intro l hl
+    cases l with
+    | slot a => simp [State.read, hmem]
+    | reg r => exact hregs r (hl r rfl)
+  refine edgeKeeps_of_le (hregs _ hctx) rfl rfl rfl hfl hle
+    (fun a _ _ => by show m'.mem.read64 _ = _; rw [hmem]) ?_ ?_
+    (by unfold ctxWord; show m'.mem.read64 _ = _; rw [hmem])
+  · intro i x hi hx
+    apply hrd
+    intro r hl
+    cases x with
+    | slot off => simp [lvlLoc, frameLoc] at hl
+    | reg r' =>
+      unfold lvlLoc at hl
+      simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, frameLoc] at hl
+      split at hl
+      · cases hl
+      · cases hl; exact hreg i r hi hx
+  · intro r hr _
+    apply hrd
+    intro r' hl
+    simp only [frameLoc] at hl
+    split at hl
+    · cases hl
+    · cases hl; exact hcsr r hr
 
 end BeamcProofs.RouteB.Checker.CalleeSoFar
