@@ -5,23 +5,26 @@ import BeamcProofs.CertCheck.ZonesOf
 /-!
 # Boot: the entry cut's regions lie in zones (`boot_run`'s `hrg`, general)
 
-`entry_regionFacts`: at a boot state (`MachEv.Init`, the real `ctx` layout `abiReal`) the start
-state of the entry cut (`EntryStart`: no heap room, no tag facts) has its known regions in zones
-taken from the machine:
+`entry_regionFacts`: at a function's entry state (`MachEv.EntryInit`, the real `ctx` layout
+`abiReal`; boot or tail-call entry) the start state of the entry cut (`EntryStart`: no heap room, no
+tag facts) has its known regions in any zones `Zn` the caller chooses whose stack and `ctx` zones
+cover the process stack and the real `ctx` words (`entry_regionFacts_zonesOf`: the machine's
+`zonesOf` at a boot state, the zones the walk keeps until a collection):
 
-* `stack`: (in the caller's `Zn`) the process stack `[stackLo, stackTop)` (positive widths). A stack word of the checker
-  (`StackWord`: `[SpEntry - min(stack_lo, STACK_GUARD + 16), SpEntry + stack_hi)`) lies there:
-  `Init` puts `STACK_GUARD + 16` bytes of reservation below the entry SP (`stackLo + stackGuard + 16
-  ≤ stack_limit ≤ SP`, `stackGuard = STACK_GUARD`) and the return-address push above it
-  (`SP + raPush ≤ stackTop`), with the checker's `stack_hi ≤ raPush` (`cut_abi`: `stack_hi = 8`, the
-  x86-64 return address; premise `hhi`).
-* `ctx`: the real `ctx` words (`CtxReal abiReal`). A checker `ctx` offset (`ctx_real_offset`) is
-  one of them (`ctx_real_offset_field`), apart from the stack and not wrapping by `Separated`.
-* `heap` / `alloc`: empty. At the entry no tag fact is known (`tags = []`), so no `TermWord`, and
-  the epoch has no room (`room = 0`), so no `HeapWord`.
+* `stack`: the process stack `[stackLo, stackTop)` (positive widths, premise `hst`). A stack word
+  of the checker (`StackWord`: `[SpEntry - min(stack_lo, STACK_GUARD + 16), SpEntry + stack_hi)`)
+  lies there: `EntryInit` puts `STACK_GUARD + 16` bytes of reservation below the entry SP
+  (`stackLo + stackGuard + 16 ≤ stack_limit ≤ SP`, `stackGuard = STACK_GUARD`) and the
+  return-address push above it (`SP + raPush ≤ stackTop`), with the checker's `stack_hi ≤ raPush`
+  (`cut_abi`: `stack_hi = 8`, the x86-64 return address; premise `hhi`).
+* `ctx`: the real `ctx` words (`CtxReal abiReal`, premise `hcx`). A checker `ctx` offset
+  (`ctx_real_offset`) is one of them (`ctx_real_offset_field`).
+* `heap` / `alloc`: no fact to place. At the entry no tag fact is known (`tags = []`), so no
+  `TermWord`, and the epoch has no room (`room = 0`), so no `HeapWord`.
 
-Premises: `Init` at `abiReal`, the walk's entry pins (`E.spEntry` the boot SP, `E.ctx` the `ctx`
-address), and `hhi` (owned by the `cut_abi` call site, #1651c, beside CHECKMACH-CSR-SLOTS).
+Premises: `EntryInit` at `abiReal`, the walk's entry pins (`E.spEntry` the entry SP, `E.ctx` the
+`ctx` address), `hlo0` / `hhi` from the checker `Abi` at the `cut_abi` call site (#1651c, gap
+ENTRY-STACK-WINDOW), and `hra` (`raPush ≤ 8`, a fact about `Arch`, true for both by `decide`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
