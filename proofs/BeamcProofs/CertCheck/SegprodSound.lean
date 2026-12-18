@@ -2911,12 +2911,12 @@ theorem enter_step {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar0 : X
     (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
     (al : fr % 8 = 0) (small : ∀ r ∈ saved.val, r.val < 65536)
     (x x' : XA × alloc.vec.Vec opt_verify.seg.Write × I64) (inv : EnterInv f s fr saved.val ar0 x)
-    (step : mach_verify.segprod.one_op_loop1.body s f saved n x.1 x.2.1 x.2.2 = ok (.cont x')) :
+    (step : mach_verify.segprod.one_op_loop.body s f saved n x.1 x.2.1 x.2.2 = ok (.cont x')) :
     EnterInv f s fr saved.val ar0 x' := by
   obtain ⟨ar, ws, w⟩ := x
   obtain ⟨g0, w0, wm, wf', hlen, h0, hall⟩ := inv
   dsimp only at g0 w0 wm wf' hlen h0 hall step
-  unfold mach_verify.segprod.one_op_loop1.body at step
+  unfold mach_verify.segprod.one_op_loop.body at step
   obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
   by_cases hc : i <= f
   swap
@@ -3016,15 +3016,15 @@ theorem enter_loop {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar ar' 
     (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
     (al : fr % 8 = 0) (small : ∀ r ∈ saved.val, r.val < 65536)
     (h0 : ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }])
-    (h : mach_verify.segprod.one_op_loop1 ar s f ws0 saved n 0#i64 = ok (ar', ws)) :
+    (h : mach_verify.segprod.one_op_loop ar s f ws0 saved n 0#i64 = ok (ar', ws)) :
     BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧ ws.val.length = 1 + fr / 8 ∧
       ws.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
       ∀ i (hi : i + 1 < ws.val.length),
         EnterEntry s fr saved.val.length saved.val ar' i ws.val[i + 1] := by
-  unfold mach_verify.segprod.one_op_loop1 at h
+  unfold mach_verify.segprod.one_op_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : XA × alloc.vec.Vec opt_verify.seg.Write × I64) =>
-      mach_verify.segprod.one_op_loop1.body s f saved n x.1 x.2.1 x.2.2)
+      mach_verify.segprod.one_op_loop.body s f saved n x.1 x.2.1 x.2.2)
     (EnterInv f s fr saved.val ar)
     (fun (y : XA × alloc.vec.Vec opt_verify.seg.Write) =>
       BeamcProofs.CertCheck.AddSound.Grows ar y.1 ∧ y.2.val.length = 1 + fr / 8 ∧
@@ -3034,7 +3034,7 @@ theorem enter_loop {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar ar' 
     (fun x x' inv step => enter_step hf hn h8 al small x x' inv step) ?_ _ _ ?_ h
   · rintro ⟨a, w, k⟩ ⟨a', w'⟩ ⟨g, k0, km, kf, hlen, hz, hall⟩ step
     dsimp only at g k0 km kf hlen hz hall step ⊢
-    unfold mach_verify.segprod.one_op_loop1.body at step
+    unfold mach_verify.segprod.one_op_loop.body at step
     obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
     by_cases hc : i <= f
     · rw [if_pos hc] at step
@@ -3077,7 +3077,7 @@ theorem one_op_frameEnter {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
       ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }] ∧
       mach_verify.segprod.saved_csrs mf = ok sv ∧
       lift (UScalar.hcast .I64 (alloc.vec.Vec.len sv)) = ok n ∧
-      mach_verify.segprod.one_op_loop1 ar sp f ws0 sv n 0#i64 = ok (ar', ws) ∧
+      mach_verify.segprod.one_op_loop ar sp f ws0 sv n 0#i64 = ok (ar', ws) ∧
       kind = .Float ∧ p' = p := by
   unfold mach_verify.segprod.one_op at h
   dsimp only at h
@@ -3618,14 +3618,14 @@ theorem gc_roots_at {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
 
 /-- The ops strictly between `a` and `b` are labels that are not cuts. -/
 def NCL (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (a b : Nat) : Prop :=
-  ∀ j, a < j → j < b → ∃ x, mf.ops.val[j]? = some (.Label x) ∧ mach_verify.segprod.cut_label p x = ok false
+  ∀ j, a < j → j < b → ∃ x, mf.ops.val[j]? = some (.Label x) ∧ mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE
 
 theorem NCL.empty {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {a : Nat} :
     NCL p mf a (a + 1) := fun j h1 h2 => absurd h2 (by omega)
 
 theorem NCL.snoc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {a b : Nat}
     {x : U32} (h : NCL p mf a b) (hx : mf.ops.val[b]? = some (.Label x))
-    (hc : mach_verify.segprod.cut_label p x = ok false) : NCL p mf a (b + 1) := by
+    (hc : mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE) : NCL p mf a (b + 1) := by
   intro j h1 h2
   rcases Nat.lt_or_ge j b with hj | hj
   · exact h j h1 hj
@@ -3669,8 +3669,8 @@ theorem opt_eq_true {a b : Option U32}
 set_option maxHeartbeats 3000000 in
 theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {lp : Nat}
     (x x' : U8 × Usize) (inv : PBInv p mf lp x)
-    (step : mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.args p.ri.rets p.ri.s0 p.ri.s1
-      p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1 p.label_pos p.is_cut p.frame p.steps p.ends
+    (step : mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
       p.resolved p.exc_branches mf p.ri.cret x.1 x.2 = ok (.cont x')) :
     PBInv p mf lp x' := by
   obtain ⟨s, i⟩ := x
@@ -3700,11 +3700,12 @@ theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMac
     | (have e := Result.ok_injective hst1; subst e; exact four)
     | skip
   case Label x =>
-    obtain ⟨b, hb, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
-    cases b
-    · rw [if_neg (by simp)] at hst1
+    obtain ⟨c, hb, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    by_cases hcn : c = opt_verify.seg.NONE
+    · subst hcn
+      rw [if_neg (by simp)] at hst1
       have e := Result.ok_injective hst1; subst e
-      have hc : mach_verify.segprod.cut_label p x = ok false := hb
+      have hc : mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE := hb
       refine ⟨by show lp < i8.val; omega, ?_⟩
       dsimp only
       rw [hi8v]
@@ -3715,7 +3716,7 @@ theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMac
       · exact .inr (.inr (.inl ⟨h2, i0, i1, a0, b0, by omega, d0, e0, f0, n2.snoc hget hc⟩))
       · omega
       · omega
-    · rw [if_pos rfl] at hst1
+    · rw [if_pos (by simpa using hcn)] at hst1
       have e := Result.ok_injective hst1; subst e; exact four
   case MovRI dst imm =>
     dsimp only at hst1
@@ -3828,8 +3829,8 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   refine ⟨lp, hlp, hnp, ?_⟩
   unfold mach_verify.segprod.prop_block_loop at hst
   have key := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : U8 × Usize) => mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.args p.ri.rets
-      p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1 p.label_pos p.is_cut p.frame
+    (fun (x : U8 × Usize) => mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
+      p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
       p.steps p.ends p.resolved p.exc_branches mf p.ri.cret x.1 x.2)
     (PBInv p mf lp.val) (fun y => y = 3#u8 → PropBlock p mf lp.val)
     (fun x x' inv st => pb_step x x' inv st) ?_ (0#u8, i2) st
@@ -4036,15 +4037,16 @@ theorem jcc_goto {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
     split at h
     · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨b, _, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases b
-      · rw [if_neg (by simp)] at h
+      obtain ⟨c1, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hc1 : c1 = opt_verify.seg.NONE
+      · subst hc1
+        rw [if_neg (by simp)] at h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-      · rw [if_pos rfl] at h
+      · rw [if_pos (by simpa using hc1)] at h
         obtain ⟨⟨r1, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
