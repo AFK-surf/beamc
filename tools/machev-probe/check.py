@@ -200,6 +200,34 @@ def sep_check(e, stats, add_fail):
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
+def xextra_check(e, stats, add_fail):
+    """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
+    `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
+    stack_lo), and the 240 buffer words are unchanged across the call (no runtime row writes the
+    buffer, abiTable_noBuffer). Undecided without the layout or an unreadable buffer."""
+    a, b = (e.get("pre") or {}).get("xextra"), (e.get("post") or {}).get("xextra")
+    if not a or not b or a.get("stack_lo") is None or a.get("buf") is None or b.get("buf") is None:
+        stats[(e["callee"], "c22-undecided")] += 1
+        return
+    stats[(e["callee"], "c22")] += 1
+    for when, x in (("entry", a), ("return", b)):
+        if x["x_extra"] != x["stack_lo"]:
+            add_fail("C22 XExtraSep pin", "at the %s ctx.x_extra %#x, Process.stack_lo %#x" % (when, x["x_extra"], x["stack_lo"] or 0))
+    if a["buf"] != b["buf"]:
+        add_fail("C22 x_extra buffer frame", "the 240-word buffer at %#x changed across the call" % a["x_extra"])
+
+def gcroom_check(e, stats, add_fail):
+    """C23 (RowSem.gcAlloc.3): after beamrt_gc_alloc_thunk returns, heap_top + 8 * words <= heap_limit."""
+    g = (e.get("post") or {}).get("gc_room")
+    if e["callee"] != "rt.GcAlloc":
+        return
+    if not g:
+        stats[(e["callee"], "c23-undecided")] += 1
+        return
+    stats[(e["callee"], "c23")] += 1
+    if g["heap_top"] + 8 * g["words"] > g["heap_limit"]:
+        add_fail("C23 gcAlloc room", "heap_top %#x + 8 * %d > heap_limit %#x" % (g["heap_top"], g["words"], g["heap_limit"]))
+
 def admitted_builtins():
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
     `f0Builtins`): `m:f/a` -> the BIF row's `suspends`."""
@@ -569,6 +597,8 @@ def main():
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
@@ -585,6 +615,8 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
+        xextra_check(e, stats, fail)
+        gcroom_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
             if b["rip"] != e["ra"]:
@@ -789,6 +821,9 @@ def main():
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
     print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))
+    cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
+    print("- C22 x_extra pin and buffer frame checked at %d calls (undecided %d); C23 gcAlloc room checked at %d returns (undecided %d)" %
+          (cs("c22"), cs("c22-undecided"), cs("c23"), cs("c23-undecided")))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))

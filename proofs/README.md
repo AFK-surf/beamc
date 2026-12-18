@@ -266,9 +266,9 @@ Reservations, each with its row:
       production build is the headline's `hv` field, counted by `scripts/headline/combine.py` from the
       registers (no number is kept here): the rows of `HELLO_VACUOUS.jsonl` (decided against hello88 by
       SF's probes) and the TCB-UNTESTED rows not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631, #1724's
-      `U-N-CLOSED` / `U-RT-SEPARATED`, #1622's `U-RT-MAP`, #1702's `ROW-UNPROBED-HALT-2` and K2's `XEXTRA-PIN-PROBE` among them; `U-LOAD-NOEXIT` /
+      `U-N-CLOSED` / `U-RT-SEPARATED`, #1622's `U-RT-MAP` among them; `U-LOAD-NOEXIT` /
       `U-LOAD-STACK-BOUNDS` closed by xprobe.py reading the Process, `U-LOAD-HEAP-DECODE` by its walk
-      of the arguments' term graph, `U-LOAD-USER-ENTRY` by `xuser.erl` reaching `stdio::user_entry`, `U-RT-GC` by machev-probe C21 with C10, `U-REFSEM-CI` by `scripts/refsem-check.sh` (the gate's main backstop runs it, lead 12-17 22:10), #1732's `U-MODULE-INFO-ETF` by machev-probe's reflection-ETF attribute (every allowlisted tag decoded as OTP does; tag 99 refused by beamc's decoder), `ROW-UNPROBED-GET-MODULE-INFO-1` by sfrows' `module_info/0` calls under the probe (C11, no pending exit set); #1693, #1724, #1842, 12-17);
+      of the arguments' term graph, `U-LOAD-USER-ENTRY` by `xuser.erl` reaching `stdio::user_entry`, `U-RT-GC` by machev-probe C21 with C10, `U-REFSEM-CI` by `scripts/refsem-check.sh` (the gate's main backstop runs it, lead 12-17 22:10), #1732's `U-MODULE-INFO-ETF` by machev-probe's reflection-ETF attribute (every allowlisted tag decoded as OTP does; tag 99 refused by beamc's decoder), `ROW-UNPROBED-GET-MODULE-INFO-1` / `ROW-UNPROBED-HALT-2` by sfrows' `module_info/0` and `halt/2` calls under the probe (C11), `XEXTRA-PIN-PROBE` by C22; #1693, #1724, #1842, 12-17);
     - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
       modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
       `ee7ed785`);

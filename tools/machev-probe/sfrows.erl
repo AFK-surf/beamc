@@ -28,7 +28,12 @@ main() ->
     FR = fun_rows(),
     etf_tags(),
     erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
-    ok.
+    %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
+    %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
+    %% the executable still succeeds)
+    %% (try without the stacktrace: a catch would build one, whose error_info map has no FullRepr)
+    erlang:display({halt_badarg, try erlang:halt(id(not_a_status), []) catch error:R -> R end}),
+    erlang:halt(id(0), []).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

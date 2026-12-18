@@ -29,6 +29,18 @@ SYMS = {
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
+# C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra, the word after the x registers (abi.rs
+# CTX_OFF_X_EXTRA = 0x68 + CTX_X_REG_COUNT * 8), and its buffer of CTX_X_EXTRA_COUNT words
+CTX_OFF_X_EXTRA = CTX_BYTES
+X_EXTRA_COUNT = 240
+
+def xextra_state(ctx):
+    """The x_extra pin and a digest of its 240-word buffer, with the Process's stack_lo (layout.py)."""
+    import hashlib
+    xe = rd64(ctx + CTX_OFF_X_EXTRA)
+    lo = rd64(ctx + LAYOUT["stack_lo"]) if LAYOUT is not None and "stack_lo" in LAYOUT else None
+    buf = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
+    return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
@@ -729,6 +741,11 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
+                s["xextra"] = xextra_state(s["regs"]["r15"])
+                if sym == "rt.GcAlloc" and s["ctx"]:
+                    s["gc_room"] = {"words": pre["regs"]["rsi"], "heap_top": s["regs"]["r13"],
+                                    "heap_limit": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]}
                 # C20 (R-RT-SEPARATED, U-RT-SEPARATED): the process's allocations at every return
                 s["regions"] = fun_regions(s["regs"]["r15"])
                 if s["ctx"]:
@@ -838,6 +855,7 @@ class Entry(gdb.Breakpoint):
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
         purge_restores(rsp, s["regs"]["r15"])
+        s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:
             sp0 = rsp
             slots = stack_slot_roots(ra, lambda o: rd64(sp0 + o), 8)
