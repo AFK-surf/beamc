@@ -230,7 +230,8 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
   /-- [open LV] rule 10: exits matched up to stack traces (L1 `E2/Glue` `ret_word` /
   `tailJmpFunc_words`; P2 `src_exit_rows`). -/
   ends : accepted → EndsOb arch abi prog tbl runtime code C
-  /-- [open B3] rule 12: boot (`feat/lv-machsim-boot` `machBoot_wiring`, `start_sound`). -/
+  /-- [open G7] rule 12: boot. `machBoot_wiring` is on main (`Top/MachSimBoot.lean`); `start_sound`
+  (G7 since 12-16, was B3) remains. Close 12-20 12:00 UTC. -/
   boot : accepted → BootOb arch abi prog tbl runtime code cert C
   /-- [open LV] liveness `dead`: rule 4 coverage + `MachEv` per-step totality on checked
   instructions; a guard failure paired with the src failing at the same point. -/
