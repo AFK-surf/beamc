@@ -38721,15 +38721,6 @@ def ssa_sym.ssa.term_sym
   | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok ssa_sym.ssa.TermSym.Unsupported
   | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok ssa_sym.ssa.TermSym.Unsupported
 
-/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::SwitchKind> for beamc_core::ssa::SwitchKind}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs'
-    Visibility: public -/
-def ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq
-  (self : BeamcCore.Opt.ssa.SwitchKind) (other : BeamcCore.Opt.ssa.SwitchKind) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  ok (self1 = other1)
-
 /-- [beamc_core::certcheck_word::{beamc_core::certcheck_word::Lits}::push]:
     Source: 'crates/beamc-core/src/certcheck_word.rs'
     Visibility: public -/
@@ -44165,8 +44156,9 @@ def certcheck_mach.path_check.src_switch
     certcheck_mach.path_check.P × Std.U64)
   := do
   let ta ←
-    ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq kind
-      BeamcCore.Opt.ssa.SwitchKind.TupleArity
+    match kind with
+    | BeamcCore.Opt.ssa.SwitchKind.Exact => ok false
+    | BeamcCore.Opt.ssa.SwitchKind.TupleArity => ok true
   let vi ← lift (UScalar.cast .Usize val)
   let i := alloc.vec.Vec.len f.val_types
   if vi >= i
