@@ -4377,8 +4377,9 @@ mod path_check {
         if !crate::mach_verify::cert::no_literal_lea(mf) {
             return CUT_LITERAL_LEA;
         }
-        if crate::mach_verify::cert::check_func_struct(low, fi, target, mf).is_err() {
-            return CUT_STRUCT;
+        match crate::mach_verify::cert::check_func_struct(low, fi, target, mf) {
+            Ok(()) => {}
+            Err(_) => return CUT_STRUCT,
         }
         let cert = &certs[fi];
         let mut ar = Arena::new();
