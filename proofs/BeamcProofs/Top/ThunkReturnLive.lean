@@ -833,7 +833,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
+    · -- `liveX` is the packed arity 1 ≤ `xRegs` (`1 - xRegs = 0`): no overflow roots
       intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
     · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
     · intro r hr _
