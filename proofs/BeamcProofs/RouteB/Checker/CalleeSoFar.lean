@@ -684,4 +684,74 @@ theorem edgeKeeps_rtCall_nc {runtime : Runtime W} {signals : W → List BeamcPro
       cases frameLoc_reg_eq hl
       exact hcsrk r hr
 
+/-! ## Runtime calls that collect
+
+A collecting runtime call relocates every machine root of the callee (`Relocated` over
+`machRoots t k …`), and those include every root of every caller level at its location seen from the
+callee (`lvlLoc_mem_machRoots`: the callee's frames are the caller's with the call's frame on top).
+So the caller's roots and process parts are kept by the row itself. The caller's live stack (written
+slots and relocated slots both among the caller's own) and the CSR homes (V2 `CSR-HOME`,
+`HomesAff.stable`, on #1868 / #1922) are premises. -/
+
+/-- **Every caller root is a machine root of the callee** (at any safepoint `k` of it). -/
+theorem lvlLoc_mem_machRoots {s t : State W} {sp : BitVec 64}
+    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) {i : Nat} {x : FLoc}
+    (hi : i ≤ s.frames.length) (hx : x ∈ rowAt prog s i) (k liveX : Nat)
+    (written : CtxField → Bool) :
+    lvlLoc arch prog t 1 i x ∈ machRoots arch abi prog t k liveX written := by
+  have hfi : ∃ fr, t.frames[i]? = some fr ∧ x ∈ (prog.stackRoots fr.func fr.retOp).getD [] := by
+    cases i with
+    | zero => exact ⟨_, by rw [hfr]; rfl, by simpa [rowAt] using hx⟩
+    | succ j =>
+      have hj : j < s.frames.length := by omega
+      refine ⟨s.frames[j], by rw [hfr]; simp [hj], ?_⟩
+      simpa [rowAt, hj] using hx
+  obtain ⟨fr, hfi, hx'⟩ := hfi
+  unfold lvlLoc
+  simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, Nat.add_sub_cancel, hfi,
+    Option.map_some, Option.getD_some]
+  unfold machRoots
+  apply List.mem_append_left; apply List.mem_append_left; apply List.mem_append_right
+  exact List.mem_flatMap.mpr ⟨(fr, i), List.mem_zipIdx_iff_getElem?.mpr hfi,
+    List.mem_map.mpr ⟨x, hx', rfl⟩⟩
+
+/-- **`EdgeKeeps` of a collecting runtime call** (row resuming at the next op). Proved: the caller's
+roots (through `Relocated`, `lvlLoc_mem_machRoots`), the process parts, `ctx`. Premises: the
+caller's live stack words lie in the callee's, outside the row's written slots, and a relocated one
+is a caller root (`hstk`); the caller's non-root CSRs keep their homes (`hcsr`, V2 `CSR-HOME`); the
+stack-limit bound (`hlim`). -/
+theorem edgeKeeps_rtCall_coll {runtime : Runtime W}
+    {signals : W → List BeamcProofs.Spec.FullVal → Option BeamcProofs.Spec.FullVal → W → Prop}
+    {s t t' : State W} {tr : Trace} {row : AbiRow} {sp : BitVec 64}
+    (rs : RowSat arch abi prog runtime signals row t tr t')
+    (hnext : row.resumes = .next) (hc : row.collects = true)
+    (hfr0 : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames)
+    (hstk : ∀ a, InStack arch s a → a % 8 = 0 → InStack arch t a ∧ ¬ Written row t.m a ∧
+      (Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog t (t.m.pc + 1) (row.liveX t.m) row.ctxWrites →
+        Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true)))
+    (hcsr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
+      homeCsr arch prog t' r = homeCsr arch prog t r)
+    (hlim : StackLim abi t t') :
+    EdgeKeeps arch abi prog s t t' := by
+  obtain ⟨hres, -, -, -, -, -, -, -, hca, hcx, -, -, hstkR, hcoll, -⟩ := rs
+  have hres' : t'.m.pc = t.m.pc + 1 ∧ t'.func = t.func ∧ t'.frames = t.frames ∧
+      t'.entered = t.entered ∧ t'.m.regs arch.spReg = t.m.regs arch.spReg := by
+    revert hres; rw [hnext]; exact id
+  obtain ⟨-, hfn, hfr, hen, hsp⟩ := hres'
+  simp only [hc, ↓reduceIte] at hcoll
+  obtain ⟨⟨hrel, hmb, hd1, hd2, hpe, -⟩, -⟩ := hcoll
+  have hfl := frameLoc_congr (prog := prog) hfr hen hfn hsp
+  refine ⟨hcx, hca, fun a ha h8 => ?_, ?_, ⟨hmb, hd1, hd2, hpe⟩, hcsr, hlim⟩
+  · obtain ⟨hat, hnw, hmap⟩ := hstk a ha h8
+    rcases hstkR hnext a hat h8 with h | h | ⟨-, h⟩
+    · exact absurd h hnw
+    · exact .inl h
+    · exact .inr (hmap h)
+  · intro i x v hi hx hr
+    have hll : lvlLoc arch prog t' 1 i x = lvlLoc arch prog t 1 i x := by
+      unfold lvlLoc; simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, hfr]
+      exact hfl _ _ _
+    rw [hll]
+    exact hrel _ (lvlLoc_mem_machRoots hfr0 hi hx _ _ _) v hr
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
