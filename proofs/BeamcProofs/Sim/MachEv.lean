@@ -521,17 +521,21 @@ disjointness of beamrt's simultaneously live allocations (README `R-RT-SEPARATED
 order, so the bounds have no gap (`heap_limit ≤ stackLo`): `heapView` reads only words that end at
 or below the heap top. Compiled code
 stores only into its frame and the `ctx` x registers, so a store keeps `heapView`; the runtime
-rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). -/
+rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). The young generation
+starts at or below the heap top (`youngLo ≤ heap reg`, beamrt's `[heap_start, htop)`): the runtime
+allocates at the heap top, so the words it lays out there lie in `[youngLo, heap_limit)` and keep
+their separation (FULLREPR-NESTED-WITNESS, V5's ruling 12-14). -/
 def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
   (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
     (ctxWord abi s .heapLimit).toNat ≤ s.stackLo.toNat) ∧
-  ∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+  (∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.proc.youngLo.toNat ∨
       (ctxWord abi s .heapLimit).toNat ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
-      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)) ∧
+  s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat
 
 /-- **The overflow x registers** (`ctx.x_extra`, `x[xRegs..xMax)`; nparams item 3, Fable's review
 12-14 22:12): on native the buffer is the bottom `8 · xExtraCap` bytes of the stack reservation,
