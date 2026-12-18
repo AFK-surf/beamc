@@ -1,0 +1,227 @@
+import BeamcProofs.RouteB.Checker.ExitWords
+import BeamcProofs.CertCheck.Rebuild
+
+/-!
+# Rule 11, contracts at cut ends (LV): `end_loc` / `want_word`
+
+At an `Edge` end the path re-establishes the end cut's contract: for each `(MachLoc, LocMeaning)`
+of `contracts[ec].mach_locs`, `end_loc` computes the wanted word node (`want_word`) and the node
+the location holds in the walk's final state (`reg_get` for a register, `loc_node` + `mem_read`
+for a slot / ctx word), and accepts only when they are the **same node**.
+
+This file reads off an accepted `end_loc`:
+* `end_loc_run`: the wanted node is not `NONE`, and the location's read returned that node
+  (`EndRead`);
+* `want_val_sound`: for a `Val(Val u)` meaning, the wanted word represents the value of src value
+  `u` (its register under `EnvDenote`), in the last epoch through `vword` (`ExitWords.vword_sound`,
+  hence `W-ALLOC-SOUND`), in an earlier one through `wexpand` (`WexpandSoundThm`);
+* `want_entry_run`: an `EntryWord reg` meaning wants the interned `Csr reg` node.
+
+What remains of rule 11 is the machine side of `EndRead` (the node `reg_get` / `mem_read` returns
+denotes the location's machine word: the walk invariant's `HoldsM` / `mem_read_sem`), composed at
+the cut end with step_glue (LV, 13:00); and the `Val(Const u)` meaning (`const_node`, row
+`END-LOC-CONST`, LV with step_glue). Other `ValExpr`s make `want_word` return `NONE`, which
+`end_loc` rejects (`CC_UNDEF`).
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.Checker.EndLoc
+
+open BeamcCore.CertCheck
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.W
+open BeamcProofs.SsaSym.Ext (absArena EnvDenote DefDominates ext_prefix src_val_sound)
+open BeamcProofs.Spec.FullMachine (RegFile)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
+open BeamcProofs.RouteB.Cut.Word
+open BeamcProofs.Sim (LaneRepr HeapView)
+open BeamcProofs.RouteB.Checker.U1Frame (Fr gt_src_val)
+open BeamcProofs.RouteB.Checker.Rule6Args (fr_down)
+open BeamcProofs.RouteB.Checker.ExitWords
+
+theorem valid_ne_end'' : opt_verify.VALID ≠ certcheck.CC_END := by
+  unfold opt_verify.VALID certcheck.CC_END; decide
+
+theorem valid_ne_undef : opt_verify.VALID ≠ certcheck.CC_UNDEF := by
+  unfold opt_verify.VALID certcheck.CC_UNDEF; decide
+
+/-- How the location's node was read at the end, returning `got` in arena `ar'`. -/
+def EndRead (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+    (l : certfmt.MachLoc) (got : Std.U32) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st' : certcheck_mach.MState) : Prop :=
+  (∃ r, l = .Reg r ∧ certcheck_mach.reg_get ar1 st r = ok (got, ar', st')) ∨
+  (st' = st ∧ ∃ a wd ar3, certcheck_mach.path_check.loc_node ar1 l = ok (some (a, wd), ar3) ∧
+    certcheck_mach.mem_read ar3 st a wd = ok (got, ar'))
+
+/-- **`end_loc` answering `VALID`**: the wanted node is not `NONE` and the location's read
+returned it. -/
+theorem end_loc_run {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {st st' : certcheck_mach.MState}
+    {l : certfmt.MachLoc} {mng : certfmt.LocMeaning} {work work' : Std.U64}
+    (h : certcheck_mach.path_check.end_loc ar f ps st (l, mng) work =
+      ok (opt_verify.VALID, ar', st', work')) :
+    ∃ want ar1 work1, certcheck_mach.path_check.want_word ar f ps mng st.epoch work =
+        ok (want, ar1, work1) ∧ want ≠ ssa_sym.sym.NONE ∧ EndRead ar1 st l want ar' st' := by
+  simp only [certcheck_mach.path_check.end_loc] at h
+  obtain ⟨⟨want, ar1, work1⟩, hw, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  clear h
+  try simp only [uncurry_apply_pair] at h1
+  by_cases wn : want = ssa_sym.sym.NONE
+  · simp only [wn, ↓reduceIte] at h1
+    have := congrArg Prod.fst (Result.ok_injective h1); exact absurd this.symm valid_ne_undef
+  · have wne := wn
+    simp only [wn, ↓reduceIte] at h1
+    refine ⟨want, ar1, work1, hw, wne, ?_⟩
+    obtain ⟨⟨ar2, st1, work2, got⟩, hr, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+    clear h1
+    try simp only [uncurry_apply_pair] at h2
+    by_cases hc : (got != want) = true
+    · simp only [hc, ↓reduceIte] at h2
+      have := congrArg Prod.fst (Result.ok_injective h2); exact absurd this.symm valid_ne_end''
+    · simp only [hc, ↓reduceIte, Bool.false_eq_true] at h2
+      have gw : got = want := by
+        try simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hc
+        first | exact hc | exact UScalar.eq_of_val_eq hc | simpa using hc
+      subst gw
+      cases Result.ok_injective h2
+      cases l
+      case Reg r =>
+        obtain ⟨⟨g1, ar3, st2⟩, hg, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+        cases Result.ok_injective hr
+        exact .inl ⟨r, rfl, hg⟩
+      all_goals
+        obtain ⟨⟨o, ar3⟩, hl, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+        try simp only [uncurry_apply_pair] at hr
+        obtain ⟨⟨a4, i4⟩, hm, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+        cases Result.ok_injective hr
+        cases o with
+        | none =>
+          cases Result.ok_injective hm
+          exact absurd rfl wne
+        | some p =>
+          obtain ⟨a, wd⟩ := p
+          obtain ⟨⟨g1, ar4⟩, hg, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+          cases Result.ok_injective hm
+          exact .inr ⟨rfl, a, wd, ar3, hl, hg⟩
+
+/-- **The wanted word of a `Val(Val u)` meaning represents `u`'s value** (its register under
+`EnvDenote`), in any view `hv` above the epoch's view. -/
+theorem want_val_sound (wsound : WexpandSoundThm)
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {lane : Std.U8} {u ep w : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.want_word ar f ps (.Val lane (.Val u)) ep work =
+      ok (w, ar1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
+    (bd : (absArena ar').length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val)
+    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits) (live : LiveSub Ew ar' w)
+    {hv : HeapView} (vle : Ew.view.Le hv) (asound : AllocWordSound V ps ρ ar' hv) :
+    ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
+  unfold certcheck_mach.path_check.want_word at h
+  dsimp only at h
+  obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  obtain ⟨⟨vn', arA'⟩, hs, hv0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv0
+  cases Result.ok_injective hv0
+  split at h
+  · cases Result.ok_injective h; exact absurd rfl ne
+  · rename_i vne
+    -- the arena after `src_val` is framed in the end arena
+    have fA : Fr arA ar' := by
+      split at h
+      · exact (BeamcProofs.RouteB.Checker.U1Frame.gt_vword_at _ (by unfold certcheck_mach.path_check.vword at h; exact h)).trans fin
+      · obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        exact (BeamcProofs.RouteB.Checker.U1Frame.gt_wexpand _ h).trans fin
+    obtain ⟨novA, preA⟩ := fr_down fA nov bd
+    have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
+    have vne' : vn.val ≠ NONE := fun e =>
+      vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
+    obtain ⟨-, inA, den⟩ := src_val_sound hs novA bdA env dom vne'
+    intro x hx
+    have dx : denote (absArena ar') V vn.val = some x := by
+      rw [denote_prefix V preA vn.val inA, den, hx]
+    split at h
+    · rename_i hepe
+      rw [hepe] at hep
+      exact vword_sound wsound h ne fin nov bd pv hep vsem lt live vle asound x dx
+    · obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨novW, preW⟩ := fr_down fin nov bd
+      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits ep nov pv hep vsem lt _ _ _ _ _ _ _ h ne (ext_prefix preW) novW live x dx)
+
+/-- **The wanted word of a `Val(Const u)` meaning** (row `END-LOC-CONST`) represents the value of the
+constant row defining `u` (its register, by `EnvDenote`'s `ConstRegs`), as `want_val_sound`. -/
+theorem want_const_sound (wsound : WexpandSoundThm)
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {lane : Std.U8} {u ep w : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.want_word ar f ps (.Val lane (.Const u)) ep work =
+      ok (w, ar1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
+    (bd : (absArena ar').length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val)
+    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits) (live : LiveSub Ew ar' w)
+    {hv : HeapView} (vle : Ew.view.Le hv) (asound : AllocWordSound V ps ρ ar' hv) :
+    ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
+  unfold certcheck_mach.path_check.want_word at h
+  dsimp only at h
+  obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  obtain ⟨⟨vn', arA'⟩, hs, hv0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv0
+  cases Result.ok_injective hv0
+  split at h
+  · cases Result.ok_injective h; exact absurd rfl ne
+  · rename_i vne
+    -- the arena after `const_node` is framed in the end arena
+    have fA : Fr arA ar' := by
+      split at h
+      · exact (BeamcProofs.RouteB.Checker.U1Frame.gt_vword_at _ (by unfold certcheck_mach.path_check.vword at h; exact h)).trans fin
+      · obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        exact (BeamcProofs.RouteB.Checker.U1Frame.gt_wexpand _ h).trans fin
+    obtain ⟨novA, preA⟩ := fr_down fA nov bd
+    have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
+    have vne' : vn.val ≠ NONE := fun e =>
+      vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
+    obtain ⟨-, inA, den⟩ := BeamcProofs.SsaSym.Ext.const_node_sound hs novA bdA env.2.2.1 dom vne'
+    intro x hx
+    have dx : denote (absArena ar') V vn.val = some x := by
+      rw [denote_prefix V preA vn.val inA, den, hx]
+    split at h
+    · rename_i hepe
+      rw [hepe] at hep
+      exact vword_sound wsound h ne fin nov bd pv hep vsem lt live vle asound x dx
+    · obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨novW, preW⟩ := fr_down fin nov bd
+      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits ep nov pv hep vsem lt _ _ _ _ _ _ _ h ne (ext_prefix preW) novW live x dx)
+
+/-- An `EntryWord reg` meaning wants the interned `Csr reg` node. -/
+theorem want_entry_run {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {reg : Std.U32} {ep w : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.want_word ar f ps (.EntryWord reg) ep work = ok (w, ar1, work1)) :
+    ∃ k, UScalar.cast .U8 reg = k ∧
+      ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Csr k) = ok (w, ar1) := by
+  unfold certcheck_mach.path_check.want_word at h
+  dsimp only at h
+  obtain ⟨k, hk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨i1, a1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases Result.ok_injective h
+  refine ⟨k, ?_, hi⟩
+  simpa [lift] using (Result.ok_injective hk)
+
+/-- **`EndRead`, the machine side of a register location**: in any state the walk's `HoldsM`
+describes after the read, the register holds the word of the node the read returned
+(`reg_get_holds` + `HoldsM.regs`). With `end_loc_run`, the location holds the wanted node's word.
+The slot / ctx case (`mem_read`) is the named premise `END-READ-MEM` (LV, with `MemReadSem`). -/
+theorem endRead_reg_word {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {r got : Std.U32}
+    (h : certcheck_mach.reg_get ar1 st r = ok (got, ar', st'))
+    {ρ : Nat → BitVec 64} {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState} {E : WEnv} {R : Reads}
+    (hm : BeamcProofs.RouteB.Checker.MachInv.HoldsM ρ φ E st' R) : R.reg r.val = ρ got.val :=
+  hm.regs _ _ (BeamcProofs.CertCheck.Rebuild.reg_get_holds h).2
+
+end BeamcProofs.RouteB.Checker.EndLoc
