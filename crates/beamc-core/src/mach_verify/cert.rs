@@ -1700,7 +1700,8 @@ pub fn check_func_struct(
     // requires every parameter in an argument register (`nparams <= c_args`, the boot's lanes);
     // the cut route places parameters past the argument registers in the context's x-register
     // words (`certcheck_mach::cut_args_fit` / `cut_abi`, refused `CUT_ABI` beyond them), so that
-    // bound is not repeated here (the boot's model of those words: G7 BOOT-ARGS-CTXWORDS).
+    // bound is not repeated here (the boot's model of those words: G7 BOOT-ARGS-CTXWORDS; the
+    // native step's gap: CUT-NPARAMS; their upper bound stays `cut_args_fit`).
     if mf.nparams as usize != f.blocks[0].params.len() {
         return Err(CertReject { why: 64, row: 0 });
     }
