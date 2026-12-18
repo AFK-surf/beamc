@@ -340,14 +340,14 @@ private theorem earlier_row {rows : List ssa.SsaBlock} {last next : ssa.SsaBlock
 
 /-- The production exception edge appends at most one row and one value. Every
 earlier row and the rest of the emitter state are untouched. -/
-private theorem exception_edge_fields {index : Usize} {handler : Option ssa.BlockId}
+theorem exception_edge_fields {index : Usize} {handler : Option ssa.BlockId}
     (run : FnLift.exc_edge state input index = ok (.Ok handler, after))
     (fits : state.blocks.val.length < 2 ^ 32) :
     after = { state with blocks := after.blocks, val_types := after.val_types } ∧
     state.val_types.val.length ≤ after.val_types.val.length ∧
     after.val_types.val.length ≤ state.val_types.val.length + 1 ∧
     (∀ (i : Nat) row, state.blocks.val[i]? = some row → after.blocks.val[i]? = some row) ∧
-    (handler = none ↔ state.hstack.val = []) := by
+    (handler = none ↔ state.hstack.val = []) ∧ state.val_types.val <+: after.val_types.val := by
   unfold FnLift.exc_edge at run
   simp only [alloc.vec.Vec.is_empty, bind_ok] at run
   split at run
@@ -355,7 +355,7 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
     obtain ⟨none, same⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain rfl := core.result.Result.Ok.inj none
     subst after
-    exact ⟨rfl, le_refl _, by omega, fun _ _ found => found, by simpa using empty⟩
+    exact ⟨rfl, le_refl _, by omega, fun _ _ found => found, by simpa using empty, List.prefix_refl _⟩
   · rename_i occupied
     have guardedRow : state.hstack.val ≠ [] := by simpa using occupied
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -396,8 +396,18 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
             obtain ⟨_, _, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
             obtain rfl := Result.ok_injective emitted
             obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
+            have typesGrow : state.val_types.val <+: named.val_types.val := by
+              have before : fresh.val_types = state.val_types := by rw [freshShape]
+              unfold FnLift.new_val at allocated
+              obtain ⟨types, pushed, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              simp only [lift, bind_ok] at allocated
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective allocated)
+              rw [← before]
+              exact ⟨_, (BeamcProofs.Ssa.push_ok _ _ _ pushed).symm⟩
             refine ⟨?_, by change _ ≤ named.val_types.val.length; omega,
-              by change named.val_types.val.length ≤ _; omega, fun i row found => ?_, by simp [guardedRow]⟩
+              by change named.val_types.val.length ≤ _; omega, fun i row found => ?_, by simp [guardedRow],
+              typesGrow⟩
             · rw [namedShape, freshShape]
             · have blocks : named.blocks = fresh.blocks := by rw [namedShape]
               simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, blocks, rows, List.set_set]
@@ -425,7 +435,8 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
           obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ updated
           obtain ⟨freshShape, atEnd, last, rows⟩ := new_block_row added fits
           have values : fresh.val_types = state.val_types := by rw [freshShape]
-          refine ⟨by rw [freshShape], by rw [values], by rw [values]; omega, fun i row found => ?_, by simp [guardedRow]⟩
+          refine ⟨by rw [freshShape], by rw [values], by rw [values]; omega, fun i row found => ?_, by simp [guardedRow],
+            by first | exact values ▸ List.prefix_refl _ | simp [values] | (simp only [values]; exact List.prefix_refl _)⟩
           simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, rows]
           exact earlier_row atEnd found
 
@@ -475,7 +486,7 @@ theorem CallRowEmission.effects {row : ssa.SsaInstr} (run : CallRowEmission stat
     (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
     state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) := by
   obtain ⟨_, edge⟩ := run.edge
-  obtain ⟨same, lower, upper, rowsKept, protection⟩ := exception_edge_fields edge fits
+  obtain ⟨same, lower, upper, rowsKept, protection, -⟩ := exception_edge_fields edge fits
   have allocated := LiftRegisters.value_allocation_shape run.fresh
   have number := (new_value_id run.fresh).2 (by omega)
   obtain ⟨fields, blocks⟩ := LiftLiteral.emit_fields run.emit
@@ -945,6 +956,11 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
   landing : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
     site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
     LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind
+  /-- Where an exception caught by the caller's handler lands (`LandingOrigin`). -/
+  origin : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
+    site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
+    LiftSsaExt.exceptionTarget site.fn site.base edge = some target →
+    EdgeLands core program s.frame t.frame handler outer target
 
 /-- Paired direct-call rows with equal arguments, and the suspended callers
 related for every value the callee may return. -/
@@ -1030,7 +1046,11 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     change body = _ at annotated
     rw [annotated] at fetched
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
-      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear rfl rfl⟩
+      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear rfl rfl,
+      fun _ _ _ _ held _ => by
+        have held : s.frame.handlers = _ := held
+        rw [noHandler] at held
+        cases held⟩
     · simpa [call, DirectContinuationCall.targetBlock, run.result, dst] using fetched
     · intro value
       rw [LiftSsaExt.Program.returnCaller_clear program (call.saved t) clear]
@@ -1052,7 +1072,13 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
       ⟨_, _, sourceAt, fetched, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_,
       .guarded handler target.handler outer handlers rfl
-        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found) rfl rfl⟩
+        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found) rfl rfl,
+      fun beam ssa outer' exc sourceHandlers targetHandlers => by
+        have sourceHandlers : s.frame.handlers = beam :: outer' := sourceHandlers
+        rw [handlers] at sourceHandlers
+        obtain ⟨rfl, rfl⟩ := List.cons.inj sourceHandlers
+        obtain rfl : target.handler = ssa := (List.cons.inj (show [target.handler] = [ssa] from targetHandlers)).1
+        exact cursor.origin _ _ _ _ _ _ _ handlers installedAt found exc⟩
     intro value
     change FrameSite core _ { (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame with
       regs := (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame.regs.write dst value }
@@ -1064,7 +1090,7 @@ theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : 
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call) (noHandler : s.frame.handlers = []) :
     call.handler = none := by
-  obtain ⟨_, _, _, _, _, protection⟩ := placed.saved
+  obtain ⟨_, _, _, _, _, protection, _⟩ := placed.saved
   cases installed : call.handler with
   | none => rfl
   | some edge =>
@@ -1101,6 +1127,6 @@ theorem PlacedDirectCall.guarded {runtime : Runtime World} {source : LiftGuard.S
       (s, t) (s', t') (.calling call) := by
   obtain ⟨args, operands, sourceAt, targetAt, sourceRead, targetRead⟩ := placed.rows
   exact .of_direct_call sourceAt targetAt sourceRead targetRead (fun _ => placed.clear)
-    (fun ⟨_, _, _, _, _, protection⟩ => protection) (.emitted placed.saved) sourceRun targetRun
+    (fun ⟨_, _, _, _, _, protection, _⟩ => protection) (.emitted placed.saved) sourceRun targetRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames

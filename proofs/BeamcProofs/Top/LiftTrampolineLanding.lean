@@ -315,6 +315,7 @@ theorem FramePlacement.fetch_edge_instruction {core : ssa.SsaProgram} [ProgOf co
     ∃ (ids : alloc.vec.Vec U32) (updated : ssa.SsaInstr) (new : U32) (body : LiftSsaExt.Block),
       ssa.verify.set_instr_edge instruction ids.deref = ok updated ∧
       ids.val[old.val]? = some new ∧ new.val = LiftNumbering.reachableRank site.visited.val old.val ∧
+      site.row.instrs.val[site.offset + i]? = some updated ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val updated
         (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
@@ -351,7 +352,7 @@ theorem FramePlacement.fetch_edge_instruction {core : ssa.SsaProgram} [ProgOf co
   rw [site.entryAt] at entryAt
   obtain rfl := Option.some.inj entryAt
   obtain ⟨body, translated, fetched⟩ := bodyAt _ _ kept
-  refine ⟨ids, updated, new, body, step, newAt, newRankEq, translated, ?_⟩
+  refine ⟨ids, updated, new, body, step, newAt, newRankEq, kept, translated, ?_⟩
   rw [site.targetPc]
   simpa only [Nat.add_assoc] using fetched
 
@@ -421,7 +422,8 @@ def LabelNotTry {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (s
     ∀ (d a : alloc.vec.Vec ssa.ValId) (rest : List ssa.SsaInstr),
       LiftSsaExt.afterReductionHeader row.instrs.val ≠ .Prim d .GetException a none :: rest
 
-/-- **`TRAMPOLINE-LANDING`.** A placed site strictly inside its block (an opcode that sets no handler;
+/-- **`TRAMPOLINE-LANDING`**, for any destination whose recorded entry stack is the site's
+(`stackFor`). A placed site strictly inside its block (an opcode that sets no handler;
 BIF opcodes included) whose analysed effect lists `destLabel` resolves its fail label through
 `FnLift.trampoline`, called from a state `pre` of its dispatch that has only read (same registers,
 parameter registers, block numbers and label table as the site; rows and value types may grow).
@@ -431,19 +433,16 @@ primitive), the trampoline's compacted block, entered with any register file `re
 the target frame on the allocated values, runs its header and its jump, then the label block's
 header, to the `PendingBlockLabel` at the label's source PC. `dense` is the trampoline's compacted
 block, the PC the row's `some fail` lowers to. -/
-theorem trampoline_landing (argsRead : EdgeArgsRead)
+theorem trampoline_landing_core (argsRead : EdgeArgsRead)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
     (inside : site.bytecode.val < stop.val)
-    {siteIns : beamc_core.beam.BeamInstr}
-    (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
-    (siteOther : LiftEffectFields.handlerOpcode siteIns.opcode = false)
     {destLabel : U32}
-    (listedFinal : ∀ e' : BeamcCore.Lift.ssa.lift.Eff,
-      FnLift.eff site.state site.bytecode = ok e' → destLabel ∈ e'.edges.val)
+    (stackFor : ∀ dest : Usize, LiftHandlerAnalysis.LabelBlock site.state destLabel dest →
+      site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack))
     {pre post closed : FnLift} {skip : Usize}
     (preRegs : pre.regs = site.state.regs) (preParams : pre.param_regs = site.state.param_regs)
     (preNumbers : pre.ssa_of = site.state.ssa_of)
@@ -529,8 +528,7 @@ theorem trampoline_landing (argsRead : EdgeArgsRead)
   have member := placement_module_mem setting site
   have width := site.bstart_width (codeFits _ member)
   obtain ⟨p, ins, pc, startAt, code, op, pcAt, nextAt, resolved⟩ := label_pc setting site named width
-  obtain ⟨st0, entered⟩ := placementEntered core site
-  have stackAt := effect_edge_stack_final site width entered sourceStop inside siteRead siteOther listedFinal named
+  have stackAt := stackFor dest named
   obtain ⟨destination, final, dense, writes, destRow, _, rankEq, finalRow, finalParams, _, readOk, header,
     pending⟩ := edge_label_reached_core argsRead setting site numbered present edge reachedL arity stackAt startAt
       code op pcAt nextAt regs kept
@@ -571,5 +569,60 @@ theorem trampoline_landing (argsRead : EdgeArgsRead)
   exact ⟨pc, denseT, _, _, resolved, rankT, ⟨row, emittedT, rowParams⟩, reachedT,
     ⟨finalT, rowT, by rw [paramsT]; exact rowParams⟩, plain,
     LiftMixed.LandingPrefixAt.trans headT jumpPath, pending⟩
+
+/-- **`TRAMPOLINE-LANDING`.** A placed site strictly inside its block (an opcode that sets no handler;
+BIF opcodes included) whose analysed effect lists `destLabel` resolves its fail label through
+`FnLift.trampoline`, called from a state `pre` of its dispatch that has only read (same registers,
+parameter registers, block numbers and label table as the site; rows and value types may grow).
+When the dispatch leaves the cursor off the trampoline row and does not write it again (`closedRow`,
+`away`), and the placed row transfers to it (`failEdge`, e.g. `instr_edge_successor` at the
+primitive), the trampoline's compacted block, entered with any register file `regs` that agrees with
+the target frame on the allocated values, runs its header and its jump, then the label block's
+header, to the `PendingBlockLabel` at the label's source PC. `dense` is the trampoline's compacted
+block, the PC the row's `some fail` lowers to. -/
+theorem trampoline_landing (argsRead : EdgeArgsRead)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+    {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
+    (inside : site.bytecode.val < stop.val)
+    {siteIns : beamc_core.beam.BeamInstr}
+    (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
+    (siteOther : LiftEffectFields.handlerOpcode siteIns.opcode = false)
+    {destLabel : U32}
+    (listedFinal : ∀ e' : BeamcCore.Lift.ssa.lift.Eff,
+      FnLift.eff site.state site.bytecode = ok e' → destLabel ∈ e'.edges.val)
+    {pre post closed : FnLift} {skip : Usize}
+    (preRegs : pre.regs = site.state.regs) (preParams : pre.param_regs = site.state.param_regs)
+    (preNumbers : pre.ssa_of = site.state.ssa_of)
+    (preLabels : pre.label_block = site.state.label_block)
+    (preRows : site.state.blocks.val.length ≤ pre.blocks.val.length)
+    {fail : ssa.BlockId}
+    (run : FnLift.trampoline pre site.lifted.input destLabel site.bytecode = ok (.Ok fail, post))
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, closed))
+    (postRows : post.blocks.val.length ≤ closed.blocks.val.length)
+    (closedRow : closed.blocks.val[fail.val]? = post.blocks.val[fail.val]?) (away : closed.cur ≠ some fail)
+    (failEdge : LiftReachability.Successor site.lifted.emitted.blocks site.current.val fail.val)
+    (regs : RegFile)
+    (kept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      regs (CoreToFullSsa.slot site.entry.params.val a) = t.regs (CoreToFullSsa.slot site.entry.params.val a)) :
+    ∃ (pc : Nat) (dense : U32) (landing : Frame) (count : Nat),
+      site.context.pc destLabel.val = some pc ∧
+      dense.val = LiftNumbering.reachableRank site.visited.val fail.val ∧
+      (∃ row : ssa.SsaBlock, site.lifted.emitted.blocks.val[fail.val]? = some row ∧ row.params.val = []) ∧
+      LiftReachability.Reachable site.lifted.emitted.blocks fail.val ∧
+      (∃ row : ssa.SsaBlock, site.fn.blocks.val[dense.val]? = some row ∧ row.params.val = []) ∧
+      (LabelNotTry site destLabel → LiftSsaExt.exceptionTarget site.fn site.base dense = none) ∧
+      LiftMixed.LandingPrefixAt lifted
+        { t with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩, regs }
+        landing count ∧
+      LiftMixed.PendingBlockLabel core { s with point := ⟨s.point.modAtom, pc⟩ } landing := by
+  have member := placement_module_mem setting site
+  have width := site.bstart_width (codeFits _ member)
+  obtain ⟨st0, entered⟩ := placementEntered core site
+  exact trampoline_landing_core argsRead setting codeFits site sourceStop inside
+    (fun _ named => effect_edge_stack_final site width entered sourceStop inside siteRead siteOther listedFinal named)
+    preRegs preParams preNumbers preLabels preRows run dispatch postRows closedRow away failEdge regs kept
 
 end BeamcProofs.Top.LiftHopGeneric

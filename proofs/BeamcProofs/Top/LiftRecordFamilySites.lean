@@ -267,7 +267,7 @@ theorem get_record_field_decoded
   have argS : Slice.index_usize ins.args.deref 1#usize = ok srcArg := arg_at (by simp [args])
   have argD : Slice.index_usize ins.args.deref 4#usize = ok dst.operand := arg_at (by simp [args])
   rcases failCase with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
-  · exact LiftRecordFamily.record_field_raise_site setting codeFits site uncaught stopAt within found
+  · exact LiftRecordFamily.record_field_raise_site (argsRead := edgeArgsRead) setting codeFits site uncaught stopAt within found
       opcode argF argS argD linked inRange srcDec value dstRange aliasFree named fetched nextPc process moves
   · exact LiftRecordFamily.record_field_jump_site edgeArgsRead setting codeFits site stopAt within found
       opcode nonzero (notTry label rfl nonzero) argF argS argD linked inRange srcDec value dstRange aliasFree
@@ -572,7 +572,7 @@ theorem update_record_decoded
     obtain ⟨x, xAt, read⟩ := mapM_fwd srcsRead srcAt
     exact ⟨src, x, hsrc, read, xAt⟩
   have itemsBelow : ∀ b ∈ updates.val, RegisterItemBelow site.state.lay b := below (.List updates) (by simp [args])
-  exact LiftRecordSites.update_record_site (hint := .Atom i) setting codeFits site uncaught stopAt within found opcode
+  exact LiftRecordSites.update_record_site (argsRead := edgeArgsRead) (hint := .Atom i) setting codeFits site uncaught stopAt within found opcode
     (arg_at (by simp [args])) (arg_at (by simp [args])) (arg_at (by simp [args])) (arg_at (by simp [args]))
     (arg_at (by simp [args])) sources keysAt (by omega) (by omega)
     (fun a mem => argInRange_of_item (itemsBelow a mem))

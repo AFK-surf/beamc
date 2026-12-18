@@ -38,7 +38,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 open BeamcProofs.Top.LiftFloatSites (reprocess set_instr_edge_prim_none set_instr_edge_prim_some
   not_malformed_of_step)
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private recordFieldGet lift_record_field_get_eq putRecord putRecordFields bindFields bind_fields_success
   isRecordCreation lift_put_record_eq dispatch_put_record dispatch_get_elements from BeamcProofs.Sim.BeamToSsa.LiftRelocData
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
@@ -119,10 +118,14 @@ theorem handler_prim_site
       ∃ ready events, LiftBranchTrace.Prefix runtime program t ready events ∧
         LiftReadPrefix.ReadDone site readState readRow ready ∧
         (args.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
-          (FullSsa.Operand.read ready.frame.regs) = some values)
+          (FullSsa.Operand.read ready.frame.regs) = some values ∧
+        ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+            t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
+    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed)
+    (argsRead : EdgeArgsRead) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -172,7 +175,8 @@ theorem handler_prim_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := mono.fields
   have readyActive : readState.cur = some site.current := curR.trans site.active
   obtain ⟨rowF, rowAtF, grownF⟩ := mono.row _ site.prefixAt
@@ -241,7 +245,7 @@ theorem handler_prim_site
     keptAfter.2.2.2.2.2.2.2.1.trans typesKept
   have litsF : readState.new_lits.val <+: site.lifted.emitted.new_lits.val :=
     keptAfter.2.2.2.2.2.2.2.2.trans litsKept
-  obtain ⟨ready, events, setup, done, targetRead⟩ := reads rowF rowAtF laterF typesF litsF
+  obtain ⟨ready, events, setup, done, targetRead, readKept⟩ := reads rowF rowAtF laterF typesF litsF
   obtain ⟨ids, updated, rowBody, step, keptPrim, lowered, atCode⟩ :=
     LiftB0BifCaught.FramePlacement.installed_at site projected located fits primAt
   -- the source and target primitives, and their outcome
@@ -319,7 +323,8 @@ theorem handler_prim_site
       simp only [reprocess] at evalT
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))⟩
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))
+          (fun _ _ active => by rw [sourceClear] at active; cases active)⟩
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -368,9 +373,24 @@ theorem handler_prim_site
     · obtain rfl := outcomes.2 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
+      have othersA : ∀ j, j ≠ site.current.val → after.blocks.val[j]? = edged.blocks.val[j]? := by
+        intro j other
+        have blocksEq : allocated.blocks = edged.blocks := by rw [allocFields]
+        rw [writeShape]; change emitted.blocks.val[j]? = _
+        rw [emittedBlocks, List.getElem?_set_ne (Ne.symm other), blocksEq]
+      have parts : LiftExCaught.CaughtRaise runtime program site exc handler :=
+        ⟨ready, events, target, readState, edged, after, skip, old, new,
+          rowF.instrs.val.length - site.prefixRow.instrs.val.length, dsts, args, op,
+          setup, LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT, kindEq,
+          regsR, growsRead.params, growsRead.numbers, labelsR, hstackR,
+          growsRead.rows.length_le, (List.getElem?_eq_some_iff.mp rowAtF).1, excRun, dispatch,
+          growsTail.rows.length_le, othersA, .inr afterActive, primAt, keptPrim, caught,
+          by rw [done.point]; show t.frame.point.modAtom = _; rw [site.targetPc],
+          done.handlersTarget.1, done.handlersTarget.2, readyRows, growsRead.types, growsTail.types, readKept⟩
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)⟩
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)
+        (parts.lands_any argsRead setting codeFits sourceHandler uncaught stopAt within)⟩
 
 
 /-! ### The opcodes -/
@@ -580,7 +600,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := done.grows.length_le
-  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, lowered, atCode⟩ :=
+  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, _, lowered, atCode⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := rowF.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT
@@ -824,7 +844,8 @@ theorem record_field_raise_site
       [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    (argsRead : EdgeArgsRead) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -846,16 +867,16 @@ theorem record_field_raise_site
     rw [List.mapM_cons, value]; rfl
   have argsVal : (LiftGuard.singletonArgument v).val = [v] := by
     simp [LiftGuard.singletonArgument, alloc.slice.Slice.into_vec, alloc.vec.Vec.val]
-  exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
+  exact handler_prim_site (argsRead := argsRead) setting codeFits site uncaught stopAt within dispatch skipZero
     (LiftReadPrefix.read_mono readRun site.active) growsRead labelsR argD body dstRange aliasFree
     lower_get_record_field_of fetched srcsRead
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
     (record_field_shape runtime _ _ [x] _ _)
     (fun readRow rowAt later typesP litsP => by
       let events : Trace := []
-      obtain ⟨ready, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
+      obtain ⟨ready, run, done, operandRead, kept⟩ := LiftExCaught.read_prefix_kept site projected unique fits
         readRun decoded value inRange linked litsP rowAt later typesP
-      refine ⟨ready, events, run, done, ?_⟩
+      refine ⟨ready, events, run, done, ?_, kept⟩
       rw [argsVal]
       simp [operandRead])
     nextPc process (not_malformed_of_step fetched srcsRead moves)
@@ -1080,11 +1101,8 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
     ∃ width, ContinuingSite runtime source program core s t width := by
   have safe := not_malformed_of_step_at fetched srcsRead moves
   rcases failOf with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
-  · exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
-      labelsR argD body dstRange aliasFree lowerOf fetched srcsRead reproc outcomes
-      (fun readRow h1 h2 h3 h4 => by
-        obtain ⟨ready, events, a, b, c, _⟩ := reads readRow h1 h2 h3 h4
-        exact ⟨ready, events, a, b, c⟩)
+  · exact handler_prim_site (argsRead := argsRead) setting codeFits site uncaught stopAt within dispatch skipZero
+      mono growsRead labelsR argD body dstRange aliasFree lowerOf fetched srcsRead reproc outcomes reads
       nextPc process safe
   · exact label_prim_site argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
       nonzero (listed nonzero) (notTry nonzero) mono growsRead labelsR tables argD body dstRange aliasFree
@@ -2147,7 +2165,7 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := doneF.grows.length_le
-  obtain ⟨ids, updated, new, body, step, newAt, newRank, lowered, fetched⟩ :=
+  obtain ⟨ids, updated, new, body, step, newAt, newRank, _, lowered, fetched⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := recRow.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT

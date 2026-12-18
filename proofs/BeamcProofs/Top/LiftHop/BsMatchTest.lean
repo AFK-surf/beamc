@@ -637,7 +637,7 @@ theorem MatchPiecePlacement.test_step {World : Type} {runtime : Runtime World}
       LandingPrefixAt program ((t.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
         (t.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame landing count ∧
       (FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-        PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+        PendingLanding core program (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
         PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
         PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing) by
     obtain ⟨values, landing, count, readEdge, path, destination⟩ := arm

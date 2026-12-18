@@ -183,7 +183,8 @@ theorem new_val_mono {state after : FnLift} {ty : ssa.ValType} {id : ssa.ValId} 
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact BeamcProofs.Ssa.push_ok _ _ _ pushed
   refine ⟨⟨⟨[ty], types.symm⟩, by rw [allocatedEq], by rw [allocatedEq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    fun r found => ⟨r, by rw [allocatedEq]; exact found, List.prefix_refl _⟩⟩, types⟩
+    fun r found => ⟨r, by rw [allocatedEq]; exact found, List.prefix_refl _⟩, by rw [allocatedEq],
+    by rw [allocatedEq]; exact ⟨rfl, rfl, rfl⟩⟩, types⟩
 
 open BeamcProofs.Top.LiftReadPrefix in
 /-- The key loop is monotone in every outcome. -/

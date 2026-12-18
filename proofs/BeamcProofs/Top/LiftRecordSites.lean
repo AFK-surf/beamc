@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftFloatSites
+import BeamcProofs.Top.LiftExCaught
 
 /-! # Tuple record updates, lift side (M1 native-records, `update_record` 181)
 
@@ -25,7 +26,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top.LiftFloatSites (reprocess not_malformed_of_step set_instr_edge_prim_none
   set_instr_edge_prim_some reference_no_handler)
 open private evalIndependent from BeamcProofs.Spec.FullPrim
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 variable {World : Type}
@@ -422,7 +422,8 @@ theorem update_record_site
       (rsrc :: srcs) [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    (argsRead : EdgeArgsRead) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -563,7 +564,8 @@ theorem update_record_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   -- the value, the row and the write
   have allocFields : st3 = { edged with val_types := st3.val_types } :=
     LiftRegisters.value_allocation_shape allocate
@@ -643,7 +645,7 @@ theorem update_record_site
     (row1Grows.trans laterF) typesKept1 site.lifted.fits.2 (site.lifted.values_fit
       ((monoR.types.trans monoF.types).trans typesF) |> fun h => by
         have := (monoR.types).length_le; omega)
-  obtain ⟨ready, events, runRest, done, readF, keysF, _⟩ := record_loop_prefix (runtime := runtime) site projected unique
+  obtain ⟨ready, events, runRest, done, readF, keysF, keptF⟩ := record_loop_prefix (runtime := runtime) site projected unique
     fits updates.deref (some (UScalar.cast .U32 sizeV)) (xs := xs) (idxs := idxs) [x0]
     (by simpa [BeamcProofs.Ssa.deref_val] using sources)
     (by
@@ -735,7 +737,8 @@ theorem update_record_site
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.primitive targetAtPc (.reference _ _ _ _) readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)))⟩
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT)))
+          (fun _ _ active => by rw [sourceClear] at active; cases active)⟩
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -787,9 +790,28 @@ theorem update_record_site
       obtain rfl := (update_record_shape runtime sizeV.val idxs (x0 :: xs) _ _).2 _ _ _ outcome'
       rw [outcome] at evalT
       simp only [reprocess] at evalT
+      have raised := LiftBranchTrace.RaiseInstruction.caught caughtAt readF'
+        (by simpa [LiftSsaExt.Primitive.eval] using evalT)
+      have othersA : ∀ j, j ≠ site.current.val → after.blocks.val[j]? = edged.blocks.val[j]? := by
+        intro j other
+        have blocksEq : st3.blocks = edged.blocks := by rw [allocFields]
+        rw [writeShape]; change st4.blocks.val[j]? = _
+        rw [emittedBlocks, List.getElem?_set_ne (Ne.symm other), blocksEq]
+      have readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+            t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := fun a small =>
+        (keptF a (Nat.lt_of_lt_of_le small grows1.types.length_le)).trans (grows1.kept a small)
+      have parts : LiftExCaught.CaughtRaise runtime program site exc handler :=
+        ⟨ready, _, target, st2, edged, after, skip, old, new,
+          rowF.instrs.val.length - site.prefixRow.instrs.val.length, dsts, ret1, _,
+          setup, raised, kindEq,
+          regsR, growsRead.params, growsRead.numbers, labelsR, hstackR,
+          growsRead.rows.length_le, (List.getElem?_eq_some_iff.mp rowAtF).1, excRun, dispatch,
+          growsTail.rows.length_le, othersA, .inr afterActive, primAt, keptPrim, caught,
+          by rw [done.point]; show t.frame.point.modAtom = _; rw [site.targetPc],
+          done.handlersTarget.1, done.handlersTarget.2, readyRows, growsRead.types, growsTail.types, readKept⟩
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
-        (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq)⟩
+        (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1 raised kindEq)
+        (parts.lands_any argsRead setting codeFits sourceHandler uncaught stopAt within)⟩
 
 end BeamcProofs.Top.LiftRecordSites

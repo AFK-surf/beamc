@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
+import BeamcProofs.Sim.BeamToSsa.LiftHandlerTops
 import BeamcProofs.Sim.BeamToSsa.LiftBoundsFields
 import BeamcProofs.Sim.BeamToSsa.LiftPreparedFrames
 import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
@@ -67,6 +68,7 @@ state effects were computed from. -/
 theorem prepared_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     (width : lifted.start.bstart.val.length ≤ U32.max) :
     ∃ (fin layout : FnLift), (∀ b st0, Recorded fin b st0 → BlockDone fin b) ∧
+      LiftHandlerAnalysis.TopsSound fin ∧
       analysisTables fin = analysisTables lifted.start ∧
       LiftSplitLabels.AtLabels lifted.input.m.code fin.bstart ∧
       ∀ j e, FnLift.eff fin j = ok e → RowOf layout lifted.input j e := by
@@ -115,7 +117,9 @@ theorem prepared_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lif
       rw [analysedStarts, pruneShape, effectsShape, layoutShape]
     rw [finStarts]
     exact LiftSplitLabels.split_labels rfl splitRun
-  refine ⟨handlers, layout, analysed, startTables.symm, labels, fun j e read => ?_⟩
+  refine ⟨handlers, layout, analysed,
+    LiftHandlerAnalysis.analysis_tops LiftHandlerAnalysis.trimHandlerFree fresh (by rw [← starts]; exact width) handlerRun,
+    startTables.symm, labels, fun j e read => ?_⟩
   have prunedRead : FnLift.eff pruned j = ok e := by
     rw [handlersShape] at read
     exact read
@@ -193,7 +197,7 @@ theorem site_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
         e'.terminator = false := by
   have atSite := site_tables site.lifted site.emission
   have siteStarts : site.state.bstart = site.lifted.start.bstart := congrArg (fun x => x.2.2.1) atSite
-  obtain ⟨fin, layout, analysed, finTables, labels, rows⟩ :=
+  obtain ⟨fin, layout, analysed, _, finTables, labels, rows⟩ :=
     prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
   have same : analysisTables site.state = analysisTables fin := atSite.trans finTables.symm
   have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
@@ -256,6 +260,58 @@ theorem site_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
     rw [term1]
     exact flag
   exact ⟨fin, layout, sourceLabel, analysed, same, rows, recorded, finStart, finStop, labelPlain, continues⟩
+
+open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
+/-- At a placement, every row of every recorded entry stack names a label whose block records the
+stack up to that row (`LiftHandlerAnalysis.analysis_tops`, under `TRIM-HANDLER-FREE`). -/
+theorem site_tops {core : ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
+    (width : site.state.bstart.val.length ≤ U32.max) : LiftHandlerAnalysis.TopsSound site.state := by
+  have atSite := site_tables site.lifted site.emission
+  have siteStarts : site.state.bstart = site.lifted.start.bstart := congrArg (fun x => x.2.2.1) atSite
+  obtain ⟨fin, _, _, tops, finTables, _⟩ := prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
+  have same : analysisTables site.state = analysisTables fin := atSite.trans finTables.symm
+  exact tops.tables (congrArg (fun x => x.2.2.2.2.2.1) same) (congrArg (fun x => x.2.2.2.2.1) same)
+
+
+open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
+/-- **The top handler row's label block records the placement's whole stack** (under
+`TRIM-HANDLER-FREE`): the analysis recorded it at the row's push, and the walk to the placement
+only pushed and popped rows above it. -/
+theorem handler_top_entry {core : ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
+    (width : site.state.bstart.val.length ≤ U32.max)
+    {st0 : Stack} (entered : Recorded site.state site.block.val st0)
+    {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
+    (inside : site.bytecode.val < stop.val)
+    {row : U32 × U32 × Bool} (top : site.state.hstack.val.getLast? = some row)
+    {dest : Usize} (named : LabelBlock site.state row.2.1 dest) :
+    site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack) := by
+  obtain ⟨fin, _, _, analysed, same, _, recorded, finStart, finStop, labelPlain, continues⟩ :=
+    site_analysis site width entered sourceStop inside.le
+  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
+  have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
+  have labels : site.state.label_block = fin.label_block := congrArg (fun x => x.2.2.2.2.1) same
+  have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
+  obtain ⟨_, _, _, _, _, sitePath, _, _, _, siteStarted, siteWalked, _, _⟩ := _root_.id site.emission
+  have siteEntries : site.state.entry_state = site.lifted.start.entry_state :=
+    (LiftEmissionEffects.emission_frame siteWalked).entries.trans
+      ((LiftEmissionEffects.block_start_frame siteStarted).entries.trans
+        (LiftEmissionEffects.function_emission_frame sitePath).entries)
+  have siteStarts : site.state.bstart = site.lifted.start.bstart :=
+    (LiftEmissionEffects.emission_frame siteWalked).starts.trans
+      ((LiftEmissionEffects.block_start_frame siteStarted).starts.trans
+        (LiftEmissionEffects.function_emission_frame sitePath).starts)
+  obtain ⟨walked, done⟩ := LiftHandlerEntry.site_walked site.lifted site.emission open' analysed
+    ((handlers_tables same).symm.trans (site.lifted.emitsIn_handler_effects site.emission))
+    (siteEntries.symm.trans entries) (siteStarts.symm.trans starts) recorded finStart finStop labelPlain continues
+    inside
+  have finTops : LiftHandlerAnalysis.TopsSound fin := (site_tops site width).tables entries.symm labels.symm
+  have walkTops := LiftHandlerAnalysis.walk_tops LiftHandlerAnalysis.trimHandlerFree (finTops _ _ recorded) done walked
+  have atDest := walkTops.top top (label_tables same named)
+  unfold Recorded at atDest
+  rw [← siteEntries, entries]
+  exact atDest
 
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
 /-- `FramePlacement.edge_label` with the destination's entry stack taken from

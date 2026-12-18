@@ -465,6 +465,148 @@ theorem computed_handler_end_effect_fields {state after : FnLift} {input : LiftI
     change state.effs.val[relative.val]? = some e at found
     simp [empty] at found
 
+/-- A handler entry's effect (`catch` 62, `try` 104) pushes the row of its Y slot and fail label,
+and pops and trims nothing. -/
+theorem handler_enter_effect_fields {state : FnLift} {input : LiftInput} {index : Usize}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (run : FnLift.effect_of state input index = ok (.Ok effect)) :
+    ∃ operand slot labelArg label, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      ins.args.val[1]? = some labelArg ∧ BeamcCore.Lift.ssa.lift.label_of labelArg = ok label ∧
+      effect.push = some (slot, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) ∧ effect.pop = none ∧
+      effect.trim = 0#u32 := by
+  have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins atIndex
+  have shape : FnLift.effect_of state input index = (do
+      let e ← BeamcCore.Lift.ssa.lift.Eff.new
+      let arg ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 0#usize
+      let y ← FnLift.y_num state arg
+      let e1 ← FnLift.def_arg state e arg
+      let arg1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 1#usize
+      let label ← BeamcCore.Lift.ssa.lift.label_of arg1
+      ok (.Ok { e1 with push := some (y, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) })) := by
+    rw [FnLift.effect_of, indexed, bind_ok]
+    rcases opcode with h | h <;> rw [h] <;> rfl
+  rw [shape, BeamcCore.Lift.ssa.lift.Eff.new, bind_ok] at run
+  obtain ⟨operand, indexedArg, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨y, yRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e1, defRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨labelArg, indexedLabel, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨label, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective run)).symm
+  obtain ⟨inside, atArg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexedArg
+  obtain ⟨inside1, atArg1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexedLabel
+  have kept : e1.pop = none ∧ e1.trim = 0#u32 := by
+    unfold FnLift.def_arg at defRun
+    obtain ⟨o, _, defRun⟩ := (bind_eq_ok _ _ _).mp defRun
+    cases o with
+    | none => obtain rfl := (Result.ok_injective defRun).symm; exact ⟨rfl, rfl⟩
+    | some r =>
+      obtain ⟨_, _, defRun⟩ := (bind_eq_ok _ _ _).mp defRun
+      obtain rfl := (Result.ok_injective defRun).symm
+      exact ⟨rfl, rfl⟩
+  exact ⟨operand, y, labelArg, label, (List.getElem?_eq_getElem inside).trans (congrArg some atArg.symm), yRun,
+    (List.getElem?_eq_getElem inside1).trans (congrArg some atArg1.symm), labelRun, rfl, kept.1, kept.2⟩
+
+/-- The actual effect table stores the analyzed handler push.
+The compiler builds the table from an empty vector at function entry. -/
+theorem computed_handler_enter_effect_fields {state after : FnLift} {input : LiftInput} {index : Usize}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    (empty : state.effs.val = [])
+    (atIndex : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (computed : FnLift.compute_effects state input = ok (.Ok (), after))
+    (read : FnLift.eff after index = ok effect) :
+    ∃ operand slot labelArg label, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      ins.args.val[1]? = some labelArg ∧ BeamcCore.Lift.ssa.lift.label_of labelArg = ok label ∧
+      effect.push = some (slot, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) ∧ effect.pop = none ∧
+      effect.trim = 0#u32 := by
+  unfold FnLift.compute_effects at computed
+  obtain ⟨⟨status, rows⟩, calculate, computed⟩ := (bind_eq_ok _ _ _).mp computed
+  obtain ⟨statusEq, afterEq⟩ := Prod.mk.inj (Result.ok_injective computed)
+  subst status after
+  unfold FnLift.eff at read
+  obtain ⟨relative, subtract, read⟩ := (bind_eq_ok _ _ _).mp read
+  have diff := UScalar.sub_equiv index state.fi.start
+  rw [subtract] at diff
+  have indexAt : index.val = relative.val + state.fi.start.val := diff.2.1
+  obtain ⟨inside, found⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  have rowAt : rows.val[relative.val]? = some effect := by
+    rw [List.getElem?_eq_getElem inside, found]
+  let Shape (table : alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff) :=
+    ∀ e, table.val[relative.val]? = some e →
+      ∃ operand slot labelArg label, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+        ins.args.val[1]? = some labelArg ∧ BeamcCore.Lift.ssa.lift.label_of labelArg = ok label ∧
+        e.push = some (slot, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) ∧ e.pop = none ∧ e.trim = 0#u32
+  let Cursor := alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff × Usize
+  let Inv (cursor : Cursor) := cursor.2.val = cursor.1.val.length + state.fi.start.val ∧ Shape cursor.1
+  let Post (out : core.result.Result Unit CompileError × alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff) :=
+    out.1 = .Ok () → Shape out.2
+  unfold FnLift.compute_effects_loop at calculate
+  refine (BeamcProofs.Opt.Escape.loop_success _ Inv Post ?_ ?_ _ _ ?_ calculate) rfl effect rowAt
+  · rintro ⟨past, i⟩ next ⟨location, previous⟩ step
+    change i.val = past.val.length + state.fi.start.val at location
+    simp only [FnLift.compute_effects_loop.body] at step
+    split at step
+    · obtain ⟨status, analyzed, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      | Ok row =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨appended, push, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨advanced, advance, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        have appendedRows := BeamcProofs.Ssa.push_ok _ _ _ push
+        have nextIndex := BeamcProofs.Ssa.add1_ok _ _ advance
+        refine ⟨?_, ?_⟩
+        · change advanced.val = appended.val.length + state.fi.start.val
+          rw [appendedRows, List.length_append, nextIndex]
+          simp only [List.length_singleton]
+          omega
+        · intro e found
+          change appended.val[relative.val]? = some e at found
+          rw [appendedRows] at found
+          by_cases old : relative.val < past.val.length
+          · rw [List.getElem?_append_left old] at found
+            exact previous e found
+          · rw [List.getElem?_append_right (Nat.le_of_not_gt old)] at found
+            have equal : relative.val = past.val.length := by
+              have bound := List.getElem?_eq_some_iff.mp found
+              have : relative.val - past.val.length < 1 := bound.1
+              omega
+            rw [equal, Nat.sub_self] at found
+            obtain rfl := (Option.some.inj found).symm
+            have currentEq : i = index := UScalar.eq_of_val_eq (by omega)
+            subst i
+            obtain ⟨operand, slot, labelArg, label, indexed, resolved, labelAt, labelRun, fields⟩ :=
+              handler_enter_effect_fields atIndex opcode analyzed
+            refine ⟨operand, slot, labelArg, label, indexed, ?_, labelAt, labelRun, fields⟩
+            cases operand <;> exact resolved
+    · cases Result.ok_injective step
+  · rintro ⟨past, i⟩ out ⟨_, previous⟩ step success
+    simp only [FnLift.compute_effects_loop.body] at step
+    split at step
+    · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        subst out
+        cases success
+      | Ok row =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact previous
+  · refine ⟨by simp [empty], ?_⟩
+    intro e found
+    change state.effs.val[relative.val]? = some e at found
+    simp [empty] at found
+
 /-- Handler entry and normal exit use the same register clear and static
 stack update. The analyzed effect determines whether a handler is pushed
 or popped. -/
@@ -601,7 +743,9 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       FnLift.emit allocated readException = ok emitted ∧
       FnLift.clobber_x emitted = ok clobbered ∧
       after = { clobbered with regs := ((clobbered.regs.set 0#usize (some cls)).set
-        1#usize (some reason)).set 2#usize (some stacktrace) } := by
+        1#usize (some reason)).set 2#usize (some stacktrace) } ∧
+      ∃ (first second : FnLift) (t1 t2 t3 : ssa.ValType), FnLift.new_val popped t1 = ok (cls, first) ∧
+        FnLift.new_val first t2 = ok (reason, second) ∧ FnLift.new_val second t3 = ok (stacktrace, allocated) := by
   have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
       input.m.code index = ok ins := by
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
@@ -669,7 +813,8 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       have sameBlocks := congrArg FnLift.blocks poppedFields.1
       have sameCurrent := congrArg FnLift.cur poppedFields.1
       exact ⟨slot, popped, allocated, emitted, clobbered, cls, reason, stacktrace, readException,
-        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape⟩
+        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape,
+        first, second, _, _, _, classRun, reasonRun, traceRun⟩
 
 /-- Nonzeroing allocate and deallocate apply exactly the Y-bank reset.
 They do not emit any CoreSSA code, so their reference steps stutter on SSA. -/
