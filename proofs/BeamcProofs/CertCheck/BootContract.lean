@@ -13,7 +13,8 @@ at the entry: every later `SpEntry` / `Ctx` address is relative to them); meanin
 declared lane and the src value), the entry CSRs, the machine memory at epoch 0, no opaque
 operations.
 
-Named premises (each listed in the PR body):
+Named premises (registered in `RouteB/Checker/RULES.md`, "#1663 named premises", as sub-items of
+CUT-P-BOOT):
 - `hk` / `hfacts`: the entry contract's locations are `EntryLocR` and its invariant has no facts
   (`startRun_entry`).
 - `hP` / `hw`: each parameter's word represents its src value (`BootOk.argsRepr`).

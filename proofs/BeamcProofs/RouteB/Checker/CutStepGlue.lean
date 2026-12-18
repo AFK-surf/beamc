@@ -89,4 +89,16 @@ theorem cutSound_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     CutSound accepted X.arch mabi X.prog X.tbl X.runtime X.code cert :=
   cutSound_of P
 
+/-- **Rule 10, an exit is final on the tgt side** (`exit_final`): every `MachEv` edge leaves a
+running state, so an exit relation that only relates stopped target states (returned, raised,
+exited) has no target step after it. -/
+theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
+    {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
+    (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
+    ExitFinalOb (cutChecked X mabi paths M cutRank Exit) := by
+  intro σs σt ev σt' hx hs
+  apply stopped _ _ hx
+  cases hs <;> assumption
+
 end BeamcProofs.RouteB.Checker.CutStepGlue

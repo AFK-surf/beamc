@@ -212,7 +212,9 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
   callee contract), `StepSrc` (the src side: rules 6 / 8 / 9) and `GcGrows`, which is proved
   (`CutStepGlue.gcGrows`). -/
   step : accepted → StepOb C
-  /-- [open LV] rule 10: an exit is final on the tgt side. -/
+  /-- [proved CutStepGlue.exitFinal_cut | needs CUT-P-EXIT-FINAL] rule 10: an exit is final on the
+  tgt side, for an `Exit` relating only stopped target states (`stopped`), which CUT-P-EXIT-FINAL's
+  exit relation (`ExitWords`) has to give. -/
   exit_final : accepted → ExitFinalOb C
   /-- [open LV] rule 10: exits matched up to stack traces (L1 `E2/Glue` `ret_word` /
   `tailJmpFunc_words`; P2 `src_exit_rows`). -/
