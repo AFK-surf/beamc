@@ -220,6 +220,34 @@ theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
     simp only [Option.or] at hx
     rw [hx]; rfl
 
+/-- A lane representation survives a growing view. -/
+theorem laneRepr_mono {h h' : BeamcProofs.Sim.HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.ValType}
+    {w : BitVec 64} {v : BeamcProofs.Spec.FullVal} (r : BeamcProofs.Sim.LaneRepr h t w v) :
+    BeamcProofs.Sim.LaneRepr h' t w v := by
+  cases t
+  · exact BeamcProofs.Sim.FullRepr.mono le r
+  all_goals exact r
+
+/-- **Nodes made live, the view grown** (the paired results of a barrier, P1 12-18 on LV 04:30):
+`Coh` stays true when the live set gains nodes `L` whose words represent their values in the new
+view `h` (`live` is read only by `PathVal.value`), and the view grows. -/
+theorem coh_relive {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
+    {st : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (c : Coh Zn R ar st E ρ φ) (L : Nat → Prop) {h : BeamcProofs.Sim.HeapView} (le : E.view.Le h)
+    (hL : ∀ i, L i → ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr h t (ρ i) v) :
+    Coh Zn R ar st { E with live := fun i => E.live i ∨ L i, view := h } ρ φ := by
+  obtain ⟨pv, fv, hm, no, sm, m8, rg⟩ := c
+  have hv := pv.value
+  refine ⟨?_, fv, ⟨hm.regs, hm.flags, hm.mem, hm.facts⟩, no, sm, m8, ?_⟩
+  · cases pv
+    constructor
+    · rintro i (hl | hl) hn
+      · obtain ⟨t, v, h1, h2⟩ := hv i hl hn
+        exact ⟨t, v, h1, laneRepr_mono le h2⟩
+      · exact hL i hl
+    all_goals assumption
+  · cases rg; constructor <;> assumption
+
 set_option maxHeartbeats 3000000 in
 /-- **A non-collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
 
@@ -235,8 +263,11 @@ set_option maxHeartbeats 3000000 in
 * `freshOne`: a `Fresh` the barrier made is held by one register (`FINISH-BARRIER-FRESH-ONE`);
 * `termsRes`: the term facts the barrier appends are its results, `Fresh` or (paired) `Val` nodes
   (`term_subset`, `:4580`);
-* `valCov`: a paired `Val` result the new state names reaches only live value nodes (the
-  composer's, from the source liveness at the pairing; `BAR-TERMS-FRESH` / `BAR-NC-REGS`);
+* `pairRepr`: a paired `Val` result the new state names has a value its word represents in the
+  view after the barrier `hv'` (the pairing fact, rule 6 / `ok_pair_exc`; `BAR-TERMS-FRESH` /
+  `BAR-NC-REGS`). The barrier makes these nodes live: the paired `Val` was interned at path start,
+  so after an earlier collection it is not live (`WEnv.live`), though its source value is defined
+  from this barrier on (LV 04:30). The view after the barrier is `hv'`;
 * `region` and `vle`: the new state's region facts and the view's growth (as at a write step). -/
 theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
@@ -252,9 +283,6 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
     (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
-    (valCov : ∀ E ρ φ, Coh Zn R ar st E ρ φ → ∀ y k, ar.nodes.val[y]? = some (.Val k) →
-      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
-      BeamcProofs.CertCheck.LiveWalk.RL E.live ar y)
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
@@ -262,7 +290,10 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
           (fun _ => (none, none)))
         (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
           (fun _ => (none, none))) st')
-    (vle : hv.Le hv') :
+    (vle : hv.Le hv')
+    (pairRepr : ∀ E ρ φ, Coh Zn R ar st E ρ φ → ∀ y k, ar.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
+      ∃ t v, E.valNode y = some (t, v) ∧ BeamcProofs.Sim.LaneRepr hv' t (ρ y) v) :
     CohAt Zn' R' hv' cm ma pin lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
@@ -304,34 +335,40 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
   have ρold : ∀ x, x < ar.nodes.val.length →
       ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
         (fun _ => (none, none)) x = ρ x := fun x hx => ρx_old hx
-  have hl : ∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
-      (moveWord R' ar.nodes.val.length st') (fun _ => (none, none))).live i := fun i h => Or.inl h
-  -- the cover: an old state node is covered as before; every other node the state names is a
-  -- `Fresh` (a pinned result, a term fact, a register the barrier clobbered)
+  -- the paired results the new state names: made live here (`coh_relive`)
+  let S : Nat → Prop := fun y => y < ar.nodes.val.length ∧
+    (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∧
+    ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y)
+  let L2 : Nat → Prop := fun i => (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none))).live i ∨ S i
+  have hl : ∀ i, E.live i → L2 i := fun i h => Or.inl (Or.inl h)
+  have hc2 := coh_relive hc' S (h := hv') (heapViewLe_trans vw vle) (fun y ⟨hy, ⟨k, hk⟩, hn⟩ => by
+    obtain ⟨t, v, h1, h2⟩ := pairRepr E ρ φ hc y k hk hn
+    refine ⟨t, v, ?_, ?_⟩
+    · show (if y < ar.nodes.val.length then E.valNode y else _) = _
+      rw [if_pos hy]; exact h1
+    · rw [ρold y hy]; exact h2)
+  -- the cover: an old state node is covered as before; a `Fresh` covers itself; a paired `Val`
+  -- is live now
+  have liftAt : ∀ x (nd : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[x]? = some nd →
+      ar'.nodes.val[x]? = some nd := by
+    intro x nd hk
+    obtain ⟨t, ht⟩ := pre
+    rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hk).1]; exact hk
   have freshAt : ∀ x : Nat, (∃ k, ar.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) →
       ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k) := by
-    rintro x ⟨k, hk⟩
-    exact ⟨k, by
-      obtain ⟨t, ht⟩ := pre
-      rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hk).1]; exact hk⟩
-  have covOld : ∀ x, StateNodeF st x → BeamcProofs.CertCheck.LiveWalk.RL
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
-        (fun _ => (none, none))).live ar' x :=
+    rintro x ⟨k, hk⟩; exact ⟨k, liftAt x _ hk⟩
+  have covOld : ∀ x, StateNodeF st x → BeamcProofs.CertCheck.LiveWalk.RL L2 ar' x :=
     fun x hx => ((cv x hx).mono g).monoL hl
   have covFresh : ∀ x : Nat, (∃ k, ar'.nodes.val[x]? = some (.Fresh k)) →
-      BeamcProofs.CertCheck.LiveWalk.RL
-        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
-          (fun _ => (none, none))).live ar' x := by
+      BeamcProofs.CertCheck.LiveWalk.RL L2 ar' x := by
     rintro x ⟨k, hk⟩; exact BeamcProofs.CertCheck.LiveWalk.rl_fresh hk
   have covVal : ∀ y k, ar.nodes.val[y]? = some (.Val k) →
       ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
-      BeamcProofs.CertCheck.LiveWalk.RL
-        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
-          (fun _ => (none, none))).live ar' y :=
-    fun y k hk hy => ((valCov E ρ φ hc y k hk hy).mono g).monoL hl
-  have regCov : ∀ r x, RegHolds st' r x → BeamcProofs.CertCheck.LiveWalk.RL
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
-        (fun _ => (none, none))).live ar' x := by
+      BeamcProofs.CertCheck.LiveWalk.RL L2 ar' y :=
+    fun y k hk hy => BeamcProofs.CertCheck.LiveWalk.rl_val (liftAt y _ hk)
+      (Or.inr ⟨(List.getElem?_eq_some_iff.mp hk).1, ⟨k, hk⟩, hy⟩)
+  have regCov : ∀ r x, RegHolds st' r x → BeamcProofs.CertCheck.LiveWalk.RL L2 ar' x := by
     intro r x hx
     by_cases hlt : x < ar.nodes.val.length
     · rcases regsOld r x hx hlt with ⟨h0, -⟩ | ⟨-, hf | ⟨k, hk⟩⟩
@@ -343,9 +380,7 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
       obtain ⟨nd, hnd⟩ : ∃ nd, ar'.nodes.val[x]? = some nd := ⟨_, List.getElem?_eq_getElem hxl⟩
       obtain ⟨k, rfl⟩ := newFresh x (by omega) nd hnd
       exact covFresh x ⟨k, hnd⟩
-  have cov' : BeamcProofs.CertCheck.LiveWalk.Cov
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
-        (fun _ => (none, none))).live ar' st' := by
+  have cov' : BeamcProofs.CertCheck.LiveWalk.Cov L2 ar' st' := by
     intro x hx
     rcases hx with hx | ⟨hne, -⟩
     · rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, -⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩
@@ -362,8 +397,8 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
           · exact covVal _ k hk (.inr ⟨t, ht, rfl⟩)
     · exact absurd fl' hne
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
-    hc', fun k a b hk => opq k a b hk, cov', lt.extend lb ρold,
-    fun p hp => ((ll p hp).mono g).monoL hl, heapViewLe_trans vw vle,
+    hc2, fun k a b hk => opq k a b hk, cov', lt.extend lb ρold,
+    fun p hp => ((ll p hp).mono g).monoL hl, ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩,
     BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix pre) (by simp [wArena]) ci,
     ecm, ema, pn.mono pre.length_le ρold⟩
 

@@ -73,6 +73,18 @@ theorem rl_fresh {L : Nat → Prop} {ar : Arena} {x : Nat} {k : U32}
     (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hk) (by simp [decodeLeaf]))
     (by simp [ofExtracted, isValueNode]) (by simp [ofExtracted, kidsW])
 
+/-- A `Val` leaf in the live set reaches only itself. -/
+theorem rl_val {L : Nat → Prop} {ar : Arena} {x : Nat} {k : U32}
+    (hk : ar.nodes.val[x]? = some (.Val k)) (hL : L x) : RL L ar x := by
+  intro T g _ _ _ y hy _
+  rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨c, hc, -⟩
+  · exact hL
+  · obtain ⟨w', hw', -, k', hk', rfl⟩ := hc
+    rw [BeamcProofs.CertCheck.SegStep.wArena_plain
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hk) (by simp [decodeLeaf])] at hw'
+    cases hw'
+    simp [ofExtracted, kidsW] at hk'
+
 /-- The cover gives `StateL` in a later arena. -/
 theorem cov_stateL {L : Nat → Prop} {ar T : Arena} {st : MState} (h : Cov L ar st) (g : Grows ar T)
     (no : T.overflow = false) (sm : T.nodes.val.length ≤ 4294967295)
