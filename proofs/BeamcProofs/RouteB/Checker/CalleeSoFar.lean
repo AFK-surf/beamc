@@ -898,4 +898,131 @@ theorem RootsInStack.frameEnter {t : State W} {frame : Nat} {m' : MState}
       rw [hsp', hspn, hat]
       omega
 
+/-! ### The frame-chain form: caller root slots above the callee's entry
+
+Where a caller root lives, seen with the current frame down (`{s with entered := false}`), depends
+only on the frames (`frameLoc_down`). `CallerRootsAbove` bounds those slots into
+`[entry SP + raPush, stackTop)`: the call establishes it (`CallerRootsAbove.push`, from the caller's
+`RootsInStack` / `CurRootsInStack`), every own edge keeps it (`CallerRootsAbove.keep`: same frames,
+same top), and at any state whose SP is at or below the callee's entry and whose own save slots
+lie in `[SP, stackTop)` it gives `RootsInStack` (`RootsInStack.of_above`), which K2's `ChainHere`
+consumes at the next collecting call. -/
+
+/-- **The callers' root slots lie above the callee's entry** (frames only). -/
+def CallerRootsAbove (arch : MachEv.Arch) (prog : MachEv.Prog) (s : State W) : Prop :=
+  ∀ fr0 rest, s.frames = fr0 :: rest →
+    ∀ p ∈ s.frames.zipIdx, ∀ x ∈ (prog.stackRoots p.1.func p.1.retOp).getD [], ∀ a,
+      frameLoc arch prog { s with entered := false } p.2 (p.1.sp + BitVec.ofNat 64 arch.raPush) x =
+        .slot a →
+      (fr0.sp + BitVec.ofNat 64 arch.raPush).toNat ≤ a.toNat ∧ a.toNat + 8 ≤ s.stackTop.toNat
+
+/-- **Own edges keep `CallerRootsAbove`** (same frames, same top). -/
+theorem CallerRootsAbove.keep {s s' : State W} (h : CallerRootsAbove arch prog s)
+    (fr : s'.frames = s.frames) (top : s'.stackTop = s.stackTop) :
+    CallerRootsAbove arch prog s' := by
+  intro fr0 rest hf p hp x hx a ha
+  rw [fr] at hf hp
+  rw [frameLoc_down (prog := prog) (u' := { s' with entered := false }) (u := { s with entered := false }) fr rfl rfl] at ha
+  rw [top]
+  exact h fr0 rest hf p hp x hx a ha
+
+/-- **`RootsInStack` from `CallerRootsAbove`**: SP at or below the callee's entry body SP, and the
+current activation's save slots (once its frame is up) in `[SP, stackTop)`. -/
+theorem RootsInStack.of_above {s : State W} {fr0 : MachFrame} {rest : List MachFrame}
+    (h : CallerRootsAbove arch prog s) (hf : s.frames = fr0 :: rest)
+    (hsp : (s.m.regs arch.spReg).toNat ≤ (fr0.sp + BitVec.ofNat 64 arch.raPush).toNat)
+    (hcur : s.entered = true → ∀ r a, saveSlot arch prog s.func (s.m.regs arch.spReg) r = some a →
+      (s.m.regs arch.spReg).toNat ≤ a.toNat ∧ a.toNat + 8 ≤ s.stackTop.toNat) :
+    RootsInStack arch prog s := by
+  intro p hp x hx a ha
+  cases x with
+  | slot off =>
+    have := h fr0 rest hf p hp _ hx a ha
+    omega
+  | reg r =>
+    let g := fun gb : Nat × BitVec 64 => saveSlot arch prog gb.1 gb.2 r
+    have hy : youngerFrames arch s p.2 = youngerFrames arch { s with entered := false } p.2 ++
+        (if s.entered then [(s.func, s.m.regs arch.spReg)] else []) := by
+      simp [youngerFrames]
+    change (match (youngerFrames arch s p.2).findSome? g with
+      | some a => Loc.slot a | none => Loc.reg r) = .slot a at ha
+    rw [hy, List.findSome?_append] at ha
+    cases hY : (youngerFrames arch { s with entered := false } p.2).findSome? g with
+    | some a' =>
+      simp only [hY, Option.some_or] at ha
+      injection ha with e
+      subst e
+      have hd : frameLoc arch prog { s with entered := false } p.2
+          (p.1.sp + BitVec.ofNat 64 arch.raPush) (.reg r) = .slot a' := by
+        change (match (youngerFrames arch { s with entered := false } p.2).findSome? g with
+          | some a => Loc.slot a | none => Loc.reg r) = .slot a'
+        rw [hY]
+      have := h fr0 rest hf p hp _ hx a' hd
+      omega
+    | none =>
+      rcases Bool.eq_false_or_eq_true s.entered with hen | hen
+      · simp only [hY, hen, ↓reduceIte, Option.none_or, List.findSome?_cons, List.findSome?_nil,
+          g] at ha
+        cases hg : saveSlot arch prog s.func (s.m.regs arch.spReg) r with
+        | none => simp [hg] at ha
+        | some a' =>
+          simp only [hg, Loc.slot.injEq] at ha
+          subst ha
+          exact hcur hen r _ hg
+      · simp [hY, hen] at ha
+
+/-- **The call establishes `CallerRootsAbove`** for the callee (from the caller's `RootsInStack` and
+the call's own root slots below `stackTop`, `CurRootsInStack`). -/
+theorem CallerRootsAbove.push {s s' : State W}
+    (h : RootsInStack arch prog s) (cur : CurRootsInStack arch prog s.m.pc s)
+    (fr : s'.frames = ⟨s.func, s.m.pc + 1, s'.m.regs arch.spReg⟩ :: s.frames)
+    (sp : (s'.m.regs arch.spReg).toNat + arch.raPush = (s.m.regs arch.spReg).toNat)
+    (top : s'.stackTop = s.stackTop) (sen : s.entered = true) :
+    CallerRootsAbove arch prog s' := by
+  have hsp := (s.m.regs arch.spReg).isLt
+  have hbase : s'.m.regs arch.spReg + BitVec.ofNat 64 arch.raPush = s.m.regs arch.spReg := by
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := arch.raPush) (by omega), sp]
+    exact Nat.mod_eq_of_lt hsp
+  intro fr0 rest hf p hp x hx a ha
+  rw [fr] at hf
+  simp only [List.cons.injEq] at hf
+  obtain ⟨rfl, rfl⟩ := hf
+  show (s'.m.regs arch.spReg + BitVec.ofNat 64 arch.raPush).toNat ≤ a.toNat ∧
+    a.toNat + 8 ≤ s'.stackTop.toNat
+  rw [hbase]
+  rw [fr] at hp
+  obtain ⟨⟨f, k⟩, rfl⟩ : ∃ q : MachFrame × Nat, p = q := ⟨p, rfl⟩
+  have hk := List.mk_mem_zipIdx_iff_getElem?.mp hp
+  rw [top]
+  cases k with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+    subst hk
+    simp only at hx ha
+    rw [hbase] at ha
+    cases x with
+    | reg r =>
+      simp [frameLoc, youngerFrames] at ha
+    | slot off =>
+      simp only [frameLoc, Loc.slot.injEq] at ha
+      subst ha
+      have hb := cur off hx
+      have htop := s.stackTop.isLt
+      have hsum : (s.m.regs arch.spReg + BitVec.ofNat 64 off).toNat =
+          (s.m.regs arch.spReg).toNat + off := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := off) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hsum]; omega
+  | succ k =>
+    simp only [List.getElem?_cons_succ] at hk
+    have hmem : (f, k) ∈ s.frames.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hk
+    have hy : youngerFrames arch { s' with entered := false } (k + 1) = youngerFrames arch s k := by
+      simp [youngerFrames, fr, sen, List.take_succ_cons, List.reverse_cons, hbase]
+    have ha' : frameLoc arch prog s k (f.sp + BitVec.ofNat 64 arch.raPush) x = .slot a := by
+      cases x with
+      | slot off => simpa [frameLoc] using ha
+      | reg r => simpa [frameLoc, hy] using ha
+    exact h _ hmem x hx a ha'
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
