@@ -19,7 +19,7 @@ use beamc_driver::{
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
     bundle_tree, link_extra_static_nifs, on_load_objects, parse_embed_spec, should_emit_cabi_wrappers,
-    sibling_app_files, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
+    literal_snapshot, sibling_app_files, write_object_with, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -891,11 +891,13 @@ fn main() {
                             compiled.stack_maps.len(),
                             target,
                         );
+                        // The literal snapshot of the image as compiled, before glue and pruning change it.
+                        let lit_snap = literal_snapshot(&compiled).unwrap_or_else(|e| fail(e));
                         add_entry_glue(&mut compiled);
                         if strip_exec_symbols {
                             prune_executable_symbols(&mut compiled);
                         }
-                        let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                        let bytes = write_object_with(&compiled, lit_snap.as_ref()).unwrap_or_else(|e| fail(e));
                         // The process exits right after writing: skip the destructor.
                         std::mem::forget(compiled);
                         timings.mark("write_object");
@@ -967,11 +969,13 @@ fn main() {
                     compiled.stack_maps.len(),
                     target,
                 );
+                // The literal snapshot of the image as compiled, before glue and pruning change it.
+                let lit_snap = literal_snapshot(&compiled).unwrap_or_else(|e| fail(e));
                 add_entry_glue(&mut compiled);
                 if strip_exec_symbols {
                     prune_executable_symbols(&mut compiled);
                 }
-                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                let bytes = write_object_with(&compiled, lit_snap.as_ref()).unwrap_or_else(|e| fail(e));
                 // The process exits right after writing: skip the destructor.
                 std::mem::forget(compiled);
                 timings.mark("write_object");

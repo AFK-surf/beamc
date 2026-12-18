@@ -3,6 +3,7 @@
 //! section that holds it, as the linker will see them. Fail-closed: any out-of-range offset,
 //! count or index is `None`. Every loop is bounded by a header count checked against the input.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 fn rd16(b: &[u8], at: usize) -> Option<usize> {
@@ -315,4 +316,407 @@ fn macho_sections(obj: &[u8], at: usize, size: usize, sections: &mut Vec<MachSec
         i += 1;
     }
     ok
+}
+
+// ---- Data view of an ELF64 object (`LIT-SYMS-POST-GLUE`) -----------------------------------
+
+/// The section indices of an ELF64 object `data_view` reads (`shnum` when absent).
+struct ElfSecs {
+    text: usize,
+    rodata: usize,
+    relro: usize,
+    rela_text: usize,
+    rela_relro: usize,
+    bss: usize,
+    symtab: usize,
+}
+
+/// The section header table of an ELF64 little-endian object: `(shoff, shnum, shstrndx)`.
+fn elf_header(obj: &[u8]) -> Option<(usize, usize, usize)> {
+    if obj.len() < 64 || obj[0] != 0x7f || obj[1] != b'E' || obj[2] != b'L' || obj[3] != b'F' {
+        return None;
+    }
+    if obj[4] != 2 || obj[5] != 1 {
+        return None;
+    }
+    let shoff = rd64(obj, 0x28)?;
+    let shentsize = rd16(obj, 0x3a)?;
+    let shnum = rd16(obj, 0x3c)?;
+    let shstrndx = rd16(obj, 0x3e)?;
+    if shentsize != 64 || shnum == 0 || shstrndx >= shnum || shoff > obj.len() || shnum * 64 > obj.len() - shoff {
+        return None;
+    }
+    Some((shoff, shnum, shstrndx))
+}
+
+/// `(file offset, size)` of section `i`, inside the object.
+fn elf_range(obj: &[u8], shoff: usize, i: usize) -> Option<(usize, usize)> {
+    let s = shoff + i * 64;
+    let off = rd64(obj, s + 0x18)?;
+    let size = rd64(obj, s + 0x20)?;
+    if off > obj.len() || size > obj.len() - off {
+        return None;
+    }
+    Some((off, size))
+}
+
+/// Record section `i` as `slot` when its name matches; a second section of the same name is
+/// a duplicate (`false`).
+fn elf_name_slot(obj: &[u8], at: usize, end: usize, name: &[u8], i: usize, slot: &mut usize, shnum: usize) -> bool {
+    if name_is(obj, at, end, name) {
+        if *slot != shnum {
+            return false;
+        }
+        *slot = i;
+    }
+    true
+}
+
+/// Find the sections by name (each at most once); the symbol table is required.
+fn elf_sections(obj: &[u8], shoff: usize, shnum: usize, shstrndx: usize) -> Option<ElfSecs> {
+    let (str_off, str_size) = elf_range(obj, shoff, shstrndx)?;
+    let str_end = str_off + str_size;
+    let mut s = ElfSecs {
+        text: shnum,
+        rodata: shnum,
+        relro: shnum,
+        rela_text: shnum,
+        rela_relro: shnum,
+        bss: shnum,
+        symtab: shnum,
+    };
+    let mut ok = true;
+    let mut i = 1;
+    while i < shnum && ok {
+        match rd32(obj, shoff + i * 64) {
+            Some(n) => {
+                let at = str_off + n;
+                ok = elf_name_slot(obj, at, str_end, b".text", i, &mut s.text, shnum)
+                    && elf_name_slot(obj, at, str_end, b".rodata", i, &mut s.rodata, shnum)
+                    && elf_name_slot(obj, at, str_end, b".data.rel.ro", i, &mut s.relro, shnum)
+                    && elf_name_slot(obj, at, str_end, b".rela.text", i, &mut s.rela_text, shnum)
+                    && elf_name_slot(obj, at, str_end, b".rela.data.rel.ro", i, &mut s.rela_relro, shnum)
+                    && elf_name_slot(obj, at, str_end, b".bss.beamc_literals", i, &mut s.bss, shnum)
+                    && elf_name_slot(obj, at, str_end, b".symtab", i, &mut s.symtab, shnum);
+                if rd32(obj, shoff + i * 64 + 4) == Some(2) && s.symtab != i {
+                    // A symbol table under another name.
+                    ok = false;
+                }
+            }
+            None => ok = false,
+        }
+        i += 1;
+    }
+    if ok && s.symtab != shnum {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+/// The file bytes of section `i` (`shnum`: absent, empty). `SHT_NOBITS` and `SHF_COMPRESSED`
+/// sections have no bytes the linker places.
+fn elf_bytes(obj: &[u8], shoff: usize, shnum: usize, i: usize) -> Option<Vec<u8>> {
+    if i == shnum {
+        return Some(Vec::new());
+    }
+    let s = shoff + i * 64;
+    let ty = rd32(obj, s + 4)?;
+    let flags = rd64(obj, s + 8)?;
+    if ty == 8 || flags & 0x800 != 0 {
+        return None;
+    }
+    let (off, size) = elf_range(obj, shoff, i)?;
+    Some(obj[off..off + size].to_vec())
+}
+
+/// The NUL-terminated UTF-8 name at `at` (bounded by `end`). An explicit `match` (not
+/// `Result::ok`) keeps the function inside the Aeneas subset's known shapes.
+#[allow(clippy::manual_ok_err)]
+fn elf_name(obj: &[u8], at: usize, end: usize) -> Option<String> {
+    if at >= end || end > obj.len() {
+        return None;
+    }
+    let mut k = at;
+    let mut found = false;
+    while k < end && !found {
+        if obj[k] == 0 {
+            found = true;
+        } else {
+            k += 1;
+        }
+    }
+    if !found {
+        return None;
+    }
+    match String::from_utf8(obj[at..k].to_vec()) {
+        Ok(s) => Some(s),
+        Err(_) => None,
+    }
+}
+
+/// The section a symbol defined in section `shndx` belongs to, if `data_view` keeps it.
+fn elf_sym_section(s: &ElfSecs, shndx: usize) -> Option<crate::encode::SymSection> {
+    if shndx == s.text {
+        Some(crate::encode::SymSection::Text)
+    } else if shndx == s.rodata {
+        Some(crate::encode::SymSection::Rodata)
+    } else if shndx == s.relro {
+        Some(crate::encode::SymSection::Relro)
+    } else if shndx == s.bss {
+        Some(crate::encode::SymSection::Bss)
+    } else {
+        None
+    }
+}
+
+/// The symbol table: every symbol's name (index order) and the defined symbols of the kept
+/// sections.
+struct ElfSyms {
+    names: Vec<String>,
+    /// Symbol `i` is one of `defined`.
+    kept: Vec<bool>,
+    defined: Vec<crate::encode::DefinedSymbol>,
+}
+
+fn elf_symbols(obj: &[u8], shoff: usize, shnum: usize, s: &ElfSecs) -> Option<ElfSyms> {
+    let sh = shoff + s.symtab * 64;
+    let link = rd32(obj, sh + 0x28)?;
+    if link == 0 || link >= shnum {
+        return None;
+    }
+    let (sym_off, sym_size) = elf_range(obj, shoff, s.symtab)?;
+    let (str_off, str_size) = elf_range(obj, shoff, link)?;
+    if sym_size % 24 != 0 {
+        return None;
+    }
+    let count = sym_size / 24;
+    let mut out = ElfSyms { names: Vec::with_capacity(count), kept: Vec::with_capacity(count), defined: Vec::new() };
+    let mut ok = true;
+    let mut k = 0;
+    while k < count && ok {
+        ok = elf_symbol(obj, sym_off + k * 24, str_off, str_off + str_size, s, &mut out);
+        k += 1;
+    }
+    if ok {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Read the symbol at `e` into `out`.
+fn elf_symbol(obj: &[u8], e: usize, str_off: usize, str_end: usize, s: &ElfSecs, out: &mut ElfSyms) -> bool {
+    let (n, shndx, value, size) = match (rd32(obj, e), rd16(obj, e + 6), rd64(obj, e + 8), rd64(obj, e + 16)) {
+        (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
+        _ => return false,
+    };
+    let name = if n == 0 {
+        String::new()
+    } else {
+        match elf_name(obj, str_off + n, str_end) {
+            Some(x) => x,
+            None => return false,
+        }
+    };
+    let mut kept = false;
+    if n != 0 && shndx != 0 {
+        if let Some(section) = elf_sym_section(s, shndx) {
+            if value > 0xffff_ffff || size > 0xffff_ffff {
+                return false;
+            }
+            kept = true;
+            out.defined.push(crate::encode::DefinedSymbol {
+                name: name.clone(),
+                section,
+                offset: value as u32,
+                size: size as u32,
+                global: obj[e + 4] >> 4 == 1,
+                is_func: obj[e + 4] & 0xf == 2,
+            });
+        }
+    }
+    out.names.push(name);
+    out.kept.push(kept);
+    true
+}
+
+/// The relocation kind of ELF type `ty` for `machine`.
+fn elf_reloc_kind(machine: usize, ty: usize) -> Option<crate::encode::RelocKind> {
+    use crate::encode::RelocKind;
+    if machine == 62 {
+        if ty == 1 {
+            Some(RelocKind::Abs64)
+        } else if ty == 2 {
+            Some(RelocKind::X86Pc32)
+        } else if ty == 4 {
+            Some(RelocKind::X86PcRel32)
+        } else {
+            None
+        }
+    } else if machine == 183 {
+        if ty == 257 {
+            Some(RelocKind::Abs64)
+        } else if ty == 283 {
+            Some(RelocKind::AArch64Call26)
+        } else if ty == 275 {
+            Some(RelocKind::AArch64AdrpPage21)
+        } else if ty == 277 {
+            Some(RelocKind::AArch64AddLo12)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// The relocations of `.rela` section `i` (`shnum`: none), which must apply to section
+/// `target`. With `distinct`, one relocation per referenced symbol (the first).
+fn elf_relocs(
+    obj: &[u8],
+    shoff: usize,
+    shnum: usize,
+    i: usize,
+    target: usize,
+    machine: usize,
+    syms: &ElfSyms,
+    distinct: bool,
+    outside: &mut Vec<String>,
+) -> Option<Vec<crate::encode::Relocation>> {
+    let mut out = Vec::new();
+    if i == shnum {
+        return Some(out);
+    }
+    let sh = shoff + i * 64;
+    if rd32(obj, sh + 4) != Some(4) || rd32(obj, sh + 0x2c) != Some(target) || target == shnum {
+        return None;
+    }
+    let (off, size) = elf_range(obj, shoff, i)?;
+    if size % 24 != 0 {
+        return None;
+    }
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(syms.names.len(), false);
+    let mut ok = true;
+    let mut k = 0;
+    while k < size / 24 && ok {
+        ok = elf_reloc(obj, off + k * 24, machine, syms, distinct, &mut seen, &mut out, outside);
+        k += 1;
+    }
+    if ok {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Read the relocation at `e` into `out`.
+fn elf_reloc(
+    obj: &[u8],
+    e: usize,
+    machine: usize,
+    syms: &ElfSyms,
+    distinct: bool,
+    seen: &mut [bool],
+    out: &mut Vec<crate::encode::Relocation>,
+    outside: &mut Vec<String>,
+) -> bool {
+    let (r_off, ty, sym, lo, hi) = match (rd64(obj, e), rd32(obj, e + 8), rd32(obj, e + 12), rd32(obj, e + 16), rd32(obj, e + 20)) {
+        (Some(a), Some(b), Some(c), Some(d), Some(f)) => (a, b, c, d, f),
+        _ => return false,
+    };
+    let kind = match elf_reloc_kind(machine, ty) {
+        Some(k) => k,
+        None => return false,
+    };
+    if sym == 0 || sym >= syms.names.len() || r_off > 0xffff_ffff {
+        return false;
+    }
+    if distinct && seen[sym] {
+        return true;
+    }
+    if !seen[sym] && !syms.kept[sym] {
+        outside.push(syms.names[sym].clone());
+    }
+    seen[sym] = true;
+    let addend = ((hi as u64) << 32 | lo as u64) as i64;
+    out.push(crate::encode::Relocation { offset: r_off as u32, symbol: syms.names[sym].clone(), kind, addend });
+    true
+}
+
+/// What `data_view` reads from an object.
+pub struct ObjView {
+    /// The placed data, as a `CompiledProgram`.
+    pub data: crate::encode::CompiledProgram,
+    /// The names of the symbols a relocation (of `.text` or `.data.rel.ro`) references that
+    /// are not defined in a kept section of the object (undefined, absolute, or elsewhere):
+    /// the linker may resolve them to another object's definition.
+    pub outside: Vec<String>,
+}
+
+/// The size of the literal storage section `i` (`SHT_NOBITS`; `shnum`: absent, 0).
+fn elf_bss_size(obj: &[u8], shoff: usize, shnum: usize, i: usize) -> Option<usize> {
+    if i == shnum {
+        return Some(0);
+    }
+    let sh = shoff + i * 64;
+    if rd32(obj, sh + 4) != Some(8) {
+        return None;
+    }
+    let size = rd64(obj, sh + 0x20)?;
+    if size > 0xffff_ffff {
+        return None;
+    }
+    Some(size)
+}
+
+/// The target of ELF machine `machine` (x86-64, AArch64).
+fn elf_target(machine: usize) -> Option<crate::Target> {
+    if machine == 62 {
+        Some(crate::Target::LinuxX86_64)
+    } else if machine == 183 {
+        Some(crate::Target::LinuxAArch64)
+    } else {
+        None
+    }
+}
+
+/// The data an ELF64 relocatable object places, as a `CompiledProgram` (`LIT-SYMS-POST-GLUE`):
+/// `.rodata`, `.data.rel.ro` and its relocations, the size of `.bss.beamc_literals`, every
+/// defined symbol (local or global) of `.text` / `.rodata` / `.data.rel.ro` /
+/// `.bss.beamc_literals` at its `st_value`, and in `relocs` one relocation per symbol `.text`
+/// references (`.rela.text`, first occurrence). Other fields are empty. `None` for anything
+/// else than a well-formed ELF64 little-endian object (Mach-O included): the caller rejects.
+pub fn data_view(obj: &[u8]) -> Option<ObjView> {
+    let (shoff, shnum, shstrndx) = elf_header(obj)?;
+    let machine = rd16(obj, 0x12)?;
+    let target = elf_target(machine)?;
+    let s = elf_sections(obj, shoff, shnum, shstrndx)?;
+    let rodata = elf_bytes(obj, shoff, shnum, s.rodata)?;
+    let relro = elf_bytes(obj, shoff, shnum, s.relro)?;
+    let bss_size = elf_bss_size(obj, shoff, shnum, s.bss)?;
+    let syms = elf_symbols(obj, shoff, shnum, &s)?;
+    let mut outside = Vec::new();
+    let relocs = elf_relocs(obj, shoff, shnum, s.rela_text, s.text, machine, &syms, true, &mut outside)?;
+    let relro_relocs = elf_relocs(obj, shoff, shnum, s.rela_relro, s.relro, machine, &syms, false, &mut outside)?;
+    let data = crate::encode::CompiledProgram {
+        target,
+        atom_table: Vec::new(),
+        text: Vec::new(),
+        relocs,
+        funcs: Vec::new(),
+        rodata,
+        relro,
+        literal_bss_size: bss_size as u32,
+        relro_relocs,
+        symbols: syms.defined,
+        stack_maps: Vec::new(),
+        pcln: Vec::new(),
+        reflection_atoms: Vec::new(),
+        reds_sites: Vec::new(),
+        step_addrs: Vec::new(),
+        safepoint_rets: Vec::new(),
+    };
+    Some(ObjView { data, outside })
 }
