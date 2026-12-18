@@ -229,7 +229,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · exact (hown b ho).1 ⟨by omega, by omega⟩
   · rw [if_neg Bool.false_ne_true]
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
-      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, fun _ => List.take_length⟩
+      fun _ => ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, fun _ => List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_, fun _ => by simp⟩
@@ -243,7 +243,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
   · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
     -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
-    rintro ⟨hin, hos⟩
+    rintro _ ⟨hin, hos⟩
     refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
     · have hsome : ((ms.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [hx]; rfl
       obtain ⟨a1, _, a3, a4, -⟩ := hos a hsome
@@ -268,7 +268,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3, a4⟩
   · -- The binaries: the thunk wrote the return-address slot, two `ctx` words other than
     -- `heap_limit` and its own memory, all apart from them (`BinsSeparated`, `hownBins`).
-    intro hb
+    intro _ hb
     have bsep := hb.2
     obtain ⟨nwl, -, hstl⟩ := hctxs .heapLimit trivial
     refine bins_keep (s := ms) rfl rfl rfl (fun b hne => ?_) hb

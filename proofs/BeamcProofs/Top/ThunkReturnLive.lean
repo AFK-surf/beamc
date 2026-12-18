@@ -824,7 +824,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
     rw [memY, hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+    refine ⟨fun _ => ⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, fun _ => ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -863,7 +863,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, -⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (yieldRet t).mem a = some x
@@ -873,7 +873,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨w1, ?_, w3, w4⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
         rw [cwH]; exact w2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
         rintro a len ⟨r1, r2, r3, r4⟩
         refine ⟨r1, ?_, r3, r4⟩
@@ -1131,7 +1131,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rcases hsep2 with hs | hs <;> omega
     · rfl
   -- the roots read the same words
-  have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0
+  have readEq : ∀ n : Nat, ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) n
       (osBodyWrites [.excClass, .excReason, .excTrace]), s'.read l = ms1.read l := by
     obtain ⟨⟨fs, l0, hrow, ⟨l', hl', hperm⟩, hwalk⟩, roots⟩ := chain rfl
     have regCase : ∀ r ∈ Arch.x86.csrs, s'.read (.reg r) = ms1.read (.reg r) := by
@@ -1139,10 +1139,10 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       change s'.m.regs r = ms1.m.regs r
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
-    intro l hl
+    intro n l hl
     simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
       List.mem_range] at hl
-    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨-, hwi⟩, rfl⟩
     · -- this function's row
       rw [hl'] at hx
       rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
@@ -1190,7 +1190,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · -- the `ctx` exception roots are written by the row
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       rcases hf with rfl | rfl <;> simp [osBodyWrites] at hw
-    · simp at hi
+    · -- the x registers are written by the row (`osBodyWrites`): no `ctx.x_regs` root
+      simp [osBodyWrites] at hwi
   have regsRel : RegsRelX86 s'.m (popRet t (gmiOut v0)) :=
     { tracked := fun _ _ => rfl
       cmp := fun _ _ h => by simp [s', m'] at h
@@ -1225,9 +1226,9 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [stackFar (BitVec.ofNat 64 a) (by rw [e]; omega) (by rw [e]; omega), hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+    refine ⟨fun _ => ⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, fun _ => ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
-      rw [hv, readEq l hl]; exact r
+      rw [hv, readEq _ l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -1236,9 +1237,16 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
-      intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
-    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
+    · -- `liveX` is the packed arity, 1 (`IsGmi`), within `xRegs`: no overflow roots
+      intro k hk
+      have h1 : mfaArity (t.r 6) = 1 := live.2.1.2.2
+      have h6 : t.r 6 = ms1.m.regs 6 := treg 6 (by decide) (by decide)
+      change k < ((unpackMfa (Arch.x86.arg ms1.m 1)).map (·.2.2)).getD 0 - abiReal.xRegs at hk
+      rw [show Arch.x86.arg ms1.m 1 = ms1.m.regs 6 from rfl, ← h6, unpackMfa_eq] at hk
+      simp only [Option.map_some, Option.getD_some, h1] at hk
+      have hx : 1 ≤ abiReal.xRegs := by first | decide | simp [abiReal]
+      omega
+    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq _ l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
@@ -1314,7 +1322,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, w4, -⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (popRet t (gmiOut v0)).mem a = some x
@@ -1326,7 +1334,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨w1, ?_, w3, w4⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
         rw [cwH]; exact w2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
         rintro a len ⟨r1, r2, r3, r4⟩
         refine ⟨r1, ?_, r3, r4⟩
