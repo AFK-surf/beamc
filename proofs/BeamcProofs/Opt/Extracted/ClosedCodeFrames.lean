@@ -218,7 +218,7 @@ theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : St
           exact ⟨started.frame, started.callers, started.edges⟩
         · split
           · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
-          · trivial
+          · exact ⟨started.frame, started.callers, started.edges⟩
         · exact ⟨started.frame, started.callers, started.edges⟩
 
 end BeamcProofs.Opt.Extracted.ClosedCodeRegion

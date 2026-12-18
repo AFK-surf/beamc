@@ -632,7 +632,7 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
             · simp only [ite_eq_left valid]
               exact .next (related.advance.withProcess _)
             · simp only [ite_eq_right valid]
-              exact .stuck
+              exact .blocked (related.withProcess _)
           | blocked => exact .blocked (related.withProcess _)
 
 private theorem match_closure_execution {runtime : Runtime World} {source : LiftGuard.SourceProgram}

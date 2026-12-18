@@ -807,10 +807,18 @@ def beam.etf.EtfReader.term
           | core.ops.control_flow.ControlFlow.Continue val2 =>
             let lo ← lift (UScalar.cast .U64 val2)
             let i ← hi <<< 32#i32
-            let i1 ← lift (i ||| lo)
-            let (i2, self4) ←
-              beam.etf.EtfReader.push self3 (beam.etf.EtfNode.FloatBits i1)
-            ok (core.result.Result.Ok i2, self4)
+            let bits ← lift (i ||| lo)
+            let i1 ← bits >>> 52#i32
+            let i2 ← lift (i1 &&& 2047#u64)
+            if i2 = 2047#u64
+            then
+              let ce ←
+                beam.etf.etf_err (toStr "non-finite NEW_FLOAT_EXT literal")
+              ok (core.result.Result.Err ce, self3)
+            else
+              let (i3, self4) ←
+                beam.etf.EtfReader.push self3 (beam.etf.EtfNode.FloatBits bits)
+              ok (core.result.Result.Ok i3, self4)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

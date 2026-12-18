@@ -7,7 +7,8 @@
 //!
 //! Only literal-capable terms are accepted: pids, ports, references and local funs cannot
 //! appear in compiled literals and are rejected with `CompileError`. The legacy textual
-//! `FLOAT_EXT` (tag 99) is rejected because `beamc-core` never performs float arithmetic.
+//! `FLOAT_EXT` (tag 99) is rejected because `beamc-core` never performs float arithmetic; a
+//! `NEW_FLOAT_EXT` holding an infinity or a NaN is rejected too (OTP float terms are finite).
 
 use crate::CompileError;
 use alloc::string::String;
@@ -297,7 +298,14 @@ impl<'a> EtfReader<'a> {
             70 => {
                 let hi = self.u32()? as u64;
                 let lo = self.u32()? as u64;
-                Ok(self.push(EtfNode::FloatBits((hi << 32) | lo)))
+                let bits = (hi << 32) | lo;
+                // OTP never encodes an infinity or a NaN (a float term is always finite), and the
+                // reference semantics' float operations assume finite operands.
+                if (bits >> 52) & 0x7FF == 0x7FF {
+                    Err(etf_err("non-finite NEW_FLOAT_EXT literal"))
+                } else {
+                    Ok(self.push(EtfNode::FloatBits(bits)))
+                }
             }
             100 | 118 => {
                 let len = self.u16()? as usize;

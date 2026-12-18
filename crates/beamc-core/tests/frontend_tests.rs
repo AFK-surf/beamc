@@ -1300,3 +1300,17 @@ fn bignum_literals_follow_otp_size_limit() {
     assert!(decode_etf(&large_big(MAX_BIG_BYTES + 1, &[])).is_err());
     assert!(decode_etf(&large_big(u32::MAX as usize, &[])).is_err());
 }
+
+#[test]
+fn etf_rejects_non_finite_float_literals() {
+    // 131 = version, 70 = NEW_FLOAT_EXT, then the IEEE-754 bits big-endian.
+    let lit = |bits: u64| {
+        let mut b = vec![131u8, 70];
+        b.extend_from_slice(&bits.to_be_bytes());
+        b
+    };
+    assert!(decode_etf(&lit(1.5f64.to_bits())).is_ok());
+    assert!(decode_etf(&lit(0x7FF0_0000_0000_0000)).is_err()); // +Inf
+    assert!(decode_etf(&lit(0xFFF0_0000_0000_0000)).is_err()); // -Inf
+    assert!(decode_etf(&lit(0x7FF8_0000_0000_0000)).is_err()); // NaN
+}

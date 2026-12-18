@@ -651,7 +651,8 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
             by_cases finite : duration.isSome
             · simp only [ite_eq_left finite]
               exact resetMailbox { state.process with world } [.evYield]
-            · simp only [ite_eq_right finite, PcLayout.result]
+            · simp only [ite_eq_right finite]
+              rfl
           | arrived messages =>
             let mailbox := messages.foldl (fun mb (priority, message) => mb.enqueue priority message)
               state.process.mailbox

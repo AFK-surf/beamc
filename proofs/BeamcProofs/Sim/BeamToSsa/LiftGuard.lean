@@ -251,7 +251,7 @@ theorem TypeGuard.target_eval (guard : TypeGuard) (sound : guard.CastSound)
       .values [.bool (guard.test value)] process [] := by
   cases guard <;> cases value <;>
     simp_all [TypeGuard.CastSound, TypeGuard.test, TypeGuard.defined, TypeGuard.primitive,
-      TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, LiftSsaExt.Primitive.eval]
+      TypeGuard.toTest, TypeTest.check, TypeTest.nonTermAnswer, FullVal.typeTestOperand, LiftSsaExt.Primitive.eval]
 
 private def TypeGuard.arityOperand (guard : TypeGuard) (args : alloc.vec.Vec beam.BeamArg) : Prop :=
   match guard with

@@ -579,7 +579,7 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
             let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
             (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
           | .timedOut => if duration.isSome then .next [.evYield] {
-              next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .stuck
+              next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .blocked [.evYield] next
           | .blocked => .blocked [.evYield] next
         change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
           outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))

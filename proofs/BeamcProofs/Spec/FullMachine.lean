@@ -593,7 +593,9 @@ def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (time
         if duration.isSome then
           .next [.evYield] { next.advance with process := { next.process with
             mailbox := next.process.mailbox.reset } }
-        else .stuck
+        -- beamrt never answers an infinite wait with a timeout (scheduler.rs recv_wait_body arms
+        -- no timer for it); the process stays blocked (SAFEFROM-ORACLE-STUCK, lead's ruling 12-17).
+        else .blocked [.evYield] next
       | .blocked => .blocked [.evYield] next
 
 theorem enterCall_currentModule (s : State World) (point : Point) (args : List FullVal)
