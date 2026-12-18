@@ -334,9 +334,11 @@ per-process OTP semantics: the process alone ends, with reason `killed`.
 
 Integer arithmetic has the same kind of bound. OTP raises `system_limit` when the integer result
 of `+`, `-` or `*` needs more than `BIG_ARITY_MAX` = 65,535 digits of 64 bits (`erl_term.h`,
-`erl_arith.c` `do_big`). The reference semantics follows OTP (`Spec/FullPrim.lean` `intFits`),
-but beamrt's bignums do not have that limit yet: such a result is allocated, and memory that is
-not there ends the instance (SPEC-OTP row `bignumSystemLimit`, closed by the runtime half).
+`erl_arith.c` `do_big`). The reference semantics follows OTP (`Spec/PureBif.lean` `intFits`),
+and so does beamrt for `+`, `-` and `*` (#1225): `bignum::BIG_ARITY_MAX` is the same bound, and
+the `big_limit` fixture checks the compiled program against OTP 29.1.2 on both sides of it. The
+other operations that build integers, where OTP 29.1.2 does not always hold the limit, are in
+[Integer size limit](#integer-size-limit).
 
 In bit syntax construction, OTP's boundary itself depends on the JIT architecture. Both raise
 `system_limit` for a size operand that is not a small integer, and x86-64 otherwise only for
