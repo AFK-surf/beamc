@@ -18,15 +18,16 @@ that holds the loaded literal areas:
 
 * `LitWordRepr` — the predicate V2's ConstLiteral selection row takes as a named premise (signature
   agreed with V2 12-17 23:35; V2's PR not yet open);
-* `LitAreaLoaded` — **trusted, META-LOAD's named clause `LIT-AREA-LOADED`** (not a new TCB row,
-  lead's ruling 12-18 12:59): the words the runtime holds at the literal areas after program
-  registration are the words the extracted checker decodes;
+* `LitAreaLoaded` — **trusted, TCB row `LIT-AREA-LOADED`** (lead's ruling 12-18 14:15, after
+  Fable's review 14:07: a row of its own; the row names who is trusted for each part): the
+  constant area `prog.literals` (the headline's binder, `BOOT-LITERALS`) holds the literal areas
+  as the extracted checker decodes them. Not yet a premise of the headline;
 * `litWordRepr_of_check` — the proof obligation (due 12-19 18:00): from the extracted
   literal-area check `encode.verify.lits.check` (run by `verify_encoded`, fail-closed),
   `LitAreaLoaded` and the symbol placement, every materialised pointer literal's word represents
   its value.
 
-## The trusted clause: `LitAreaLoaded` (META-LOAD)
+## The trusted clause: `LitAreaLoaded` (TCB row `LIT-AREA-LOADED`)
 
 `lits.rs` decodes two areas from the written object: the read-only area (`beamc_pure_literals`,
 `.rodata`, `ro` words) and the storage image (packed after it: a `u64` bitmap per 64 words, a set
@@ -35,10 +36,17 @@ bit a `u32` reference `offset | READONLY`, a clear bit a `u64`), which beamrt un
 the address of its place. The clause says the runtime's memory holds exactly that: each `ro`
 word at the final address of `beamc_pure_literals` + 8 i, each storage word at the final address of
 `beamc_literal_storage` + 8 i, a reference resolved to its place's address (final addresses: the
-linked image, after the entry glue). It is the precise form of META-LOAD's existing sentence on
-the constant area (#1698: beamrt materialises the packed stream at program registration,
-`program/literals.rs` `register` → `materialize` → `restore`, trusted, not proved). That the
-areas are not written afterwards is not part of it: it is R-GC-1 (META-RT).
+linked image, after the entry glue). It is said once, of the constant area `prog.literals`
+(`Sim/MachEv.lean` `Prog.literals`), never of a state: the model never writes it. A state's
+`heapView` reads it where the young generation and `proc.off` do not cover the address
+(`MachEv.lean:621-625`); that the literal areas are not shadowed is the premise `sees`, OPEN
+`LIT-AREA-VISIBLE` (the young half from `OffSeparated`; the `proc.off` half has no invariant yet).
+That the area symbols are the only ones of their names is OPEN `LIT-SYM-UNIQUE`. It sharpens META-LOAD's sentence on the constant area (#1698: beamrt materialises the packed
+stream at program registration, `program/literals.rs` `register` → `materialize` → `restore`)
+and adds trust that sentence did not state (Fable 12-18 14:07, listed in the row): the content
+claim (beamrt's `restore` and the checker's `decode` agree word for word on every accepted
+stream), the read-only half (linker and OS loader), the header's relocated bases, the entry glue
+leaving both areas and the header unchanged, and alignment / the 2^64 bound.
 
 **Without it** the value side of a literal `LeaSym` would have to be trusted per literal
 (`LitWordRepr` as a premise of the headline for every program), i.e. the compiler's literal
@@ -48,8 +56,8 @@ its `LitNode`) and only the loader's copy is trusted.
 **Evidence:** #1919 (SF xprobe) compared the `BEAMC_DUMP_LITERAL_AREAS` dump with memory at the
 first `beamrt_call_xentry` on the production OTP boot hello image: read-only 25,508 and storage
 119,376 words, 0 mismatches (side evidence, production build). On a certified image it is
-untested (`TCB_UNTESTED` `LIT-AREA-LOADED-CERT`), closed by the certified hello88 comparison in
-SF's xprobe PR (12-19 14:00).
+untested (`TCB_UNTESTED` `LIT-AREA-LOADED-CERT`), closed by SF's twin-image probe (12-19 14:00
+Draft; the gate: every PT_LOAD segment's bytes and program header equal to the certified image's).
 -/
 
 namespace BeamcProofs.Top.LitValue
@@ -91,12 +99,28 @@ def LitAreaLoaded (link : Frontend.Linkage) (out : encode.CompiledProgram) (m : 
         ∀ i x, areas.storage.val[i]? = some x →
           ∃ v, litWord link x = some v ∧ v < 2 ^ 64 ∧ m (a + 8 * i) = some (UInt64.ofNat v))
 
-/-- The literal kinds (1) covers: every node of the arena (so every node reachable from `n`) is not
-an exported fun, a native record or a map (V5 P0-1 / P0-2: `FullRepr` has no exported-fun or
-native-record constructor, and `literalNode` builds a map from the literal's own key order,
-not `canonPairs`). OPEN `LIT-VALUE-KINDS` lifts this per kind (cert-69 by kind). -/
-def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
-  ∀ node ∈ p.literals.val, match node with
+/-- A literal node's child indices: a tuple's elements, a cons's head and tail, a map's keys and
+values, a record's values. -/
+def litChildren : BeamcCore.Opt.ssa.LitNode → List Nat
+  | .Tuple ids => ids.val.map (·.val)
+  | .Cons h t => [h.val, t.val]
+  | .Map ks vs => ks.val.map (·.val) ++ vs.val.map (·.val)
+  | .NativeRecord _ _ _ _ vs => vs.val.map (·.val)
+  | _ => []
+
+/-- `LitReach p n k`: node `k` of the literal arena is reachable from node `n` through
+`litChildren`. -/
+inductive LitReach (p : BeamcCore.Opt.ssa.SsaProgram) : Nat → Nat → Prop where
+  | refl (n : Nat) : LitReach p n n
+  | child {n c k : Nat} {node : BeamcCore.Opt.ssa.LitNode} :
+      p.literals.val[n]? = some node → c ∈ litChildren node → LitReach p c k → LitReach p n k
+
+/-- The literal kinds (1) covers, **for literal `n`** (lead's P0 12-18 14:08: per literal, not the
+whole arena): no node reachable from `n` is an exported fun, a native record or a map (V5 P0-1 /
+P0-2: `FullRepr` has no exported-fun or native-record constructor, and `literalNode` builds a map
+from the literal's own key order, not `canonPairs`). OPEN `LIT-VALUE-KINDS` lifts this per kind. -/
+def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) : Prop :=
+  ∀ k node, LitReach p n k → p.literals.val[k]? = some node → match node with
     | .ExternalFun .. | .NativeRecord .. | .Map .. => False
     | _ => True
 
@@ -105,17 +129,21 @@ materialises (its `LeaSym` is in some function, its node not an immediate) has a
 and with the areas loaded that address represents its value.
 
 * `glue` is the named premise of OPEN `LIT-SYMS-POST-GLUE` (`obj.dataSyms` is the compiled
-  image's); `linked` is `NativeModel.LinkData obj` (`Top/General.lean:89-92`) for `link`. -/
+  image's); `linked` is `NativeModel.LinkData obj` (`Top/General.lean:90-93`) for `link`.
+* `loaded` is the trusted clause on the constant area `lits` (on the headline `prog.literals`);
+  `sees` is OPEN `LIT-AREA-VISIBLE` (the heap view `h`, e.g. `heapView arch prog s`, reads the
+  constant area where it is defined). -/
 theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {obj : Image}
     {link : Frontend.Linkage} {h : HeapView} {n : Std.U32}
     (lits : prog.literals = p.literals) (recs : prog.records = p.records)
     (checked : encode.verify.lits.check prog out = ok (.Ok ()))
     (glue : obj.dataSyms = (Image.ofProgram out).dataSyms)
-    (linked : ∀ S, link.dataAddr S =
-      (obj.dataSyms S).map fun q => link.dataBase q.1 + BitVec.ofNat 64 q.2)
-    (loaded : LitAreaLoaded link out h.stable)
-    (kinds : LitKindsCovered p)
+    (linked : ∀ S q, obj.dataSyms S = some q →
+      link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
+    {lits : Mem} (loaded : LitAreaLoaded link out lits)
+    (sees : ∀ a x, lits a = some x → h.stable a = some x)
+    (kinds : LitKindsCovered p n.val)
     (used : ∃ f ∈ prog.functions.val, ∃ r, mach.MachOp.LeaSym r (.Literal n) ∈ f.ops.val)
     (pointer : ∀ node, p.literals.val[n.val]? = some node → encode.verify.lits.immediate node = ok none) :
     ∃ a, link.dataAddr (symRefName prog (.Literal n)) = some a ∧ LitWordRepr h p n.val a := by
