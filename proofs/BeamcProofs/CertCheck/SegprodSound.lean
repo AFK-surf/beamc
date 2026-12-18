@@ -3671,7 +3671,7 @@ theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMac
     (x x' : U8 × Usize) (inv : PBInv p mf lp x)
     (step : mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
       p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
-      p.resolved p.exc_branches mf p.ri.cret x.1 x.2 = ok (.cont x')) :
+      p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2 = ok (.cont x')) :
     PBInv p mf lp x' := by
   obtain ⟨s, i⟩ := x
   obtain ⟨hat, hinv⟩ := inv
@@ -3831,7 +3831,7 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   have key := BeamcProofs.Opt.Escape.loop_success
     (fun (x : U8 × Usize) => mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
       p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
-      p.steps p.ends p.resolved p.exc_branches mf p.ri.cret x.1 x.2)
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2)
     (PBInv p mf lp.val) (fun y => y = 3#u8 → PropBlock p mf lp.val)
     (fun x x' inv st => pb_step x x' inv st) ?_ (0#u8, i2) st
     ⟨by show lp.val < i2.val; omega, .inl ⟨rfl, by show NCL p mf lp.val i2.val; rw [hi2v]; exact NCL.empty⟩⟩ hst
@@ -3866,13 +3866,15 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     · omega
 
 /-- **The call before the check signals an exception by `k`**: a direct call (`THE_NON_VALUE`,
-or `0` for the `ApplyMfaPacked` thunk), a resolved `CallInd`, or `CallRt Send`. -/
+or `0` for the `ApplyMfaPacked` thunk), the `CallInd` the resolver resolved (`last_callind`),
+`CallRt Send`, or another `CallRt` whose runtime row's fail sentinel is `k`. -/
 theorem call_exc_value_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {lp : Usize} {k : U64} (h : mach_verify.segprod.call_exc_value p mf lp k = ok true) :
     ∃ op, mf.ops.val[lp.val]? = some op ∧
       ((∃ f n, op = .CallFunc f n ∧ (k = abi.TERM_THE_NON_VALUE ∨ k = 0#u64)) ∨
-        (∃ a n, op = .CallInd a n ∧ k = abi.TERM_THE_NON_VALUE ∧ p.resolved.isSome) ∨
-        (∃ n, op = .CallRt .Send n ∧ k = abi.TERM_THE_NON_VALUE)) := by
+        (∃ a n, op = .CallInd a n ∧ k = abi.TERM_THE_NON_VALUE ∧ p.last_callind = lp) ∨
+        (∃ n, op = .CallRt .Send n ∧ k = abi.TERM_THE_NON_VALUE) ∨
+        (∃ rs n, op = .CallRt rs n ∧ rs ≠ .Send)) := by
   unfold mach_verify.segprod.call_exc_value at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
@@ -3893,7 +3895,7 @@ theorem call_exc_value_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     by_cases hk : k = abi.TERM_THE_NON_VALUE
     · rw [if_pos hk] at h
       have e := Result.ok_injective h
-      exact .inr (.inl ⟨a, n, rfl, hk, e⟩)
+      exact .inr (.inl ⟨a, n, rfl, hk, by simpa using e⟩)
     · rw [if_neg hk] at h; cases Result.ok_injective h
   case CallRt rs n =>
     cases rs
@@ -3903,7 +3905,8 @@ theorem call_exc_value_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
       | skip
     case Send =>
       have e := Result.ok_injective h
-      exact .inr (.inr ⟨n, rfl, by simpa using e⟩)
+      exact .inr (.inr (.inl ⟨n, rfl, by simpa using e⟩))
+    all_goals exact .inr (.inr (.inr ⟨_, n, rfl, fun e => by cases e⟩))
 
 theorem cond_eq_true {c : beamc_core.mach.Cond}
     (h : mach.Cond.Insts.CoreCmpPartialEqCond.eq c .Eq = ok true) : c = .Eq := by
