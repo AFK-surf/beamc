@@ -96,9 +96,9 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
-  prem : ∃ Zn' stp, StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
+  prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-      lits s y y' stp ∧
+      ma pin pin' lits s y y' stp ∧
     ((∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) →
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
@@ -130,7 +130,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hop : ∀ Zn, Hop X σt σt' Zn lits s choices y y') :
     InvBody X entryCsr pin c σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, Ew, ρ, φ, hco, hcsr, hsp, hctx, hvw, hsrc⟩ := hb
-  obtain ⟨Zn', stp, p, hview, hgc⟩ := (hop Zn).prem
+  obtain ⟨Zn', stp, _, _, _, p, hview, hgc⟩ := (hop Zn).prem
   by_cases hk : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hk
     obtain ⟨E', ρ', φ', hco', hv, hsp', hctx', hcsr', hvw'⟩ := hgc k ro ke rm hk Ew ρ φ hco

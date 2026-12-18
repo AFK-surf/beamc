@@ -115,13 +115,6 @@ def CohAtE (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (lits : certche
     BeamcProofs.CertCheck.LiveWalk.Cov E.live a.1 a.2 ∧ BeamcProofs.RouteB.Checker.MachInv.LitsTrue ρ lits ∧
     BeamcProofs.CertCheck.LiveWalk.LitsRL E.live a.1 lits
 
-theorem CohAtE.cohAt {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {lits : certcheck_word.Lits} {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
-    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (h : CohAtE Zn R lits a E ρ φ)
-    {hv : BeamcProofs.Sim.HeapView} (vle : E.view.Le hv) :
-    CohAt Zn R hv lits a :=
-  let ⟨b, bm, rb, lb, hc, opq, cov, lt, lrl⟩ := h
-  ⟨b, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, lrl, vle⟩
-
 /-- **The two sides meet on the shared arena**: a value node's tgt meaning is its src
 denotation. The tgt arena `arT` is a prefix of the src walk's `arS` (the src walk runs after the
 tgt walk, in the same arena). -/

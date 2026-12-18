@@ -33,6 +33,22 @@ open BeamcProofs.CertCheck.SegStep
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.LiveWalk (StateNodeF)
 
+/-- A growth whose new nodes are all `Fresh` adds no value node (`NoNewVal`). -/
+theorem nnvOfFresh {ar ar' : Arena} (_pre : ar.nodes.val <+: ar'.nodes.val)
+    (newFresh : ∀ x, ar.nodes.val.length ≤ x → ∀ nd, ar'.nodes.val[x]? = some nd →
+      ∃ k, nd = .Fresh k) :
+    NoNewVal (wArena ar) (wArena ar') := fun i w hi hw => by
+  have hi' : ar.nodes.val.length ≤ i := by simpa [wArena] using hi
+  obtain ⟨nd, hnd⟩ : ∃ nd, ar'.nodes.val[i]? = some nd := by
+    rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hw
+    cases h : ar'.nodes.val[i]? with
+    | none => simp [h] at hw
+    | some nd => exact ⟨nd, rfl⟩
+  obtain ⟨k, rfl⟩ := newFresh i hi' nd hnd
+  rw [wArena_plain hnd (by simp [decodeLeaf])] at hw
+  cases hw
+  first | rfl | simp [ofExtracted, isValueNode]
+
 set_option maxHeartbeats 3000000 in
 /-- **A non-collecting barrier keeps a coherent valuation**, with the extension `Ex` over the
 grown arena as the new environment and the reads after the barrier. -/
@@ -69,7 +85,7 @@ theorem cohBar_ex (R R' : Reads) {ar ar' : Arena} {st st' : MState}
   set fv := moveWord R' n0 st'
   set flv : Nat → FlagState := fun _ => (none, none)
   have pv' : PathVal (wArena ar') (Ex (wArena ar') n0 E ρ φ fv flv) (ρx (wArena ar') n0 E ρ φ fv flv) :=
-    extend_pathVal wf fu opq preW hn0 hc.pv
+    extend_pathVal wf fu opq preW hn0 hc.pv (nnvOfFresh pre newFresh |>.hnv hn0)
   have fv' : FlagsVal (wArena ar') (ρx (wArena ar') n0 E ρ φ fv flv) (φx (wArena ar') n0 E ρ φ fv flv) :=
     extend_flagsVal wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
@@ -141,7 +157,7 @@ theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
     (pre : ar.nodes.val <+: ar'.nodes.val)
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
-    (fv : Nat → BitVec 64) :
+    (nnv : NoNewVal (wArena ar) (wArena ar')) (fv : Nat → BitVec 64) :
     Coh Zn R ar' st
       (Ex (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)))
       (ρx (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)))
@@ -150,7 +166,7 @@ theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
   have hn0 : (wArena ar).length = ar.nodes.val.length := by simp [wArena]
   set n0 := ar.nodes.val.length with hn0def
   set flv : Nat → FlagState := fun _ => (none, none)
-  have pv' := extend_pathVal (φ := φ) (flv := flv) (fv := fv) wf fu opq preW hn0 hc.pv
+  have pv' := extend_pathVal (φ := φ) (flv := flv) (fv := fv) wf fu opq preW hn0 hc.pv (nnv.hnv hn0)
   have fv' := extend_flagsVal (flv := flv) (fv := fv) wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φx (wArena ar') n0 E ρ φ fv flv x = φ x := fun x hx => φx_old hx
@@ -180,7 +196,7 @@ the composer gives them words `fz` (the words the barrier's call returns, taken 
 `cm` / `ma`) and pins them. -/
 theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
     (c : CohAt Zn R hv cm ma pin lits (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
-    (fz : Nat → Option (BitVec 64))
+    (nnv : NoNewVal (wArena ar) (wArena ar')) (fz : Nat → Option (BitVec 64))
     (hfz : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧
       ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) :
     CohAt Zn R hv cm ma (fun x => (pin x).or (fz x)) lits (ar', st) := by
@@ -190,7 +206,7 @@ theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
   have ss : SStep (ar, st) (ar', st) := sstep_same stp rfl
   obtain ⟨ba', -⟩ := ss.2 ba no
   set fv : Nat → BitVec 64 := fun x => (fz x).getD 0
-  have hc' := cohGrow_fv R hc ba bm rb g.1 wf fu opq no sm fv
+  have hc' := cohGrow_fv R hc ba bm rb g.1 wf fu opq no sm nnv fv
   have ρold : ∀ x, x < ar.nodes.val.length →
       ρx (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)) x = ρ x :=
     fun x hx => ρx_old hx
@@ -350,8 +366,7 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
     obtain ⟨hy, ⟨k, hk⟩, hn⟩ := hy'
     obtain ⟨t, v, h1, h2⟩ := pairRepr E ρ φ hc y k hk hn
     refine ⟨t, v, ?_, ?_⟩
-    · show (if y < ar.nodes.val.length then E.valNode y else _) = _
-      rw [if_pos hy]; exact h1
+    · exact h1
     · rw [ρold y hy]; exact h2)
   -- the cover: an old state node is covered as before; a `Fresh` covers itself; a paired `Val`
   -- is live now
