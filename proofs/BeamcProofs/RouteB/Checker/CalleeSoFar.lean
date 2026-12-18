@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.Callee
 import BeamcProofs.Sim.OffKeep
+import BeamcProofs.RouteB.Checker.CalleeCallPost
 
 /-! # CALLEE `own`: `SoFar` along the callee's own edges (LV)
 
@@ -496,5 +497,90 @@ theorem edgeKeeps_tailFunc {s t : State W} {f : Nat} {m' : MState} {env : MachCo
     split at hl
     · cases hl
     · cases hl; exact hcsr r hr
+
+/-! ## Indirect tail jumps: `TailPost`, then the x-entry stub's stores
+
+`TailJmpInd` to a compiled function (`tailInd`) is `TailPost` followed by the x-entry's argument
+shift (`XEntryPost`): registers off the scratch and argument set kept, memory changed only at the x
+registers it stores (`xentryMem`: `ctx.x_regs` and the overflow buffer). -/
+
+/-- A register both the tail jump and the x-entry keep. -/
+def TailSafe (arch : MachEv.Arch) (n r : Nat) : Prop :=
+  r ∉ arch.havoc ∧ r ∉ arch.cArgs.take n ∧ (arch.cArgs.length < n → r ≠ arch.xScratch) ∧
+    r ≠ arch.xScratch2
+
+/-- With the frame down on both sides and the same frames, a caller root's location is the same. -/
+theorem frameLoc_down {u u' : State W} (hfr : u'.frames = u.frames) (h1 : u'.entered = false)
+    (h2 : u.entered = false) (j : Nat) (base : BitVec 64) (x : FLoc) :
+    frameLoc arch prog u' j base x = frameLoc arch prog u j base x := by
+  cases x with
+  | slot off => rfl
+  | reg r =>
+    have hy : youngerFrames arch u' j = youngerFrames arch u j := by
+      simp [youngerFrames, hfr, h1, h2]
+    show (match (youngerFrames arch u' j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r) =
+      (match (youngerFrames arch u j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r)
+    rw [hy]
+
+/-- **`EdgeKeeps` of `tailInd`** (frame down on both sides). Premises: `ctx`, the caller's register
+roots and its CSRs are `TailSafe` (arch facts: callee-saved and pinned registers are neither scratch
+nor argument registers), the heap view only grows, and every word the caller sees is apart from the
+x registers the stub stores (`ctx.x_regs` and the overflow buffer lie outside the stack and the heap:
+`Separated`, `XExtraPlaced`). -/
+theorem edgeKeeps_tailInd {s t : State W} {f n : Nat} {m₁ m' : MState} {env : MachConsts}
+    {ctxA xeA : BitVec 64} {xw : Nat → BitVec 64}
+    (tp : TailPost arch t.m env m₁) (xe : XEntryPost arch abi ctxA xeA xw n m₁ m')
+    (hctx : TailSafe arch n arch.ctxReg)
+    (hle : HeapView.Le (heapView arch prog (frameView false t))
+      (heapView arch prog (frameView false { t with m := m', func := f, entered := false })))
+    (hreg : ∀ i r, i ≤ s.frames.length → FLoc.reg r ∈ rowAt prog s i → TailSafe arch n r)
+    (hcsr : ∀ r ∈ arch.csrs, TailSafe arch n r)
+    (hstk : ∀ a, InStack arch s a → a % 8 = 0 → ∀ j < n - arch.cArgs.length,
+      BeamcProofs.Sim.F0.Apart8 (BitVec.ofNat 64 a) (xAddr abi ctxA xeA j))
+    (hrt : ∀ i x a, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      lvlLoc arch prog (frameView false t) 1 i x = .slot a → ∀ j < n - arch.cArgs.length,
+      BeamcProofs.Sim.F0.Apart8 a (xAddr abi ctxA xeA j))
+    (hlim : ∀ j < n - arch.cArgs.length, BeamcProofs.Sim.F0.Apart8
+      (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit)) (xAddr abi ctxA xeA j)) :
+    EdgeKeeps arch abi prog s (frameView false t)
+      (frameView false { t with m := m', func := f, entered := false }) := by
+  obtain ⟨htr, htm, -⟩ := tp
+  obtain ⟨-, -, hxr, -, hxm, -⟩ := xe
+  have hregs : ∀ r, TailSafe arch n r → m'.regs r = t.m.regs r :=
+    fun r ⟨h1, h2, h3, h4⟩ => (hxr r h2 h3 (fun _ => h4)).trans (htr r h1)
+  have rd : ∀ a, (∀ j < n - arch.cArgs.length, BeamcProofs.Sim.F0.Apart8 a (xAddr abi ctxA xeA j)) →
+      m'.mem.read64 a = t.m.mem.read64 a := by
+    intro a h
+    rw [hxm, xentryMem, BeamcProofs.RouteB.Checker.CalleeCallPost.read64_foldl_write64 a _ _ _ _
+      (fun j hj => h j (List.mem_range.mp hj)), htm]
+  change EdgeKeeps arch abi prog s { t with entered := false }
+    { t with m := m', func := f, entered := false }
+  have hrd : ∀ l, (∀ r, l = .reg r → TailSafe arch n r) → (∀ a, l = .slot a →
+      ∀ j < n - arch.cArgs.length, BeamcProofs.Sim.F0.Apart8 a (xAddr abi ctxA xeA j)) →
+      State.read { t with m := m', func := f, entered := false } l =
+        State.read { t with entered := false } l := by
+    intro l h1 h2
+    cases l with
+    | slot a => exact rd a (h2 a rfl)
+    | reg r => exact hregs r (h1 r rfl)
+  refine edgeKeeps_of_le (hregs _ hctx) rfl rfl rfl (frameLoc_down rfl rfl rfl) hle
+    (fun a ha h8 => rd _ (hstk a ha h8)) ?_ ?_ (rd _ hlim)
+  · intro i x hi hx
+    refine hrd _ (fun r hl => ?_) (fun a hl => hrt i x a hi hx hl)
+    cases x with
+    | slot off => simp [lvlLoc, frameLoc] at hl
+    | reg r' =>
+      unfold lvlLoc at hl
+      simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, frameLoc] at hl
+      split at hl
+      · cases hl
+      · cases hl; exact hreg i r hi hx
+  · intro r hr _
+    have h0 : frameLoc arch prog { t with entered := false } 0 0 (.reg r) = .reg r := by
+      simp [frameLoc, youngerFrames]
+    rw [h0]
+    exact hregs r (hcsr r hr)
 
 end BeamcProofs.RouteB.Checker.CalleeSoFar
