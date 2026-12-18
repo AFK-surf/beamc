@@ -34624,30 +34624,45 @@ def certcheck_mach.finish_barrier_loop0
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.finish_barrier_loop1.body
-  (terms : Slice Std.U32) (v : alloc.vec.Vec Std.U32) (t : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
+  (v : alloc.vec.Vec (Std.U32 × Std.U64)) (terms : Slice Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (ok1 : Bool) (t : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
   := do
   let i := Slice.len terms
   if t < i
   then
+    let s := alloc.vec.Vec.deref v1
     let i1 ← Slice.index_usize terms t
-    let v1 ← alloc.vec.Vec.push v i1
+    let b ← certcheck_mach.contains s i1
+    let ok2 ←
+      if b
+      then ok ok1
+      else
+        do
+        let s1 := alloc.vec.Vec.deref v
+        let i2 ← certcheck_mach.fact_of s1 i1
+        if i2 != core.num.U64.MAX
+        then ok false
+        else ok ok1
+    let v2 ← alloc.vec.Vec.push v1 i1
     let t1 ← t + 1#usize
-    ok (cont (v1, t1))
-  else ok (done v)
+    ok (cont (v2, ok2, t1))
+  else ok (done (v1, ok1))
 
 /-- [beamc_core::certcheck_mach::finish_barrier]: loop 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.finish_barrier_loop1
-  (v : alloc.vec.Vec Std.U32) (terms : Slice Std.U32) (t : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × Std.U64))
+  (terms : Slice Std.U32) (ok1 : Bool) (t : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
   := do
   loop
-    (fun (v1, t1) => certcheck_mach.finish_barrier_loop1.body terms v1 t1)
-    (v, t)
+    (fun (v2, ok2, t1) => certcheck_mach.finish_barrier_loop1.body v1 terms v2
+      ok2 t1)
+    (v, ok1, t)
 
 /-- [beamc_core::certcheck_mach::finish_barrier]: loop body 2:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -34730,8 +34745,10 @@ def certcheck_mach.finish_barrier
       | some c =>
         let st2 ← certcheck_mach.new_epoch st1
         let i3 := alloc.vec.Vec.len c
-        let v ← certcheck_mach.finish_barrier_loop1 st2.terms terms 0#usize
-        let (ar2, st3, ok2) ←
+        let (v, ok2) ←
+          certcheck_mach.finish_barrier_loop1 st2.terms st2.tags terms ok1
+            0#usize
+        let (ar2, st3, ok3) ←
           certcheck_mach.finish_barrier_loop2 ar1
             {
               st2
@@ -34740,10 +34757,10 @@ def certcheck_mach.finish_barrier
                 mem := c,
                 terms := v,
                 mem_facts := i3
-            } ws ok1 0#usize
+            } ws ok2 0#usize
         let v1 ←
           alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) st3.regs
-        ok (ok2, ar2, { st3 with epoch_regs := v1 }, { cur with step := i1 })
+        ok (ok3, ar2, { st3 with epoch_regs := v1 }, { cur with step := i1 })
     else ok (false, ar, st, cur)
   else ok (false, ar, st, cur)
 
