@@ -501,6 +501,15 @@ structure encode.verify.PreparedFunc where
   x86 : alloc.vec.Vec (Option encode.verify.Expect)
   a64 : alloc.vec.Vec (Option encode.verify.a64.Expect)
 
+/-- [beamc_core::mach_verify::linear::table::RtResult]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach_verify.linear.table.RtResult where
+| Own : mach_verify.linear.table.RtResult
+| Resolver : mach_verify.linear.table.RtResult
+| Fresh : mach_verify.linear.table.RtResult
+
 /-- [beamc_core::mach_verify::linear::table::RtKind]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -531,5 +540,11 @@ structure mach_verify.linear.table.RtEntry where
   may_exit : Bool
   admitted : Bool
   fetch_local : Bool
+  args : Std.U8
+  results : Std.U8
+  result : mach_verify.linear.table.RtResult
+  writes_heap : Bool
+  fail_sentinel : Option Std.U64
+  barrier : Std.U32
 
 end BeamcCore.Verify

@@ -31461,6 +31461,24 @@ def encode.verify.defined_symbol
   (out : encode.CompiledProgram) («name» : Str) : Result Bool := do
   encode.verify.defined_symbol_loop out «name» false 0#usize
 
+/-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_APPLY]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_APPLY : Std.U32 := 3#u32
+
 /-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -31519,7 +31537,7 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 13#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 14#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -31528,7 +31546,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 13#usize [
+    (Array.make 14#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -31538,7 +31556,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := true,
         may_exit := true,
         admitted := true,
-        fetch_local := false
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.GcAlloc,
@@ -31549,7 +31573,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.Raise,
@@ -31560,7 +31590,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := true,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.CallBifDirect,
@@ -31571,7 +31607,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
@@ -31582,7 +31624,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := true,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.GrowStack,
@@ -31593,7 +31641,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.MakeFun,
@@ -31604,7 +31658,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Fresh,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_MAKE_FUN
       },
       {
         key := abi_names.native_thunk.NativeThunk.ApplyFun,
@@ -31615,7 +31675,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_FUN
       },
       {
         key := abi_names.native_thunk.NativeThunk.Send,
@@ -31626,7 +31692,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
-        fetch_local := true
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.RecvPeek,
@@ -31637,7 +31709,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
-        fetch_local := false
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.RecvNext,
@@ -31648,7 +31726,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
-        fetch_local := false
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.RecvRemove,
@@ -31659,7 +31743,13 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
-        fetch_local := false
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
       },
       {
         key := abi_names.native_thunk.NativeThunk.RecvWait,
@@ -31670,7 +31760,30 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := true,
         may_exit := true,
         admitted := false,
-        fetch_local := false
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.ApplyMfa,
+        kind := mach_verify.linear.table.RtKind.Resolver,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_APPLY
       }
       ])
 
