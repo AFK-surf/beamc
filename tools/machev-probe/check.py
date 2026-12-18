@@ -284,13 +284,18 @@ def sep_check(e, stats, add_fail):
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
-def xextra_check(e, stats, add_fail):
+def xextra_check(e, stats, add_fail, buf_roots=0):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
     stack_lo), and the 240 buffer words are unchanged across the call: every row but `ApplyFun`
-    has `bufWrites = false` (abiTable_noBuffer_except); `ApplyFun` writes its captures past x15
-    there (`bufWrites` every word), so only its pin is checked (C17 compares the captures).
-    Undecided without the layout or an unreadable buffer."""
+    and `applyMfaPacked` has `bufWrites = false` and `liveX = 0` (abiTable_noBuffer_except).
+    `ApplyFun` writes its captures past x15 there (`bufWrites` every word), so only its pin is
+    checked (C17 compares the captures). `applyMfaPacked` writes no buffer word but roots
+    x_extra[0..arity-16) (`liveX` = the packed arity; `buf_roots` = arity - xRegs): at a packed
+    arity past x15 a collection may relocate those words (Relocated), so the frame is not compared
+    (counted `c22-buffer-rooted`); the probe reads only the buffer's digest, so the words past the roots
+    are not compared on their own either (TCB_UNTESTED U-APPLY-MFA-XEXTRA). Undecided without
+    the layout or an unreadable buffer."""
     a, b = (e.get("pre") or {}).get("xextra"), (e.get("post") or {}).get("xextra")
     if not a or not b or a.get("stack_lo") is None or a.get("buf") is None or b.get("buf") is None:
         stats[(e["callee"], "c22-undecided")] += 1
@@ -301,6 +306,8 @@ def xextra_check(e, stats, add_fail):
             add_fail("C22 XExtraSep pin", "at the %s ctx.x_extra %#x, Process.stack_lo %#x" % (when, x["x_extra"], x["stack_lo"] or 0))
     if e["callee"] == "rt.ApplyFun":
         stats[(e["callee"], "c22-buffer-written-row")] += 1
+    elif buf_roots > 0:
+        stats[(e["callee"], "c22-buffer-rooted")] += 1
     elif a["buf"] != b["buf"]:
         add_fail("C22 x_extra buffer frame", "the 240-word buffer at %#x changed across the call" % a["x_extra"])
 
@@ -837,7 +844,10 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
-        xextra_check(e, stats, fail)
+        # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
+        # argument 1, as C8 below; every other row with a model row has liveX 0)
+        lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
+        xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]))
         gcroom_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
