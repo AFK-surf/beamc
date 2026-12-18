@@ -81,7 +81,7 @@ VERDICTS = {
     "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "untested:U-RT-APPLYMFA-TERMS", "CallRt ApplyMfa (dynamic M:F(Args)) is not admitted and no probe clause reads it yet"),
     "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "untested:U-RT-APPLYMFA-TERMS", ""),
     "RowSem.applyMfa.terms.3": ("match vm, vf with", "untested:U-RT-APPLYMFA-TERMS", "badarg / undef / the MFA loop"),
-    "resolveMfa.1": ("arity ≤ abi.xMax", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured)"),
+    "resolveMfa.1": ("MfaArgsFit abi arity", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured); past xRegs the row has no successor (APPLY-ARITY-XREGS)"),
     "resolveMfa.2": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first (ROW-APPLY-NIF)"),
     "resolveMfa.3": ("¬ (prog.atomName modAtom = \"erlang\"", "probe:C11", "apply/2,3 never reaches the packed thunk's resolver as a builtin on hello88"),
     "resolveMfa.4": ("if F0Builtin", "probe:C11", "the gate / ADMITTED check"),

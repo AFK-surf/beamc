@@ -903,7 +903,8 @@ certified image the runtime gate fail-stops on it before returning (R-RT-BIF-GAT
 runs it and these arms are false for it. Call tracing (`:1628-1634`) is not modelled: a
 certified image has no tracer, as for `applyMfa`.
 `RowSem.applyMfa` (both `MfaSrc`s) and `RowSem.applyFun`'s export arm read this one text (#1773):
-the arguments through `xWord`, so up to `xMax` of them (APPLY-ARITY-XREGS closed). -/
+the arguments through `xWord`, at most `xRegs` of them while `MfaArgsFit` stands (APPLY-ARITY-XREGS
+stays open until the write-buffer PR drops it). -/
 def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (s : State W) (tr : Trace) (w₁ : W)
     (s' : State W) (modAtom funAtom arity : Nat) : Prop :=

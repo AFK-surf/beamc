@@ -236,7 +236,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
     show RowSem.pre arch abi prog (.applyMfa (.packed unpack) exportOf) sc
     refine ⟨m, f, args.length, by rw [arg1]; exact hunpack,
-      Nat.le_trans arityLe abi.xRegs_le, ?_, fun _ => ⟨vals, ?_⟩⟩
+      arityLe, ?_, fun _ => ⟨vals, ?_⟩⟩
     · -- an F0 builtin is not `erlang:apply/2,3`
       rintro ⟨hm, hf, ha⟩
       rw [hm, hf] at f0
