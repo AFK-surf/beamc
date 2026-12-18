@@ -22,11 +22,13 @@ otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
 erlc -o "$out/xwd" "$here/xhello.erl"
 ins=("$out/xwd/xhello.beam")
 for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
-# linked through ld-map.sh (beamc's own linker choice, plus the link map and a copy of the object
-# for linkdata.py), with the literal areas as the checker decodes them (BEAMC_DUMP_LITERAL_AREAS)
-LITPROBE_MAP="$out/otpboot.map" LITPROBE_OBJ="$out/otpboot-linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/otpboot-areas.json" \
+# linked with ld-map.sh as `cc` first on PATH (beamc's own linker choice and arguments, plus the
+# link map and a copy of the object for linkdata.py), with the literal areas as the checker
+# decodes them (BEAMC_DUMP_LITERAL_AREAS)
+mkdir -p "$out/ldmap" && ln -sf "$here/ld-map.sh" "$out/ldmap/cc"
+PATH="$out/ldmap:$PATH" LITPROBE_MAP="$out/otpboot.map" LITPROBE_OBJ="$out/otpboot-linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/otpboot-areas.json" \
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
-  --linker "$here/ld-map.sh" --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
   --keep-boot "$otp/bin/start.boot" --keep-module xhello \
   --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
   "${ins[@]}"

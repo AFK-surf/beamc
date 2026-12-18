@@ -123,9 +123,9 @@ native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request make
 checks that entry with the same clauses (`U-LOAD-USER-ENTRY`).
 
 **Literal data** (`linkdata.py`, on the same `otpboot.exe`; it closed `LINK-DATA-PROBE`, and it measures
-B3's `LIT-AREA-LOADED`). `xrun.sh` links the image through `ld-map.sh` (the linker beamc picks
-itself, `cc -fuse-ld=lld` when `ld.lld` is on `PATH`, plus `-Wl,-Map` and a copy of beamc's object
-as linked) and has the driver write the literal areas as the checker's `lits::decode` reads them
+B3's `LIT-AREA-LOADED`). `xrun.sh` links the image with `ld-map.sh` as `cc` first on `PATH`
+(beamc's own linker choice and arguments, passed through unchanged, plus `-Wl,-Map` and a copy of
+beamc's object as linked) and has the driver write the literal areas as the checker's `lits::decode` reads them
 (`BEAMC_DUMP_LITERAL_AREAS`, at the compiled image before the entry glue). Under gdb, stopped at the
 first `beamrt_call_xentry` (the runtime has started):
 - **LINK-DATA** (`TCB-LINK-DATA`, `NativeModel.LinkData`): every `beamc_lit_<n>` of the object is at
