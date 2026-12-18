@@ -50,6 +50,7 @@ theorem refInstr_with_of_none {p : ssa.SsaProgram} {f : ssa.SsaFunction} {ins : 
   case CallFun d fn args fail => cases fail <;> exact ok
   case CallApply d m fn args fail => cases fail <;> exact ok
   case CallDirect dsts c args exc => cases exc <;> exact ok
+  case Prim dsts op args fail => cases op <;> cases fail <;> exact ok
   all_goals exact ok
 
 /-- A terminator reads no table. -/
