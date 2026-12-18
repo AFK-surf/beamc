@@ -154,9 +154,11 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2⟩
-    show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
-    rw [heap]; exact sepOld.1
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_⟩
+    · show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
+      rw [heap]; exact sepOld.1
+    · show _ ≤ (m'.regs 13).toNat
+      rw [heap]; exact sepOld.2.2.2
 
 /-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
 same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no

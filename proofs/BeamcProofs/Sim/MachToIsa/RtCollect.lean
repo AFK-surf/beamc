@@ -158,7 +158,7 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       { ms with m := x86GrowM ms.m t', proc := proc' }) :
     RowSat Arch.x86 abi prog runtime signals row ms tr
       { ms with m := x86GrowM ms.m t', proc := proc' } := by
-  obtain ⟨hheap, hyoung, hctxs⟩ := hsep
+  obtain ⟨hheap, hyoung, hctxs, hyl⟩ := hsep
   -- A byte of a real `ctx` word the row does not write and that is not a root did not change.
   have ctxKeep : ∀ f, CtxReal abi f → row.ctxWrites f = false → ¬ RootField f →
       ∀ b : BitVec 64, (ctxAt abi ms f).toNat ≤ b.toNat → b.toNat < (ctxAt abi ms f).toNat + 8 →
@@ -219,7 +219,7 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     refine ⟨sem.reloc, sem.relocFn, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs, hyl⟩, sem.off, sem.bins,
       sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim
