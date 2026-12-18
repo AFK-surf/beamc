@@ -104,7 +104,7 @@ inductive X86ExternStep (code : List Std.U8) : X86St → X86St → Prop
 
 /-- **A literal's `lea r, [rip + d]` at `pc` on the linked image** (ISA-DATA-RELOC): its
 displacement field (`pc + 3`) is an `X86Pc32` data relocation (addend −4) to `S`, linked at `a`
-(`dataAddr S = some a`, `TCB-LINK-DATA`), and no other relocation patches its seven bytes. The
+(`dataAddr S = some a`, `TCB-LINK` `LINK-DATA`), and no other relocation patches its seven bytes. The
 linker writes `d` so that `pc + 7 + d` is `a`. -/
 def X86DataLeaAt (code : List Std.U8) (relocs : List Reloc)
     (dataAddr : String → Option (BitVec 64)) (pc : Nat) (r : Std.U8) (a : BitVec 64) : Prop :=

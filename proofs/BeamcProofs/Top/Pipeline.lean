@@ -225,7 +225,7 @@ structure Image where
   a proof. `DriverAgrees` does not tie it to the compiled image: the driver's entry glue
   (`obj_startup::replace`) shifts the `.rodata` symbols after a repacked table, so the written
   object's offsets differ from the image's (OPEN `LIT-SYMS-POST-GLUE`, which gates lifting
-  reason 69). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK-DATA`). -/
+  reason 69). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
   dataSyms : String → Option (Nat × Nat) := fun _ => none
 
 /-- A section's index in `Image.dataSyms` / `Linkage.dataBase`. -/
