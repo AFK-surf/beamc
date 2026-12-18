@@ -147,6 +147,15 @@ def decode(w):
             # FullRepr.ref: only the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
             # (`heap.rs` `make_ref`); the one- and four-word layouts are "ref?"
             kinds.add(("ref" if hw >> 6 == 2 else "ref?", nested))
+        elif k == "resourcebin":
+            # FullRepr.resource: `[hdr(HDR_RESOURCE_BIN, 2)][*ResourceHdr][aux]`, the identity the
+            # header's `ref_id` at `+40` (`RESOURCE_REF_ID_OFFSET`, `nif/resource.rs`); "resource?"
+            # when the layout differs or the header is unreadable
+            hdr = rd64(p + 8)
+            rid = rd64(hdr + 40) if hdr is not None else None
+            if hdr is None:
+                trunc = True; continue
+            kinds.add(("resource" if hw >> 6 == 2 and rid is not None else "resource?", nested))
         elif k == "export":
             # FullRepr.exportFun: header arity 3, atoms, arity small below 256
             m, f, aw = rd64(p + 8), rd64(p + 16), rd64(p + 24)

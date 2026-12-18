@@ -110,6 +110,12 @@ theorem ref_header_matches_abi : abi.HDR_REF = ok ⟨BitVec.ofNat 64 hdrRef⟩ :
   simp only [abi.HDR_REF, hdrRef]
   rfl
 
+/-- The resource header subtag `FullRepr.resource` uses is the extracted `HDR_RESOURCE_BIN`. -/
+theorem resource_header_matches_abi :
+    abi.HDR_RESOURCE_BIN = ok ⟨BitVec.ofNat 64 hdrResourceBin⟩ := by
+  simp only [abi.HDR_RESOURCE_BIN, hdrResourceBin]
+  rfl
+
 /-- `encodePort n = (n << IMMED2_SHIFT) | TAG_PORT` (`Eterm::from_port`): the port tag `FullRepr.port`
 uses is the extracted `TAG_PORT`. -/
 theorem port_tag_matches_abi : abi.TAG_PORT.val = 0x7 := by

@@ -249,6 +249,8 @@ injective (`makeHeader` itself wraps modulo `2 ^ 64`, like the Rust shift). -/
 def makeHeader (subtag arity : Nat) : UInt64 := UInt64.ofNat (arity * 64 + subtag)
 
 def hdrTuple : Nat := 0x00
+/-- `abi::HDR_RESOURCE_BIN` (`0x01 << 2`): a resource term (`term.rs` `HDR_RESOURCE_BIN`). -/
+def hdrResourceBin : Nat := 0x04
 /-- `abi::HDR_REF` (`0x04 << 2`): a local reference (`term.rs` `HDR_REF`). -/
 def hdrRef : Nat := 0x10
 def hdrBignumPos : Nat := 0x08

@@ -113,6 +113,7 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | hamtMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | exportFun al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | ref al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | resource al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | port hn => rw [bv_port_toNat hn]; simp only [reprTag]; omega
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
@@ -195,6 +196,7 @@ theorem FullRepr.mapSorted {h : HeapView} :
     exact ⟨canonPairs_asc _, canonPairs_sorted (HamtKids.mapSorted kids)⟩
   | _, _, .exportFun .. => by simp [MapSorted, MapSortedList]
   | _, _, .ref .. => by simp [MapSorted]
+  | _, _, .resource .. => by simp [MapSorted]
   | _, _, .port .. => by simp [MapSorted]
 
 theorem FullReprElems.mapSorted {h : HeapView} :
@@ -241,6 +243,7 @@ theorem FullRepr.exactEq_self {h : HeapView} :
   | _, _, .exportFun .. => by
     rw [FullVal.exactEq.eq_def]; simp [FullVal.exactEqList]
   | _, _, .ref .. => by rw [FullVal.exactEq.eq_def]; simp
+  | _, _, .resource .. => by rw [FullVal.exactEq.eq_def]; simp
   | _, _, .port .. => by rw [FullVal.exactEq.eq_def]; simp
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
@@ -365,6 +368,7 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | hamtMap => simp [reprTag] at t
   | exportFun => simp [reprTag] at t
   | ref => simp [reprTag] at t
+  | resource => simp [reprTag] at t
   | port hn => exact wordU_port hn
 
 /-- `=:=` on an immediate value is equality. -/
