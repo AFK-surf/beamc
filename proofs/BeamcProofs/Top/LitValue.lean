@@ -90,7 +90,7 @@ memory `m` holds the literal areas as the extracted checker decodes them, at the
 addresses of `beamc_pure_literals` / `beamc_literal_storage` (V5 P1-3), references resolved; each
 area 8-aligned and ending below `2^64` (V5 P1-4: where the loader maps it). -/
 def LitAreaLoaded (link : Frontend.Linkage) (out : encode.CompiledProgram) (m : Mem) : Prop :=
-  ∀ areas, encode.verify.lits.decode out = ok (.Ok areas) →
+  ∀ areas, encode.verify.lits.decode out = .ok (.Ok areas) →
     (areas.ro.val ≠ [] → ∃ a, symAddr link "beamc_pure_literals" = some a ∧ a % 8 = 0 ∧
         a + 8 * areas.ro.val.length ≤ 2 ^ 64 ∧
         ∀ i (w : Std.U64), areas.ro.val[i]? = some w → m (a + 8 * i) = some (UInt64.ofNat w.val)) ∧
@@ -137,15 +137,15 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {obj : Image}
     {link : Frontend.Linkage} {h : HeapView} {n : Std.U32}
     (lits : prog.literals = p.literals) (recs : prog.records = p.records)
-    (checked : encode.verify.lits.check prog out = ok (.Ok ()))
+    (checked : encode.verify.lits.check prog out = .ok (.Ok ()))
     (glue : obj.dataSyms = (Image.ofProgram out).dataSyms)
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : LitAreaLoaded link out area)
     (sees : ∀ a x, area a = some x → h.stable a = some x)
     (kinds : LitKindsCovered p n.val)
-    (used : ∃ f ∈ prog.functions.val, ∃ r, mach.MachOp.LeaSym r (.Literal n) ∈ f.ops.val)
-    (pointer : ∀ node, p.literals.val[n.val]? = some node → encode.verify.lits.immediate node = ok none) :
+    (used : ∃ f ∈ prog.functions.val, ∃ r, beamc_core.mach.MachOp.LeaSym r (.Literal n) ∈ f.ops.val)
+    (pointer : ∀ node, p.literals.val[n.val]? = some node → encode.verify.lits.immediate node = .ok none) :
     ∃ a, link.dataAddr (symRefName prog (.Literal n)) = some a ∧ LitWordRepr h p n.val a := by
   sorry
 
