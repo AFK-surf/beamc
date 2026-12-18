@@ -67,6 +67,8 @@ def snap():
     if LAYOUT is not None and "pending_exit" in LAYOUT:
         pb = rd(r["r15"] + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
         out["pe"] = pb.hex() if pb else None
+        if "id" in LAYOUT:
+            out["pid"] = rd64(r["r15"] + LAYOUT["id"])
     return out
 
 def where(pc):
@@ -948,7 +950,6 @@ class C12Fin(gdb.FinishBreakpoint):
         try:
             pid, now = c12_pid(self.p), c12_pe(self.p)
             c12_last_pe[pid] = now
-
             if now != self.pre:
                 c12_set_in_fetch[pid] = now
                 OUT.write(json.dumps({"c12": {"pid": pid, "caller": self.caller,

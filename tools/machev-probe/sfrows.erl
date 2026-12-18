@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         relocfn_outer/1, relocfn_inner/2, exit_victim/2]).
+         relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -80,8 +80,17 @@ exit_rows() ->
     receive {victim_started, P} -> ok end,
     exit(P, sf_exit_signal),
     R = receive {'EXIT', P, Why} -> Why end,
+    %% the exit fetched inside an ApplyMfaPacked call: erlang:exit/2 to itself through
+    %% erlang:apply/3 (a process not trapping exits takes its own signal and dies in the BIF)
+    Q = spawn_link(?MODULE, self_exit_victim, [3]),
+    R2 = receive {'EXIT', Q, Why2} -> Why2 end,
     process_flag(trap_exit, Old),
-    R.
+    {R, R2}.
+%% a loop, not a tail call: a cold function's apply takes the ApplyMfa thunk, not ApplyMfaPacked
+self_exit_victim(N) ->
+    {F, A} = case N of 0 -> {exit, [self(), sf_self_exit]}; _ -> {phash2, [N]} end,
+    _ = erlang:apply(id(erlang), id(F), A),
+    self_exit_victim(N - 1).
 exit_victim(Parent, 0) ->
     Parent ! {victim_started, self()},
     exit_victim(Parent, 1);

@@ -996,10 +996,16 @@ def main():
                c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
     # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
     # of a certified runtime entry (Yield, Raise, ApplyMfaPacked) entered with no pending exit
-    # that returns to compiled code returns with no pending exit (an exit the call fetches ends
-    # the process inside it: Yield scheduler.rs:2319-2327, ApplyMfaPacked exports.rs:1555-1557;
-    # Raise fetches nothing). A2, observed only: RecvPeek's fast path may return with an exit
-    # pending (asm_ctx.rs:5519; not a certified row).
+    # that returns to compiled code returns with no pending exit. Yield: the scheduler's
+    # `prepare_slice` fetches the signals and finalizes a process with an exit pending. Raise
+    # fetches nothing. ApplyMfaPacked: for the admitted builtins only (none of them fetches
+    # signals, R-RT-ROW-DATA's fetch_local reading; a trapping BIF returns BLOCK to the scheduler,
+    # whose `prepare_slice` fetches and finalizes); `collect_at_call` fetches nothing, so
+    # `resolve_mfa_impl`'s pending check stops only an exit pending at the entry, outside A1.
+    # Known counterexample, not admitted: erlang:suspend_process/2 fetches signals (`bif.rs`
+    # `suspend_process`) and can return to compiled code with an exit pending; the probe checks
+    # every call, so a corpus that reaches it turns A1 red, as it should. A2, observed only:
+    # RecvPeek's fast path may return with an exit pending (`asm_ctx.rs`; not a certified row).
     # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
     # decides; the payload bytes of None are whatever the field last held
     def pending(h):
@@ -1025,12 +1031,26 @@ def main():
                 xc[(c, "checked")] += 1
         elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
             xc[(c, "returned-pending")] += 1
+    # the kill samples A1 relies on: an exit fetch_signals set during a call of the row (C12's
+    # record: the process's last runtime entry is the row's thunk) and the process's last call
+    # event is of that row and did not return (the process ended inside it)
+    # (the packed thunk resolves through the ApplyMfa helper, the last entry C12 records for it)
+    ROW_KEY = {"rt.Yield": ("Yield",), "thunk.applyMfaPacked": ("ApplyMfaPacked", "ApplyMfa"), "rt.Raise": ("Raise",)}
+    last_ev = {}
+    for e in evs:
+        pid = e["pre"].get("pid")
+        if pid is not None and (pid not in last_ev or e["id"] > last_ev[pid]["id"]):
+            last_ev[pid] = e
+    for cs in c12_sets:
+        e = last_ev.get(cs.get("pid"))
+        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
+            xc[(e["callee"], "killed-in-call")] += 1
     if not any(e["pre"].get("pe") is not None for e in evs):
         print("- exit clause A1 not checked: no pending_exit read (the layout lacks it)")
     else:
         print("- exit clause A1 (Yield / Raise / ApplyMfaPacked entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
-              ("; ".join("%s checked %d, ended in the call %d, entered with an exit pending %d, unread %d" %
-                         (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
+              ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
+                         (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
                sum(v for (c, k), v in xc.items() if k == "returned-pending")))
     for k in sorted(k for k in fails if k[0] == "exit"):
         print("## exit / %s: %d" % (k[1], len(fails[k])))
