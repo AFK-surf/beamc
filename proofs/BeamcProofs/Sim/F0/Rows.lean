@@ -57,7 +57,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ ∧
         s'.proc.mailbox = s.proc.mailbox := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take, -⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
   have g : (osBodyRow false false writes liveX sem).TouchesBuf abi s.m → XExtraSep abi prog s := fun h => absurd h
     (AbiRow.not_touchesBuf (fun _ => rfl) (by first | exact hlive | exact Nat.zero_le _))
   obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
@@ -191,7 +191,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
       ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow) s tr s') :
     GrowRow arch abi prog s s' ∧ tr = [] := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
+    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take, -⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
   have g : ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow).TouchesBuf abi s.m → XExtraSep abi prog s := fun h => absurd h
     (AbiRow.not_touchesBuf (fun _ => rfl) (by first | exact hlive | exact Nat.zero_le _))
   obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal

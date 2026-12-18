@@ -1286,7 +1286,17 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
     ((row.TouchesBuf abi s.m → XExtraSep abi prog s) → ReprKept arch prog s s') ∧
     s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
-    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
+    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox ∧
+    -- **R-RT-NC-VIEW** (12-19 new row text, RC, lead ruling 12-18 19:43): a row that does not
+    -- collect changes no stable word of the heap view and no published binary byte; the heap
+    -- register only rises (`grow`: only `ctx.stack_limit`, `exports.rs:952-971`, `:969`; `Raise`:
+    -- `raise_impl` writes the `ctx` exception words and the Rust `Vec` `raw_trace`,
+    -- `exports.rs:58-76`, `:1073-1081`, `gc.rs:2342-2346`; `BifCmp`, whose row arrives with #1762:
+    -- `cmp_impl` neither allocates nor writes, `exports.rs:1175-1186`). A row admitted later as
+    -- not collecting brings the same runtime evidence first (`abiTable_nonCollecting`). Guarded
+    -- like `ReprKept` (#1949): it implies `ReprKept` (`FullRepr.mono`).
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
+      (heapView arch prog s).Le (heapView arch prog s'))) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
     (if row.mayExhaust then
@@ -1318,6 +1328,17 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (XExtraPlaced abi s → XExtraPlaced abi s') ∧
     -- A row keeps the heap register word-aligned (R-RT-SEPARATED, HEAP-ALIGN).
     HeapAlignKept arch s s'
+
+/-- **VIEW-PIN across a non-collecting row** (R-RT-NC-VIEW): the heap view only grows. -/
+theorem RowSat.viewLe_of_nc {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {signals : W → List FullVal → Option FullVal → W → Prop} {row : AbiRow} {s : State W}
+    {tr : Trace} {s' : State W} (h : RowSat arch abi prog runtime signals row s tr s')
+    (nc : row.collects = false) (hg : row.TouchesBuf abi s.m → XExtraSep abi prog s) :
+    (heapView arch prog s).Le (heapView arch prog s') := by
+  unfold RowSat at h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hif, -⟩ := h
+  rw [nc, if_neg Bool.false_ne_true] at hif
+  exact hif.2.2.2.2.2.2 hg
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -1605,6 +1626,18 @@ theorem abiTable_applyMfaPacked_noBufWrite (arch : Arch) (thunkOf : Nat → Opti
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (j : Nat) :
     ((abiTable (W := W) arch thunkOf unpack exportOf).row (.thunk .applyMfaPacked)).bufWrites j =
       false := rfl
+
+/-- **The non-collecting rows are exactly `Raise` and `GrowStack`** (tripwire, Fable P2 on #1955):
+`RowSat`'s non-collecting branch carries R-RT-NC-VIEW (the heap view only grows), trusted per row
+on beamrt evidence (README R-RT-TABLE). A PR that makes another row of `abiTable` non-collecting
+breaks this theorem, and must bring that row's evidence and probe coverage (`U-RT-NC-VIEW`). -/
+theorem abiTable_nonCollecting (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee)
+    (h : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = false) :
+    c = .rt .Raise ∨ c = .grow := by
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
+    first | exact Or.inl rfl | exact Or.inr rfl | exact absurd h (by rw [Bool.not_eq_false]; rfl)
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
