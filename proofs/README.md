@@ -152,7 +152,7 @@ only.
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
 - `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
 - `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.
-- `model.LoadsImage obj …`, eight trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT), `linkData` (TCB-LINK-DATA, layout only: each literal symbol at its data section's load address plus its offset in the object, `model.link.dataAddr S = dataBase sec + off`; the literal's value there is proved, OPEN LIT-VALUE-FROM-VERIFY).
+- `model.LoadsImage obj …`, eight trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT), `linkData` (TCB-LINK named clause LINK-DATA, formerly TCB-LINK-DATA, layout only: each literal symbol at its data section's load address plus its offset in the object, `model.link.dataAddr S = dataBase sec + off`; the literal's value there is proved, OPEN LIT-VALUE-FROM-VERIFY).
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
 - only programs the narrow certified build accepts (item 2); a module's literals are read only by `move {literal, i} -> x` (#1743), with every pool node narrow; a pointer literal is then refused by selection's linear check (uncovered `ConstLiteral`) before cert-69, so only immediate literals pass until ISA-DATA-RELOC (SCOPE_REJECT cert-69).
@@ -219,7 +219,7 @@ Reservations, each with its row:
    APPLY-CALLEE-AGREE, V5). Cross-module calls are refused in the narrow build.
 7. **Stack growth.** `grow_stack` is outside the certified runtime callees until STACK-EXIT
    (`1c6c9535`, scope narrowing): stack exhaustion is not modelled as a terminal.
-8. **Trusted base.** TCB rows (13 with THUNK-RETURN, TCB-ORCH-FUNINDEX and TCB-LINK-DATA) and META-LOAD / META-RT / META-DRIVER clauses
+8. **Trusted base.** TCB rows (12 with THUNK-RETURN and TCB-ORCH-FUNINDEX; LINK-DATA, formerly TCB-LINK-DATA, is a named clause of TCB-LINK) and META-LOAD / META-RT / META-DRIVER clauses
    (META-DRIVER includes, since the FunT switch #1823, `DriverAgrees`' `obj.localFuns = img.localFuns`:
    the driver leaves the linked local fun rows and their FunT indices as `finish_checked` linked them)
    (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
