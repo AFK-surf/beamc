@@ -123,7 +123,13 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ | ⟨select, rfl⟩
+    rotate_left 6
+    · rw [LiftGuard.source_fetch_select runtime folded s fetched] at stepped
+      unfold LiftGuard.SourceSelect.step at stepped
+      split at stepped
+      · exact jump_uncaught clear stepped
+      · cases stepped
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_uncaught clear stepped
     · simp only [FullBeam.exec] at stepped

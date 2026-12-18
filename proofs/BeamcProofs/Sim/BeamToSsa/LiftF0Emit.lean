@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Sim.BeamToSsa.LiftF0Split
 import BeamcProofs.Sim.BeamToSsa.LiftAdmit
+import BeamcProofs.Sim.BeamToSsa.LiftSelectKeys
 
 /-! The lifter's emitters on admitted instructions: they append only F0 rows, write only F0
 terminators, may open fresh empty rows (a test's continuation), and leave the block numbering of
@@ -1203,10 +1204,123 @@ theorem emit_jump : EmitOk specJump := by
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact (Steps.refl good).lifted
 
+set_option hygiene false in
+/-- A failed step of `lift_select` hands back the state after the subject read. -/
+local macro "select_err" : tactic => `(tactic| (
+  simp only [core.result.Result.Insts.CoreOpsTry.branch] at *
+  first
+  | (obtain rfl := Result.ok_injective cfRun)
+  | (obtain rfl := Result.ok_injective cf1Run)
+  | (obtain rfl := Result.ok_injective cf2Run)
+  simp only at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact step1.lifted))
+
+/-- **`lift_select` on a narrow `select_val`**: it reads the subject (an x register), resolves the
+default and the case labels without touching the state, and, every key taking the table path,
+closes the row with one `Switch`. -/
+theorem select_f0 (s : FnLift) (input : LiftInput) (idx : Usize) (ins : beam.BeamInstr)
+    (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins) (good : Good direct s) :
+    Post (FnLift.lift_select s input idx) (fun out => Lifted direct s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_select at run
+  obtain ⟨ins', indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
+  obtain rfl : ins = ins' := Option.some.inj (atIdx.symm.trans (by rw [insEq]; exact List.getElem?_eq_getElem inside))
+  obtain ⟨r, f, l, args, _, keys, _⟩ := shape
+  obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  have a0Is : a0 = .XReg r := by
+    obtain ⟨_, a0Eq⟩ := vidx_ok _ _ _ a0Run
+    rw [a0Eq]; simp [args]
+  subst a0Is
+  obtain ⟨⟨rr, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step1 : Steps direct s s1 := read_f0 s input (.XReg r) idx trivial good _ readRun
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases rr with
+  | Err e => select_err
+  | Ok v =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    simp only at run
+    obtain ⟨a2, a2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    have a2Is : a2 = .List l := by
+      obtain ⟨_, a2Eq⟩ := vidx_ok _ _ _ a2Run
+      rw [a2Eq]; simp [args]
+    subst a2Is
+    obtain ⟨sl, slRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have slVal : sl.val = l.val := by
+      simp only [ssa.lift.list_of] at slRun
+      obtain rfl := (Result.ok_injective slRun).symm
+      exact BeamcProofs.Ssa.deref_val l
+    obtain ⟨a1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨lab, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨r1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r1 with
+    | Err e => select_err
+    | Ok val1 =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      obtain ⟨db, dargs⟩ := val1
+      simp only at run
+      obtain ⟨r2, scRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r2 with
+      | Err e => select_err
+      | Ok val2 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+        obtain rfl := Result.ok_injective cf2Run
+        obtain ⟨cases, allKeys⟩ := val2
+        have keys' : LiftSelectKeys.SwitchKeys sl.val := by rw [slVal]; exact Admitted.selectVal_keys keys
+        obtain ⟨rfl, _, _⟩ := LiftSelectKeys.switch_cases_keys keys' scRun
+        simp only [if_true] at run
+        obtain ⟨kind, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        unfold ssa.lift.finish_switch at finRun
+        exact ⟨(close_steps step1.1 _ (by trivial) finRun).1, step1.2.1⟩
+
+/-- `select_val`: the table dispatch closes the row with a `Switch` to label blocks. -/
+theorem emit_selectVal : EmitOk specSelectVal := by
+  emit_start
+  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa [specSelectVal] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  -- the dispatcher hands 59 to `lift_guard`, whose 59 arm is `lift_select`
+  have step : Lifted direct s s1 := by
+    have run := guardRun
+    unfold FnLift.lift_guard at run
+    reduce_at run
+    obtain ⟨⟨r, s2⟩, selRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step0 := select_f0 (direct := direct) s input idx ins atIdx shape good _ selRun
+    forward_state <;> exact step0
+  forward_state <;> exact step
+
+/-- `select_tuple_arity`: the table dispatch (kind `TupleArity`) closes the row with a `Switch` to label blocks. -/
+theorem emit_selectTupleArity : EmitOk specSelectTupleArity := by
+  emit_start
+  have h : ins.opcode = 60#u16 := UScalar.eq_of_val_eq (by simpa [specSelectTupleArity] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  -- the dispatcher hands 60 to `lift_guard`, whose 60 arm is `lift_select`
+  have step : Lifted direct s s1 := by
+    have run := guardRun
+    unfold FnLift.lift_guard at run
+    reduce_at run
+    obtain ⟨⟨r, s2⟩, selRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step0 := select_f0 (direct := direct) s input idx ins atIdx shape good _ selRun
+    forward_state <;> exact step0
+  forward_state <;> exact step
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
-    emit_move emit_callExtOnly emit_line emit_testHeap emit_jump (fun _ member => emit_test member)
+    emit_move emit_callExtOnly emit_line emit_testHeap emit_jump emit_selectVal emit_selectTupleArity
+    (fun _ member => emit_test member)
 
 /-- One admitted instruction keeps the rows good and the frame. -/
 theorem lift_instr_f0 (s : FnLift) (input : LiftInput) (idx b : Usize)

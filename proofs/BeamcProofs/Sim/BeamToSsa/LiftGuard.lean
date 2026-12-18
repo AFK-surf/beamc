@@ -544,6 +544,23 @@ private def selectCases (ctx : Frontend.Context) : List beam.BeamArg →
     return ((← ctx.src key), (← ctx.jumpTarget label)) :: (← selectCases ctx tail)
   | _ => some []
 
+/-- The case list decodes when every key (even position, with a label after it) is a source and
+every label (odd position) a jump target. -/
+theorem selectCases_isSome (ctx : Frontend.Context) : ∀ (l : List beam.BeamArg),
+    (∀ (m : Nat) (a : beam.BeamArg), m % 2 = 0 → m + 1 < l.length → l[m]? = some a → (ctx.src a).isSome) →
+    (∀ (m : Nat) (a : beam.BeamArg), m % 2 = 1 → l[m]? = some a → (ctx.jumpTarget a).isSome) →
+    (selectCases ctx l).isSome
+  | [], _, _ => by simp [selectCases]
+  | [_], _, _ => by simp [selectCases]
+  | key :: label :: tail, keys, labels => by
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (keys 0 key rfl (by simp) rfl)
+    obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp (labels 1 label rfl rfl)
+    have rest := selectCases_isSome ctx tail
+      (fun m a even inside at' => keys (m + 2) a (by omega) (by simp; omega) (by simpa using at'))
+      (fun m a odd at' => labels (m + 2) a (by omega) (by simpa using at'))
+    obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp rest
+    simp [selectCases, hk, hp, hcs]
+
 def decodeSelect (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceSelect := do
   let kind ← match ins.opcode.val with
     | 59 => some ssa.SwitchKind.Exact
@@ -776,6 +793,24 @@ def projectSource (link : Frontend.Linkage) (module : beam.BeamModule)
   match Frontend.projectModule link module literals with
   | some original => some (.reference original)
   | none => extendedModule link module literals
+
+/-- **A module projects** (through the reference projection, or else the extended source) when its
+tables are accepted, every instruction lowers under `lowerSource`, and its export / local fun
+tables build (`Frontend.moduleTables_some`). -/
+theorem projectSource_isSome {link : Frontend.Linkage} {module : beam.BeamModule}
+    {literals : List (Option FullVal)} {ctx : Frontend.Context}
+    (accepted : Frontend.tablesAccepted module = true)
+    (hctx : Frontend.moduleContext link module literals = some ctx)
+    (pieces : (sourcePieces ctx).isSome)
+    (tables : ∃ entries fs, (sourceLowering% exportEntries) ctx = some entries ∧
+      (sourceLowering% localFunEntries) ctx = some fs ∧ (List.map Prod.fst entries).Nodup) :
+    (projectSource link module literals).isSome := by
+  unfold projectSource
+  split
+  · rfl
+  · obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.mp pieces
+    obtain ⟨entries, fs, he, hf, nd⟩ := tables
+    simp [extendedModule, accepted, hctx, hps, he, hf, nd]
 
 theorem project_source_reference {link : Frontend.Linkage} {module : beam.BeamModule}
     {literals : List (Option FullVal)} {p : FullBeam.Program}

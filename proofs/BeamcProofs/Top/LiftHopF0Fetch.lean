@@ -244,7 +244,8 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ arg, instruction = .reference (.ret arg)) ∨
     (∃ op args dsts fail, instruction = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
-    (∃ target args mode, instruction = .reference (.callLocal target args mode)) :=
+    (∃ target args mode, instruction = .reference (.callLocal target args mode)) ∨
+    (∃ select, instruction = .select select) :=
   (f0_fetch_admitted setting allowed fetched).fetchShape
 
 /-! ### No F0 shape suspends -/
@@ -319,7 +320,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSusp
     (h : LiftAdmitKinds.AdmittedSource (.reference ins)) :
     Suspends (FullBeam.exec runtime p s ins) = false := by
   rcases h.fetchShape with ⟨pc, hi⟩ | ⟨cls, reason, trace, hi⟩ | ⟨arg, hi⟩ |
-      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ <;> cases hi
+      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ | ⟨sel, hi⟩ <;> cases hi
   · exact jump_suspends _ _ _
   · simp only [FullBeam.exec]
     split
@@ -367,11 +368,20 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
     cases blocked
   | some instruction =>
     have adm := f0_fetch_admitted setting allowed fetched
-    obtain ⟨ins, rfl⟩ := adm.reference
-    have quiet := adm.neverSuspends runtime folded.tables s
-    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
-    rw [blocked] at quiet
-    cases quiet
+    cases instruction with
+    | reference ins =>
+      have quiet := adm.neverSuspends runtime folded.tables s
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
+      rw [blocked] at quiet
+      cases quiet
+    | select select =>
+      rw [LiftGuard.source_fetch_select runtime folded s fetched] at blocked
+      unfold LiftGuard.SourceSelect.step at blocked
+      split at blocked
+      · unfold FullMachine.jump at blocked
+        split at blocked <;> cases blocked
+      · cases blocked
+    | _ => cases adm
 
 
 /-- A frame placement keeps both sides in the same module. -/
@@ -691,7 +701,13 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ | ⟨select, rfl⟩
+    rotate_left 6
+    · rw [LiftGuard.source_fetch_select runtime folded s fetched] at stepped
+      unfold LiftGuard.SourceSelect.step at stepped
+      split at stepped
+      · exact jump_unhandled clear stepped
+      · cases stepped
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_unhandled clear stepped
     · simp only [FullBeam.exec] at stepped

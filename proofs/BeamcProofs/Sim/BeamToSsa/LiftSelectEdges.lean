@@ -134,4 +134,70 @@ theorem select_val_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : bea
     obtain rfl := Result.ok_injective (listed.symm.trans listRun)
     exact cases m c label (by simp; omega) (by simp; omega) caseAt named
 
+/-- The `select_tuple_arity` case-label loop is the `select_val` one. -/
+theorem loop48_eq (v : alloc.vec.Vec U32) (l : Slice beam.BeamArg) (k : Usize) :
+    FnLift.effect_of_loop48 v l k = FnLift.effect_of_loop47 v l k := by
+  unfold FnLift.effect_of_loop48 FnLift.effect_of_loop47
+  rfl
+
+/-- The `effect_of` of a `select_tuple_arity` lists its failure label and the label of every
+case. -/
+theorem select_arity_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
+    (atIndex : input.m.code.val[j.val]? = some ins) (select : ins.opcode = 60#u16)
+    {e0 : BeamcCore.Lift.ssa.lift.Eff} (run : FnLift.effect_of s input j = ok (.Ok e0)) :
+    (∀ (a : beam.BeamArg) (label : U32), ins.args.val[1]? = some a → ssa.lift.label_of a = ok label →
+      label ∈ e0.edges.val) ∧
+    ∀ (a : beam.BeamArg) (cases : Slice beam.BeamArg) (m : Nat) (c : beam.BeamArg) (label : U32),
+      ins.args.val[2]? = some a → ssa.lift.list_of a = ok cases → m % 2 = 1 → cases.val[m]? = some c →
+      ssa.lift.label_of c = ok label → label ∈ e0.edges.val := by
+  unfold FnLift.effect_of at run
+  rw [LiftRegisters.indexed_of_getElem? _ _ _ atIndex, bind_ok] at run
+  obtain ⟨e, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [select] at run
+  reduce_at run
+  obtain ⟨a0, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨a1, a1At, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨fail, failRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨v, push, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨a2, a2At, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨l, listRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨v1, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
+  rw [loop48_eq] at loopRun
+  obtain ⟨pre, cases⟩ := loop47_labels loopRun
+  have vVal := BeamcProofs.Ssa.push_ok _ _ _ push
+  refine ⟨fun a label found named => ?_, fun a cs m c label found listed odd caseAt named => ?_⟩
+  · have : a = a1 := by
+      obtain ⟨inside1, a1Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a1At
+      have h : ins.args.val[(1#usize).val]? = some a1 := by rw [List.getElem?_eq_getElem inside1, a1Val]
+      change ins.args.val[1]? = some a1 at h
+      rw [h] at found
+      exact (Option.some.inj found).symm
+    subst this
+    obtain rfl := Result.ok_injective (named.symm.trans failRun)
+    exact pre.subset (by rw [vVal]; exact List.mem_append_right _ (List.mem_singleton_self _))
+  · have : a = a2 := by
+      obtain ⟨inside2, a2Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a2At
+      have h : ins.args.val[(2#usize).val]? = some a2 := by rw [List.getElem?_eq_getElem inside2, a2Val]
+      change ins.args.val[2]? = some a2 at h
+      rw [h] at found
+      exact (Option.some.inj found).symm
+    subst this
+    obtain rfl := Result.ok_injective (listed.symm.trans listRun)
+    exact cases m c label (by simp; omega) (by simp; omega) caseAt named
+
+/-- Either select opcode. -/
+theorem select_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
+    (atIndex : input.m.code.val[j.val]? = some ins) (select : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16)
+    {e0 : BeamcCore.Lift.ssa.lift.Eff} (run : FnLift.effect_of s input j = ok (.Ok e0)) :
+    (∀ (a : beam.BeamArg) (label : U32), ins.args.val[1]? = some a → ssa.lift.label_of a = ok label →
+      label ∈ e0.edges.val) ∧
+    ∀ (a : beam.BeamArg) (cases : Slice beam.BeamArg) (m : Nat) (c : beam.BeamArg) (label : U32),
+      ins.args.val[2]? = some a → ssa.lift.list_of a = ok cases → m % 2 = 1 → cases.val[m]? = some c →
+      ssa.lift.label_of c = ok label → label ∈ e0.edges.val := by
+  rcases select with op | op
+  · exact select_val_edges atIndex op run
+  · exact select_arity_edges atIndex op run
+
 end BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
