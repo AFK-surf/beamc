@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.Callee
+import BeamcProofs.Sim.OffKeep
 
 /-! # CALLEE `own`: `SoFar` along the callee's own edges (LV)
 
@@ -212,5 +213,137 @@ theorem edgeKeeps_localOp {s t : State W} {m' : MState} (b : Bool)
     EdgeKeeps arch abi prog s (frameView b t) (frameView b { t with m := m' }) := by
   cases b <;>
   exact edgeKeeps_of_le hctx hsp rfl rfl rfl rfl rfl hle hstack hroot hcsr hlim
+
+/-! ## `FrameEnter`: the frame goes up, the callee's CSR save slots take the caller's CSRs
+
+`FrameEnter frame` (nonzero) lowers SP by `frame`, stores each CSR the function saves in its slot and
+writes nothing outside `[sp - frame, sp)` (`FrameEnterPost`). Seen from the caller, a CSR root that no
+older frame saved moves from its register to the callee's save slot with the same word (`frameLoc`
+gains the callee's frame), every other location keeps its word. The premises are that the new frame
+misses every word the caller sees (`OutOfFrame`: its live stack, its roots' slots, the stack-limit
+word; from `Separated` and the frame chain), that the heap view only grows over the step, and that SP
+is no root and no CSR. -/
+
+/-- The eight bytes at `a` miss the frame `FrameEnter frame` opens below `sp`. -/
+def OutOfFrame (sp : BitVec 64) (frame : Nat) (a : BitVec 64) : Prop :=
+  ∀ i < 8, ¬ ((a + BitVec.ofNat 64 i) - (sp - BitVec.ofNat 64 frame)).toNat < frame
+
+/-- The frame's two views around `FrameEnter`: a caller root's location is the same, or it is a CSR
+`r` that moved from its register to the callee's save slot, which holds the register's word. -/
+theorem frameLoc_frameEnter {t : State W} {frame : Nat} {m' : MState}
+    (hsave : ∀ k (h : k < (prog.saved arch t.func).length), m'.mem.read64
+      ((t.m.regs arch.spReg - BitVec.ofNat 64 frame) +
+        BitVec.ofNat 64 (arch.csrSaveSlotOffset frame (prog.saved arch t.func).length k)) =
+      t.m.regs (prog.saved arch t.func)[k])
+    (hsp' : m'.regs arch.spReg = t.m.regs arch.spReg - BitVec.ofNat 64 frame)
+    (hfs : frame = prog.frameSize t.func)
+    (j : Nat) (base : BitVec 64) (x : FLoc) :
+    frameLoc arch prog { t with m := m', entered := true } j base x =
+        frameLoc arch prog { t with entered := false } j base x ∨
+      ∃ r a, x = .reg r ∧ frameLoc arch prog { t with entered := false } j base x = .reg r ∧
+        frameLoc arch prog { t with m := m', entered := true } j base x = .slot a ∧
+        m'.mem.read64 a = t.m.regs r := by
+  cases x with
+  | slot off => exact .inl rfl
+  | reg r =>
+    let g := fun gb : Nat × BitVec 64 => saveSlot arch prog gb.1 gb.2 r
+    have hy : youngerFrames arch { t with m := m', entered := true } j =
+        youngerFrames arch { t with entered := false } j ++
+          [(t.func, t.m.regs arch.spReg - BitVec.ofNat 64 frame)] := by
+      simp [youngerFrames, hsp']
+    show (match (youngerFrames arch { t with m := m', entered := true } j).findSome? g with
+        | some a => Loc.slot a | none => Loc.reg r) =
+        (match (youngerFrames arch { t with entered := false } j).findSome? g with
+        | some a => Loc.slot a | none => Loc.reg r) ∨
+      ∃ r' a, FLoc.reg r = .reg r' ∧
+        (match (youngerFrames arch { t with entered := false } j).findSome? g with
+          | some a => Loc.slot a | none => Loc.reg r) = .reg r' ∧
+        (match (youngerFrames arch { t with m := m', entered := true } j).findSome? g with
+          | some a => Loc.slot a | none => Loc.reg r) = .slot a ∧
+        m'.mem.read64 a = t.m.regs r'
+    rw [hy, List.findSome?_append]
+    cases hY : (youngerFrames arch { t with entered := false } j).findSome? g with
+    | some a => exact .inl rfl
+    | none =>
+      simp only [Option.none_or, List.findSome?_cons, List.findSome?_nil]
+      cases hg : g (t.func, t.m.regs arch.spReg - BitVec.ofNat 64 frame) with
+      | none => exact .inl rfl
+      | some a =>
+        refine .inr ⟨r, a, rfl, rfl, rfl, ?_⟩
+        simp only [g, saveSlot, Option.map_eq_some_iff] at hg
+        obtain ⟨k, hk, rfl⟩ := hg
+        obtain ⟨hkl, hkr, -⟩ := List.idxOf?_eq_some_iff.mp hk
+        rw [← hfs, hsave k hkl, hkr]
+
+/-- **`EdgeKeeps` of `FrameEnter frame`** (nonzero; the frame phase flips: down before, up after). -/
+theorem edgeKeeps_frameEnter {s t : State W} {frame : Nat} {m' : MState}
+    (post : FrameEnterPost arch (prog.saved arch t.func) frame t.m m')
+    (hfs : frame = prog.frameSize t.func)
+    (hctxsp : arch.ctxReg ≠ arch.spReg) (hcsp : arch.spReg ∉ arch.csrs)
+    (hle : HeapView.Le (heapView arch prog (frameView false t))
+      (heapView arch prog (frameView true { t with m := m', entered := true })))
+    (hstk : ∀ a, InStack arch s a → a % 8 = 0 →
+      OutOfFrame (t.m.regs arch.spReg) frame (BitVec.ofNat 64 a))
+    (hrt : ∀ i x a, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      lvlLoc arch prog (frameView false t) 1 i x = .slot a →
+      OutOfFrame (t.m.regs arch.spReg) frame a)
+    (hreg : ∀ i r, i ≤ s.frames.length → FLoc.reg r ∈ rowAt prog s i → r ≠ arch.spReg)
+    (hlim : OutOfFrame (t.m.regs arch.spReg) frame
+      (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit))) :
+    EdgeKeeps arch abi prog s (frameView false t) (frameView true { t with m := m', entered := true }) := by
+  obtain ⟨hsp', hregs, hsave, -, hmem, -⟩ := post
+  have rd : ∀ a, OutOfFrame (t.m.regs arch.spReg) frame a → m'.mem.read64 a = t.m.mem.read64 a :=
+    fun a h => read64_congr (fun i hi => hmem _ (h i hi))
+  have hfl := frameLoc_frameEnter (prog := prog) hsave hsp' hfs
+  change EdgeKeeps arch abi prog s { t with entered := false } { t with m := m', entered := true }
+  change HeapView.Le (heapView arch prog { t with entered := false })
+    (heapView arch prog { t with m := m', entered := true }) at hle
+  have hlv : ∀ (u : State W) i x, lvlLoc arch prog u 1 i x =
+      frameLoc arch prog u i (((u.frames[i]?).map fun fr => fr.sp + BitVec.ofNat 64 arch.raPush).getD 0) x := by
+    intro u i x; unfold lvlLoc; simp
+  have wk : ∀ ws, WordsKeep (heapView arch prog { t with entered := false })
+      (heapView arch prog { t with m := m', entered := true }) ws ws :=
+    fun _ => ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, FullRepr.mono hle r⟩⟩
+  refine ⟨hregs _ hctxsp, rfl, fun a ha h8 => .inl (rd _ (hstk a ha h8)), ?_, ?_, ?_, ?_⟩
+  · intro i x v hi hx hr
+    refine FullRepr.mono hle ?_
+    rw [hlv] at hr ⊢
+    rcases hfl i (((t.frames[i]?).map fun fr => fr.sp + BitVec.ofNat 64 arch.raPush).getD 0) x with
+      he | ⟨r, a, rfl, h0, h1, h2⟩
+    · rw [he]
+      revert hr
+      cases hl : frameLoc arch prog { t with entered := false } i
+          (((t.frames[i]?).map fun fr => fr.sp + BitVec.ofNat 64 arch.raPush).getD 0) x with
+      | slot a =>
+        intro hr
+        have := rd a (hrt i x a hi hx (by rw [hlv]; exact hl))
+        simpa [State.read, this] using hr
+      | reg r =>
+        intro hr
+        have hx' : x = .reg r := by
+          cases x with
+          | slot off => simp [frameLoc] at hl
+          | reg r' =>
+            simp only [frameLoc] at hl
+            split at hl <;> simp_all
+        subst hx'
+        have := hregs r (hreg i r hi hx)
+        simpa [State.read, this] using hr
+    · rw [h1]; rw [h0] at hr
+      simpa [State.read, h2] using hr
+  · exact ⟨wk _, wk _, wk _, wk _⟩
+  · intro r hr _
+    have hrs : r ≠ arch.spReg := fun h => hcsp (h ▸ hr)
+    unfold homeCsr
+    rcases hfl 0 0 (.reg r) with he | ⟨r', a, hrr, h0, h1, h2⟩
+    · rw [he]
+      have h0 : frameLoc arch prog { t with entered := false } 0 0 (.reg r) = .reg r := by
+        simp [frameLoc, youngerFrames]
+      rw [h0]; exact hregs r hrs
+    · cases hrr; rw [h1, h0]; exact h2
+  · intro h
+    have hcw : ctxWord abi { t with m := m', entered := true } .stackLimit =
+        ctxWord abi { t with entered := false } .stackLimit := rd _ hlim
+    refine ⟨rfl, ?_, ?_⟩ <;> rw [hcw] <;> first | exact h | exact le_refl _
 
 end BeamcProofs.RouteB.Checker.CalleeSoFar
