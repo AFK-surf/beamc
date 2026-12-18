@@ -92,12 +92,15 @@ def c10_check(e, stats, add_fail):
                 continue
             stats[(c, "c10-kept")] += 1
 
-def c21_check(e, stats, add_fail):
+def c21_check(e, stats, add_fail, ctx_roots=()):
     """C21 (R-GC-1, U-RT-GC): each StackSlot root (tagged term) of every frame the StackMap names at
     a collecting call: the same term after the call (fingerprint), and, when a collection of this
     process ran, not a word still pointing into the block it evacuated (a stale root: the collector
-    read a wrong row, or skipped the frame). RelocFn (U-RELOC-FN): roots holding the same word before
-    the call hold the same word after it (one relocation function per call), an immediate unchanged."""
+    read a wrong row, or skipped the frame). RelocFn (U-RELOC-FN): over all of machRoots (these
+    StackSlot roots, the CSR roots held in their register, the caller CSR roots in a younger
+    frame's save slot that C10 reads, and `ctx_roots`, the row's ctx roots: excReason, excTrace and
+    x0..x(liveX-1) the row does not write), roots holding the same word before the call hold the
+    same word after it (one relocation function per call), an immediate unchanged."""
     c = e["callee"]
     collected = e["post"].get("c21_collected")
     hb, hb_post = e["pre"].get("c21_heap"), e["post"].get("c21_heap")
@@ -141,20 +144,29 @@ def c21_check(e, stats, add_fail):
     # RelocFn (Relocated, U-RELOC-FN): one word-level function per call: roots that held the same
     # word before the call hold the same word after it, and an immediate (tag 11) is unchanged
     groups = {}
-    for cp, cq, where, _ in pairs:
-        if cp["word"] is not None and cq["word"] is not None:
-            groups.setdefault(cp["word"], []).append((cq["word"], where))
+    roots = [(cp["word"], cq["word"], where, kind) for cp, cq, where, kind in pairs]
+    roots += [(cp["word"], cq["word"], "caller root csr %d (save slot, frame %d sp+%d)" % (cp["csr"], cp["depth"], cp["off"]), "c10-saved")
+              for cp, cq in zip(e["pre"].get("c10") or [], e["post"].get("c10") or [])]
+    roots += [(w0, w1, where, "ctx") for w0, w1, where in ctx_roots]
+    for w0, w1, where, kind in roots:
+        if w0 is not None and w1 is not None:
+            stats[(c, "c21-relocfn-roots-" + kind)] += 1
+            groups.setdefault(w0, []).append((w1, where, kind))
     for w0, after in groups.items():
         stats[(c, "c21-relocfn-words")] += 1
+        if len({k for _, _, k in after}) > 1:
+            stats[(c, "c21-relocfn-cross-kind")] += 1
+            if collected and after[0][0] != w0:
+                stats[(c, "c21-relocfn-cross-kind-moved")] += 1
         if len(after) > 1:
             stats[(c, "c21-relocfn-shared")] += 1
             if collected:
                 stats[(c, "c21-relocfn-shared-collected")] += 1
                 if after[0][0] != w0:
                     stats[(c, "c21-relocfn-shared-moved")] += 1
-        if len({w1 for w1, _ in after}) > 1:
+        if len({w1 for w1, _, _ in after}) > 1:
             add_fail("C21 RelocFn", "%#x before the call became %s" %
-                     (w0, ", ".join("%#x (%s)" % (w1, where) for w1, where in after)))
+                     (w0, ", ".join("%#x (%s)" % (w1, where) for w1, where, _ in after)))
         elif w0 & 3 == 3 and after[0][0] != w0:
             add_fail("C21 RelocFn", "immediate %#x became %#x (%s)" % (w0, after[0][0], after[0][1]))
 
@@ -845,8 +857,16 @@ def main():
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
         c18_check(e, stats, fail)
-        # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call
-        c21_check(e, stats, fail)
+        # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call;
+        # RelocFn over all of machRoots, the row's ctx roots included (as C8 reads them)
+        ctx_roots = []
+        if row["collects"] and ca and cb:
+            lx = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
+            croots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
+            if rows.get("machRootsMinusWrites"):
+                croots = [f for f in croots if f not in row["ctxWrites"]]
+            ctx_roots = [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots]
+        c21_check(e, stats, fail, ctx_roots)
         # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
         # precondition (the packed key unpacks to atoms of the image, arity <= xRegs, an admitted
         # builtin, x0..x(n-1) FullRepr) and that returned through beamc_xret: a witness on this run
@@ -903,8 +923,10 @@ def main():
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
-    print("- C21 RelocFn (U-RELOC-FN): distinct root words before a call %d, of them held by more than one root %d (at a call that collected %d, moved by it %d)" %
-          (c21("c21-relocfn-words"), c21("c21-relocfn-shared"), c21("c21-relocfn-shared-collected"), c21("c21-relocfn-shared-moved")))
+    print("- C21 RelocFn (U-RELOC-FN): roots grouped: stack slots %d, CSRs in their register %d, CSRs in a save slot %d, ctx (excReason / excTrace / live x) %d; distinct root words before a call %d, of them held by more than one root %d (at a call that collected %d, moved by it %d), held by roots of more than one kind %d (moved by a collection %d)" %
+          (c21("c21-relocfn-roots-c21-slots"), c21("c21-relocfn-roots-c21-regs"), c21("c21-relocfn-roots-c10-saved"), c21("c21-relocfn-roots-ctx"),
+           c21("c21-relocfn-words"), c21("c21-relocfn-shared"), c21("c21-relocfn-shared-collected"), c21("c21-relocfn-shared-moved"),
+           c21("c21-relocfn-cross-kind"), c21("c21-relocfn-cross-kind-moved")))
     c5k = lambda c, k, f: stats[(c, "c5-%s:%s" % (k, f))]
     c5c = sorted(set((c, k.split(":", 1)[1]) for (c, k) in stats if k.startswith("c5-")))
     print("- C5 relocated ctx fields of collecting rows (term fingerprint at the call and the return): %s" %
