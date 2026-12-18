@@ -24,7 +24,7 @@ of its place (`&beamc_pure_literals` or `&beamc_literal_storage`, by `readonly`)
 (which carries the tag).
 
 usage: linkdata.py --obj <beamc's object as linked (ld-map.sh $LITPROBE_OBJ)> --map <link map> --exe <image>
-                   [--areas areas.json] [-o report.json]
+                   [--areas areas.json] [--symfile <symbols>] [--map-obj <regex>] [-o report.json]
 exit: 0 every symbol agrees; 3 a disagreement; 2 the probe could not run or measured nothing.
 """
 import argparse
@@ -84,11 +84,11 @@ def relocated_words(obj, section):
     return words
 
 
-def map_bases(path):
+def map_bases(path, obj_name):
     """input section name -> (address, size) of the beamc object's input sections in the map"""
     bases, objs = {}, set()
     for line in open(path):
-        m = re.match(r"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S+\.beamc\.o):\((\S+)\)\s*$", line)
+        m = re.match(r"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(" + obj_name + r"):\((\S+)\)\s*$", line)
         if m and m.group(4) in SECTIONS:
             objs.add(m.group(3))
             bases[m.group(4)] = (int(m.group(1), 16), int(m.group(2), 16))
@@ -103,12 +103,17 @@ def main():
     ap.add_argument("--map", required=True)
     ap.add_argument("--exe", required=True)
     ap.add_argument("--areas")
+    ap.add_argument("--symfile", help="read the symbols from this file instead of --exe (the twin image's "
+                    "symbol file, twin.sh: the same link without --strip-all; twin_gate.py checks it)")
+    ap.add_argument("--map-obj", default=r"\S+\.beamc\.o",
+                    help="regex for beamc's object as the map names it (a certified link's is <private dir>/program.o)")
     ap.add_argument("-o", "--out")
     a = ap.parse_args()
     areas = json.load(open(a.areas)) if a.areas else None
     secs = obj_sections(a.obj)
     lits = obj_literals(a.obj, secs)
-    bases = map_bases(a.map)
+    bases = map_bases(a.map, a.map_obj)
+    symfile = a.symfile or a.exe
     for s in SECTIONS:
         if s not in bases:
             fail(f"the map has no {s} input section of the beamc object")
@@ -117,7 +122,7 @@ def main():
         fail(f"the object's .rodata ({rodata}) is not the size the map gives the linked one ({bases['.rodata']}): "
              "not the same object")
     syms = {}
-    for l in run("nm", a.exe).splitlines():
+    for l in run("nm", symfile).splitlines():
         f = l.split()
         if len(f) == 3:
             syms.setdefault(f[2], []).append(int(f[0], 16))
@@ -135,7 +140,8 @@ def main():
         open(f"{tmp}/ranges", "w").write("".join(r + "\n" for r in ranges))
         env = {**os.environ, "LITADDR_NAMES": f"{tmp}/names", "LITADDR_RANGES": f"{tmp}/ranges",
                "LITADDR_OUT": f"{tmp}/out.json", "LITADDR_MAIN_LINK": main_link[0]}
-        g = subprocess.run(["gdb", "-q", "-batch", "-x", os.path.join(HERE, "litaddr.py"), "--args", a.exe],
+        g = subprocess.run(["gdb", "-q", "-batch", "-ex", f"exec-file {a.exe}", "-ex", f"symbol-file {symfile}",
+                            "-x", os.path.join(HERE, "litaddr.py")],
                            env=env, capture_output=True, text=True, timeout=1800)
         if not os.path.exists(f"{tmp}/out.json"):
             fail("gdb did not record the addresses:\n" + g.stdout[-2000:] + g.stderr[-2000:])

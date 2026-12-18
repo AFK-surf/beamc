@@ -14,6 +14,9 @@ mod module_reflection;
 pub mod obj_elf;
 mod obj_literals;
 mod obj_lit_dump;
+/// The JSON of `BEAMC_DUMP_LITERAL_AREAS` (machev-probe's twin image renders the areas it decodes
+/// from a certified build's object with it: `beamc-bench` `obj-lit-areas`).
+pub use obj_lit_dump::render as render_literal_areas;
 mod obj_pcln;
 mod obj_stackmap;
 mod obj_startup;
