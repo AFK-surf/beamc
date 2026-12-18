@@ -8430,6 +8430,73 @@ mod path_check {
             assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
         }
 
+        /// U1 with the exception edge into a plain failure block (no handler, no
+        /// `GetException`): `y = CallBif m:n(x) [exc -> b1]; return y`, `b1: return x`, one cut.
+        /// The target copies `x` to r3 before the call (the barrier writes only r0 and the
+        /// flags) and returns r3 on the raised branch, r0 otherwise. On the raised path the call
+        /// defines nothing, so a failure block that returns `y` is refused.
+        #[test]
+        fn call_bif_exception_edge_into_a_failure_block() {
+            let f_of = |ret: u32| {
+                let b0 = SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: Some(BlockId(1)) }],
+                    term: SsaTerm::Return(alloc::vec![ValId(1)]),
+                };
+                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(ret)]) };
+                func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 2])
+            };
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let placeholder = ar.imm(0);
+                let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
+                let cmp = ar.intern(Node::Sub(r0, nv));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r1], roots: alloc::vec![Loc::Reg(1)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
+                        st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Return { vals: alloc::vec![r1] }), (4, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let d = Decision::FromTgtWord { step: 2, rule: crate::certcheck_word::W_LIT_SAME, first: 0, count: 0 };
+            let raised = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit };
+            let normal = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit };
+            let mut p = px(alloc::vec![d]);
+            p.pairs = alloc::vec![(0, 0)];
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let cert = Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![raised, normal],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(1), term)])],
+                paths: alloc::vec![p.clone(), p],
+                cut_rank: alloc::vec![0],
+            };
+            // The argument in r1, so the barrier's result (r0) does not overwrite it.
+            let mut abi1 = bif_abi();
+            abi1.arg_locs = alloc::vec![MachLoc::Reg(1)];
+            let f = f_of(0);
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar);
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0], &cert, &abi1), VALID);
+            // The raised path defines no `y`: a failure block that returns it is refused.
+            let g = f_of(1);
+            let mut ar2 = Arena::new();
+            let s0 = seg(&mut ar2);
+            assert_ne!(check_mach_listed(&mut ar2, &g, &any_facts(&g), &[s0], &cert, &abi1), VALID);
+        }
+
         #[test]
         fn apply_is_not_a_bif_barrier() {
             let names = bif_abi().names;
