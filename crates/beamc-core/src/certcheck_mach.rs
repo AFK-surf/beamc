@@ -6706,6 +6706,12 @@ mod path_check {
             Some(x) => x,
             None => return CC_DECIDE,
         };
+        // Only a target-word decision (`W_LIT_SAME` on the check's literal): no DERIVE row
+        // concludes a word-layer `SetCC`, so a `Derive` here could pass only through `⊥`
+        // (RULES.md U1-EXC-TGT-WORD).
+        if !is_from_tgt_word(dc) {
+            return CC_DECIDE;
+        }
         let justified = justifies(ar, ps, px, dc, raised, takes, work);
         if ar.overflow {
             return REJECT_SIZE;
@@ -6717,6 +6723,11 @@ mod path_check {
             return EXC_RAISED;
         }
         VALID
+    }
+
+    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts)?
+    fn is_from_tgt_word(d: Decision) -> bool {
+        matches!(d, Decision::FromTgtWord { .. })
     }
 
     /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
@@ -8984,6 +8995,17 @@ mod path_check {
             let mut ar3 = Arena::new();
             let (s0, s1) = (seg0(&mut ar3, 0), seg1(&mut ar3));
             assert_eq!(check_mach_listed(&mut ar3, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
+            // A `Derive` decision is refused at the exception check, even a `⊥` derivation
+            // (the kind alone refuses, before any replay).
+            let mut ar4 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar4, nv), seg1(&mut ar4));
+            let mut cd = cert(crate::certcheck_word::W_LIT_SAME);
+            let mut q = 0;
+            while q < cd.paths.len() {
+                cd.paths[q].decisions = alloc::vec![Decision::Derive { step: 2, first: 0, count: 0 }];
+                q += 1;
+            }
+            assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
         }
 
         #[test]
