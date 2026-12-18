@@ -5,7 +5,8 @@ import BeamcProofs.Sim.MachEv
 
 `abiTable` reads its rows from the table (`rowOf ∘ entryOf`). This file keeps the hand-written
 table it replaced (`abiTableRowV0`, main `ee7ed785` plus #1603's GcAlloc row, #1631's MakeFun /
-ApplyFun rows and R2b-b's `GrowStack` `mayExit := false`) and shows every
+ApplyFun rows, R2b-b's `GrowStack` `mayExit := false`, and the write-buffer PR's `liveX` of
+`ApplyMfaPacked` / `ApplyFun` and `bufWrites` of `ApplyFun`, `XEXTRA-GUARD-SCOPE`) and shows every
 callee's row is the same, so the refactor changes no `MachEv` edge and no accepted program.
 -/
 
@@ -20,7 +21,8 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
   | .thunk .bifDirect =>
     osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
   | .thunk .applyMfaPacked =>
-    osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) (.applyMfa unpack exportOf)
+    osBodyRow true true [.excClass, .excReason, .excTrace]
+      (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0) (.applyMfa unpack exportOf)
   | .grow =>
     { regsKept := arch.growKeeps, collects := false,
       ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
@@ -28,7 +30,8 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
       resumes := .next, sem := .grow }
   | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
   | .rt .ApplyFun =>
-    osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) (.applyFun exportOf)
+    { osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 2).toNat)
+        (.applyFun exportOf) with bufWrites := fun _ => true }
   | _ => unmodeledRow
 
 /-- **Every row is unchanged.** -/
