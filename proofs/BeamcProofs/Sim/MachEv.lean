@@ -1206,8 +1206,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     -- **R-RT-NC-VIEW** (12-19 new row text, RC, lead ruling 12-18 19:43): a row that does not
     -- collect changes no stable word of the heap view and no published binary byte; the heap
     -- register only rises (`grow`: only `ctx.stack_limit`, `exports.rs:952-973`; `BifCmp`:
-    -- `cmp_impl` neither allocates nor writes, `exports.rs:1175-1191`). A row admitted later as
-    -- not collecting brings the same runtime evidence first.
+    -- `cmp_impl` neither allocates nor writes, `exports.rs:1175-1191`; `Raise`: `raise_impl`
+    -- writes the `ctx` exception words and the Rust `Vec` `raw_trace`, `exports.rs:58-76`,
+    -- `:1073-1081`, `gc.rs:2316-2346`). A row admitted later as not collecting brings the same
+    -- runtime evidence first.
     (heapView arch prog s).Le (heapView arch prog s')) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
