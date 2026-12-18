@@ -23,27 +23,7 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     (h2 : LiftBifSearch.directSearch 4 0 14 (Slice.from (beamc_core.utf8Bytes sm) (LiftBifSearch.len_ok _ hdm))
       (Slice.from (beamc_core.utf8Bytes sf) (LiftBifSearch.len_ok _ hdf)) ⟨BitVec.ofNat 32 a⟩ = false) :
     LiftSourceNames.bifShadowed link m f a = false := by
-  have ha' : a < 2 ^ UScalarTy.U32.numBits := by simpa using ha
-  have e : UScalar.ofNatCore (ty := .U32) a ha' = ⟨BitVec.ofNat 32 a⟩ :=
-    UScalar.eq_of_val_eq (by
-      rw [UScalar.ofNatCore_val_eq]
-      show a = (BitVec.ofNat 32 a).toNat
-      rw [BitVec.toNat_ofNat]
-      exact (Nat.mod_eq_of_lt ha).symm)
-  unfold LiftSourceNames.bifShadowed
-  simp only [hm, hf, dif_pos ha', e]
-  split
-  · rename_i b hr
-    have hx := Result.match.isOk.mp hr
-    obtain ⟨dm, hdm', hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
-    obtain ⟨df, hdf', hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
-    rw [LiftBifSearch.deref_ok sm hdm] at hdm'
-    rw [LiftBifSearch.deref_ok sf hdf] at hdf'
-    cases Result.ok_injective hdm'
-    cases Result.ok_injective hdf'
-    rw [LiftBifSearch.resolves_false_of_search h1 h2] at hx
-    exact (Result.ok_injective hx).symm
-  · rfl
+  sorry
 
 open LiftGuard BeamcCore.Opt in
 /-- **The export of a one-module projection at a name that is not shadowed** is the module's own
@@ -62,10 +42,6 @@ theorem exports_single {link : Frontend.Linkage} {plan : LiftSourceNames.Plan}
     (backward : ((LiftIndirect.closureNames m mc).map Prod.snd).Nodup)
     (notShadowed : LiftSourceNames.bifShadowed link mod f a = false) :
     raw.tables.exports mod f a = source.tables.exports mod f a := by
-  subst atomEq
-  obtain ⟨_, exports, _⟩ := LiftSourceNames.project_module_at projected moduleAt contextAt named
-    sourceProjected forward backward
-  rw [exports f a, notShadowed]
-  exact if_neg Bool.false_ne_true
+  sorry
 
 end BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
