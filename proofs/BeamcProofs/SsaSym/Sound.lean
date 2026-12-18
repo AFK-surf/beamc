@@ -35,6 +35,7 @@ def effectArgs : Block → Option (List Operand × List Nat)
     | some (args, .keepMany dsts) => some (args, dsts)
     | _ => none
   | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
   | _ => none
 
 /-- What `instr_sym`'s result says about the lowered row `row`. A `marker` row's trace and
