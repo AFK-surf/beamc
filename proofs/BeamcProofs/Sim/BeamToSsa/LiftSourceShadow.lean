@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftBifSearch
+import BeamcProofs.Ssa.VerifyCommon
 
 /-!
 # Deciding `LiftSourceNames.bifShadowed` on concrete names
@@ -24,14 +25,23 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     LiftSourceNames.bifShadowed link m f a = false := by
   have ha' : a < 2 ^ UScalarTy.U32.numBits := by simpa using ha
   have e : UScalar.ofNatCore (ty := .U32) a ha' = ⟨BitVec.ofNat 32 a⟩ :=
-    UScalar.eq_of_val_eq (by simp [UScalar.ofNatCore_val_eq, UScalar.val]; omega)
+    UScalar.eq_of_val_eq (by
+      rw [UScalar.ofNatCore_val_eq]
+      show a = (BitVec.ofNat 32 a).toNat
+      rw [BitVec.toNat_ofNat]
+      exact (Nat.mod_eq_of_lt ha).symm)
   unfold LiftSourceNames.bifShadowed
   simp only [hm, hf, dif_pos ha', e]
   split
   · rename_i b hr
     have hx := Result.match.isOk.mp hr
-    rw [LiftBifSearch.deref_ok sm hdm, bind_ok, LiftBifSearch.deref_ok sf hdf, bind_ok,
-      LiftBifSearch.resolves_false_of_search h1 h2] at hx
+    obtain ⟨dm, hdm', hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+    obtain ⟨df, hdf', hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+    rw [LiftBifSearch.deref_ok sm hdm] at hdm'
+    rw [LiftBifSearch.deref_ok sf hdf] at hdf'
+    cases Result.ok_injective hdm'
+    cases Result.ok_injective hdf'
+    rw [LiftBifSearch.resolves_false_of_search h1 h2] at hx
     exact (Result.ok_injective hx).symm
   · rfl
 
