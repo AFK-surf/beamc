@@ -7,12 +7,24 @@
 # replaces them with its decomposition (#1254 parts G1-G8) when that lands, never lowering the count
 # without proofs (R8). LIFT-L4B, LIFT-PROJECT, LIFT-LINK stay separate and are not counted here.
 #kind list keyed
-["LIFT-AGREE", "LIFT-AGREE (Front C, #925): lifted and source states agree on the related components along the hop"]
-["LIFT-COVER", "LIFT-COVER (Front C, #925): every lifted site is covered by a checked lifter site (LiftReverse.Coverage)"]
-["LIFT-DIVERGE", "LIFT-DIVERGE (Front C, #925): an infinite lifted run is matched by an infinite or blocking source run"]
-["LIFT-BLOCK", "LIFT-BLOCK (Front C, #925): lifted blocking (receive wait) is matched by the source's re-polls"]
-["LIFT-REPR", "LIFT-REPR (Front C, #925): the lifted value representation relates to the source's FullVal"]
-["RESUME-SCOPE-LIFT", "RESUME-SCOPE lift (Front C, #925): the lift hop is resumable (ResumableHop from the covered entry pair)"]
+# The six #925 rows below are the general LIFT-HOP field
+# (Top/Obligations.lean liftHop), proved on the narrow build (LiftHopF0Assembly, General.liftHop_all) and
+# open beyond it until every LiftHopParts field of LiftHopGeneric.liftHop_generic is a theorem for all
+# programs. Those fields: representable (G1, every linked row lowers), entry (G2a, an export has an
+# entry), and CoverageAll (G2b-G6): FamilySites fam for every Family (G4, each
+# under the two decode premises PlacementDecodes / PendingDecodes), plus the general entry agreement
+# (G2b), stop cases (G5) and resumption with blocking (G6), which main has only for F0
+# (LiftHopF0Assembly coverageF0_of: EntryAgreeF0, StopsF0, NeverBlocksF0; the last fails once receive is
+# admitted, LIFT-BLOCK). On main 77566fd7c no
+# family is closed unconditionally: record has record_family_sites from RecordInputs; the other ten
+# families have per-opcode site theorems for part of their opcodes but no FamilySites theorem yet
+# (Front C owns the assembly; families by their G4 owners).
+["LIFT-AGREE", "LIFT-AGREE (Front C, #925): lifted and source states agree on the related components along the hop; closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
+["LIFT-COVER", "LIFT-COVER (Front C, #925): every lifted site is covered by a checked lifter site (LiftReverse.Coverage); closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
+["LIFT-DIVERGE", "LIFT-DIVERGE (Front C, #925): an infinite lifted run is matched by an infinite or blocking source run; closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
+["LIFT-BLOCK", "LIFT-BLOCK (Front C, #925): lifted blocking (receive wait) is matched by the source's re-polls; closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
+["LIFT-REPR", "LIFT-REPR (Front C, #925): the lifted value representation relates to the source's FullVal; closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
+["RESUME-SCOPE-LIFT", "RESUME-SCOPE lift (Front C, #925): the lift hop is resumable (ResumableHop from the covered entry pair); closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
 ["PIECES-RECV", "PIECES-RECV (C2 receive family, from G0b #1296; PAUSED: the lead paused the receive family 12-13 23:17 and receive is not on M1's path; owner stays C2, C3 ruling 12-14): the step out of PendingPieces.recvEnd, source jump L against the target goto edge (jump template), producing ContinuingSite.piece; derive from the layout of the start site (or add as a recvEnd field) that the target stands on the goto after recvNext"]
 ["PIECES-MATCH", "PIECES-MATCH (G4-bsmatch, from G0b #1296; by 12-13 22:00): matchPiece_start, the snapshot move (LocalStepSite.valuesPiece) to MatchPiecePlacement with done = 0, and the step from piece k to piece k+1 or out of bs_match, producing ContinuingSite.piece"]
 # --- switch prerequisites (switch-gate) ---
