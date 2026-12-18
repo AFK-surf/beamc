@@ -16,7 +16,8 @@ A pointer literal `n` is materialised by `LeaSym r (.Literal n)`, which writes
 value (`CoreToFullSsa.literalTable`, what FullSsa's `ConstLiteral` reads), in every heap view
 that holds the loaded literal areas:
 
-* `LitWordRepr` — the predicate V2's selection row (`LitRowOk`, #1895) takes as a named premise;
+* `LitWordRepr` — the predicate V2's ConstLiteral selection row takes as a named premise (signature
+  agreed with V2 12-17 23:35; V2's PR not yet open);
 * `LitAreaLoaded` — **trusted, META-LOAD's named clause `LIT-AREA-LOADED`** (not a new TCB row,
   lead's ruling 12-18 12:59): the words the runtime holds at the literal areas after program
   registration are the words the extracted checker decodes;
@@ -32,8 +33,9 @@ that holds the loaded literal areas:
 bit a `u32` reference `offset | READONLY`, a clear bit a `u64`), which beamrt unpacks into
 `.bss` (`beamc_literal_storage`, `literal_bss_size` bytes) at startup, resolving each reference to
 the address of its place. The clause says the runtime's memory holds exactly that: each `ro`
-word at `dataBase rodata + pure + 8 i`, each storage word at `dataBase bss + 8 i`, a reference
-resolved to its place's address. It is the precise form of META-LOAD's existing sentence on
+word at the final address of `beamc_pure_literals` + 8 i, each storage word at the final address of
+`beamc_literal_storage` + 8 i, a reference resolved to its place's address (final addresses: the
+linked image, after the entry glue). It is the precise form of META-LOAD's existing sentence on
 the constant area (#1698: beamrt materialises the packed stream at program registration,
 `program/literals.rs` `register` → `materialize` → `restore`, trusted, not proved). That the
 areas are not written afterwards is not part of it: it is R-GC-1 (META-RT).
@@ -57,50 +59,66 @@ open BeamcCore.Mach BeamcCore.Verify
 open BeamcProofs.Sim BeamcProofs.Spec
 open BeamcProofs.Opt.Extracted
 
-/-- **`LitWordRepr h p n w`** (LIT-VALUE-FROM-VERIFY (1); the premise V2's `LitRowOk` takes):
+/-- **`LitWordRepr h p n w`** (LIT-VALUE-FROM-VERIFY (1); the premise V2's ConstLiteral selection row takes):
 word `w` represents literal node `n`'s source value in heap view `h`. -/
 def LitWordRepr (h : HeapView) (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) (w : BitVec 64) : Prop :=
   ∀ v, (CoreToFullSsa.literalTable p)[n]? = some (some v) → FullRepr h w v
 
-/-- The two base addresses of the literal areas, from the linkage and the object's symbols:
-`.rodata`'s `beamc_pure_literals` and `.bss`'s storage (section offset 0 of the object's `.bss`
-input section). -/
-noncomputable def roBase (link : Frontend.Linkage) (out : encode.CompiledProgram) : Nat :=
-  (link.dataBase (Image.secIdx .Rodata)).toNat +
-    ((out.symbols.val.find? fun s => s.name == "beamc_pure_literals").map (·.offset.val)).getD 0
+/-- The final linked address of an object data symbol (on the headline, `model.link.dataAddr`,
+placed by `LoadsImage.linkData` from the headline's `obj`, i.e. after the entry glue). -/
+noncomputable def symAddr (link : Frontend.Linkage) (S : String) : Option Nat :=
+  (link.dataAddr S).map (·.toNat)
 
-noncomputable def bssBase (link : Frontend.Linkage) : Nat :=
-  (link.dataBase (Image.secIdx .Bss)).toNat
+/-- The loaded value of a decoded word: an immediate as is, a reference as the final address of
+its area's symbol plus its offset (the offset carries the term's tag); `none` if that symbol is
+not linked. -/
+noncomputable def litWord (link : Frontend.Linkage) : encode.verify.lits.Word → Option Nat
+  | .Imm v => some v.val
+  | .Ref pl => (symAddr link (if pl.readonly then "beamc_pure_literals" else "beamc_literal_storage")).map
+      (· + pl.offset.val)
 
-/-- The loaded value of a decoded word: an immediate as is, a reference as its place's address
-(the place's offset carries the term's tag). -/
-noncomputable def litWord (link : Frontend.Linkage) (out : encode.CompiledProgram) :
-    encode.verify.lits.Word → UInt64
-  | .Imm v => UInt64.ofNat v.val
-  | .Ref pl => UInt64.ofNat ((if pl.readonly then roBase link out else bssBase link) + pl.offset.val)
-
-/-- **`LIT-AREA-LOADED`** (META-LOAD's named clause; the trusted half of LIT-VALUE-FROM-VERIFY (1)): memory
-`m` holds the literal areas as the extracted checker decodes them, references resolved. -/
+/-- **`LIT-AREA-LOADED`** (META-LOAD's named clause; the trusted half of LIT-VALUE-FROM-VERIFY (1)):
+memory `m` holds the literal areas as the extracted checker decodes them, at the **final** linked
+addresses of `beamc_pure_literals` / `beamc_literal_storage` (V5 P1-3), references resolved; each
+area 8-aligned and ending below `2^64` (V5 P1-4: where the loader maps it). -/
 def LitAreaLoaded (link : Frontend.Linkage) (out : encode.CompiledProgram) (m : Mem) : Prop :=
   ∀ areas, encode.verify.lits.decode out = ok (.Ok areas) →
-    (∀ i (w : Std.U64), areas.ro.val[i]? = some w → m (roBase link out + 8 * i) = some (UInt64.ofNat w.val)) ∧
-    (∀ i x, areas.storage.val[i]? = some x → m (bssBase link + 8 * i) = some (litWord link out x))
+    (areas.ro.val ≠ [] → ∃ a, symAddr link "beamc_pure_literals" = some a ∧ a % 8 = 0 ∧
+        a + 8 * areas.ro.val.length ≤ 2 ^ 64 ∧
+        ∀ i (w : Std.U64), areas.ro.val[i]? = some w → m (a + 8 * i) = some (UInt64.ofNat w.val)) ∧
+    (areas.storage.val ≠ [] → ∃ a, symAddr link "beamc_literal_storage" = some a ∧ a % 8 = 0 ∧
+        a + 8 * areas.storage.val.length ≤ 2 ^ 64 ∧
+        ∀ i x, areas.storage.val[i]? = some x →
+          ∃ v, litWord link x = some v ∧ v < 2 ^ 64 ∧ m (a + 8 * i) = some (UInt64.ofNat v))
+
+/-- The literal kinds (1) covers: every node of the arena (so every node reachable from `n`) is not
+an exported fun, a native record or a map (V5 P0-1 / P0-2: `FullRepr` has no exported-fun or
+native-record constructor, and `literalNode` builds a map from the literal's own key order,
+not `canonPairs`). OPEN `LIT-VALUE-KINDS` lifts this per kind (cert-69 by kind). -/
+def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ node ∈ p.literals.val, match node with
+    | .ExternalFun .. | .NativeRecord .. | .Map .. => False
+    | _ => True
 
 /-- **LIT-VALUE-FROM-VERIFY (1)** (proof due 12-19 18:00 UTC): a pointer literal `n` that code
-materialises (its `LeaSym` is in some function, its node not an immediate) has a symbol the
-checked object places, and with the areas loaded its linked address represents its value. -/
+materialises (its `LeaSym` is in some function, its node not an immediate) has a linked address,
+and with the areas loaded that address represents its value.
+
+* `glue` is the named premise of OPEN `LIT-SYMS-POST-GLUE` (`obj.dataSyms` is the compiled
+  image's); `linked` is `NativeModel.LinkData obj` (`Top/General.lean:89-92`) for `link`. -/
 theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
-    {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {link : Frontend.Linkage}
-    {h : HeapView} {n : Nat}
+    {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {obj : Image}
+    {link : Frontend.Linkage} {h : HeapView} {n : Std.U32}
     (lits : prog.literals = p.literals) (recs : prog.records = p.records)
     (checked : encode.verify.lits.check prog out = ok (.Ok ()))
-    (loaded : LitAreaLoaded link out h.stable)
+    (glue : obj.dataSyms = (Image.ofProgram out).dataSyms)
     (linked : ∀ S, link.dataAddr S =
-      ((Image.ofProgram out).dataSyms S).map
-        fun q => link.dataBase q.1 + BitVec.ofNat 64 q.2)
-    (used : ∃ f ∈ prog.functions.val, ∃ r, mach.MachOp.LeaSym r (.Literal (UScalar.ofNat n)) ∈ f.ops.val)
-    (pointer : ∀ node, p.literals.val[n]? = some node → encode.verify.lits.immediate node = ok none) :
-    LitWordRepr h p n ((link.dataAddr (symRefName prog (.Literal (UScalar.ofNat n)))).getD 0) := by
+      (obj.dataSyms S).map fun q => link.dataBase q.1 + BitVec.ofNat 64 q.2)
+    (loaded : LitAreaLoaded link out h.stable)
+    (kinds : LitKindsCovered p)
+    (used : ∃ f ∈ prog.functions.val, ∃ r, mach.MachOp.LeaSym r (.Literal n) ∈ f.ops.val)
+    (pointer : ∀ node, p.literals.val[n.val]? = some node → encode.verify.lits.immediate node = ok none) :
+    ∃ a, link.dataAddr (symRefName prog (.Literal n)) = some a ∧ LitWordRepr h p n.val a := by
   sorry
 
 end BeamcProofs.Top.LitValue
