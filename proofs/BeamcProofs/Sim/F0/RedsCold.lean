@@ -215,7 +215,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     chainHereF_of_rel rel top pin1 unt1, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ h => h) (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) .yield) sc trY sy from sat)
   obtain ⟨htrY, hw₁⟩ := holds
   refine ⟨htrY, ?_⟩

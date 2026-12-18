@@ -216,10 +216,10 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
           simp only [InWord, ctxAt] at hpin hst; omega
       · exact hout ⟨by omega, by omega⟩
   · rw [if_pos hcol]
-    refine ⟨sem.reloc, sem.relocFn, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
+    refine ⟨fun _ => sem.reloc, fun _ => sem.relocFn, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, fun _ => sem.off, fun _ => sem.bins,
       sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim

@@ -659,7 +659,7 @@ theorem step12 (w : W) :
       read_mem2_other 8 (by decide) (.inl (by decide))
     refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       fun _ _ => rfl, fun f hf hw => .inl ?_, fun _ a ha _ => .inr (.inl ?_),
-      ⟨fun _ _ => rfl, rfl, ⟨fun w v h => by rw [heapView_s2]; exact h, fun _ _ h => h⟩, rfl, rfl,
+      ⟨fun _ _ => rfl, rfl, fun _ => ⟨fun w v h => by rw [heapView_s2]; exact h, fun _ _ h => h⟩, rfl, rfl,
         rfl⟩, (s1 w).proc.world, ?_, ?_, rfl, ?_, ?_, ?_,
       fun _ j hj _ => .inl ?_, fun h => ?_, fun h => ?_, fun h => h⟩
     · -- the `ctx` words the row does not write
@@ -689,10 +689,10 @@ theorem step12 (w : W) :
       unfold Separated at h ⊢
       rw [hl]
       exact h
-    · intro _
+    · intro _ _
       exact ⟨fun a x h => by simp [s2, s1, s0, proc0, wprog] at h,
         fun a h => by simp [s2, s1, s0, proc0, wprog] at h⟩
-    · intro _
+    · intro _ _
       exact ⟨fun _ _ h => by simp [s2, s1, s0, proc0] at h,
         fun _ _ h => by simp [s2, s1, s0, proc0] at h⟩
     · -- the overflow buffer `[XE, LO)` is apart from the row's `ctx` word

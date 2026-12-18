@@ -238,7 +238,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   -- The arguments in the `ctx` x registers represent the source's values (`THUNK-RETURN-ROWPRE`'s
   -- `ApplyMfaPacked` site: the moves put each argument's location in its x register).
   have argsRep : ArgsRepr (heapView arch prog sc)
-      ((List.range args.length).map (fun i => ctxWord abi sc (.xReg i))) vals := by
+      ((List.range args.length).map (fun i => xWord abi sc i)) vals := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
     refine List.forall₂_iff_get.mpr ⟨by simp [lenVals], fun i h1 h2 => ?_⟩
     simp only [List.length_map, List.length_range] at h1
@@ -260,7 +260,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       rw [← this]
       show _ = m1.mem.read64 (m1.regs arch.ctxReg + _)
       rw [keep1 _ ctxP, rel.ctx.1]
-    rw [word]
+    rw [xWord_lt hix, word]
     show FullRepr (heapView arch prog { s with m := m1 }) _ _
     rw [view1]; exact lane
   have arityLe : args.length ≤ abi.xRegs := by
@@ -272,15 +272,16 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       omega
   have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
     show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
-    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe, ?_⟩
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe.trans abi.xRegs_le, ?_⟩
     rw [if_pos f0]
     exact ⟨vals, argsRep⟩
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ h => h)
+      (show ((unpack (arch.arg sc.m 1)).map (·.2.2)).getD 0 ≤ abi.xRegs by simpa [arg1, hunpack] using arityLe) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun _ => 0)
+        (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)
   obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
@@ -316,7 +317,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         have := (List.forall₂_iff_get.mp argsRepr).1; simp at this; omega
       have mrepr := (List.forall₂_iff_get.mp argsRepr).2 i (by simp; omega) hmi
       simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at mrepr
-      rw [word] at mrepr
+      rw [xWord_lt hix, word] at mrepr
       have lane' : FullRepr (heapView arch prog sc) (vlocWord arch s l) vals[i] := by
         show FullRepr (heapView arch prog { s with m := m1 }) _ _
         rw [view1]; exact lane
