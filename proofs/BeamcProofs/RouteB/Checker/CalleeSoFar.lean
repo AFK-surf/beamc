@@ -754,4 +754,71 @@ theorem edgeKeeps_rtCall_coll {runtime : Runtime W}
     rw [hll]
     exact hrel _ (lvlLoc_mem_machRoots hfr0 hi hx _ _ _) v hr
 
+/-! ## `SoFar` along every own edge of the callee
+
+`OwnKeeps` lists, for each kind of `MachEvStep` that keeps the frames, the `EdgeKeeps` it owes
+between the two views; each field is discharged by the lemma of its kind above (`edgeKeeps_localOp`,
+`edgeKeeps_rtCall_nc` / `_coll`, `edgeKeeps_frameNop`, `edgeKeeps_frameEnter`, `edgeKeeps_frameExit`,
+`edgeKeeps_tailFunc`, `edgeKeeps_tailInd`; `trap` moves nothing). `soFar_ownStep` covers every edge:
+calls, returns and top-level exits change the frames or need none (the callee has a frame). -/
+
+/-- The `EdgeKeeps` an own edge `t → u'` owes (views through the frame phase `Up s ·`). -/
+abbrev OwnEK (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (Up : State W → State W → Bool) (s t u' : State W) : Prop :=
+  EdgeKeeps arch abi prog s (frameView (Up s t) t) (frameView (Up s u') u')
+
+/-- **What each kind of own edge owes** (`OwnEK`), given that edge's premises. -/
+structure OwnKeeps (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (runtime : Runtime W) (Up : State W → State W → Bool)
+    (s t : State W) (tr : Trace) (t' : State W) : Prop where
+  local_ : ∀ {ops m'}, prog.funcs[t.func]? = some ops → MachStep ops t.m m' →
+    OwnEK arch abi prog Up s t { t with m := m' }
+  rt : ∀ {c}, tbl.calleeAt prog t.func t.m.pc = some c →
+    RowSat arch abi prog runtime tbl.signals (tbl.row c) t tr t' → OwnEK arch abi prog Up s t t'
+  nop : ∀ {frame}, (prog.opAt t.func t.m.pc = some (.FrameEnter frame) ∨
+      prog.opAt t.func t.m.pc = some (.FrameExit frame)) → frame.val = 0 →
+    OwnEK arch abi prog Up s t { t with m := t.m.adv, entered := true }
+  enter : ∀ {frame} {m'}, prog.opAt t.func t.m.pc = some (.FrameEnter frame) →
+    frame.val ≠ 0 → FrameEnterPost arch (prog.saved arch t.func) frame.val t.m m' →
+    OwnEK arch abi prog Up s t { t with m := m', entered := true }
+  exit : ∀ {frame} {m'}, prog.opAt t.func t.m.pc = some (.FrameExit frame) →
+    frame.val ≠ 0 → FrameExitPost arch (prog.saved arch t.func) frame.val t.m m' →
+    OwnEK arch abi prog Up s t { t with m := m' }
+  tailF : ∀ {f m'}, prog.opAt t.func t.m.pc = some (.TailJmpFunc f) →
+    TailPost arch t.m (prog.consts f.val) m' →
+    OwnEK arch abi prog Up s t { t with m := m', func := f.val, entered := false }
+  tailI : ∀ {r f m₁ m'}, prog.opAt t.func t.m.pc = some (.TailJmpInd r) →
+    prog.funcAt (t.m.regs r.val) = some f → TailPost arch t.m (prog.consts f) m₁ →
+    XEntryPost arch abi t.proc.ctxAddr (ctxWord abi t .xExtra) (fun i => xWord abi t i)
+      (prog.nparams f) m₁ m' →
+    OwnEK arch abi prog Up s t { t with m := m', func := f, entered := false }
+  trap : OwnEK arch abi prog Up s t { t with outcome := .fault }
+
+/-- **`CalleeInv`'s `SoFar` along any own edge** (one that keeps the frames, from a callee with a
+frame). -/
+theorem soFar_ownStep {tbl : MachEv.AbiTable W} {runtime : Runtime W}
+    {Up : State W → State W → Bool} {s t t' : State W} {tr : Trace}
+    (sf : SoFar arch abi prog s (frameView (Up s t) t))
+    (e : MachEvStep arch abi prog tbl runtime t tr t') (hfr : t'.frames = t.frames)
+    (hne : t.frames ≠ []) (K : OwnKeeps arch abi prog tbl runtime Up s t tr t') :
+    SoFar arch abi prog s (frameView (Up s t') t') := by
+  refine soFar_keep sf ?_
+  cases e with
+  | localOp _ hops ms _ => exact K.local_ hops ms
+  | rtCall _ hc _ hrs => exact K.rt hc hrs
+  | callFunc => exact absurd hfr (List.cons_ne_self _ _)
+  | callInd => exact absurd hfr (List.cons_ne_self _ _)
+  | ret _ _ hf =>
+    rw [hf] at hfr; exact absurd hfr.symm (List.cons_ne_self _ _)
+  | retTop _ _ hf => exact absurd hf hne
+  | tailFunc _ hop _ _ tp => exact K.tailF hop tp
+  | tailInd _ hop hf _ tp xe => exact K.tailI hop hf tp xe
+  | xret _ _ _ hf =>
+    rw [hf] at hfr; exact absurd hfr.symm (List.cons_ne_self _ _)
+  | xretTop _ _ _ hf => exact absurd hf hne
+  | frameNop _ hop h0 => exact K.nop hop h0
+  | frameEnter _ hop h0 _ post => exact K.enter hop h0 post
+  | frameExit _ hop h0 post => exact K.exit hop h0 post
+  | trap => exact K.trap
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
