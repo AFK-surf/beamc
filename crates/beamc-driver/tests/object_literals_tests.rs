@@ -138,7 +138,7 @@ fn certified_object_literals() {
             clean.push((target, glue, prune, program(target, glue, prune)));
         }
     }
-    let (mac, _) = program(Target::MacOSAArch64, false, false);
+    let (mac, macsnap) = program(Target::MacOSAArch64, false, false);
     let (mutated, msnap) = program(Target::LinuxX86_64, true, false);
     let big = stdlib();
     let mobj = beamc_driver::write_object(&mac).expect("Mach-O object");
@@ -162,9 +162,13 @@ fn certified_object_literals() {
         assert_ne!(object_pure, *image_pure, "the writer moved the literal area");
     }
 
-    // A Mach-O object has no ELF view; for an ELF snapshot it is rejected.
+    // A Mach-O object has no ELF view: the literal check rejects it, for an ELF snapshot and for
+    // the Mach-O image's own (no target skips the check), and a certified write of a Mach-O
+    // image fails.
     assert!(data_view(&mobj).is_none());
     assert!(verify_object_literals(&msnap, &mobj).is_err());
+    assert!(verify_object_literals(&macsnap, &mobj).is_err());
+    assert!(beamc_driver::write_object_with(&mac, Some(&macsnap)).is_err(), "a certified Mach-O object is refused");
 
     // Each mutation of a written x86-64 object (startup glue, unpruned) is rejected.
     let p = &mutated;
