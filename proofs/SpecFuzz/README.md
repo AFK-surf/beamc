@@ -80,6 +80,11 @@ mailbox changed answers `W`. `bifrt_compare.py` compares each outcome with the e
 fails on any mismatch, missing outcome or crash. The one tolerance is the iteration order of a map,
 which OTP leaves unspecified (the module level below sorts it too): a `maps:keys/1` or
 `maps:to_list/1` result with the expected elements in another order is counted as `order`, apart.
+That is a known observable divergence between beamc and OTP 29.1.2, not only a tolerance of the
+check: for a map with atom keys OTP lists the keys in atom-index order and beamrt in term order (on
+`corpus/bif_answers.txt`, 41 requests, 10 `maps:keys/1` and 31 `maps:to_list/1`, 246 outcomes), so a
+program that prints such a list unsorted prints it differently. OTP documents the order as
+unspecified.
 `refsem-check.sh bif` runs it twice:
 
 - `inlinebif.sh <OTP root> --beamrt <beamc build dir>`: the Inline-BIF-outcome cases above, beamrt
