@@ -135,4 +135,82 @@ theorem edgeKeeps_frameNop {s t : State W} (b b' : Bool)
   exact edgeKeeps_of_same rfl rfl rfl rfl rfl
     (frameLoc_enter_nosave b' _ (hsv b))
 
+/-! ## Edges that only grow the heap view and write outside the caller's words
+
+A step that keeps `ctx`, SP, the frame phase, the frames and the process, whose heap view only grows
+(`HeapView.Le`: allocation above the heap register), and that leaves every word the caller can see
+(its live stack, its roots' locations, its CSR homes, the stack-limit word) unchanged keeps
+`SoFar` (`edgeKeeps_of_le`). `localOp` is its first user (`edgeKeeps_localOp`). -/
+
+/-- `frameLoc` depends only on the frames, the frame phase, the function and SP. -/
+theorem frameLoc_congr {u u' : State W} (hfr : u'.frames = u.frames) (hen : u'.entered = u.entered)
+    (hfn : u'.func = u.func) (hsp : u'.m.regs arch.spReg = u.m.regs arch.spReg)
+    (j : Nat) (base : BitVec 64) (x : FLoc) :
+    frameLoc arch prog u' j base x = frameLoc arch prog u j base x := by
+  cases x with
+  | slot off => rfl
+  | reg r =>
+    have hy : youngerFrames arch u' j = youngerFrames arch u j := by
+      unfold youngerFrames; rw [hfr, hen, hfn, hsp]
+    show (match (youngerFrames arch u' j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r) =
+      (match (youngerFrames arch u j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r)
+    rw [hy]
+
+/-- **`EdgeKeeps` of a step that only grows the heap view** and writes none of the caller's words. -/
+theorem edgeKeeps_of_le {s u u' : State W}
+    (hctx : u'.m.regs arch.ctxReg = u.m.regs arch.ctxReg)
+    (hsp : u'.m.regs arch.spReg = u.m.regs arch.spReg)
+    (hproc : u'.proc = u.proc) (hfr : u'.frames = u.frames) (hen : u'.entered = u.entered)
+    (hfn : u'.func = u.func) (hlo : u'.stackLo = u.stackLo)
+    (hle : HeapView.Le (heapView arch prog u) (heapView arch prog u'))
+    (hstack : ∀ a, InStack arch s a → a % 8 = 0 →
+      u'.m.mem.read64 (BitVec.ofNat 64 a) = u.m.mem.read64 (BitVec.ofNat 64 a))
+    (hroot : ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      u'.read (lvlLoc arch prog u 1 i x) = u.read (lvlLoc arch prog u 1 i x))
+    (hcsr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
+      u'.read (frameLoc arch prog u 0 0 (.reg r)) = u.read (frameLoc arch prog u 0 0 (.reg r)))
+    (hlim : ctxWord abi u' .stackLimit = ctxWord abi u .stackLimit) :
+    EdgeKeeps arch abi prog s u u' := by
+  have hfl := frameLoc_congr (prog := prog) hfr hen hfn hsp
+  have hll : ∀ i x, lvlLoc arch prog u' 1 i x = lvlLoc arch prog u 1 i x := by
+    intro i x
+    unfold lvlLoc; simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, hfr]
+    exact hfl _ _ _
+  have wk : ∀ ws, WordsKeep (heapView arch prog u) (heapView arch prog u') ws ws :=
+    fun _ => ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, FullRepr.mono hle r⟩⟩
+  refine ⟨hctx, by rw [hproc], fun a ha h8 => .inl (hstack a ha h8), ?_, ?_, ?_, ?_⟩
+  · intro i x v hi hx hr
+    rw [hll, hroot i x hi hx]; exact FullRepr.mono hle hr
+  · rw [hproc]; exact ⟨wk _, wk _, wk _, wk _⟩
+  · intro r hr hnr
+    unfold homeCsr; rw [hfl]; exact hcsr r hr hnr
+  · intro h
+    refine ⟨hlo, ?_, ?_⟩ <;> rw [hlim] <;> first | exact h | exact le_refl _
+
+/-- **`EdgeKeeps` of a local op** (`localOp`: `t.m` steps to `m'`, nothing else moves; the frame
+phase is the same on both sides). Premises, by owner: `ctx` and SP kept (pinned registers, never
+allocated; C2), the heap view only grows (allocation above the heap register,
+`FullReprAlloc.heapView_le_bump`; C2), and no word the caller sees is written (own-frame stores only,
+V1b `writes_outside_frame` / `CSR-SLOTS`). -/
+theorem edgeKeeps_localOp {s t : State W} {m' : MState} (b : Bool)
+    (hctx : m'.regs arch.ctxReg = t.m.regs arch.ctxReg)
+    (hsp : m'.regs arch.spReg = t.m.regs arch.spReg)
+    (hle : HeapView.Le (heapView arch prog (frameView b t))
+      (heapView arch prog (frameView b { t with m := m' })))
+    (hstack : ∀ a, InStack arch s a → a % 8 = 0 →
+      m'.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a))
+    (hroot : ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      (frameView b { t with m := m' }).read (lvlLoc arch prog (frameView b t) 1 i x) =
+        (frameView b t).read (lvlLoc arch prog (frameView b t) 1 i x))
+    (hcsr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
+      (frameView b { t with m := m' }).read (frameLoc arch prog (frameView b t) 0 0 (.reg r)) =
+        (frameView b t).read (frameLoc arch prog (frameView b t) 0 0 (.reg r)))
+    (hlim : m'.mem.read64 (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit)) =
+      t.m.mem.read64 (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit))) :
+    EdgeKeeps arch abi prog s (frameView b t) (frameView b { t with m := m' }) := by
+  cases b <;>
+  exact edgeKeeps_of_le hctx hsp rfl rfl rfl rfl rfl hle hstack hroot hcsr hlim
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
