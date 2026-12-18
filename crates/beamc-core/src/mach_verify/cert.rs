@@ -1777,7 +1777,10 @@ pub fn check_func_struct(
     if !csr_mask_roots_ok(&fx) {
         return Err(CertReject { why: 71, row: 0 });
     }
-    if !frame_depth_ok(&fx) {
+    // Reason 61: `frame_depth_ok` makes every `FrameEnter` / `FrameExit` carry the function's
+    // frame; `SelFactsX86.frameOk` also needs that frame nonzero (with 55 and 57: aligned, holds
+    // the save area, below 2^31).
+    if !frame_depth_ok(&fx) || !frame_ops_nonzero(&fx.mf.ops) {
         return Err(CertReject { why: 61, row: 0 });
     }
     if !pinned_safe_cut(&fx) {
@@ -1790,6 +1793,24 @@ pub fn check_func_struct(
         return Err(CertReject { why: 66, row: 0 });
     }
     Ok(())
+}
+
+/// No `FrameEnter` / `FrameExit` of size 0 (`SelFactsX86.frameOk`: `fr != 0`).
+fn frame_ops_nonzero(ops: &[MachOp]) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        match ops[k] {
+            MachOp::FrameEnter { frame } | MachOp::FrameExit { frame } => {
+                if frame == 0 {
+                    ok = false;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// Reason 66, the part `op_class_ok` leaves to the strict route's rows: on x86-64 every
