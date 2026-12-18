@@ -661,7 +661,8 @@ theorem step12 (w : W) :
     refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       fun _ _ => rfl, fun f hf hw => .inl ?_, fun _ a ha _ => .inr (.inl ?_),
       ⟨fun _ _ => rfl, rfl, fun _ => ⟨fun w v h => by rw [heapView_s2]; exact h, fun _ _ h => h⟩, rfl, rfl,
-        fun _ => List.take_length⟩, (s1 w).proc.world, ?_, ?_, rfl, ?_, ?_, ?_,
+        fun _ => List.take_length,
+        fun _ => by rw [heapView_s2]; exact HeapView.Le.refl _⟩, (s1 w).proc.world, ?_, ?_, rfl, ?_, ?_, ?_,
       fun _ j hj _ => .inl ?_, fun h => ?_, fun h => ?_, fun h => h⟩
     · -- the `ctx` words the row does not write
       have hb := ctxOff_le f hf
