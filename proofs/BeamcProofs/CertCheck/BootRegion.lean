@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BootRun
 import BeamcProofs.Sim.MachToIsa.AbiReal
 import BeamcProofs.CertCheck.ZonesOf
+import BeamcProofs.Sim.MachToIsa.BootEntered
 
 /-!
 # Boot: the entry cut's regions lie in zones (`boot_run`'s `hrg`, general)
@@ -330,6 +331,35 @@ theorem entry_regionFacts_zonesOf {arch : BeamcProofs.Sim.MachEv.Arch}
     exact ⟨hw, hl, hu⟩
   · intro f hf
     exact ⟨by decide, f, hf, le_refl _, le_refl _⟩
+
+/-- **`hrg` at the boot heap register** (gap BOOT-HEAP-TOP): `entry_regionFacts_zonesOf` with the
+heap top `top` the heap register. `top ≤ heap_limit` is `Separated`'s first conjunct (from
+`Init`); `youngLo ≤ top` is `hyh` (at boot `BootEnteredCore.youngHp`, `boot_youngHp`). -/
+theorem entry_regionFacts_heapReg {arch : BeamcProofs.Sim.MachEv.Arch}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {fn : Nat} {s : BeamcProofs.Sim.MachEv.State World}
+    (init : BeamcProofs.Sim.MachEv.Init arch abiReal prog fn s)
+    (hyh : s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat)
+    {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
+    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
+    Region.RegionFacts
+      (BeamcProofs.CertCheck.ZonesOf.zonesOf arch abiReal prog s init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (s.m.regs arch.heapReg).toNat hyh
+        init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1) E ρ st :=
+  entry_regionFacts_zonesOf init hyh init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 hsp hctx hroom htags
+    hlo0 hhi hra
+
+open BeamcProofs.Spec BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered in
+/-- At boot the heap register is `heapV` (`bootView`), so `BootEnteredCore.youngHp` is
+`entry_regionFacts_heapReg`'s `hyh`. -/
+theorem boot_youngHp {arch : Arch} {abi : Abi} {literals : Mem} {ctxV heapV spV : BitVec 64}
+    {mem : BeamcProofs.Sim.Memory} {args : List FullVal} {process : Process World} {proc : Proc World}
+    {stackLo stackTop : BitVec 64}
+    (core : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop) :
+    (bootView heapV mem proc stackLo stackTop).proc.youngLo.toNat ≤
+      ((bootView heapV mem proc stackLo stackTop).m.regs arch.heapReg).toNat :=
+  core.youngHp
 
 /-! ## A non-empty stack window (witness) -/
 
