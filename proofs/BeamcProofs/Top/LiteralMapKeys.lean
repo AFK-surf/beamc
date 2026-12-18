@@ -1,6 +1,7 @@
 import BeamcProofs.Top.NarrowLiterals
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.LiteralMapKeysSpec
+import BeamcProofs.Spec.FullValueOrder
 import BeamcProofs.Opt.Extracted.Dce
 import BeamcProofs.Opt.Interf.Instr
 
@@ -359,7 +360,7 @@ theorem spec_map {keys values : alloc.vec.Vec U32} (h : literalNodeSpec r pre (.
   split at h
   · simp at h
   · obtain ⟨es, -, hv⟩ := Option.bind_eq_some_iff.mp h
-    exact ⟨es, (Option.some.inj hv).symm⟩
+    exact ⟨_, (Option.some.inj hv).symm⟩
 
 theorem spec_fun {m n a : U32} (h : literalNodeSpec r pre (.ExternalFun m n a) = some v) :
     v = .fn (.exported m.val n.val a.val) [] := by
@@ -863,12 +864,54 @@ private theorem outer_loop {pool : Slice ssa.LitNode} {keys : alloc.vec.Vec U32}
 
 /-! ## The theorem -/
 
-/-- A map node's value: one binding per key, the key's slot value first. -/
+/-- `f` is injective on the members of a list whose image under `f` has no duplicates. -/
+private theorem inj_of_nodup_map {α β : Type} {g : α → β} : ∀ {l : List α}, (l.map g).Nodup →
+    ∀ {x y : α}, x ∈ l → y ∈ l → g x = g y → x = y
+  | [], _, _, _, hx, _, _ => by simp at hx
+  | a :: l, h, x, y, hx, hy, e => by
+    rw [List.map_cons, List.nodup_cons] at h
+    rcases List.mem_cons.mp hx with ex | hx' <;> rcases List.mem_cons.mp hy with ey | hy'
+    · exact ex.trans ey.symm
+    · subst ex; exact (h.1 (by rw [e]; exact List.mem_map_of_mem hy')).elim
+    · subst ey; exact (h.1 (by rw [← e]; exact List.mem_map_of_mem hx')).elim
+    · exact inj_of_nodup_map h.2 hx' hy' e
+
+/-- Every binding of `canonPairs es` is a binding of `es`. -/
+private theorem mem_canonPairs {es : List (FullVal × FullVal)} {p : FullVal × FullVal}
+    (h : p ∈ FullVal.canonPairs es) : p ∈ es := by
+  unfold FullVal.canonPairs at h
+  suffices ∀ (l acc : List (FullVal × FullVal)), p ∈ l.foldl (fun acc (kv : FullVal × FullVal) =>
+      FullVal.insertKey kv.1 kv.2 acc) acc → p ∈ acc ∨ p ∈ l from
+    (this es [] h).resolve_left (by simp)
+  intro l
+  induction l with
+  | nil => exact fun _ h => .inl h
+  | cons kv rest ih =>
+    obtain ⟨k, v⟩ := kv
+    intro acc h
+    rcases ih _ h with h | h
+    · rcases Spec.FullVal.mem_insertKey h with e | h
+      · subst e; exact .inr (by simp)
+      · exact .inl h
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+/-- Making a binding list canonical keeps its keys distinct under any `f`: its bindings are
+bindings of the list, and its keys are strictly ascending, so pairwise different. -/
+private theorem canonPairs_nodup_of {es : List (FullVal × FullVal)} {f : FullVal → FullVal}
+    (h : (es.map (f ∘ Prod.fst)).Nodup) : ((FullVal.canonPairs es).map (f ∘ Prod.fst)).Nodup := by
+  rw [List.Nodup, List.pairwise_map]
+  refine (Spec.FullVal.canonPairs_asc es).imp_of_mem fun {a b} ha hb lt same => ?_
+  have := inj_of_nodup_map h (mem_canonPairs ha) (mem_canonPairs hb) same
+  subst this
+  exact Spec.FullVal.keyLt_irrefl _ lt
+
+/-- A map node's value: the canonical form of one binding per key, the key's slot value first. -/
 private theorem spec_map_keys {r : List ssa.SsaRecordDef} {pre : Array (Option FullVal)}
     {keys values : alloc.vec.Vec U32} {es : List (FullVal × FullVal)}
     (h : literalNodeSpec r pre (.Map keys values) = some (.map es)) :
-    es.length = keys.val.length ∧ ∀ i (hi : i < es.length) (hk : i < keys.val.length),
-      pre[(keys.val[i]'hk).val]?.join = some (es[i]'hi).1 := by
+    ∃ es', es = FullVal.canonPairs es' ∧ es'.length = keys.val.length ∧
+      ∀ i (hi : i < es'.length) (hk : i < keys.val.length),
+        pre[(keys.val[i]'hk).val]?.join = some (es'[i]'hi).1 := by
   dsimp only [literalNodeSpec] at h
   split at h
   · simp at h
@@ -880,7 +923,7 @@ private theorem spec_map_keys {r : List ssa.SsaRecordDef} {pre : Array (Option F
     subst hv'
     obtain ⟨len, at_⟩ := mapM_some hm
     simp only [List.length_zip, lens', Nat.min_self] at len
-    refine ⟨by rw [len, lens'], fun i hi hk => ?_⟩
+    refine ⟨es', rfl, by rw [len, lens'], fun i hi hk => ?_⟩
     have := at_ i (by simp [lens']; omega) hi
     simp only [List.getElem_zip] at this
     cases ha : pre[(keys.val[i]'hk).val]?.join with
@@ -918,7 +961,8 @@ theorem literal_map_keys_nodup {p : ssa.SsaProgram} {q : Usize}
   generalize hn : p.literals.val[k'.val] = node at eq nk distinct
   cases node with
   | Map keys values =>
-    obtain ⟨lenEs, keyVal⟩ := spec_map_keys eq.symm
+    obtain ⟨es, rfl, lenEs, keyVal⟩ := spec_map_keys eq.symm
+    refine canonPairs_nodup_of ?_
     obtain ⟨-, keysBelow, -⟩ := nk
     unfold BeamcCore.Lift.ssa.program.map_keys_distinct at distinct
     obtain ⟨ln, hln, distinct⟩ := (bind_eq_ok _ _ _).mp distinct
