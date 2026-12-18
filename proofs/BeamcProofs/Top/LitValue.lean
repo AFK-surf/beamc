@@ -11,7 +11,7 @@ imported by the headline yet.**
 
 A pointer literal `n` is materialised by `LeaSym r (.Literal n)`, which writes
 `env.syms (.Literal n)` (`Sim/MachToIsa/Effects.lean:40`), on x86-64 `x86SymAddrD`:
-`dataAddr "beamc_lit_n"`, which `LoadsImage.linkData` (`TCB-LINK-DATA`) places at the object's
+`dataAddr "beamc_lit_n"`, which `LoadsImage.linkData` (`TCB-LINK`, named clause `LINK-DATA`) places at the object's
 `dataBase sec + off`. This file states that this word *represents* literal node `n`'s source
 value (`CoreToFullSsa.literalTable`, what FullSsa's `ConstLiteral` reads), in every heap view
 that holds the loaded literal areas:
