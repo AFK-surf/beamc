@@ -1483,6 +1483,9 @@ fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
 }
 
 /// An export-fun pool node other than `fun erlang:apply/2,3`.
+// Literal `false` / `true` branches rather than `!apply_bif(..)`: AGENTS.md §1.3 (a negated-bool
+// branch return hits Aeneas's `Prop` extraction bug).
+#[allow(clippy::needless_bool)]
 fn pool_fun_narrow(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: u32) -> bool {
     if apply_bif(lifted, mod_atom, fun_atom, arity as usize) {
         false
