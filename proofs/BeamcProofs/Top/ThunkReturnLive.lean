@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LoadsImageWitness
 import BeamcProofs.Sim.MachToIsa.VerifyRtX86
 import BeamcProofs.Lift.AtomCollect
+import BeamcProofs.Top.F0.NestedResult
 
 /-!
 # THUNK-RETURN with a runtime call that returns (G4-try, `THUNK-RETURN-NONDEGENERATE`)
@@ -22,7 +23,7 @@ The R10 witness that `THUNK-RETURN`'s edge clause is satisfiable by a runtime th
 
 What it exercises (the 12-13 fixes, each needed by the proof): `Separated` at the call (the ctx
 words apart from the stack), `liveX = 0` with `Relocated` skipping the row's written ctx fields
-(the BIF's result `ok` overwrites `x_regs[0]`, which held the argument), `RootsInStack` and
+(the BIF's result, a list pointer, overwrites `x_regs[0]`, which held the argument), `RootsInStack` and
 `CurRootsInStack` (no root slot on `SP - 8` or on `x_regs[0]`), `InMem` (off-heap words and
 binaries), objF0's `xret` (`rax := beamc_xret`) and `funcs` (`progOfImage_f0`); and the raised
 branch (P0#3): on the argument `0` the BIF raises `error:badarg` over an earlier exception
@@ -318,14 +319,81 @@ theorem byte_ret_write {m : Memory} {sp x w : BitVec 64} (h8 : 8 ≤ sp.toNat)
   omega
 
 
+theorem byte_far {m : Memory} {b x w : BitVec 64} (hb : b.toNat + 8 ≤ 2 ^ 64)
+    (h : x.toNat + 1 ≤ b.toNat ∨ b.toNat + 8 ≤ x.toNat) : (m.write64 b w) x = m x := by
+  apply mem_write_byte_outside
+  intro i hi he
+  have e : (b + BitVec.ofNat 64 i).toNat = b.toNat + i := by
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+  have hx : x.toNat = b.toNat + i := by rw [he, e]
+  omega
+
+/-! ### Words laid out at the heap top -/
+
+/-- Write the words `ws` at consecutive 8-byte addresses from `a`. -/
+def writeWords : Memory → BitVec 64 → List UInt64 → Memory
+  | m, _, [] => m
+  | m, a, w :: ws => writeWords (m.write64 a (BitVec.ofNat 64 w.toNat)) (a + 8) ws
+
+/-- A word apart from the written block `[a, a + 8 n)` keeps its value. -/
+theorem writeWords_read {x : BitVec 64} (hx : x.toNat + 8 ≤ 2 ^ 64) :
+    ∀ (ws : List UInt64) (m : Memory) (a : BitVec 64), a.toNat + 8 * ws.length < 2 ^ 64 →
+      (x.toNat + 8 ≤ a.toNat ∨ a.toNat + 8 * ws.length ≤ x.toNat) →
+      (writeWords m a ws).read64 x = m.read64 x
+  | [], _, _, _, _ => rfl
+  | w :: ws, m, a, hb, h => by
+    simp only [List.length_cons] at hb h
+    have ea : (a + 8).toNat = a.toNat + 8 := by
+      rw [BitVec.toNat_add]; have : (8 : BitVec 64).toNat = 8 := rfl; rw [this]; omega
+    unfold writeWords
+    rw [writeWords_read hx ws _ (a + 8) (by rw [ea]; omega) (by rw [ea]; omega)]
+    exact read64_write64_apart _ _ _ _ (apart_of hx (by omega) (by omega))
+
+theorem writeWords_byte {x : BitVec 64} :
+    ∀ (ws : List UInt64) (m : Memory) (a : BitVec 64), a.toNat + 8 * ws.length < 2 ^ 64 →
+      (x.toNat + 1 ≤ a.toNat ∨ a.toNat + 8 * ws.length ≤ x.toNat) →
+      (writeWords m a ws) x = m x
+  | [], _, _, _, _ => rfl
+  | w :: ws, m, a, hb, h => by
+    simp only [List.length_cons] at hb h
+    have ea : (a + 8).toNat = a.toNat + 8 := by
+      rw [BitVec.toNat_add]; have : (8 : BitVec 64).toNat = 8 := rfl; rw [this]; omega
+    unfold writeWords
+    rw [writeWords_byte ws _ (a + 8) (by rw [ea]; omega) (by rw [ea]; omega)]
+    exact byte_far (by omega) (by omega)
+
+/-- The written block holds the words. -/
+theorem writeWords_wordsAt :
+    ∀ (ws : List UInt64) (m : Memory) (a : BitVec 64), a.toNat % 8 = 0 →
+      a.toNat + 8 * ws.length < 2 ^ 64 → WordsAt (Memory.words (writeWords m a ws)) a.toNat ws
+  | [], _, _, _, _ => trivial
+  | w :: ws, m, a, al, hb => by
+    simp only [List.length_cons] at hb
+    have ea : (a + 8).toNat = a.toNat + 8 := by
+      rw [BitVec.toNat_add]; have : (8 : BitVec 64).toNat = 8 := rfl; rw [this]; omega
+    refine ⟨?_, ?_⟩
+    · unfold writeWords
+      unfold Memory.words
+      rw [if_pos ⟨al, by omega⟩, BitVec.ofNat_toNat, BitVec.setWidth_eq,
+        writeWords_read (by omega) ws _ (a + 8) (by rw [ea]; omega) (by rw [ea]; omega),
+        Memory.read64_write64_same]
+      simp
+    · have := writeWords_wordsAt ws (m.write64 a (BitVec.ofNat 64 w.toNat)) (a + 8)
+        (by rw [ea]; omega) (by rw [ea]; omega)
+      rw [ea] at this
+      exact this
+
 /-! ## Part C: a model whose `erlang:get_module_info/1` returns
 
 objF0's `module_info/0,1` call `erlang:get_module_info/1,2` through the `apply_mfa_packed` thunk
 (relocations at 38 and 113). `modelLive` runs that call: at the thunk entry of an `applySym`
 relocation, when the packed MFA (`rsi`) is `erlang:get_module_info/1` and `x_regs[0]` holds an
 immediate, the runtime emits the call's `evBif` and returns to the call's next op (`popRet`: the
-pushed return address), its result the atom `ok` written over the argument in `x_regs[0]` with
-`rax := beamc_xret` (`apply`'s x-return convention), or on the argument `0` the exception
+pushed return address), its result `[{ok, <<"x">>}]` (`NestedResult.gmiResult`, the shape of beamrt's
+result: a binary inside a tuple inside a list) laid out in 8 words at the heap top `r13`, which
+moves past them, the list pointer written over the argument in `x_regs[0]`, with
+`rax := beamc_xret` (`apply`'s x-return convention); `HeapRoom`: the young block has room below
+`heap_limit` (else beamrt's `alloc_words` puts the words into an overflow fragment and lowers `heap_limit` to the heap top, `process.rs:1186-1197`, a case this model fail-stops on), or on the argument `0` the exception
 `error:badarg` written to the class and reason words with `rax := 0` (`runtimeLive`, `gmiOut`).
 Elsewhere it fail-stops at thunk entries as `modelF0` does. -/
 
@@ -359,9 +427,18 @@ def IsGmi (w : BitVec 64) : Prop :=
   objF0.atoms.getD (mfaMod w) "" = "erlang" ∧ objF0.atoms.getD (mfaFun w) "" = "get_module_info" ∧
     mfaArity w = 1
 
+/-- The heap top (`r13`) is aligned and the young block has room for the result's 8 words below
+`ctx.heap_limit`. Otherwise beamrt's `alloc_words` (`process.rs:1186-1197`; a BIF body never
+collects) puts the result into an overflow fragment off the young heap and lowers `heap_limit` to the
+heap top; this model fail-stops there (`ABI-ROWS-NONDEGENERATE`). -/
+def HeapRoom (s : X86St) : Prop :=
+  (s.r 13).toNat % 8 = 0 ∧
+    (s.r 13).toNat + 64 ≤ (s.mem.read64 (s.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .heapLimit))).toNat
+
 /-- The runtime runs the call. -/
 def Live (s : X86St) : Prop :=
-  AtApply s ∧ IsGmi (s.r 6) ∧ ∃ v, FullRepr emptyView (s.mem.read64 (x0Addr (s.r 15))) v
+  AtApply s ∧ IsGmi (s.r 6) ∧ ∃ v, FullRepr emptyView (s.mem.read64 (x0Addr (s.r 15))) v ∧
+    HeapRoom s
 
 open Classical in
 noncomputable def liveCall (s : X86St) : Option BifCall :=
@@ -376,20 +453,32 @@ def badargWord : BitVec 64 := BitVec.ofNat 64 (encodeAtom 5).toNat
 /-- `error:badarg`. -/
 def badargExc : Exception := ⟨.error, .atom 5, .nil⟩
 
-/-- The BIF's outcome: `error:badarg` on `0`, else `ok`. -/
+/-- The BIF's outcome: `error:badarg` on `0`, else `[{ok, <<"x">>}]`, the shape of beamrt's
+`get_module_info/1` result (a binary inside a tuple inside a list, `bif.rs:3316-3345`). -/
 def gmiOut : FullVal → BifOutcome
   | .int 0 => .raised badargExc
-  | _ => .returned (.atom 2)
+  | _ => .returned F0.NestedResult.gmiResult
 
 theorem gmiOut_cases (v : FullVal) :
-    gmiOut v = .returned (.atom 2) ∨ gmiOut v = .raised badargExc := by
+    gmiOut v = .returned F0.NestedResult.gmiResult ∨ gmiOut v = .raised badargExc := by
   unfold gmiOut; split <;> simp
 
-/-- The `ctx` words a return writes: the result in `x_regs[0]` (`apply`'s x-return convention),
-or the exception's class and reason. -/
-def writtenFields : BifOutcome → List (CtxField × BitVec 64)
-  | .returned _ => [(.xReg 0, okWord)]
+/-- The `ctx` words a return writes: the result's list pointer `H + 49` in `x_regs[0]` (`apply`'s
+x-return convention; `H` the heap top the result is laid out at), or the exception's class and
+reason. -/
+def writtenFields (H : BitVec 64) : BifOutcome → List (CtxField × BitVec 64)
+  | .returned _ => [(.xReg 0, BitVec.ofNat 64 (H.toNat + 49))]
   | .raised _ => [(.excClass, BitVec.ofNat 64 2), (.excReason, badargWord)]
+
+/-- The memory after the runtime lays out a returned result at the heap top. -/
+def allocMem (s : X86St) : BifOutcome → Memory
+  | .returned _ => writeWords s.mem (s.r 13) (F0.NestedResult.gmiCells (s.r 13).toNat)
+  | .raised _ => s.mem
+
+/-- The heap top after the return: past the result's 8 words. -/
+def heapAfter (s : X86St) : BifOutcome → BitVec 64
+  | .returned _ => s.r 13 + 64
+  | .raised _ => s.r 13
 
 /-- `rax` after the return: `beamc_xret` for a value, `0` for an exception (`apply`'s row). -/
 def retWord : BifOutcome → BitVec 64
@@ -401,12 +490,14 @@ def ctxFold (c : BitVec 64) (m : Memory) : List (CtxField × BitVec 64) → Memo
   | [] => m
   | (f, w) :: rest => ctxFold c (m.write64 (c + BitVec.ofNat 64 (abiReal.ctxOff f)) w) rest
 
-/-- The return to the call's next op: pop the pushed return address, `rax := retWord`, the
-outcome's `ctx` words written. -/
+/-- The return to the call's next op: pop the pushed return address, `rax := retWord`, a
+returned result laid out at the heap top (`r13` bumped past it), the outcome's `ctx` words
+written. -/
 def popRet (s : X86St) (out : BifOutcome) : X86St :=
   { pc := (s.mem.read64 (s.r 4)).toNat,
-    r := Function.update (Function.update s.r 4 (s.r 4 + 8)) 0 (retWord out),
-    flags := s.flags, mem := ctxFold (s.r 15) s.mem (writtenFields out) }
+    r := Function.update (Function.update (Function.update s.r 4 (s.r 4 + 8)) 0 (retWord out))
+      13 (heapAfter s out),
+    flags := s.flags, mem := ctxFold (s.r 15) (allocMem s out) (writtenFields (s.r 13) out) }
 
 /-- At the thunk entry of a `yieldSym` relocation of the object (objF0's loop back-edges, 60
 and 139). -/
@@ -432,7 +523,7 @@ noncomputable def abiLive : EventABI X86St Unit where
   failStopAt s := (∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off sym) ∧
     liveCall s = none ∧ ¬ AtYield s
 
-/-- The runtime: `runtimeF0`'s, a BIF returning `ok`, or raising `error:badarg` on `0`. -/
+/-- The runtime: `runtimeF0`'s, a BIF returning `[{ok, <<"x">>}]`, or raising `error:badarg` on `0`. -/
 def runtimeLive : Runtime Unit :=
   { runtimeF0 with invokeBif := fun w req => (gmiOut (req.args.headD .nil), w) }
 
@@ -576,15 +667,6 @@ theorem words_far {m : Memory} {b w : BitVec 64} {a : Nat} (ha : a + 8 ≤ 2 ^ 6
     rw [read64_far (by rw [e]; exact ha) hb (by rw [e]; exact h)]
   · rfl
 
-theorem byte_far {m : Memory} {b x w : BitVec 64} (hb : b.toNat + 8 ≤ 2 ^ 64)
-    (h : x.toNat + 1 ≤ b.toNat ∨ b.toNat + 8 ≤ x.toNat) : (m.write64 b w) x = m x := by
-  apply mem_write_byte_outside
-  intro i hi he
-  have e : (b + BitVec.ofNat 64 i).toNat = b.toNat + i := by
-    rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-  have hx : x.toNat = b.toNat + i := by rw [he, e]
-  omega
-
 /-- A word apart from every written `ctx` word keeps its value. -/
 theorem ctxFold_read {c x : BitVec 64} (hx : x.toNat + 8 ≤ 2 ^ 64) :
     ∀ (ws : List (CtxField × BitVec 64)) (m : Memory),
@@ -646,14 +728,77 @@ theorem ctx_apart_cls_rsn (c : BitVec 64)
 
 /-- The written fields are real `ctx` fields at offsets from `0x30` on (past `heap_limit` and
 `stack_limit`). -/
-theorem writtenFields_real (out : BifOutcome) :
-    ∀ p ∈ writtenFields out, CtxReal abiReal p.1 ∧ 0x30 ≤ abiReal.ctxOff p.1 := by
+theorem writtenFields_real (H : BitVec 64) (out : BifOutcome) :
+    ∀ p ∈ writtenFields H out, CtxReal abiReal p.1 ∧ 0x30 ≤ abiReal.ctxOff p.1 := by
   cases out <;> simp [writtenFields, CtxReal, abiReal]
 
 /-- The written fields lie below `ctx.x_extra` (offset `0xe8`). -/
-theorem writtenFields_off_le (out : BifOutcome) :
-    ∀ p ∈ writtenFields out, abiReal.ctxOff p.1 + 8 ≤ 0xe8 := by
+theorem writtenFields_off_le (H : BitVec 64) (out : BifOutcome) :
+    ∀ p ∈ writtenFields H out, abiReal.ctxOff p.1 + 8 ≤ 0xe8 := by
   cases out <;> simp [writtenFields, abiReal]
+
+/-! ### The result's block at the heap top -/
+
+/-- A word apart from the result's block `[r13, r13 + 64)` keeps its value. -/
+theorem allocMem_read {s : X86St} (out : BifOutcome) {x : BitVec 64} (hx : x.toNat + 8 ≤ 2 ^ 64)
+    (hb : (s.r 13).toNat + 64 < 2 ^ 64)
+    (h : x.toNat + 8 ≤ (s.r 13).toNat ∨ (s.r 13).toNat + 64 ≤ x.toNat) :
+    (allocMem s out).read64 x = s.mem.read64 x := by
+  cases out with
+  | returned _ =>
+    exact writeWords_read hx _ _ _ (by rw [F0.NestedResult.gmiCells_length]; omega)
+      (by rw [F0.NestedResult.gmiCells_length]; omega)
+  | raised _ => rfl
+
+theorem allocMem_byte {s : X86St} (out : BifOutcome) {x : BitVec 64}
+    (hb : (s.r 13).toNat + 64 < 2 ^ 64)
+    (h : x.toNat + 1 ≤ (s.r 13).toNat ∨ (s.r 13).toNat + 64 ≤ x.toNat) :
+    (allocMem s out) x = s.mem x := by
+  cases out with
+  | returned _ =>
+    exact writeWords_byte _ _ _ (by rw [F0.NestedResult.gmiCells_length]; omega)
+      (by rw [F0.NestedResult.gmiCells_length]; omega)
+  | raised _ => rfl
+
+theorem allocMem_words {s : X86St} (out : BifOutcome) {a : Nat} (ha : a + 8 ≤ 2 ^ 64)
+    (hb : (s.r 13).toNat + 64 < 2 ^ 64)
+    (h : a + 8 ≤ (s.r 13).toNat ∨ (s.r 13).toNat + 64 ≤ a) :
+    Memory.words (allocMem s out) a = Memory.words s.mem a := by
+  unfold Memory.words
+  split_ifs with hal
+  · have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    rw [allocMem_read out (by rw [e]; exact ha) hb (by rw [e]; exact h)]
+  · rfl
+
+/-- The heap top after the return lies between the old top and the block's end. -/
+theorem heapAfter_toNat {s : X86St} (out : BifOutcome) (hb : (s.r 13).toNat + 64 < 2 ^ 64) :
+    (s.r 13).toNat ≤ (heapAfter s out).toNat ∧ (heapAfter s out).toNat ≤ (s.r 13).toNat + 64 := by
+  cases out with
+  | returned _ =>
+    have e : (s.r 13 + 64).toNat = (s.r 13).toNat + 64 := by
+      rw [BitVec.toNat_add]; have : (64 : BitVec 64).toNat = 64 := rfl; rw [this]; omega
+    show _ ≤ (s.r 13 + 64).toNat ∧ (s.r 13 + 64).toNat ≤ _
+    rw [e]; omega
+  | raised _ => exact ⟨le_refl _, by show (s.r 13).toNat ≤ _; omega⟩
+
+/-- `WordsAt` carries over to a memory that agrees on the words' addresses. -/
+theorem wordsAt_congr {m m' : Mem} :
+    ∀ {a : Nat} {ws : List UInt64}, (∀ i, i < ws.length → m' (a + 8 * i) = m (a + 8 * i)) →
+      WordsAt m a ws → WordsAt m' a ws
+  | _, [], _, _ => trivial
+  | a, _ :: ws, h, ⟨h0, t⟩ => by
+    refine ⟨?_, wordsAt_congr (fun i hi => ?_) t⟩
+    · have := h 0 (by simp)
+      simp only [Nat.mul_zero, Nat.add_zero] at this
+      rw [this]; exact h0
+    · have := h (i + 1) (by simp; omega)
+      have e : a + 8 * (i + 1) = a + 8 + 8 * i := by omega
+      rw [e] at this; exact this
+
+theorem wordsKeep_le {h h' : HeapView} (le : h.Le h') (ws : List (BitVec 64)) :
+    WordsKeep h h' ws ws :=
+  ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r.mono le⟩⟩
 
 /-- **The yield thunk's clause** at one call site: the scheduler's resume (`yieldRet`, behind the
 native safepoint edge `[evGcSafepoint 0]`) is a `RowSat` successor of the MachEv call under
@@ -698,7 +843,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
         ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf
-    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2.1 f hf
     rw [hmem]
     apply read64_ret_write h8 hw
     rcases hs with hs | hs <;> omega
@@ -852,8 +997,11 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
           ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
         rw [List.drop_length]; rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3⟩ := hs
-      refine ⟨?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_⟩
+      rotate_right
+      · change _ ≤ (s'.m.regs 13).toNat
+        rw [heap13]; exact hs4
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
         rw [heap13, cwH]; exact hs1
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
@@ -947,6 +1095,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     (chain : (tbl.row c).collects = true →
       GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
     (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (inm : InMem abiReal prog ms1)
     (enter : X86RtEnter prog (x86Scratch c) ms1 t) :
     (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v →
@@ -1003,7 +1152,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
   subst hcc
   subst hres
   set v0 := live.2.2.choose with hv0
-  have v0spec : FullRepr emptyView (t.mem.read64 (x0Addr (t.r 15))) v0 := live.2.2.choose_spec
+  have v0spec : FullRepr emptyView (t.mem.read64 (x0Addr (t.r 15))) v0 := live.2.2.choose_spec.1
+  have room : HeapRoom t := live.2.2.choose_spec.2
   rw [bifStep_gmi hm hf] at hstep
   simp only [Prod.mk.injEq] at hstep
   obtain ⟨rfl, -, rfl⟩ := hstep
@@ -1022,46 +1172,64 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
   have htop : sp.toNat ≤ ms1.stackTop.toNat := hhi
   have htopLt := ms1.stackTop.isLt
   have hctx' : ms1.m.regs 15 = ms1.proc.ctxAddr := hctx
+  have offSep : OffSeparated abiReal prog ms1 := inm.1.2
   -- the `ctx` words lie apart from the pushed return address
   have ctxKeep : ∀ f, CtxReal abiReal f →
       t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
         ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf
-    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2.1 f hf
     rw [hmem]
     apply read64_ret_write h8 hw
     rcases hs with hs | hs <;> omega
+  -- the result's block `[H, H + 64)` at the heap top: inside the young generation, below
+  -- `heap_limit` (`HeapRoom`), so apart from the stack, `ctx`, the old generation and the binaries
+  obtain ⟨H, hH⟩ : ∃ H, ms1.m.regs 13 = H := ⟨_, rfl⟩
+  have t13 : t.r 13 = H := (treg 13 (by decide) (by decide)).trans hH
+  have hYH : ms1.proc.youngLo.toNat ≤ H.toNat := by rw [← hH]; exact sep.2.2.2
+  have hHL : H.toNat + 64 ≤ (ctxWord abiReal ms1 .heapLimit).toNat := by
+    have r2 := room.2
+    rw [treg 15 (by decide) (by decide), hctx', ctxKeep .heapLimit trivial, t13] at r2
+    exact r2
+  have hHal : H.toNat % 8 = 0 := by have r1 := room.1; rw [t13] at r1; exact r1
+  have hlimLt := (ctxWord abiReal ms1 .heapLimit).isLt
+  have hbH : (t.r 13).toNat + 64 < 2 ^ 64 := by rw [t13]; omega
+  have allocFar : ∀ x : BitVec 64, x.toNat + 8 ≤ 2 ^ 64 →
+      (x.toNat + 8 ≤ ms1.proc.youngLo.toNat ∨ (ctxWord abiReal ms1 .heapLimit).toNat ≤ x.toNat) →
+      (allocMem t (gmiOut v0)).read64 x = t.mem.read64 x :=
+    fun x hx h => allocMem_read _ hx hbH (by rw [t13]; omega)
   -- the written `ctx` words: apart from the stack, the young generation and the heap
   have memPop : (popRet t (gmiOut v0)).mem =
-      ctxFold ms1.proc.ctxAddr t.mem (writtenFields (gmiOut v0)) := by
-    change ctxFold (t.r 15) t.mem _ = _
-    rw [treg 15 (by decide) (by decide), hctx']
-  have wBound : ∀ p ∈ writtenFields (gmiOut v0),
+      ctxFold ms1.proc.ctxAddr (allocMem t (gmiOut v0)) (writtenFields H (gmiOut v0)) := by
+    change ctxFold (t.r 15) (allocMem t (gmiOut v0)) (writtenFields (t.r 13) (gmiOut v0)) = _
+    rw [treg 15 (by decide) (by decide), hctx', t13]
+  have wBound : ∀ p ∈ writtenFields H (gmiOut v0),
       (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 :=
-    fun p hp => (sep.2.2 p.1 (writtenFields_real _ p hp).1).1
+    fun p hp => (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).1
   have farKeep : ∀ x : BitVec 64, x.toNat + 8 ≤ 2 ^ 64 →
       (∀ f, CtxReal abiReal f →
         x.toNat + 8 ≤ (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat ∨
           (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat + 8 ≤ x.toNat) →
-      (popRet t (gmiOut v0)).mem.read64 x = t.mem.read64 x := by
+      (popRet t (gmiOut v0)).mem.read64 x = (allocMem t (gmiOut v0)).read64 x := by
     intro x hx h
     rw [memPop]
-    exact ctxFold_read hx _ _ (fun p hp => ⟨wBound p hp, h p.1 (writtenFields_real _ p hp).1⟩)
+    exact ctxFold_read hx _ _ (fun p hp => ⟨wBound p hp, h p.1 (writtenFields_real _ _ p hp).1⟩)
   have stackFar : ∀ x : BitVec 64, ms1.stackLo.toNat ≤ x.toNat →
       x.toNat + 8 ≤ ms1.stackTop.toNat →
       (popRet t (gmiOut v0)).mem.read64 x = t.mem.read64 x :=
-    fun x h1 h2 => farKeep x (by omega) (fun f hf => by
-      rcases (sep.2.2 f hf).2.2 with h | h <;> omega)
+    fun x h1 h2 => by
+      rw [farKeep x (by omega) (fun f hf => by rcases (sep.2.2.1 f hf).2.2 with h | h <;> omega),
+        allocFar x (by omega) (by rcases sep.2.1 with h | h <;> omega)]
   -- `heap_limit` and `stack_limit` lie below the written words
   have ctxFar : ∀ f, CtxReal abiReal f → abiReal.ctxOff f + 8 ≤ 0x30 →
       ctxWord abiReal ms1 f =
         (popRet t (gmiOut v0)).mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf ho
-    obtain ⟨hw, -, -⟩ := sep.2.2 f hf
-    rw [memPop, ctxFold_read hw _ _ ?_, ctxKeep f hf]
+    obtain ⟨hw, hy, -⟩ := sep.2.2.1 f hf
+    rw [memPop, ctxFold_read hw _ _ ?_, allocFar _ hw hy, ctxKeep f hf]
     · rfl
     intro p hp
-    obtain ⟨hpr, hpo⟩ := writtenFields_real _ p hp
+    obtain ⟨hpr, hpo⟩ := writtenFields_real _ _ p hp
     have hpw := wBound p hp
     refine ⟨hpw, ?_⟩
     have hc := ms1.proc.ctxAddr.isLt
@@ -1083,53 +1251,64 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       mem := (popRet t (gmiOut v0)).mem,
       mulOverflow := none, xflags := none, env := prog.consts ms1.func }
   let s' : State Unit := { ms1 with m := m' }
-  have reg' : ∀ r, r < 16 → r ≠ 4 → r ≠ 0 → s'.m.regs r = ms1.m.regs r := by
-    intro r h1 h2 h3
-    change Function.update (Function.update t.r 4 (t.r 4 + 8)) 0 (retWord (gmiOut v0)) r = _
-    rw [Function.update_of_ne h3, Function.update_of_ne h2]
+  have reg' : ∀ r, r < 16 → r ≠ 4 → r ≠ 0 → r ≠ 13 → s'.m.regs r = ms1.m.regs r := by
+    intro r h1 h2 h3 h4
+    change Function.update (Function.update (Function.update t.r 4 (t.r 4 + 8)) 0
+      (retWord (gmiOut v0))) 13 (heapAfter t (gmiOut v0)) r = _
+    rw [Function.update_of_ne h4, Function.update_of_ne h3, Function.update_of_ne h2]
     exact treg r h1 h2
   have sp' : s'.m.regs 4 = sp := by
-    change Function.update (Function.update t.r 4 (t.r 4 + 8)) 0 (retWord (gmiOut v0)) 4 = _
-    rw [Function.update_of_ne (by decide), Function.update_self, hr4]
+    change Function.update (Function.update (Function.update t.r 4 (t.r 4 + 8)) 0
+      (retWord (gmiOut v0))) 13 (heapAfter t (gmiOut v0)) 4 = _
+    rw [Function.update_of_ne (by decide), Function.update_of_ne (by decide), Function.update_self,
+      hr4]
     simp
   have cwH : ctxWord abiReal s' .heapLimit = ctxWord abiReal ms1 .heapLimit :=
     (ctxFar .heapLimit trivial (by decide)).symm
   have cwS : ctxWord abiReal s' .stackLimit = ctxWord abiReal ms1 .stackLimit :=
     (ctxFar .stackLimit trivial (by decide)).symm
   have cwX : ctxWord abiReal s' .xExtra = ctxWord abiReal ms1 .xExtra := by
-    obtain ⟨hw, -, hs⟩ := sep.2.2 .xExtra trivial
+    obtain ⟨hw, hy, hs⟩ := sep.2.2.1 .xExtra trivial
     have hc := ms1.proc.ctxAddr.isLt
     change (popRet t (gmiOut v0)).mem.read64 _ = _
-    rw [memPop, ctxFold_read hw _ _ (fun p hp => ⟨wBound p hp, ?_⟩), hmem]
+    rw [memPop, ctxFold_read hw _ _ (fun p hp => ⟨wBound p hp, ?_⟩), allocFar _ hw hy, hmem]
     · exact read64_ret_write h8 hw (by rcases hs with h | h <;> omega)
-    · have h1 := writtenFields_off_le _ p hp
+    · have h1 := writtenFields_off_le _ _ p hp
       have h2 := wBound p hp
       have e : abiReal.ctxOff .xExtra = 0xe8 := rfl
       rw [e] at hw ⊢
       rw [BitVec.toNat_add, BitVec.toNat_ofNat] at hw h2 ⊢
       rw [BitVec.toNat_add, BitVec.toNat_ofNat]
       omega
-  have heap13 : s'.m.regs 13 = ms1.m.regs 13 := reg' 13 (by decide) (by decide) (by decide)
-  -- the heap view is unchanged: the young generation lies apart from the stack
-  have hv : heapView Arch.x86 prog s' = heapView Arch.x86 prog ms1 := by
-    unfold heapView
-    congr 1
-    funext a
+  have heap13 : s'.m.regs 13 = heapAfter t (gmiOut v0) := by
+    change Function.update (Function.update (Function.update t.r 4 (t.r 4 + 8)) 0
+      (retWord (gmiOut v0))) 13 (heapAfter t (gmiOut v0)) 13 = _
+    rw [Function.update_self]
+  have hA := heapAfter_toNat (s := t) (gmiOut v0) hbH
+  rw [t13] at hA
+  -- the heap view only grows: the young words below `H` stay, the result's words are added
+  have hle : (heapView Arch.x86 prog ms1).Le (heapView Arch.x86 prog s') := by
+    refine ⟨fun a x hx => ?_, fun a bs hb' => ⟨bs, hb', List.prefix_refl _⟩⟩
+    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
+        Memory.words ms1.m.mem a else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x at hx
     change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
-        Memory.words (popRet t (gmiOut v0)).mem a else _) =
-      (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
-        Memory.words ms1.m.mem a else _)
+        Memory.words (popRet t (gmiOut v0)).mem a
+      else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x
+    rw [hH] at hx
     rw [heap13]
-    split_ifs with hy
-    · have h13 := (ms1.m.regs 13).isLt
-      have hhl := sep.1
-      have hsep2 := sep.2.1
-      change (ms1.m.regs 13).toNat ≤ _ at hhl
+    split_ifs at hx with hy
+    · rw [if_pos ⟨hy.1, by omega⟩]
+      have h13 := H.isLt
       rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
-        rcases (sep.2.2 p.1 (writtenFields_real _ p hp).1).2.1 with h | h <;> omega⟩), hmem]
-      apply words_ret_write h8 (by omega)
-      rcases hsep2 with hs | hs <;> omega
-    · rfl
+        rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;> omega⟩),
+        allocMem_words _ (by omega) hbH (by rw [t13]; omega), hmem,
+        words_ret_write h8 (by omega) (by rcases sep.2.1 with hs | hs <;> omega)]
+      exact hx
+    · have notY : ¬ (ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (heapAfter t (gmiOut v0)).toNat) := by
+        rintro ⟨y1, y2⟩
+        obtain ⟨-, w2, -, -⟩ := offSep a (by rw [hx]; rfl)
+        rcases w2 with w2 | w2 <;> omega
+      rw [if_neg notY]; exact hx
   -- the roots read the same words
   have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0
       (osBodyWrites [.excClass, .excReason, .excTrace]), s'.read l = ms1.read l := by
@@ -1138,7 +1317,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       intro r hr
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       change s'.m.regs r = ms1.m.regs r
-      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide) (by decide)
     intro l hl
     simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
       List.mem_range] at hl
@@ -1212,7 +1391,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     | _ => simp [osBodyWrites] at hw
   -- `RowSat` under `ApplyMfaPacked`'s row
   refine ⟨⟨rfl, rfl, rfl, rfl, sp'⟩, running, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    reg' 15 (by decide) (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
+    reg' 15 (by decide) (by decide) (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
     fun f hf hw => .inl (frameRule f hf hw), ?_, ?_, ?_⟩
   · -- the stack
     intro _ a hin _
@@ -1227,22 +1406,22 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
   · -- a collection that moves nothing
     refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
-      rw [hv, readEq l hl]; exact r
+      rw [readEq l hl]; exact r.mono hle
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
-      rw [hv]; exact wordsKeep_refl _ _
+      exact wordsKeep_le hle _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
-      rw [hv]; exact wordsKeep_refl _ _
+      exact wordsKeep_le hle _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
-      rw [hv]; exact wordsKeep_refl _ _
+      exact wordsKeep_le hle _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
-      rw [hv]; exact wordsKeep_refl _ _
+      exact wordsKeep_le hle _
     · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
       intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
     · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
-      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
-  · -- `get_module_info/1` runs, returns `ok` into `x_regs[0]` (overwritten), `rax := xret`
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide) (by decide)
+  · -- `get_module_info/1` runs, returns its list pointer into `x_regs[0]` (overwritten), `rax := xret`
     have hx0 : ctxWord abiReal ms1 (.xReg 0) = t.mem.read64 (x0Addr (t.r 15)) := by
       unfold x0Addr
       rw [treg 15 (by decide) (by decide), hctx']
@@ -1263,9 +1442,9 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       refine ⟨[v0], gmiOut v0, ?_, ?_, ?_⟩
       · exact List.Forall₂.cons hrepr List.Forall₂.nil
       · exact (bifStep_callerMod _ _ 0 _).trans (bifStep_gmi hm hf _ _ _)
-      · -- the outcome: `ok` over `x_regs[0]`, or `error:badarg` in the exception words
-        have hcA := (sep.2.2 .excClass trivial).1
-        have hrA := (sep.2.2 .excReason trivial).1
+      · -- the outcome: the result over `x_regs[0]`, or `error:badarg` in the exception words
+        have hcA := (sep.2.2.1 .excClass trivial).1
+        have hrA := (sep.2.2.1 .excReason trivial).1
         rcases gmiOut_cases v0 with hg | hg
         · rw [hg]
           refine ⟨?_, ?_⟩
@@ -1273,10 +1452,31 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
             rw [hg, hxret]; rfl
           · change FullRepr _ ((popRet t (gmiOut v0)).mem.read64
               (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0)))) _
+            -- the result's 8 words at `H`, now below the heap top `H + 64`
+            have e64 : (H + 64).toNat = H.toNat + 64 := by
+              rw [BitVec.toNat_add]; have : (64 : BitVec 64).toNat = 64 := rfl; rw [this]; omega
+            have h13' : (s'.m.regs 13).toNat = H.toNat + 64 := by
+              rw [heap13, hg]; show (t.r 13 + 64).toNat = _; rw [t13, e64]
+            have cells : WordsAt (heapView Arch.x86 prog s').stable H.toNat
+                (F0.NestedResult.gmiCells H.toNat) := by
+              have w := writeWords_wordsAt (F0.NestedResult.gmiCells H.toNat) t.mem H hHal
+                (by rw [F0.NestedResult.gmiCells_length]; omega)
+              refine wordsAt_congr (fun i hi => ?_) w
+              rw [F0.NestedResult.gmiCells_length] at hi
+              change (if ms1.proc.youngLo.toNat ≤ H.toNat + 8 * i ∧
+                  H.toNat + 8 * i + 8 ≤ (s'.m.regs 13).toNat then
+                Memory.words (popRet t (gmiOut v0)).mem (H.toNat + 8 * i) else _) = _
+              rw [if_pos ⟨by omega, by rw [h13']; omega⟩, memPop,
+                ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
+                  rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;>
+                    omega⟩), hg]
+              show Memory.words (writeWords t.mem (t.r 13)
+                (F0.NestedResult.gmiCells (t.r 13).toNat)) _ = _
+              rw [t13]
             rw [memPop, hg]
             simp only [writtenFields, ctxFold]
             rw [Memory.read64_write64_same]
-            exact fullRepr_atom (by decide)
+            exact F0.NestedResult.gmiCells_repr hHal (by omega) cells
         · rw [hg]
           refine ⟨?_, ?_, ?_, rfl⟩
           · show retWord (gmiOut v0) = 0
@@ -1303,10 +1503,13 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
           ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
         rw [List.drop_length]; rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3⟩ := hs
-      refine ⟨?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_⟩
+      rotate_right
+      · change ms1.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
+        rw [heap13]; omega
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
-        rw [heap13, cwH]; exact hs1
+        rw [heap13, cwH]; omega
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact hs2
       · intro f hf
@@ -1316,11 +1519,11 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         rw [cwH]; exact a2
     · rintro ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
-      · obtain ⟨w1, -, w3, w4⟩ := hsep a (by rw [hx]; rfl)
+      · obtain ⟨w1, w2, w3, w4⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (popRet t (gmiOut v0)).mem a = some x
         rw [memPop, ctxFold_words w1 _ _ (fun p hp => ⟨wBound p hp, by
-            rcases w4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩),
-          hmem, words_ret_write h8 w1 (by rcases w3 with w3 | w3 <;> omega)]
+            rcases w4 p.1 (writtenFields_real _ _ p hp).1 with h | h <;> omega⟩),
+          allocMem_words _ w1 hbH (by rw [t13]; rcases w2 with h | h <;> omega), hmem, words_ret_write h8 w1 (by rcases w3 with w3 | w3 <;> omega)]
         exact hin a x hx
       · obtain ⟨w1, w2, w3, w4⟩ := hsep a ha
         refine ⟨w1, ?_, w3, w4⟩
@@ -1335,21 +1538,23 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       have wd : ∀ rc bs, ms1.proc.bins rc = some bs →
           Memory.words s'.m.mem (rc + 32) = Memory.words ms1.m.mem (rc + 32) := by
         intro rc bs hb
-        obtain ⟨⟨q1, -, q3, q4⟩, -⟩ := hsep rc bs hb
+        obtain ⟨⟨q1, q2, q3, q4⟩, -⟩ := hsep rc bs hb
         change Memory.words (popRet t (gmiOut v0)).mem _ = _
         rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
-          rcases q4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩), hmem]
+          rcases q4 p.1 (writtenFields_real _ _ p hp).1 with h | h <;> omega⟩),
+          allocMem_words _ (by omega) hbH (by rw [t13]; rcases q2 with h | h <;> omega), hmem]
         exact words_ret_write h8 (by omega) (by rcases q3 with q3 | q3 <;> omega)
       refine ⟨fun rc bs hb => ?_, fun rc bs hb => ?_⟩
       · obtain ⟨d, hd, hbytes⟩ := hin rc bs hb
         refine ⟨d, by rw [wd rc bs hb]; exact hd, fun i hi => ?_⟩
         obtain ⟨-, hpay⟩ := hsep rc bs hb
-        obtain ⟨p1, -, p3, p4⟩ := hpay d hd
+        obtain ⟨p1, p2, p3, p4⟩ := hpay d hd
         change (popRet t (gmiOut v0)).mem _ = _
         have e : (BitVec.ofNat 64 (d.toNat + i)).toNat = d.toNat + i := by
           rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
         rw [memPop, ctxFold_byte _ _ (fun p hp => ⟨wBound p hp, by
-          rw [e]; rcases p4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩), hmem]
+          rw [e]; rcases p4 p.1 (writtenFields_real _ _ p hp).1 with h | h <;> omega⟩),
+          allocMem_byte _ hbH (by rw [t13, e]; rcases p2 with h | h <;> omega), hmem]
         rw [byte_ret_write h8 (by rw [e]; rcases p3 with p3 | p3 <;> omega)]
         exact hbytes i hi
       · obtain ⟨h1, h2⟩ := hsep rc bs hb
@@ -1357,7 +1562,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · -- the overflow x registers: the call writes the return slot and `ctx` words, none of them
       intro hpl j hj _
       left
-      obtain ⟨pin, -, hc⟩ := hpl
+      obtain ⟨pin, hpy, hc⟩ := hpl
       have hsl := ms1.stackLo.isLt
       have e : (ctxWord abiReal ms1 .xExtra + BitVec.ofNat 64 (8 * j)).toNat =
           (ctxWord abiReal ms1 .xExtra).toNat + 8 * j := by
@@ -1369,16 +1574,19 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rw [farKeep _ (by rw [e]; omega) (fun f hf => by
         rcases hc f hf with h | h
         · right; rw [e]; omega
-        · left; rw [e]; omega), hmem]
+        · left; rw [e]; omega),
+        allocFar _ (by rw [e]; omega) (by rw [e]; rcases hpy with h | h <;> omega),
+        hmem]
       exact read64_ret_write h8 (by rw [e]; omega) (.inl (by rw [e]; omega))
     · rintro ⟨⟨pin, young, ctxs, offs, bins⟩, bsep⟩
       have wd : ∀ rc bs, ms1.proc.bins rc = some bs →
           Memory.words s'.m.mem (rc + 32) = Memory.words ms1.m.mem (rc + 32) := by
         intro rc bs hb
-        obtain ⟨⟨q1, -, q3, q4⟩, -⟩ := bsep rc bs hb
+        obtain ⟨⟨q1, q2, q3, q4⟩, -⟩ := bsep rc bs hb
         change Memory.words (popRet t (gmiOut v0)).mem _ = _
         rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
-          rcases q4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩), hmem]
+          rcases q4 p.1 (writtenFields_real _ _ p hp).1 with h | h <;> omega⟩),
+          allocMem_words _ (by omega) hbH (by rw [t13]; rcases q2 with h | h <;> omega), hmem]
         exact words_ret_write h8 (by omega) (by rcases q3 with q3 | q3 <;> omega)
       refine ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf, fun a x hx => by rw [cwX]; exact offs a x hx,
@@ -1388,8 +1596,19 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · rintro ⟨pin, young, ctxs⟩
       exact ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf⟩
-    · -- HEAP-ALIGN: the thunk return keeps the heap register.
-      intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans h
+    · -- HEAP-ALIGN: the thunk return leaves the heap register at `H` or `H + 64`, `H` aligned.
+      intro _
+      refine (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans ?_
+      generalize gmiOut v0 = out
+      cases out with
+      | returned _ =>
+        show (t.r 13 + 64).toNat % 8 = 0
+        have e : (64 : BitVec 64).toNat = 64 := rfl
+        rw [t13, BitVec.toNat_add, e]
+        omega
+      | raised _ =>
+        show (t.r 13).toNat % 8 = 0
+        rw [t13]; exact hHal
 
 
 /-! ## The witness -/
@@ -1397,29 +1616,57 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
 /-- **`THUNK-RETURN` on a model whose runtime returns** (R10, `THUNK-RETURN-NONDEGENERATE`): every
 program the object describes, every call site the clause admits. At an `applySym` thunk entry
 with `erlang:get_module_info/1` packed in `rsi` and an immediate in `x_regs[0]`, the edge clause
-runs: the native return, `ok` over the argument in `x_regs[0]`, is a `RowSat` successor of the call
-under `ApplyMfaPacked`'s row. -/
+runs: the native return, the result laid out at the heap top and its list pointer over the
+argument in `x_regs[0]`, is a `RowSat` successor of the call under `ApplyMfaPacked`'s row: the
+heap view only grows (`hle`), the result's words lie in `[youngLo, heap_limit)` apart from the
+stack, `ctx`, the old generation and the binaries (`Separated` with `youngLo ≤ r13`, `HeapRoom`,
+`InMem`), and `x_regs[0]` represents `[{ok, <<"x">>}]` (`NestedResult.gmiCells_repr`). -/
 theorem thunkReturn_live :
     General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
-  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx hlo hhi _guard _inmem chain enter
+  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx hlo hhi _guard inmem _pend _env _al chain enter
   exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
-    (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) enter
+    (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) inmem enter
 
 /-- The packed MFA of `erlang:get_module_info/1` (`m | f << 16 | arity << 32`, atoms 25 and 34). -/
 def gmiKey : BitVec 64 := BitVec.ofNat 64 (25 + 34 * 65536 + 4294967296)
 
+/-- The aligned words of `liveState`: `ctx.heap_limit` (`ctx + 0x08`) a page above the heap top
+`0`, every other word `nil`. -/
+def liveWords (a : Nat) : BitVec 64 :=
+  if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x08 then BitVec.ofNat 64 4096
+  else BitVec.ofNat 64 termNil.toNat
+
 /-- A native state at the thunk entry of the relocation at 38 (`module_info/0`'s call), the key
-in `rsi`, `ctx` at `ctxBase`, every aligned word `nil`. -/
+in `rsi`, `ctx` at `ctxBase`, the heap top `r13` at `0` with a page of room below
+`heap_limit`, every other aligned word `nil`. -/
 noncomputable def liveState : X86St :=
   { pc := externPc 38,
     r := fun i => if i = 6 then gmiKey
       else if i = 15 then BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase else 0,
     flags := ⟨none, none, none, none, none⟩,
-    mem := BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) }
+    mem := BeamcProofs.Top.LoadsImageWitness.wordMem liveWords }
+
+theorem liveState_r13 : liveState.r 13 = 0 := by simp [liveState]
+
+theorem liveState_x0 : (x0Addr (liveState.r 15)).toNat =
+    BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x68 := by
+  simp [x0Addr, liveState, BeamcProofs.Top.LoadsImageWitness.ctxBase, abiReal]
+
+theorem liveState_limit : (liveState.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .heapLimit)).toNat =
+    BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x08 := by
+  change (BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase + BitVec.ofNat 64 8).toNat = _
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BeamcProofs.Top.LoadsImageWitness.ctxBase]
+
+/-- A state whose `r13` is `0` and whose `heap_limit` word is `liveWords`' has room. -/
+theorem room_of {s : X86St} (h13 : s.r 13 = 0)
+    (lim : (s.mem.read64 (s.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .heapLimit))) =
+      BitVec.ofNat 64 4096) : HeapRoom s := by
+  refine ⟨by rw [h13]; rfl, ?_⟩
+  rw [h13, lim]; decide
 
 set_option maxHeartbeats 2000000 in
 theorem liveState_live : Live liveState := by
-  refine ⟨⟨38, rfl, ?_⟩, ?_, ⟨.nil, ?_⟩⟩
+  refine ⟨⟨38, rfl, ?_⟩, ?_, ⟨.nil, ?_, ?_⟩⟩
   · refine ⟨⟨38#u32, "beamrt_apply_mfa_packed_thunk", .X86PcRel32, (-4)#i64⟩, ?_, rfl, rfl, rfl, rfl⟩
     rw [objF0_relocs']; simp
   · have h6 : liveState.r 6 = gmiKey := rfl
@@ -1431,10 +1678,16 @@ theorem liveState_live : Live liveState := by
     exact ⟨rfl, rfl, rfl⟩
   · have al : (x0Addr (liveState.r 15)).toNat % 8 = 0 := by
       simp [x0Addr, liveState, BeamcProofs.Top.LoadsImageWitness.ctxBase, abiReal]
-    have hmem : liveState.mem =
-        BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) := rfl
-    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al]
+    have hmem : liveState.mem = BeamcProofs.Top.LoadsImageWitness.wordMem liveWords := rfl
+    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al, liveState_x0]
+    unfold liveWords
+    rw [if_neg (by unfold BeamcProofs.Top.LoadsImageWitness.ctxBase; omega)]
     exact fullRepr_nil
+  · refine room_of liveState_r13 ?_
+    have hmem : liveState.mem = BeamcProofs.Top.LoadsImageWitness.wordMem liveWords := rfl
+    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _
+      (by rw [liveState_limit]; simp [BeamcProofs.Top.LoadsImageWitness.ctxBase]), liveState_limit]
+    unfold liveWords; rw [if_pos rfl]
 
 theorem functional_of_eq {h : HeapView} {w w' : BitVec 64} {v v' : FullVal}
     (r : FullRepr h w v) (e : w = w') (r' : FullRepr h w' v') : v = v' := by
@@ -1443,7 +1696,7 @@ theorem functional_of_eq {h : HeapView} {w w' : BitVec 64} {v v' : FullVal}
 theorem choose_nil {s : X86St} (hl : Live s)
     (hw : s.mem.read64 (x0Addr (s.r 15)) = BitVec.ofNat 64 termNil.toNat) :
     hl.2.2.choose = .nil :=
-  functional_of_eq hl.2.2.choose_spec hw fullRepr_nil
+  functional_of_eq hl.2.2.choose_spec.1 hw fullRepr_nil
 
 /-- **The runtime returns** (non-degeneracy): at the thunk entry of objF0's `module_info/0`
 call, `modelLive` has a native edge (the `get_module_info/1` call and its return to the call's
@@ -1453,31 +1706,35 @@ enters from has a `RowSat` successor that edge represents. -/
 theorem live_returns :
     ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
-        ⟨popRet liveState (.returned (.atom 2)), ()⟩ ∧
-      (popRet liveState (.returned (.atom 2))).mem.read64 (x0Addr (liveState.r 15)) ≠
+        ⟨popRet liveState (.returned F0.NestedResult.gmiResult), ()⟩ ∧
+      (popRet liveState (.returned F0.NestedResult.gmiResult)).mem.read64
+          (x0Addr (liveState.r 15)) ≠
         liveState.mem.read64 (x0Addr (liveState.r 15)) ∧
       ¬ abiLive.failStopAt liveState := by
   have hl := liveState_live
   have al : (x0Addr (liveState.r 15)).toNat % 8 = 0 := by
     simp [x0Addr, liveState, BeamcProofs.Top.LoadsImageWitness.ctxBase, abiReal]
-  have hmem : liveState.mem =
-      BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) := rfl
+  have hmem : liveState.mem = BeamcProofs.Top.LoadsImageWitness.wordMem liveWords := rfl
   have hw : liveState.mem.read64 (x0Addr (liveState.r 15)) = BitVec.ofNat 64 termNil.toNat := by
-    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al]
+    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al, liveState_x0]
+    unfold liveWords
+    rw [if_neg (by unfold BeamcProofs.Top.LoadsImageWitness.ctxBase; omega)]
   have hcall : liveCall liveState =
       some ⟨mfaMod (liveState.r 6), mfaFun (liveState.r 6), [hl.2.2.choose]⟩ := by
     unfold liveCall; rw [dif_pos hl]
   obtain ⟨hm, hf⟩ := gmi_names hl.2.1
-  have hout : gmiOut hl.2.2.choose = .returned (.atom 2) := by rw [choose_nil hl hw]; rfl
+  have hout : gmiOut hl.2.2.choose = .returned F0.NestedResult.gmiResult := by
+    rw [choose_nil hl hw]; rfl
   have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
   rw [hout] at edge
   refine ⟨_, edge, ?_, fun h => ?_⟩
-  · change (ctxFold (liveState.r 15) liveState.mem [(.xReg 0, okWord)]).read64 _ ≠ _
+  · change (ctxFold (liveState.r 15) (allocMem liveState (.returned F0.NestedResult.gmiResult))
+      [(.xReg 0, BitVec.ofNat 64 ((liveState.r 13).toNat + 49))]).read64 _ ≠ _
     simp only [ctxFold]
     rw [show liveState.r 15 + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0)) = x0Addr (liveState.r 15)
-      from rfl, Memory.read64_write64_same, hw]
+      from rfl, Memory.read64_write64_same, hw, liveState_r13]
     decide
   · have h2 : liveCall liveState = none := h.2.1
     rw [hcall] at h2
@@ -1495,7 +1752,7 @@ noncomputable def raiseState : X86St :=
         BitVec.ofNat 64 (encodeSmall 0).toNat
       else if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x38 then badarithWord
       else if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x30 then BitVec.ofNat 64 2
-      else BitVec.ofNat 64 termNil.toNat) }
+      else liveWords a) }
 
 theorem raiseState_word (o : Nat) (ho : o < 0x100) (al : o % 8 = 0) :
     raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 o) =
@@ -1503,7 +1760,7 @@ theorem raiseState_word (o : Nat) (ho : o < 0x100) (al : o % 8 = 0) :
         BitVec.ofNat 64 (encodeSmall 0).toNat
       else if BeamcProofs.Top.LoadsImageWitness.ctxBase + o = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x38 then badarithWord
       else if BeamcProofs.Top.LoadsImageWitness.ctxBase + o = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x30 then BitVec.ofNat 64 2
-      else BitVec.ofNat 64 termNil.toNat) := by
+      else liveWords (BeamcProofs.Top.LoadsImageWitness.ctxBase + o)) := by
   have e : (raiseState.r 15 + BitVec.ofNat 64 o).toNat = BeamcProofs.Top.LoadsImageWitness.ctxBase + o := by
     change (BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase + BitVec.ofNat 64 o).toNat = _
     simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BeamcProofs.Top.LoadsImageWitness.ctxBase]
@@ -1513,10 +1770,15 @@ theorem raiseState_word (o : Nat) (ho : o < 0x100) (al : o % 8 = 0) :
 
 set_option maxHeartbeats 2000000 in
 theorem raiseState_live : Live raiseState := by
-  refine ⟨liveState_live.1, liveState_live.2.1, ⟨.int 0, ?_⟩⟩
-  change FullRepr emptyView (raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 0x68)) _
-  rw [raiseState_word 0x68 (by decide) (by decide), if_pos rfl]
-  exact fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num)
+  refine ⟨liveState_live.1, liveState_live.2.1, ⟨.int 0, ?_, ?_⟩⟩
+  · change FullRepr emptyView (raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 0x68)) _
+    rw [raiseState_word 0x68 (by decide) (by decide), if_pos rfl]
+    exact fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num)
+  · refine room_of liveState_r13 ?_
+    change raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 0x08) = _
+    rw [raiseState_word 0x08 (by decide) (by decide)]
+    unfold liveWords BeamcProofs.Top.LoadsImageWitness.ctxBase
+    simp
 
 /-- **The runtime raises over an earlier exception** (non-degeneracy of the raised branch, P0#3):
 at the same thunk entry with the argument `0` and an earlier `error:badarith` in `ctx`,
@@ -1542,7 +1804,7 @@ theorem live_raises :
       BitVec.ofNat 64 (encodeSmall 0).toNat :=
     (raiseState_word 0x68 (by decide) (by decide)).trans (if_pos rfl)
   have hv : hl.2.2.choose = .int 0 :=
-    functional_of_eq hl.2.2.choose_spec hw0
+    functional_of_eq hl.2.2.choose_spec.1 hw0
       (fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num))
   have hout : gmiOut hl.2.2.choose = .raised badargExc := by rw [hv]; rfl
   have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
@@ -1703,12 +1965,13 @@ theorem live_pre (prog : Prog) (tbl : AbiTable Unit)
     (chain : (tbl.row c).collects = true →
       GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
     (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (inm : InMem abiReal prog ms1)
     (enter : X86RtEnter prog (x86Scratch c) ms1 liveState) :
     (tbl.row c).sem.pre Arch.x86 abiReal prog ms1 := by
   -- `pre` does not mention the linked data addresses: any choice of `dataAddr` gives the witness.
   obtain ⟨out, edge, -, -⟩ := live_returns (dataAddr := fun _ => none)
   obtain ⟨tr, s', sat, -⟩ := (live_thunk (dataAddr := fun _ => none) prog tbl hp c off hrel liveState ms1 hpc running hc csok sep
-    hctx hlo hhi chain curIn enter).1 out _ edge
+    hctx hlo hhi chain curIn inm enter).1 out _ edge
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, holds, -⟩ := sat
   exact RowSem.pre_of_holds holds
 
@@ -1717,7 +1980,7 @@ theorem loadsImage_live_nondegenerate :
     General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
       (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
-        ⟨popRet liveState (.returned (.atom 2)), ()⟩) ∧
+        ⟨popRet liveState (.returned F0.NestedResult.gmiResult), ()⟩) ∧
       (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
         ⟨popRet raiseState (.raised badargExc), ()⟩) ∧

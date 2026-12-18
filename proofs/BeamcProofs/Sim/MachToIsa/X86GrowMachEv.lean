@@ -121,7 +121,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     intro a k hk ha
     rw [ha, h4, slot_toNat _ k hk hsp]
     omega
-  obtain ⟨hheap, hyoung, hctxs⟩ := hsep
+  obtain ⟨hheap, hyoung, hctxs, hyl⟩ := hsep
   simp only [Arch.x86] at hheap
   have h13 : t'.r 13 = ms.m.regs 13 := by
     rw [keep 13 (by decide), hreg 13 (by decide)]
@@ -234,8 +234,11 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_, fun _ => by simp⟩
     cases ms.proc.pendingExit <;> rfl
-  · intro ⟨h1, h2, h3⟩
-    refine ⟨?_, ?_, fun f hf => ?_⟩
+  · intro ⟨h1, h2, h3, h4⟩
+    refine ⟨?_, ?_, fun f hf => ?_, ?_⟩
+    rotate_right
+    · show _ ≤ (t'.r 13).toNat
+      rw [h13]; exact h4
     · show (t'.r 13).toNat ≤ _
       rw [h13, heapLim]; exact h1
     · rw [heapLim]; exact h2
@@ -379,7 +382,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have hsp : 8 ≤ (ms.m.regs 4).toNat := by omega
   -- The site call wrote only the return-address slot, which is not the `stack_limit` word.
   have tlim : t.mem.read64 (ctxAt abi ms .stackLimit) = s.mem.read64 (ctxAt abi ms .stackLimit) := by
-    obtain ⟨_, _, hctxs⟩ := hsep
+    obtain ⟨_, _, hctxs, -⟩ := hsep
     obtain ⟨hn, _, hs⟩ := hctxs .stackLimit trivial
     rw [tmem]
     refine read64_keep hn (fun a h1 h2 => write64_byte_outside _ _ _ _ (fun k hk ha => ?_))

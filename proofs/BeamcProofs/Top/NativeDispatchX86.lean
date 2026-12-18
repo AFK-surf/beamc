@@ -184,7 +184,7 @@ theorem frameEnter_heapLimit {ms : State W} {frame : Nat} {saved : List Nat} {m'
     (post : FrameEnterPost Arch.x86 saved frame ms.m m') :
     m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) := by
-  obtain ⟨wrap, -, stk⟩ := sep.2.2 .heapLimit trivial
+  obtain ⟨wrap, -, stk⟩ := sep.2.2.1 .heapLimit trivial
   have out : ∀ a, ¬ (a - (ms.m.regs 4 - BitVec.ofNat 64 frame)).toNat < frame →
       m'.mem a = ms.m.mem a := post.2.2.2.2.1
   have tl := ms.stackTop.isLt
@@ -291,7 +291,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
     (ch : ChainHere Arch.x86 prog tbl rows ms) (ph : PreHere Arch.x86 mabi prog tbl ms)
-    (inm : InMem prog ms)
+    (inm : InMem mabi prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by

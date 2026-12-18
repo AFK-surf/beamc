@@ -203,7 +203,7 @@ theorem ctxApart_of_sep {t : State W} (sep : Separated arch abi t)
     (lo : t.stackLo.toNat ≤ (t.m.regs arch.spReg).toNat) :
     ∀ f, CtxReal abi f → ¬ InStack arch t (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat := by
   intro f hf hin
-  obtain ⟨-, -, hc⟩ := sep
+  obtain ⟨-, -, hc, -⟩ := sep
   obtain ⟨-, -, h3⟩ := hc f hf
   unfold InStack at hin
   omega
