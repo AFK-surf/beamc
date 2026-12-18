@@ -1,5 +1,6 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
+         relocfn_outer/1, relocfn_inner/2]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -26,8 +27,9 @@ main() ->
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
+    RF = relocfn_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF}),
     %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
     %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
     %% the executable still succeeds)
@@ -52,6 +54,20 @@ csr_callee(X, K) ->
     P = {X, K}, Q = [P, P],
     S = length(mk(30000 + K, [])),
     {r, {P, Q}, S}.
+%% C21 RelocFn (U-RELOC-FN): one young term live in two frames, and in two roots of the inner
+%% frame, across calls that collect (allocation pressure in mk/2, then erlang:garbage_collect/0):
+%% every root holding its word before the call must hold the same new word after it.
+relocfn_rows() ->
+    T = {id(a), [id(b), id(c)], mk(id(40), [])},
+    {{S, U, V}, T2} = ?MODULE:relocfn_outer(T),
+    {S, U =:= T, V =:= T2, T2 =:= T}.
+relocfn_outer(T) ->
+    R = ?MODULE:relocfn_inner(T, id(T)),
+    {R, T}.
+relocfn_inner(T, U) ->
+    S = length(mk(30000, [])),
+    erlang:garbage_collect(),
+    case T =:= U of true -> {S, U, T}; false -> {relocfn_mismatch, T, U} end.
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
 

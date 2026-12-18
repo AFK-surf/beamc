@@ -96,7 +96,8 @@ def c21_check(e, stats, add_fail):
     """C21 (R-GC-1, U-RT-GC): each StackSlot root (tagged term) of every frame the StackMap names at
     a collecting call: the same term after the call (fingerprint), and, when a collection of this
     process ran, not a word still pointing into the block it evacuated (a stale root: the collector
-    read a wrong row, or skipped the frame)."""
+    read a wrong row, or skipped the frame). RelocFn (U-RELOC-FN): roots holding the same word before
+    the call hold the same word after it (one relocation function per call), an immediate unchanged."""
     c = e["callee"]
     collected = e["post"].get("c21_collected")
     hb, hb_post = e["pre"].get("c21_heap"), e["post"].get("c21_heap")
@@ -137,6 +138,25 @@ def c21_check(e, stats, add_fail):
                          (where, w0, "young" if in_young else "old"))
                 continue
             stats[(c, "c21-kept")] += 1
+    # RelocFn (Relocated, U-RELOC-FN): one word-level function per call: roots that held the same
+    # word before the call hold the same word after it, and an immediate (tag 11) is unchanged
+    groups = {}
+    for cp, cq, where, _ in pairs:
+        if cp["word"] is not None and cq["word"] is not None:
+            groups.setdefault(cp["word"], []).append((cq["word"], where))
+    for w0, after in groups.items():
+        stats[(c, "c21-relocfn-words")] += 1
+        if len(after) > 1:
+            stats[(c, "c21-relocfn-shared")] += 1
+            if collected:
+                stats[(c, "c21-relocfn-shared-collected")] += 1
+                if after[0][0] != w0:
+                    stats[(c, "c21-relocfn-shared-moved")] += 1
+        if len({w1 for w1, _ in after}) > 1:
+            add_fail("C21 RelocFn", "%#x before the call became %s" %
+                     (w0, ", ".join("%#x (%s)" % (w1, where) for w1, where in after)))
+        elif w0 & 3 == 3 and after[0][0] != w0:
+            add_fail("C21 RelocFn", "immediate %#x became %#x (%s)" % (w0, after[0][0], after[0][1]))
 
 C5_EXC = ("excReason", "excTrace")
 
@@ -883,6 +903,8 @@ def main():
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
+    print("- C21 RelocFn (U-RELOC-FN): distinct root words before a call %d, of them held by more than one root %d (at a call that collected %d, moved by it %d)" %
+          (c21("c21-relocfn-words"), c21("c21-relocfn-shared"), c21("c21-relocfn-shared-collected"), c21("c21-relocfn-shared-moved")))
     c5k = lambda c, k, f: stats[(c, "c5-%s:%s" % (k, f))]
     c5c = sorted(set((c, k.split(":", 1)[1]) for (c, k) in stats if k.startswith("c5-")))
     print("- C5 relocated ctx fields of collecting rows (term fingerprint at the call and the return): %s" %
