@@ -93,6 +93,10 @@ pub const ERR_GC_ROOTS: u16 = 22;
 /// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
 /// `-frame_size`, or a function that saves CSRs with no frame.
 pub const ERR_FRAME: u16 = 23;
+/// The non-tail packed-MFA resolver to a target that is not a builtin (`ssa::bifs::resolves_to_bif`
+/// of the constant MFA): an export's callee runs at the `CallInd`, under its own safepoint, which
+/// the folded barrier does not describe (E2-APPLYMFA-RESTATE, Fable 12-18 01:31); refused.
+pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -118,6 +122,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
+        ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail-export",
         _ => "op",
     }
 }
@@ -1559,6 +1564,13 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 Some(x) => x,
                 None => (0, 0, 0),
             };
+            // Only a builtin target (the constant MFA, the runtime's BIF-first order): the call
+            // runs inside the resolver, collecting under the resolver's safepoint, and the
+            // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
+            // unknown target (`undef`): refused.
+            if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || !crate::ssa::bifs::resolves_to_bif(&atoms[m as usize], &atoms[f as usize], n) {
+                return Err(ERR_PACKED_MFA_NONTAIL);
+            }
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
@@ -1680,7 +1692,11 @@ fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
         MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
         _ => false,
     };
-    let jcc_ok = matches!(mf.ops[pos + 2], MachOp::Jcc { cond: Cond::Eq, .. });
+    // The failure branch goes exactly to the propagation block (the call's raise, `p_prop`).
+    let jcc_ok = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => prop_block(p, mf, label),
+        _ => false,
+    };
     let call_ok = match mf.ops[pos + 3] {
         MachOp::CallInd { reg, .. } => reg == p.ri.cret,
         _ => false,
@@ -1722,38 +1738,12 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
         return Err(ERR_CALLRT);
     }
     match row.result {
-        RtResult::Resolver => {
-            // Arguments `ctx, ops.., n`: the operands, then the immediate x-register count.
-            let n = match const_before(mf, pos, p.ri.args[na]) {
-                Some(k) if k <= 0xFFFF => k as u32,
-                _ => return Err(ERR_CALLRT),
-            };
-            let mut pre = Vec::new();
-            let mut i = 1;
-            while i < na {
-                pre.push(reg(p, ar, p.ri.args[i], s));
-                i += 1;
-            }
-            // As the packed resolver (E2-APPLYMFA-RESTATE): the resolver runs the call itself on
-            // a BIF / NIF (`resolve_mfa_impl`), so the barrier is here, for the whole span.
-            if !resolver_call_at(p, mf, pos) {
-                return Err(ERR_CALLIND_UNRESOLVED);
-            }
-            p.resolved = None;
-            p.resolver_pos = pos;
-            // `Barrier{row.barrier}` on the leading operands, then the x registers.
-            let xs = xreg_words(ar, n)?;
-            let mut args = pre;
-            let mut k = 0;
-            while k < xs.len() {
-                args.push(xs[k]);
-                k += 1;
-            }
-            let r0 = p.ri.rets[0] as u32;
-            let ws = call_clobbers(p, ar, &[r0]);
-            let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: Vec::new(), args, roots }, ws))
-        }
+        // A `Resolver` row (`ApplyMfa`, `ApplyFun`): refused for now. Its resolver runs the call
+        // itself on a builtin / NIF (`resolve_mfa_impl`), like the packed one, but the target is
+        // not a constant (dynamic `ApplyMfa`), and `ApplyFun` waits on R-RT-ApplyFun's admission
+        // (U-LOAD-CLOSURE-KEY, #1907) and writes captures into the x registers: each its own
+        // design (E2-APPLYMFA-RESTATE, Fable 12-18 01:31).
+        RtResult::Resolver => Err(ERR_CALLRT),
         RtResult::Fresh => {
             // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
             let callee = match xentry_before(mf, pos, p.ri.args[1]) {
@@ -2663,13 +2653,24 @@ mod tests {
         mf(ops, 16, 1, Vec::new())
     }
 
-    /// `apply_fun(x1, 1)`: the resolver, its check, the `CallInd`, its check.
-    fn apply_fun_call() -> Vec<MachOp> {
+    /// The atoms of the packed-MFA tests: `erlang:abs/1` is a builtin, `m:f/2` is not.
+    fn mfa_atoms() -> Vec<String> {
+        alloc::vec![String::from("erlang"), String::from("abs"), String::from("m"), String::from("f")]
+    }
+
+    fn run_atoms(m: &PhysMachFunction) -> Result<SegOut, u16> {
+        let mut ar = Arena::new();
+        produce(&mut ar, m, Target::LinuxX86_64, 1, &[(0, 1)], &mfa_atoms())
+    }
+
+    /// `mod:fun/n` (atom indices) through the packed-MFA resolver: the resolver, its check, the
+    /// `CallInd`, its check.
+    fn packed_call(m: u64, f: u64, n: u64) -> Vec<MachOp> {
         let ri = reg_info(Target::LinuxX86_64);
         let nv = TERM_THE_NON_VALUE;
         alloc::vec![
-            MachOp::MovRI { dst: ri.args[2], imm: 1 },
-            MachOp::CallRt { sym: RtSym::ApplyFun, safepoint: 0 },
+            MachOp::MovRI { dst: ri.args[1], imm: m | (f << 16) | (n << 32) },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
             MachOp::CmpRI { a: ri.cret, imm: 0 },
             MachOp::Jcc { cond: Cond::Eq, label: 1 },
             MachOp::CallInd { reg: ri.cret, safepoint: 0 },
@@ -2678,19 +2679,9 @@ mod tests {
         ]
     }
 
-    /// `m:f/2` through the packed-MFA resolver, then its `CallInd`.
-    fn apply_mfa_call() -> Vec<MachOp> {
-        let ri = reg_info(Target::LinuxX86_64);
-        let nv = TERM_THE_NON_VALUE;
-        alloc::vec![
-            MachOp::MovRI { dst: ri.args[1], imm: 7 | (9 << 16) | (2 << 32) },
-            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
-            MachOp::CmpRI { a: ri.cret, imm: 0 },
-            MachOp::Jcc { cond: Cond::Eq, label: 1 },
-            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
-            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
-            MachOp::Jcc { cond: Cond::Eq, label: 1 },
-        ]
+    /// `erlang:abs/1`, a builtin.
+    fn builtin_call() -> Vec<MachOp> {
+        packed_call(0, 1, 1)
     }
 
     fn barrier_ops(s: &Segment) -> Vec<u32> {
@@ -2703,20 +2694,43 @@ mod tests {
         out
     }
 
+    /// E2-APPLYMFA-RESTATE: a non-tail packed call to a builtin is one `B_CALL_BIF [m, f]`
+    /// barrier at the resolver; its `CallInd` adds no step; each call is its own barrier.
     #[test]
-    fn each_callind_takes_its_own_resolver() {
-        use crate::mach_verify::linear::table::BAR_CALL_FUN;
-        // `apply_fun` then `m:f` through `ApplyMfaPacked`: the second `CallInd` is the MFA's
-        // `B_CALL_BIF`, not the earlier `apply_fun` barrier again.
-        let mut body = apply_fun_call();
-        body.extend(apply_mfa_call());
-        let out = run(&dyn_fn(body)).unwrap();
-        assert_eq!(barrier_ops(&out.segs[0]), alloc::vec![BAR_CALL_FUN, B_CALL_BIF]);
-        // And the other way round.
-        let mut body2 = apply_mfa_call();
-        body2.extend(apply_fun_call());
-        let out2 = run(&dyn_fn(body2)).unwrap();
-        assert_eq!(barrier_ops(&out2.segs[0]), alloc::vec![B_CALL_BIF, BAR_CALL_FUN]);
+    fn packed_builtin_call_is_one_barrier_at_the_resolver() {
+        let out = run_atoms(&dyn_fn(builtin_call())).unwrap();
+        let seg = &out.segs[0];
+        assert_eq!(barrier_ops(seg), alloc::vec![B_CALL_BIF]);
+        let b = seg.steps.iter().find(|st| matches!(st.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { imm, args, .. } = &b.kind {
+            assert_eq!(imm, &alloc::vec![0, 1]);
+            assert_eq!(args.len(), 1);
+        }
+        let mut two = builtin_call();
+        two.extend(builtin_call());
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(two)).unwrap().segs[0]), alloc::vec![B_CALL_BIF, B_CALL_BIF]);
+    }
+
+    /// An export (`m:f/2`) or an atom outside the table: refused (its callee runs at the
+    /// `CallInd`, which the folded barrier does not describe).
+    #[test]
+    fn packed_call_to_an_export_is_refused() {
+        assert!(matches!(run_atoms(&dyn_fn(packed_call(2, 3, 2))), Err(ERR_PACKED_MFA_NONTAIL)));
+        assert!(matches!(run_atoms(&dyn_fn(packed_call(9, 1, 1))), Err(ERR_PACKED_MFA_NONTAIL)));
+    }
+
+    /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).
+    #[test]
+    fn resolver_rows_are_refused() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let body = alloc::vec![
+            MachOp::MovRI { dst: ri.args[2], imm: 1 },
+            MachOp::CallRt { sym: RtSym::ApplyFun, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+        ];
+        assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLRT)));
     }
 
     #[test]
@@ -2724,27 +2738,28 @@ mod tests {
         let ri = reg_info(Target::LinuxX86_64);
         let nv = TERM_THE_NON_VALUE;
         // A second `CallInd` with no resolver of its own.
-        let mut bare = apply_fun_call();
+        let mut bare = builtin_call();
         bare.extend(alloc::vec![
             MachOp::CallInd { reg: ri.cret, safepoint: 0 },
             MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
             MachOp::Jcc { cond: Cond::Eq, label: 1 },
         ]);
-        assert!(matches!(run(&dyn_fn(bare)), Err(ERR_CALLIND_UNRESOLVED)));
+        assert!(matches!(run_atoms(&dyn_fn(bare)), Err(ERR_CALLIND_UNRESOLVED)));
         // `cret` rewritten between the check and the call.
-        let mut moved = apply_fun_call();
+        let mut moved = builtin_call();
         moved.insert(4, MachOp::MovRI { dst: ri.cret, imm: 5 });
-        assert!(matches!(run(&dyn_fn(moved)), Err(ERR_CALLIND_UNRESOLVED)));
+        assert!(matches!(run_atoms(&dyn_fn(moved)), Err(ERR_CALLIND_UNRESOLVED)));
         // The call through another register.
-        let mut other = apply_fun_call();
+        let mut other = builtin_call();
         other[4] = MachOp::CallInd { reg: 1, safepoint: 0 };
-        assert!(matches!(run(&dyn_fn(other)), Err(ERR_CALLIND_UNRESOLVED)));
+        assert!(matches!(run_atoms(&dyn_fn(other)), Err(ERR_CALLIND_UNRESOLVED)));
         // The pattern itself is accepted.
-        assert_eq!(barrier_ops(&run(&dyn_fn(apply_fun_call())).unwrap().segs[0]).len(), 1);
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(builtin_call())).unwrap().segs[0]).len(), 1);
     }
 
     /// The two ops between the resolver and its `CallInd`, changed in place (the distance stays
-    /// 3): the check must be `CmpRI cret, 0` and the branch `Jcc Eq`, else refused.
+    /// 3): the check must be `CmpRI cret, 0` and the branch `Jcc Eq` to the propagation block,
+    /// else refused.
     #[test]
     fn callind_checks_the_compare_and_the_branch_in_place() {
         let ri = reg_info(Target::LinuxX86_64);
@@ -2756,9 +2771,9 @@ mod tests {
             (3, MachOp::Jcc { cond: Cond::Ne, label: 1 }),
         ];
         for (k, op) in cases {
-            let mut body = apply_fun_call();
+            let mut body = builtin_call();
             body[k] = op;
-            assert!(matches!(run(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
+            assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
         }
     }
 
