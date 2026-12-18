@@ -130,7 +130,7 @@ and with the areas loaded that address represents its value.
 
 * `glue` is the named premise of OPEN `LIT-SYMS-POST-GLUE` (`obj.dataSyms` is the compiled
   image's); `linked` is `NativeModel.LinkData obj` (`Top/General.lean:90-93`) for `link`.
-* `loaded` is the trusted clause on the constant area `lits` (on the headline `prog.literals`);
+* `loaded` is the trusted clause on the constant area `area` (on the headline `prog.literals`);
   `sees` is OPEN `LIT-AREA-VISIBLE` (the heap view `h`, e.g. `heapView arch prog s`, reads the
   constant area where it is defined). -/
 theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
@@ -141,8 +141,8 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     (glue : obj.dataSyms = (Image.ofProgram out).dataSyms)
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
-    {lits : Mem} (loaded : LitAreaLoaded link out lits)
-    (sees : ∀ a x, lits a = some x → h.stable a = some x)
+    {area : Mem} (loaded : LitAreaLoaded link out area)
+    (sees : ∀ a x, area a = some x → h.stable a = some x)
     (kinds : LitKindsCovered p n.val)
     (used : ∃ f ∈ prog.functions.val, ∃ r, mach.MachOp.LeaSym r (.Literal n) ∈ f.ops.val)
     (pointer : ∀ node, p.literals.val[n.val]? = some node → encode.verify.lits.immediate node = ok none) :
