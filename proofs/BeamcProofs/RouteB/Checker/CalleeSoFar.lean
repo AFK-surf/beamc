@@ -64,4 +64,75 @@ theorem soFar_own {Up : State W → State W → Bool} {s t t' : State W}
     SoFar arch abi prog s (frameView (Up s t') t') :=
   soFar_keep sf k
 
+/-! ## Edges that move no caller-visible word
+
+An edge whose two views agree on the registers, memory, process, frames and stack bounds, and on
+where every caller frame's root lives (`frameLoc`), keeps everything (`edgeKeeps_of_same`). -/
+
+/-- **`EdgeKeeps` of an edge that moves nothing the caller can see.** -/
+theorem edgeKeeps_of_same {s u u' : State W}
+    (hregs : u'.m.regs = u.m.regs) (hmem : u'.m.mem = u.m.mem) (hproc : u'.proc = u.proc)
+    (hfr : u'.frames = u.frames) (hlo : u'.stackLo = u.stackLo)
+    (hfl : ∀ j base x, frameLoc arch prog u' j base x = frameLoc arch prog u j base x) :
+    EdgeKeeps arch abi prog s u u' := by
+  have hhv : heapView arch prog u' = heapView arch prog u := by
+    unfold heapView; rw [hregs, hmem, hproc]
+  have hrd : ∀ l, u'.read l = u.read l := by
+    intro l; cases l <;> simp [State.read, hregs, hmem]
+  have hcw : ∀ f, ctxWord abi u' f = ctxWord abi u f := by
+    intro f; unfold ctxWord; rw [hmem, hproc]
+  refine ⟨by rw [hregs], by rw [hproc], fun a _ _ => .inl (by rw [hmem]), ?_, ?_, ?_, ?_⟩
+  · intro i x v _ _ hr
+    have hl : lvlLoc arch prog u' 1 i x = lvlLoc arch prog u 1 i x := by
+      unfold lvlLoc; simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, hfr]
+      exact hfl _ _ _
+    rw [hhv, hl, hrd]; exact hr
+  · rw [hhv, hproc]
+    exact ⟨⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r⟩⟩, ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r⟩⟩,
+      ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r⟩⟩, ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r⟩⟩⟩
+  · intro r _ _
+    unfold homeCsr; rw [hfl, hrd]
+  · intro h
+    refine ⟨hlo, ?_, ?_⟩ <;> rw [hcw] <;> first | exact h | exact le_refl _
+
+/-- `frameLoc` is the same once the current activation's frame is up, when the current function
+saves no CSR (its save area is empty): the frame it adds to `youngerFrames` has no save slot. -/
+theorem frameLoc_enter_nosave {u : State W} (e : Bool) (pc : Nat)
+    (hsav : prog.saved arch u.func = []) (j : Nat) (base : BitVec 64) (x : FLoc) :
+    frameLoc arch prog { u with m := { u.m with pc := pc }, entered := e } j base x =
+      frameLoc arch prog u j base x := by
+  cases x with
+  | slot off => rfl
+  | reg r =>
+    have hyf : ∀ v : State W, v.frames = u.frames → v.func = u.func →
+        v.m.regs = u.m.regs →
+        (youngerFrames arch v j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) =
+          ((u.frames.take j).reverse.map fun fr => (fr.func, fr.sp + BitVec.ofNat 64 arch.raPush)).findSome?
+            (fun gb => saveSlot arch prog gb.1 gb.2 r) := by
+      intro v hf hfn _
+      unfold youngerFrames
+      rw [List.findSome?_append, hf]
+      rcases Bool.eq_false_or_eq_true v.entered with h | h <;> simp [h, saveSlot, hfn, hsav]
+    show (match (youngerFrames arch _ j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r) =
+      (match (youngerFrames arch u j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+      | some a => Loc.slot a | none => Loc.reg r)
+    rw [hyf { u with m := { u.m with pc := pc }, entered := e } rfl rfl rfl, hyf u rfl rfl rfl]
+
+/-- **`EdgeKeeps` of `FrameEnter 0` / `FrameExit 0`** (`frameNop`: the pc advances and the frame is
+up), whatever the two views' phases, when the function saves no CSR (`hsav`; a zero-size frame has no
+save area, V1b `CSR-SLOTS`). -/
+theorem edgeKeeps_frameNop {s t : State W} (b b' : Bool)
+    (hsav : prog.saved arch t.func = []) :
+    EdgeKeeps arch abi prog s (frameView b t)
+      (frameView b' { t with m := t.m.adv, entered := true }) := by
+  have hsv : ∀ c : Bool, prog.saved arch (frameView c t).func = [] := by
+    intro c; cases c <;> simpa [frameView] using hsav
+  have he : frameView b' { t with m := t.m.adv, entered := true } =
+      { frameView b t with m := { (frameView b t).m with pc := t.m.pc + 1 }, entered := b' } := by
+    cases b <;> cases b' <;> rfl
+  rw [he]
+  exact edgeKeeps_of_same rfl rfl rfl rfl rfl
+    (frameLoc_enter_nosave b' _ (hsv b))
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
