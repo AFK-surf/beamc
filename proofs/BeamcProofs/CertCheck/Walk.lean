@@ -579,7 +579,10 @@ theorem chain_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have c1 := chain_resolveAll (lits := lits) R hr
-    split at h <;> exact chain_trans c1 (chain_of_eq h)
+    split at h
+    · exact chain_trans c1 (chain_of_eq h)
+    · obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h <;> exact chain_trans c1 (chain_of_eq h)
   case Return vals =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
