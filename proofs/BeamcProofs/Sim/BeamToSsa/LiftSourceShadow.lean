@@ -26,7 +26,36 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
   have e : UScalar.ofNatCore (ty := .U32) a ha' = ⟨BitVec.ofNat 32 a⟩ :=
     UScalar.eq_of_val_eq (by simp [UScalar.ofNatCore_val_eq, UScalar.val]; omega)
   unfold LiftSourceNames.bifShadowed
-  simp only [hm, hf, dif_pos ha', e, LiftBifSearch.deref_ok sm hdm, LiftBifSearch.deref_ok sf hdf, bind_ok,
-    LiftBifSearch.resolves_false_of_search h1 h2, Result.match.ok]
+  simp only [hm, hf, dif_pos ha', e]
+  split
+  · rename_i b hr
+    have hx := Result.match.isOk.mp hr
+    rw [LiftBifSearch.deref_ok sm hdm, bind_ok, LiftBifSearch.deref_ok sf hdf, bind_ok,
+      LiftBifSearch.resolves_false_of_search h1 h2] at hx
+    exact (Result.ok_injective hx).symm
+  · rfl
+
+open LiftGuard BeamcCore.Opt in
+/-- **The export of a one-module projection at a name that is not shadowed** is the module's own
+source export (`project_module_at` with `bifShadowed = false`). -/
+theorem exports_single {link : Frontend.Linkage} {plan : LiftSourceNames.Plan}
+    {literals : Nat → List (Option Spec.FullVal)} {raw : SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {m : beamc_core.beam.BeamModule}
+    {mc : ssa.program.ModCtx} {source : SourceProgram} {mod f a : Nat}
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (moduleAt : plan.prog.modules.val[0]? = some m)
+    (contextAt : plan.ctx.mods.val[0]? = some mc)
+    (atomEq : mc.mod_atom.val = mod)
+    (named : Frontend.atomId link m 0 = some mod)
+    (sourceProjected : projectSource link m (literals 0) = some source)
+    (forward : ((LiftIndirect.closureNames m mc).map Prod.fst).Nodup)
+    (backward : ((LiftIndirect.closureNames m mc).map Prod.snd).Nodup)
+    (notShadowed : LiftSourceNames.bifShadowed link mod f a = false) :
+    raw.tables.exports mod f a = source.tables.exports mod f a := by
+  subst atomEq
+  obtain ⟨_, exports, _⟩ := LiftSourceNames.project_module_at projected moduleAt contextAt named
+    sourceProjected forward backward
+  rw [exports f a, notShadowed]
+  exact if_neg Bool.false_ne_true
 
 end BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
