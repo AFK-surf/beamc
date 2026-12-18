@@ -33125,6 +33125,462 @@ def ssa.program.pool_node_narrow
     ssa.program.pool_fun_narrow lifted mod_atom fun_atom arity
   | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
 
+/-- [beamc_core::ssa::program::small_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.small_same (v : Std.I64) (y : ssa.LitNode) : Result Bool := do
+  match y with
+  | ssa.LitNode.Small w => ok (v = w)
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok false
+  | ssa.LitNode.Nil => ok false
+  | ssa.LitNode.FloatBits _ => ok false
+  | ssa.LitNode.Tuple _ => ok false
+  | ssa.LitNode.Cons _ _ => ok false
+  | ssa.LitNode.Binary _ _ => ok false
+  | ssa.LitNode.Map _ _ => ok false
+  | ssa.LitNode.ExternalFun _ _ _ => ok false
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::ssa::program::big_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.big_same (y : ssa.LitNode) : Result Bool := do
+  match y with
+  | ssa.LitNode.Small _ => ok true
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok false
+  | ssa.LitNode.Nil => ok false
+  | ssa.LitNode.FloatBits _ => ok false
+  | ssa.LitNode.Tuple _ => ok false
+  | ssa.LitNode.Cons _ _ => ok false
+  | ssa.LitNode.Binary _ _ => ok false
+  | ssa.LitNode.Map _ _ => ok false
+  | ssa.LitNode.ExternalFun _ _ _ => ok false
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::ssa::program::bits_same]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.bits_same_loop.body
+  (a : Slice Std.U8) (b : Slice Std.U8) (whole : Std.Usize) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if i < whole
+  then
+    let i1 ← Slice.index_usize a i
+    let i2 ← Slice.index_usize b i
+    let same1 ← if i1 != i2
+                  then ok false
+                  else ok same
+    let i3 ← i + 1#usize
+    ok (cont (same1, i3))
+  else ok (done same)
+
+/-- [beamc_core::ssa::program::bits_same]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.bits_same_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (whole : Std.Usize) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => ssa.program.bits_same_loop.body a b whole same1 i1)
+    (same, i)
+
+/-- [beamc_core::ssa::program::bits_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bits_same
+  (a : Slice Std.U8) (sa : Std.U64) (b : Slice Std.U8) (sb : Std.U64) :
+  Result Bool
+  := do
+  if sa != sb
+  then ok false
+  else
+    let i ← sa / 8#u64
+    let whole ← lift (UScalar.cast .Usize i)
+    let i1 := Slice.len a
+    if whole > i1
+    then ok true
+    else
+      let i2 := Slice.len b
+      if whole > i2
+      then ok true
+      else ssa.program.bits_same_loop a b whole true 0#usize
+
+/-- [beamc_core::ssa::program::children_push]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.children_push_loop0.body
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (ordered : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize xs i
+    let ordered1 ←
+      if i2 >= x
+      then ok false
+      else
+        do
+        let i3 ← Slice.index_usize ys i
+        if i3 >= y
+        then ok false
+        else ok ordered
+    let i3 ← i + 1#usize
+    ok (cont (ordered1, i3))
+  else ok (done ordered)
+
+/-- [beamc_core::ssa::program::children_push]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.children_push_loop0
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (ordered : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ordered1, i1) => ssa.program.children_push_loop0.body xs x ys y
+      ordered1 i1)
+    (ordered, i)
+
+/-- [beamc_core::ssa::program::children_push]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.children_push_loop1.body
+  (xs : Slice Std.U32) (ys : Slice Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let i1 ← Slice.index_usize xs j
+    let i2 ← Slice.index_usize ys j
+    let work1 ← alloc.vec.Vec.push work (i1, i2)
+    let j1 ← j + 1#usize
+    ok (cont (work1, j1))
+  else ok (done work)
+
+/-- [beamc_core::ssa::program::children_push]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.children_push_loop1
+  (xs : Slice Std.U32) (ys : Slice Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) (j : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (work1, j1) => ssa.program.children_push_loop1.body xs ys work1 j1)
+    (work, j)
+
+/-- [beamc_core::ssa::program::children_push]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.children_push
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := Slice.len xs
+  let i1 := Slice.len ys
+  if i != i1
+  then ok (false, work)
+  else
+    let ordered ← ssa.program.children_push_loop0 xs x ys y true 0#usize
+    if ordered
+    then
+      let work1 ← ssa.program.children_push_loop1 xs ys work 0#usize
+      ok (true, work1)
+    else ok (true, work)
+
+/-- [beamc_core::ssa::program::node_same_push]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.node_same_push
+  (pool : Slice ssa.LitNode) (x : Std.U32) (y : Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i ← lift (UScalar.cast .Usize y)
+  let ny ← Slice.index_usize pool i
+  let i1 ← lift (UScalar.cast .Usize x)
+  let ln ← Slice.index_usize pool i1
+  match ln with
+  | ssa.LitNode.Small v => let b ← ssa.program.small_same v ny
+                           ok (b, work)
+  | ssa.LitNode.BigInt _ _ => let b ← ssa.program.big_same ny
+                              ok (b, work)
+  | ssa.LitNode.Atom p =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom q => ok (p = q, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Nil =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (true, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.FloatBits p =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits q => ok (p = q, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Tuple xs =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple ys =>
+      let s := alloc.vec.Vec.deref xs
+      let s1 := alloc.vec.Vec.deref ys
+      ssa.program.children_push s x s1 y work
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Cons head tail =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons head2 tail2 =>
+      let s ← lift (Array.to_slice (Array.make 2#usize [ head, tail ]))
+      let s1 ← lift (Array.to_slice (Array.make 2#usize [ head2, tail2 ]))
+      ssa.program.children_push s x s1 y work
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Binary bytes bit_size =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary bytes2 bit_size2 =>
+      let s := alloc.vec.Vec.deref bytes
+      let s1 := alloc.vec.Vec.deref bytes2
+      let b ← ssa.program.bits_same s bit_size s1 bit_size2
+      ok (b, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Map _ _ =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (true, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.ExternalFun mod_atom fun_atom arity =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun m2 f2 a2 =>
+      if mod_atom = m2
+      then if fun_atom = f2
+           then ok (arity = a2, work)
+           else ok (false, work)
+      else ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (true, work)
+
+/-- [beamc_core::ssa::program::lit_same]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.lit_same_loop.body
+  (pool : Slice ssa.LitNode) (work : alloc.vec.Vec (Std.U32 × Std.U32))
+  (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool ×
+    Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := alloc.vec.Vec.len work
+    if i < i1
+    then
+      let (x, y) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) work i
+      let i2 ← i + 1#usize
+      if x != y
+      then
+        let i3 ← lift (UScalar.cast .Usize x)
+        let i4 := Slice.len pool
+        if i3 < i4
+        then
+          let i5 ← lift (UScalar.cast .Usize y)
+          let i6 := Slice.len pool
+          if i5 < i6
+          then
+            let (same1, work1) ← ssa.program.node_same_push pool x y work
+            ok (cont (work1, same1, i2))
+          else ok (cont (work, same, i2))
+        else ok (cont (work, same, i2))
+      else ok (cont (work, same, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::ssa::program::lit_same]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.lit_same_loop
+  (pool : Slice ssa.LitNode) (work : alloc.vec.Vec (Std.U32 × Std.U32))
+  (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (work1, same1, i1) => ssa.program.lit_same_loop.body pool work1 same1
+      i1)
+    (work, same, i)
+
+/-- [beamc_core::ssa::program::lit_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.lit_same
+  (pool : Slice ssa.LitNode) (a : Std.U32) (b : Std.U32) : Result Bool := do
+  let work ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (a, b)
+  ssa.program.lit_same_loop pool work true 0#usize
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.map_keys_distinct_loop0_loop0.body
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (distinct : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len keys
+  if j < i1
+  then
+    if distinct
+    then
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          keys i
+      let i3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          keys j
+      let b ← ssa.program.lit_same pool i2 i3
+      let j1 ← j + 1#usize
+      ok (cont (¬ b, j1))
+    else ok (done distinct)
+  else ok (done distinct)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.map_keys_distinct_loop0_loop0
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (distinct1, j1) => ssa.program.map_keys_distinct_loop0_loop0.body pool
+      keys i distinct1 j1)
+    (distinct, j)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.map_keys_distinct_loop0.body
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len keys
+  if i < i1
+  then
+    if distinct
+    then
+      let j ← i + 1#usize
+      let distinct1 ←
+        ssa.program.map_keys_distinct_loop0_loop0 pool keys distinct i j
+      let i2 ← i + 1#usize
+      ok (cont (distinct1, i2))
+    else ok (done distinct)
+  else ok (done distinct)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.map_keys_distinct_loop0
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (distinct1, i1) => ssa.program.map_keys_distinct_loop0.body pool keys
+      distinct1 i1)
+    (distinct, i)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.map_keys_distinct
+  (pool : Slice ssa.LitNode) (k : Std.Usize) : Result Bool := do
+  let ln ← Slice.index_usize pool k
+  match ln with
+  | ssa.LitNode.Small _ => ok true
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok true
+  | ssa.LitNode.Nil => ok true
+  | ssa.LitNode.FloatBits _ => ok true
+  | ssa.LitNode.Tuple _ => ok true
+  | ssa.LitNode.Cons _ _ => ok true
+  | ssa.LitNode.Binary _ _ => ok true
+  | ssa.LitNode.Map keys _ =>
+    ssa.program.map_keys_distinct_loop0 pool keys true 0#usize
+  | ssa.LitNode.ExternalFun _ _ _ => ok true
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok true
+
 /-- [beamc_core::ssa::program::first_wide_pool_node]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -33157,7 +33613,12 @@ def ssa.program.first_wide_pool_node_loop.body
               records := v5
             } ln k
         if b
-        then ok bad
+        then
+          let s := alloc.vec.Vec.deref v3
+          let b1 ← ssa.program.map_keys_distinct s k
+          if b1
+          then ok bad
+          else ok k
         else ok k
       else ok bad
     let k1 ← k + 1#usize
@@ -33776,6 +34237,55 @@ def ssa.program.typed_register (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::list_untyped]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.list_untyped_loop.body
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len items
+  if i < i1
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        items i
+    let b ← ssa.program.typed_register ba
+    let i2 ← i + 1#usize
+    ok (cont (ok1 && (¬ b), i2))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::list_untyped]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.list_untyped_loop
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => ssa.program.list_untyped_loop.body items ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::ssa::program::list_untyped]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.list_untyped (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok true
+  | beam.BeamArg.BigInt _ => ok true
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok true
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok true
+  | beam.BeamArg.List items => ssa.program.list_untyped_loop items true 0#usize
+  | beam.BeamArg.AllocList _ => ok true
+  | beam.BeamArg.TypedReg _ _ _ => ok true
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok true
+
 /-- [beamc_core::ssa::program::registers_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -33796,7 +34306,12 @@ def ssa.program.registers_narrow_loop.body
         do
         let b1 ← ssa.program.typed_register ba
         ok ((ok1 && b) && (¬ b1))
-      else ok (ok1 && b)
+      else
+        if ins.opcode = beam.opcodes.OP_BS_MATCH
+        then do
+             let b1 ← ssa.program.list_untyped ba
+             ok ((ok1 && b) && b1)
+        else ok (ok1 && b)
     let k1 ← k + 1#usize
     ok (cont (ok2, k1))
   else ok (done ok1)
@@ -35815,7 +36330,7 @@ def ssa.program.check_narrow
                     then
                       let ce ←
                         ssa.program.lerr (toStr
-                          "literal pool node naming a later node, a map with unequal key and value counts, a bitstring beyond its bytes or a native record in the certified build")
+                          "literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build")
                       ok (core.result.Result.Err ce)
                     else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
