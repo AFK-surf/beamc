@@ -292,7 +292,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
@@ -332,13 +332,16 @@ pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
-    // The shared primitive thunk (R-RT-PRIM): a dispatch row, its call's row the primitive's
-    // (`ADMITTED_PRIMS`). Its own columns: it may raise (an exception in `ctx`, `0` in `cret`),
-    // the result is `cret`; whether a call collects is the primitive's column (`call_collects`
-    // reads both). No `MachEv` row yet, so not admitted.
+    // The shared primitive thunk (`beamrt_prim` -> `prim_impl`, `beamrt/src/prim.rs:1676-1718`;
+    // R-RT-ROW-DATA, `ADMITTED_PRIMS`): a dispatch row. Its columns are the dispatcher's
+    // own (`prim_impl`, `beamrt/src/prim.rs`), not a call's: what a call does is the row of the
+    // primitive its descriptor names (`ADMITTED_PRIMS`; `call_exc_value` reads that row's
+    // sentinel, `prim_fail_sentinel`, so the thunk row has none). Calling convention
+    // `ctx, desc, n` (`args: 2` the count's position), result `cret`. No `MachEv` row yet, so not
+    // admitted.
     RtEntry { key: NativeThunk::Prim, kind: RtKind::PrimDispatch, footprint: FP_WORLD, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
-        args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_PRIM },
+        args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: None, barrier: BAR_PRIM },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
@@ -386,11 +389,15 @@ pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
         fail_sentinel: None, barrier: 0 },
 ];
 
-/// One admitted primitive (R-RT-PRIM): the row of `CallRt Prim` for that opcode.
+/// One admitted primitive (R-RT-ROW-DATA, `ADMITTED_PRIMS`): the row of `CallRt Prim` for that
+/// opcode. A `Query` fixes the columns it has no field for: no suspend, no exit, no world change
+/// (`footprint` read-only), fetch-local, no failure sentinel (`prim_fail_sentinel`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdmittedPrim {
     /// The serialized opcode, the `u32` `encode::serialize_prim` returns for the `PrimOp`
-    /// variant (payload not included: admitting an opcode admits every payload of it).
+    /// variant. Admitting an opcode admits every payload of it, but a call pairs only with a
+    /// source primitive of the same payload: the barrier's immediate is the whole descriptor
+    /// (`encode::prim_key`) on both sides.
     pub code: u32,
     /// What the call leaves in `cret`.
     pub result: PrimResult,
@@ -400,7 +407,7 @@ pub struct AdmittedPrim {
     pub barrier: u32,
 }
 
-/// The primitives `CallRt Prim` may run (R-RT-PRIM), one row per opcode: the per-primitive rows
+/// The primitives `CallRt Prim` may run (R-RT-ROW-DATA), one row per opcode: the per-primitive rows
 /// of the shared primitive thunk (`RtResult::PrimDispatch`), the one table of them. Mirrors
 /// `proofs/BeamcProofs/Spec/F0Builtins.lean` (`primAdmitted`) line by line on the opcode;
 /// `admitted_prims_match_the_lean_spec` compares them.
@@ -408,7 +415,10 @@ pub struct AdmittedPrim {
 /// Adding a primitive (both files, same PR, same order):
 /// - one row per opcode, ascending code, with `// PrimOp::Variant (owner)` here and
 ///   `code, -- PrimOp::Variant (owner)` in `primAdmitted`;
-/// - only once SF's per-opcode differential class for it is closed (the R-RT-PRIM evidence);
+/// - only once SF's per-opcode differential class for it is closed (its evidence link goes in
+///   R-RT-ROW-DATA with the row, and E reviews the row);
+/// - a primitive that can fail (an exception in `ctx`, a sentinel in `cret`) needs a
+///   `PrimResult` kind of its own with its sentinel in `prim_fail_sentinel`, not a `Query`;
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
@@ -448,8 +458,16 @@ pub fn prim_admitted(code: u32) -> bool {
     }
 }
 
+/// The failure sentinel of a call of admitted primitive `r`: the `cret` value that signals an
+/// exception. A `Query` has none: its answer is `cret`, `0` (false) included.
+pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
+    match r.result {
+        PrimResult::Query => None,
+    }
+}
+
 /// Whether one call of the primitive thunk `t` running primitive row `b` may collect: either may.
-#[allow(dead_code)] // read by the collecting-row statement (R-RT-PRIM), with the first collecting primitive
+#[allow(dead_code)] // read by the collecting-row statement (R-RT-ROW-DATA), with the first collecting primitive
 pub(crate) fn prim_call_collects(t: RtEntry, b: AdmittedPrim) -> bool {
     t.collects || b.collects
 }

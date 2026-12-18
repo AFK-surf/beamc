@@ -33892,7 +33892,7 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 15#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 16#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -33901,7 +33901,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 15#usize [
+    (Array.make 16#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -34052,7 +34052,7 @@ def mach_verify.linear.table.RT_ENTRIES
         results := 1#u8,
         result := mach_verify.linear.table.RtResult.PrimDispatch,
         writes_heap := true,
-        fail_sentinel := (some 0#u64),
+        fail_sentinel := none,
         barrier := mach_verify.linear.table.BAR_PRIM
       },
       {

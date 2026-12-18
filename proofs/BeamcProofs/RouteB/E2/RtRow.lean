@@ -14,9 +14,10 @@ row in `RT_ENTRIES` (`mach_verify::linear::table::rt_row`) is produced from that
     `ri.args[1]` before the call (`xentry_before`), `args` the first `n` X-register words, the
     writes `call_clobbers [cret]`; the producer is unchanged.
   - **`PrimDispatch`** (the shared primitive thunk): the opcode `code` of the descriptor
-    `PrimDesc` loaded into `ri.args[1]` before the call (`prim_desc_before`) has an admitted row
-    (`prim_row`, `ADMITTED_PRIMS`), and the call is that row's (`prim_query_call`): for a `Query`
-    row one `Barrier row.barrier [code] args roots` step (`prim_query_call_ok`).
+    `PrimDesc` loaded into `ri.args[1]` before the call (`prim_desc_before`, with its pairing key
+    `key = code :: payload`, `encode::prim_key`) has an admitted row (`prim_row`,
+    `ADMITTED_PRIMS`), and the call is that row's (`prim_query_call`): for a `Query` row one
+    `Barrier row.barrier key args roots` step (`prim_query_call_ok`).
 * `call_ind_ok` (with #1737's `one_op_callInd`): an accepted `CallInd reg` calls `cret`
   (`reg = cret`), the resolver is the op three back (`resolver_pos = pos - 3`) and
   `resolver_call_at` holds; no step: the resolver's record is cleared and the walk continues at
@@ -37,7 +38,8 @@ open BeamcProofs.Ssa (bind_eq_ok)
 /-- **T14 `rt_row_call`**: an accepted runtime call has a row with a nonzero barrier, not
 `suspends`, `0 < row.args < ri.args.len`; a `Resolver` row is refused; a `Fresh` row is one
 `Barrier row.barrier [f]` step on the first `n` X-register words; a `PrimDispatch` row is the
-admitted primitive's row (`prim_query_call`) for the descriptor's opcode. -/
+admitted primitive's row (`prim_query_call`) for the descriptor's opcode, keyed by the whole
+descriptor. -/
 theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (Std.U32 × Std.U32)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
     {sym : beamc_core.mach.RtSym} {o : mach_verify.segprod.Op} {p' : mach_verify.segprod.Prod}
@@ -63,10 +65,10 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
             imm.val = [UScalar.cast .U64 f] ∧
             o = .Step (.Barrier r.barrier imm args roots) ws) ∨
        (r.result = .PrimDispatch ∧ p' = p ∧
-          ∃ r1 code prow, p.ri.args.val[1]? = some r1 ∧
-            mach_verify.segprod.prim_desc_before mf pos r1 = ok (some code) ∧
+          ∃ r1 code key prow, p.ri.args.val[1]? = some r1 ∧
+            mach_verify.segprod.prim_desc_before mf pos r1 = ok (some (code, key)) ∧
             mach_verify.linear.table.prim_row code = ok (some prow) ∧
-            mach_verify.segprod.prim_query_call p mf ar pos s prow code (UScalar.cast .U32 k) =
+            mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 k) =
               ok (.Ok o, ar'))) := by
   unfold mach_verify.segprod.rt_row_call at h
   obtain ⟨nt, hnt, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -200,7 +202,8 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases o1 with
     | none => have e := Result.ok_injective h; simp at e
-    | some code =>
+    | some ck =>
+    obtain ⟨code, key⟩ := ck
     try dsimp only at h
     obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
     cases o2 with
@@ -228,23 +231,22 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     have kle : k.val ≤ 65535 := by
       first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
     refine ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, kle, Or.inr ⟨hres, rfl, i1, code,
-      prow, vidx_some hi1, ho1, ho2, hq⟩⟩
+      key, prow, vidx_some hi1, ho1, ho2, hq⟩⟩
 
 /-- **`prim_query_call`**: an accepted call of an admitted primitive row is, for a `Query` row,
-one `Barrier row.barrier [code] args roots` step on the first `n` X-register words, its writes
+one `Barrier row.barrier key args roots` step (`key` the descriptor's, opcode and payload) on the first `n` X-register words, its writes
 `call_clobbers [cret]` (the barrier's result in `cret`). -/
 theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
-    {row : mach_verify.linear.table.AdmittedPrim} {code n : Std.U32}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
     {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    (h : mach_verify.segprod.prim_query_call p mf ar pos s row code n = ok (.Ok o, ar')) :
+    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
     row.barrier ≠ 0#u32 ∧
       ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
-      ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1
+      ∃ ws ar2 roots, mach_verify.segprod.call_clobbers p ar1
           (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar2) ∧
         mach_verify.segprod.call_roots p mf ar2 pos s = ok (roots, ar') ∧
-        imm.val = [UScalar.cast .U64 code] ∧
-        o = .Step (.Barrier row.barrier imm args roots) ws := by
+        o = .Step (.Barrier row.barrier key args roots) ws := by
   unfold mach_verify.segprod.prim_query_call at h
   split at h
   · have e := Result.ok_injective h; simp at e
@@ -266,8 +268,6 @@ theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   try dsimp only at h
   obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
   obtain ⟨rfl, rfl⟩ := e
@@ -275,10 +275,8 @@ theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
   have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
     first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-  have e3 : UScalar.cast .U64 code = i3 := by
-    first | exact Result.ok_injective hi3 | (simp only [lift] at hi3; exact Result.ok_injective hi3)
-  subst ec es e3
-  exact ⟨hbar, args, ar1, hx, ws, ar2, roots, v, hws, hroots, one_val hv, rfl⟩
+  subst ec es
+  exact ⟨hbar, args, ar1, hx, ws, ar2, roots, hws, hroots, rfl⟩
 
 /-! ## `call_ind`: the `CallInd` on the resolver right before it -/
 
