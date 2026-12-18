@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BootRun
 import BeamcProofs.Sim.MachToIsa.AbiReal
+import BeamcProofs.CertCheck.ZonesOf
 
 /-!
 # Boot: the entry cut's regions lie in zones (`boot_run`'s `hrg`, general)
@@ -8,7 +9,7 @@ import BeamcProofs.Sim.MachToIsa.AbiReal
 state of the entry cut (`EntryStart`: no heap room, no tag facts) has its known regions in zones
 taken from the machine:
 
-* `stack`: the process stack `[stackLo, stackTop)` (positive widths). A stack word of the checker
+* `stack`: (in the caller's `Zn`) the process stack `[stackLo, stackTop)` (positive widths). A stack word of the checker
   (`StackWord`: `[SpEntry - min(stack_lo, STACK_GUARD + 16), SpEntry + stack_hi)`) lies there:
   `Init` puts `STACK_GUARD + 16` bytes of reservation below the entry SP (`stackLo + stackGuard + 16
   ≤ stack_limit ≤ SP`, `stackGuard = STACK_GUARD`) and the return-address push above it
@@ -195,26 +196,6 @@ theorem not_termWord {b : U32} {k : I64} {w : U8} {st : certcheck_mach.MState}
 
 /-! ## The zones -/
 
-/-- The zones of a boot state: the process stack, the real `ctx` words; no heap, no allocation.
-The stack and the `ctx` words are apart by `Separated`. -/
-def bootZones {arch : BeamcProofs.Sim.MachEv.Arch} (s : BeamcProofs.Sim.MachEv.State World)
-    (sep : BeamcProofs.Sim.MachEv.Separated arch abiReal s) : Region.Zones where
-  stack := fun a w => 0 < w ∧ s.stackLo.toNat ≤ a ∧ a + w ≤ s.stackTop.toNat
-  ctx := fun a w => w = 8 ∧ ∃ f, CtxReal abiReal f ∧
-    a = (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat
-  heap := fun _ _ => False
-  alloc := fun _ _ => False
-  stack_ctx := by
-    rintro a1 w1 a2 w2 ⟨hw, hlo, hhi⟩ ⟨rfl, f, hf, rfl⟩
-    obtain ⟨-, -, h⟩ := sep.2.2 f hf
-    unfold Region.Sep
-    omega
-  stack_heap := fun _ _ _ _ _ h => h.elim
-  ctx_heap := fun _ _ _ _ _ h => h.elim
-  stack_alloc := fun _ _ _ _ _ h => h.elim
-  ctx_alloc := fun _ _ _ _ _ h => h.elim
-  alloc_heap := fun _ _ _ _ h _ => h.elim
-
 /-- A signed offset added to a word, in range. -/
 theorem toNat_add_int {x : BitVec 64} {k : I64} (h0 : 0 ≤ (x.toNat : Int) + k.val)
     (h1 : (x.toNat : Int) + k.val < 2 ^ 64) :
@@ -231,19 +212,26 @@ theorem toNat_add_int {x : BitVec 64} {k : I64} (h0 : 0 ≤ (x.toNat : Int) + k.
     push_cast [Nat.cast_sub (show 2 ^ 64 ≤ x.toNat + k.bv.toNat by omega)]
     omega
 
-/-- **`boot_run`'s `hrg`, general**: at a boot state the entry start state's known regions lie in
-the boot zones. -/
+/-- **`boot_run`'s `hrg`, general**: at a function's entry state (`EntryInit`, the real `ctx`
+layout) the entry start state's known regions lie in any zones `Zn` whose stack zone holds the
+process stack's non-empty ranges and whose `ctx` zone holds every real `ctx` word. The caller
+chooses `Zn` (`entry_regionFacts_zonesOf`: the machine's `zonesOf`, which the walk keeps until a
+collection and whose heap zone later tag facts can use). -/
 theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProofs.Sim.MachEv.Prog}
     {fn : Nat} {s : BeamcProofs.Sim.MachEv.State World}
-    (init : BeamcProofs.Sim.MachEv.Init arch abiReal prog fn s)
+    (init : BeamcProofs.Sim.MachEv.EntryInit arch abiReal prog fn s)
+    {Zn : Region.Zones}
+    (hst : ∀ a w, 0 < w → s.stackLo.toNat ≤ a → a + w ≤ s.stackTop.toNat → Zn.stack a w)
+    (hcx : ∀ f, CtxReal abiReal f →
+      Zn.ctx (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat 8)
     {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
     (hroom : st.room = 0#i64) (htags : st.tags.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
-    ∃ Zn, Region.RegionFacts Zn E ρ st := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, hlo31, hlosp, hsptop, -, hguard, hlimsp, sep, -⟩ := init
+    Region.RegionFacts Zn E ρ st := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hlo31, hlosp, hsptop, -, hguard, hlimsp, sep⟩ := init
   have hg : abiReal.stackGuard = 18544 := rfl
-  refine ⟨bootZones s sep, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · rintro k w hw ⟨guard, nl, hgd, hn, hk, hs⟩
     have hw8 : w.val < 256 := w.bv.isLt
     obtain ⟨i1, hi1, hg2⟩ := (bind_eq_ok _ _ _).mp hgd
@@ -297,7 +285,7 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
     have htop := s.stackTop.isLt
     have ha := toNat_add_int (x := s.m.regs arch.spReg) (k := k) (by omega) (by omega)
     rw [hsp]
-    refine ⟨by omega, hw, by omega, by omega⟩
+    exact ⟨by omega, hst _ _ hw (by omega) (by omega)⟩
   · intro k hk
     obtain ⟨f, hf, hkf⟩ := ctx_real_offset_field hk
     obtain ⟨hnw, -, -⟩ := sep.2.2 f hf
@@ -311,12 +299,34 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
       rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
       split at hc <;> omega
     rw [hctx, hkb]
-    exact ⟨hnw, rfl, f, hf, rfl⟩
+    exact ⟨hnw, hcx f hf⟩
   · rintro b k w hw ⟨-, hr, -⟩
     rw [hroom] at hr
     exact absurd hr (by decide)
   · rintro b k w hw ht
     exact absurd ht (not_termWord htags)
+
+/-- **`hrg` at the machine's zones**: `entry_regionFacts` with `Zn := zonesOf …` at heap top `top`
+(`youngLo ≤ top ≤ heap_limit`, e.g. the boot heap register), from the boot state (`Init`, which
+also gives `OffSeparated`). -/
+theorem entry_regionFacts_zonesOf {arch : BeamcProofs.Sim.MachEv.Arch}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {fn : Nat} {s : BeamcProofs.Sim.MachEv.State World}
+    (init : BeamcProofs.Sim.MachEv.Init arch abiReal prog fn s) {top : Nat}
+    (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (BeamcProofs.Sim.MachEv.ctxWord abiReal s .heapLimit).toNat)
+    {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
+    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
+    Region.RegionFacts
+      (BeamcProofs.CertCheck.ZonesOf.zonesOf arch abiReal prog s init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 top htop htop2) E ρ st :=
+  by
+  refine entry_regionFacts init.entry ?_ ?_ hsp hctx hroom htags hlo0 hhi hra
+  · intro a w hw hl hu
+    exact ⟨hw, hl, hu⟩
+  · intro f hf
+    exact ⟨by decide, f, hf, le_refl _, le_refl _⟩
 
 /-! ## A non-empty stack window (witness) -/
 
@@ -341,12 +351,15 @@ def f0EntryState : certcheck_mach.MState where
   csr_homes := alloc.vec.Vec.new _
   mem_facts := 0#usize
 
-/-- **`entry_regionFacts` is not vacuous**: on the `cut_abi` window of a real frame its premises
-on the state hold, and the word just below the entry SP (the frame's slot `-8`) is a checker stack
-word, so the lemma's stack zone is used. -/
+/-- **A non-empty stack window** (hand-built state, not a `StartRun` output): with the `cut_abi`
+window of F0's 8-byte frame, the state premises of `entry_regionFacts` hold on x86-64
+(`stack_hi ≤ Arch.x86.raPush`), and both the frame slot below the entry SP (`-8`) and the pushed
+return address above it (`0`, the word `hhi` covers) are checker stack words, so the lemma's stack
+clause has members. -/
 theorem f0EntryState_witness :
     f0EntryState.room = 0#i64 ∧ f0EntryState.tags.val = [] ∧ 0 ≤ f0EntryState.stack_lo.val ∧
-      f0EntryState.stack_hi.val ≤ 8 ∧ Region.StackWord (-8)#i64 8#u8 f0EntryState := by
+      f0EntryState.stack_hi.val ≤ (BeamcProofs.Sim.MachEv.Arch.x86).raPush ∧
+      Region.StackWord (-8)#i64 8#u8 f0EntryState ∧ Region.StackWord 0#i64 8#u8 f0EntryState := by
   have h1 : (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD).val = 18544 := by
     rw [UScalar.hcast_val_eq]; decide +kernel
   obtain ⟨g, hg, hgv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
@@ -369,7 +382,15 @@ theorem f0EntryState_witness :
     have e8 : ((-8)#i64 : I64).val = -8 := by decide
     rw [e8]
     decide
-  refine ⟨rfl, rfl, by decide, by decide, g, r, ?_, ?_, ?_, ?_⟩
+  have hsat0 : (core.num.I64.saturating_add 0#i64 (UScalar.hcast .I64 (8#u8 : U8))).val = 8 := by
+    show (BitVec.ofInt _ (Max.max (IScalar.min .I64) (Min.min (IScalar.max .I64)
+      ((0#i64 : I64).val + (UScalar.hcast .I64 (8#u8 : U8)).val)))).toInt = _
+    rw [BitVec.toInt_ofInt, IScalar.min_def, IScalar.max_def, hw]
+    simp only [IScalarTy.I64_numBits_eq]
+    have e0 : (0#i64 : I64).val = 0 := by decide
+    rw [e0]
+    decide
+  refine ⟨rfl, rfl, by decide, by show f0EntryState.stack_hi.val ≤ (8 : Nat); decide, ⟨g, r, ?_, ?_, ?_, ?_⟩, ⟨g, r, ?_, ?_, ?_, ?_⟩⟩
   · simp only [lift, bind_ok]; exact hg
   · rw [if_pos hlt]; exact hr
   · show r.val ≤ ((-8)#i64 : I64).val
@@ -377,5 +398,12 @@ theorem f0EntryState_witness :
   · show (core.num.I64.saturating_add (-8)#i64 (UScalar.hcast .I64 (8#u8 : U8))).val ≤
       f0EntryState.stack_hi.val
     rw [hsat]; decide
+  · simp only [lift, bind_ok]; exact hg
+  · rw [if_pos hlt]; exact hr
+  · show r.val ≤ (0#i64 : I64).val
+    rw [hrv']; decide
+  · show (core.num.I64.saturating_add 0#i64 (UScalar.hcast .I64 (8#u8 : U8))).val ≤
+      f0EntryState.stack_hi.val
+    rw [hsat0]; decide
 
 end BeamcProofs.CertCheck.BootRegion
