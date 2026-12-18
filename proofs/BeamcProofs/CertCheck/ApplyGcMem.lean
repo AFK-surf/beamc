@@ -69,6 +69,9 @@ theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U3
   obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · okc h; exact grows_refl _
+  obtain ⟨rl, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · okc h; exact grows_refl _
   obtain ⟨out, dn, -, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
   split at h
   · okc h; exact grows_refl _
@@ -123,6 +126,9 @@ theorem mem_read_word (R : Reads) {ar ar1 : Arena} {st : MState} {a : U32} {wd :
   obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · okc h; exact absurd rfl hne
+  obtain ⟨rl, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · okc h; exact absurd rfl hne
   obtain ⟨out, dn, hloop, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
   have hwd : wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8 := by subst h8; right; right; right; rfl
   obtain ⟨M, hM, hmem⟩ := hc.hm.mem
@@ -157,6 +163,9 @@ theorem mem_read_origin {ar ar1 : Arena} {st : MState} {a : U32} {wd : U8} {x1 :
     (∃ e ∈ st.mem.val, e.2.2 = x1) ∨ ∃ w, (wArena ar1)[x1.val]? = some w ∧ isValueNode w = false := by
   unfold certcheck_mach.mem_read at h
   obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · okc h; exact absurd rfl hne
+  obtain ⟨rl, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · okc h; exact absurd rfl hne
   obtain ⟨out, dn, hloop, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
