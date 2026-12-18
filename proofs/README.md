@@ -122,8 +122,9 @@ runtime model `LoadsImage`) refines the BEAM program the modules denote, for eve
 row missing from `General.stages.tsv` counts as not proved).
 
 **Headline reading (b)**, measured and never part of the theorem (item 12), on hello's boot
-closure (today 88 modules / 8,285 functions; the denominator follows the closure SF / P2 report
-for the train), three parts, reported by SF for every train:
+closure (`scripts/headline/hello88.txt`; the denominator follows the closure), three parts,
+computed by `scripts/headline/run.sh` / `combine.py` for every train (their values are the
+headline's, never kept in this file):
 - **(b1) Certified and running** (lead 12-15): `yes` only when all four hold, checked in this
   order: the whole-program certified build produces a binary; it exits 0; its output is
   byte-equal to `erl`'s; the runtime gate never fired (`R-RT-BIF-GATE`, exit 78). Otherwise
@@ -146,7 +147,7 @@ for the train), three parts, reported by SF for every train:
   under test (`scripts/headline/b3.py`: gdb sets `beamrt::certified::ENABLED` before any code
   runs, so the gate and its admitted list are that commit's), never read from a stored file.
 
-The per-module count (N/1,321) is a single-module-world number, kept in item 12 as an appendix
+The per-module count (`1-mod N / M`) is a single-module-world number, kept in item 12 as an appendix
 only.
 
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
@@ -258,28 +259,25 @@ Reservations, each with its row:
     second-hop premises on objF0 without a premise and without `CertifiedRun`
     (`compose_inhabited_f0`, #1554, in review); (ii) `GuardLC` over every related state of the
     hop, in progress (due 12-14 15:30 UTC). This item is removed when both are on main.
-12. **Acceptance today** (measured, not part of the theorem; reading (b) on hello's OTP boot
-    closure, 88 modules / 8,285 functions: the 82 of hello plus `erl_init`, `zlib`, `erl_tracer`,
-    `prim_buffer`, `prim_socket`, `prim_net`):
-    - **(b1)** `no(binary)`: the whole-program certified build refuses (`ssa_lift`: an
-      instruction outside the allowlist, or a fallthrough into a label); `hello-vacuous` on the
-      production build is the headline's `hv` field, counted by `scripts/headline/combine.py` from the
-      registers (no number is kept here): the rows of `HELLO_VACUOUS.jsonl` (decided against hello88 by
-      SF's probes) and the TCB-UNTESTED rows not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631, #1724's
-      `U-N-CLOSED` / `U-RT-SEPARATED`, #1622's `U-RT-MAP` among them; `U-LOAD-NOEXIT` /
-      `U-LOAD-STACK-BOUNDS` closed by xprobe.py reading the Process, `U-LOAD-HEAP-DECODE` by its walk
-      of the arguments' term graph, `U-LOAD-USER-ENTRY` by `xuser.erl` reaching `stdio::user_entry`, `U-RT-GC` by machev-probe C21 with C10, `U-REFSEM-CI` by `scripts/refsem-check.sh` (the gate's main backstop runs it, lead 12-17 22:10), #1732's `U-MODULE-INFO-ETF` by machev-probe's reflection-ETF attribute (every allowlisted tag decoded as OTP does; tag 99 refused by beamc's decoder), `ROW-UNPROBED-GET-MODULE-INFO-1` / `ROW-UNPROBED-HALT-2` by sfrows' `module_info/0` and `halt/2` calls under the probe (C11), `XEXTRA-PIN-PROBE` by C22; #1693, #1724, #1842, 12-17);
-    - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
-      modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
-      `ee7ed785`);
-    - **(b3)** simulated (production build of the same closure, the gate's admitted list as on
-      main, SF, at #1555 head `0e0dcec4`): stops after 2 functions (`erl_init:start/2`,
-      `zlib:on_load/0`), at `zlib:on_load/0`'s call of `erlang:load_nif/2` (not on the admitted
-      list).
+12. **Acceptance today** (measured, not part of the theorem): reading (b) on hello's OTP boot
+    closure (`scripts/headline/hello88.txt`: the modules of hello plus `erl_init`, `zlib`,
+    `erl_tracer`, `prim_buffer`, `prim_socket`, `prim_net`). **Its values are the headline's** (the
+    `beamc/headline` status on main and its JSON, computed by `scripts/headline/run.sh` /
+    `combine.py` from the commit under test); no reading is kept here, since a number written down
+    goes stale with the next train:
+    - **(b1)** the `b1` field: `yes`, or `no(<first condition that fails>)` (`b1.py`);
+    - **hello-vacuous** the `hv` field, counted by `combine.py` from the registers: the rows of
+      `HELLO_VACUOUS.jsonl` (decided against hello88 by SF's probes) and the TCB-UNTESTED rows not
+      in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed (`hv_probe.py` lists, per assertion of
+      the theorem, the probe or the row behind it);
+    - **(b2)** the `b2` field, `N / denominator`, with `fn_only` and the module-level refusal
+      reasons in the headline JSON (`b2-census`);
+    - **(b3)** the `b3` field: the distinct functions run before the first stop and the MFA it
+      stopped at (simulated on the production build while (b1) is `no`, `b3.py`).
 
-    The per-module reading (5 / 1,321 modules, programs 2 / 4, gate `beamc/headline` at
-    `ad683eb0`) counts a single-module world and is kept as an appendix only (lead's 12-14
-    ruling: the unit of widening is the whole closed program).
+    The per-module reading (`1-mod N / M`, `prog`) in the same status line counts a single-module
+    world and is kept as an appendix only (lead's 12-14 ruling: the unit of widening is the whole
+    closed program).
 
 ## Certified build constraints
 

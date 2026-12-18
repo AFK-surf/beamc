@@ -153,5 +153,5 @@ it), `untested` (no probe and no row: hello-vacuous should count it and does not
 verdict (new, or its text changed) and on a verdict citing an id that does not exist; `--tsv` writes
 the table. Conjuncts are split by Lean's precedence: a top-level `→` / `↔` / `∨` keeps the whole
 statement one assertion, and a conjunct starting with `if` / `match` / `∀` / `∃` / `fun` / `let` runs to
-the end. On #1693's tree: 60 assertions, probe 20, hv 10, untested 25 (each under its TCB_UNTESTED
-row; U-N-CLOSED and U-RT-SEPARATED added here), model 5.
+the end. The counts by verdict are what `hv_probe.py` prints on the tree at hand (none is kept here:
+they move with every row that lands).
