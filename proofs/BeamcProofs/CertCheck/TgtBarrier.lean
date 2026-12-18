@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutEndLabel
 import BeamcProofs.CertCheck.SubstState
 import BeamcProofs.CertCheck.LoopSamples
+import BeamcProofs.CertCheck.BootRun
 
 /-! # The tgt walk's barrier event, read off its acceptance (LV, `BAR-NC-REGS` / `BAR-TERMS-FRESH`)
 
@@ -185,5 +186,93 @@ theorem termSubset_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Sl
       okc step
     · okc step; exact inv
   · intro t ht; simp at ht
+
+/-- **`tgt_event_loop0`**: the paired values of the barrier at `step` are the last `bar_res` entry
+for it (none: empty). -/
+theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.Usize}
+    {v0 : alloc.vec.Vec Std.U32} {out : _}
+    (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 j = ok out)
+    (h0 : v0.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = v0) :
+    out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 := by
+  unfold certcheck_mach.path_check.tgt_event_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
+    (fun y => y.1.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = y.1)
+    (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2) ?_ ?_ _ _ h0 h
+  · rintro ⟨vs, jj⟩ y inv step0
+    unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
+    try dsimp only at step0 inv
+    split at step0
+    · obtain ⟨⟨i1, v⟩, hv, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      obtain ⟨vs1, hvs1, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      obtain ⟨j1, -, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      okc step0
+      dsimp only
+      split at hvs1
+      · rename_i heq
+        rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hvs1
+        have e := Result.ok_injective hvs1; subst e
+        obtain ⟨hl, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv
+        exact .inr ⟨_, List.getElem_mem hl, by rw [← he]; exact heq, by rw [← he]⟩
+      · have e := Result.ok_injective hvs1; subst e; exact inv
+    · okc step0
+  · rintro ⟨vs, jj⟩ y inv step0
+    unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
+    try dsimp only at step0 inv
+    split at step0
+    · obtain ⟨⟨i1, v⟩, -, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      obtain ⟨vs1, -, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      obtain ⟨j1, -, step0⟩ := (bind_eq_ok _ _ _).mp step0
+      okc step0
+    · okc step0; exact inv
+
+/-- **An accepted `Barrier` event of the tgt walk**, unfolded for `cohAt_grow_pin` /
+`cohAt_finishBarrier_nc`: the results `res` (paired values `vals` of the barrier's `bar_res` entry, or
+new `Fresh` nodes of the grown arena `ar1`), the term facts among them, `finish_barrier` accepted on
+`ar1`; the state after is `finish_barrier`'s. -/
+theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step : Std.U32} {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (res terms : alloc.vec.Vec Std.U32),
+      (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
+      L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
+      certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
+        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st2, cur2) := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  peel_bind h
+  peel_bind h
+  peel_bind h
+  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar1, res⟩ with h1
+  change (Std.bind _ _) = _ at h
+  peel_bind h as terms with ht
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · rename_i hb
+    subst hb
+    peel_bind h
+    peel_bind h as ⟨st3, l1⟩ with hst
+    peel_bind h
+    ok_inj h
+    obtain ⟨-, rfl, hst2, -, rfl⟩ := h
+    have hs3 : st3 = st1 := by
+      split at hst
+      · peel_bind hst; ok_inj hst; exact hst.1.symm
+      · ok_inj hst; exact hst.1.symm
+    subst hs3; subst hst2
+    exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+      termSubset_sub ht, hf⟩
+  · ok_inj h
+    exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 
 end BeamcProofs.CertCheck.TgtBarrier
