@@ -13,7 +13,7 @@ set_option cbv.maxSteps 600000
 -- `cbv` must not decide `intFits` on a symbolic integer: its bound is `2 ^ 4194240`.
 attribute [local cbv_opaque] intFits
 
-def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin⟩
+def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin, fun _ => none⟩
 
 private theorem source_some (table : ssa.atoms.AtomTable) :
     (LiftSourceNames.projectModules linkage (planFromAtoms table) ClosureCall.literals).isSome = true := by

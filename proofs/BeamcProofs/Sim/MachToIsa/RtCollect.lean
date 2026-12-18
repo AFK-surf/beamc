@@ -90,6 +90,8 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   /-- The overflow buffer stays where it is and apart. -/
   xsep : XExtraSep abi prog ms ∧ BinsSeparated abi ms → XExtraSep abi prog s'
   xplaced : XExtraPlaced abi ms → XExtraPlaced abi s'
+  /-- HEAP-ALIGN: the runtime keeps the heap register word-aligned (R-RT-SEPARATED). -/
+  align : HeapAlignKept arch ms s'
 
 /-- Where a collecting OSBODY thunk may write, seen from the call op's Mach state `ms`: the
 process stack below SP (`[stackLo, SP)`: x86-64's `call` pushes the return address there, and the
@@ -218,6 +220,6 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
     exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
-      sem.buf, sem.xsep, sem.xplaced⟩
+      sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim

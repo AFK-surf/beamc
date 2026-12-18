@@ -1094,6 +1094,15 @@ theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
 def Written (row : AbiRow) (m : MState) (a : Nat) : Prop :=
   ∃ base len, (base, len) ∈ row.writtenSlots m ∧ base.toNat ≤ a ∧ a + 8 ≤ base.toNat + len
 
+/-- **HEAP-ALIGN** (R-RT-SEPARATED, lead 12-17 03:58): a runtime row keeps the heap register
+8-aligned: aligned at the call, aligned at the return. beamrt keeps `heap_top` word-granular: it
+moves it by whole words from the value compiled code passed (`alloc_words`, the list BIFs' direct
+bumps) or sets it to a word of a `Layout::array::<u64>` young block (the collector's copy top, a
+fresh young start), so an aligned top stays aligned. That compiled code's own bumps keep it aligned
+is not this row's (`HEAP-BUMP-8`, `F0_HOP_PREMISES`). -/
+def HeapAlignKept (arch : Arch) (s s' : State W) : Prop :=
+  (s.m.regs arch.heapReg).toNat % 8 = 0 → (s'.m.regs arch.heapReg).toNat % 8 = 0
+
 /-- **A step satisfies its row** (design §2). Signals may arrive in any row that runs Rust
 (`mayExhaust`), exactly as the table's `signals` relation allows: decoded messages appended to the
 mailbox, the world moved on, a pending exit set (the concrete table admits none; with
@@ -1167,7 +1176,9 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
       xExtraWord abi s' j = xExtraWord abi s j ∨
         (row.collects = true ∧ j < row.liveX s.m - abi.xRegs)) ∧
     (XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s') ∧
-    (XExtraPlaced abi s → XExtraPlaced abi s')
+    (XExtraPlaced abi s → XExtraPlaced abi s') ∧
+    -- A row keeps the heap register word-aligned (R-RT-SEPARATED, HEAP-ALIGN).
+    HeapAlignKept arch s s'
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned

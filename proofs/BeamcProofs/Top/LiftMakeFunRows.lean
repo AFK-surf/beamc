@@ -42,7 +42,7 @@ private theorem functions_fit'' {program : BeamcCore.Opt.ssa.SsaProgram}
 
 /-- The linkage whose names are the core's atom table. -/
 private def coreLink (core : BeamcCore.Opt.ssa.SsaProgram) : Frontend.Linkage :=
-  ⟨core.atom_table.val, fun _ _ _ => false⟩
+  { names := core.atom_table.val, builtin := fun _ _ _ => false }
 
 /-- **The certified build's modules have distinct atoms**: two modules with one atom have one name
 (the atom is the global id of the module's atom 0, its name), and `first_untabled_module` refuses

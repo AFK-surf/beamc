@@ -840,7 +840,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
-    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
         rw [List.drop_length]; exact List.Forall₂.nil
@@ -926,6 +926,8 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       have cwX : ctxWord abiReal s' .xExtra = ctxWord abiReal ms1 .xExtra := ctxKeep .xExtra trivial
       exact ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf⟩
+    · -- HEAP-ALIGN: the yield return keeps the heap register.
+      intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans h
 
 /-- **The returning thunk's clause** at one call site: what `ThunkReturnX86` asks of `modelLive`. -/
 theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
@@ -1249,7 +1251,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       exact this.symm
     have hgmi := live.2.1
     refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, rfl, ?_, ?_, ?_,
-      ?_, ?_, ?_⟩
+      ?_, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
@@ -1378,6 +1380,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · rintro ⟨pin, young, ctxs⟩
       exact ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf⟩
+    · -- HEAP-ALIGN: the thunk return keeps the heap register.
+      intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans h
 
 
 /-! ## The witness -/

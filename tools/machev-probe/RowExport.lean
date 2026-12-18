@@ -56,7 +56,7 @@ def sfJson (rmw : Bool) (fr : String) : String :=
     ("rt.GcAlloc", sfTbl.row (.rt .GcAlloc))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))
   "{\"arch\": {\"spReg\": " ++ toString Arch.x86.spReg ++ ", \"retReg\": " ++ toString Arch.x86.retReg ++
-    ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++
+    ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"heapReg\": " ++ toString Arch.x86.heapReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++
     ", \"cArgs\": " ++ toString Arch.x86.cArgs ++ ", \"raPush\": " ++ toString Arch.x86.raPush ++
     "}, \"consts\": {\"theNonValue\": \"" ++ toString theNonValue.toNat ++ "\", \"termNil\": \"" ++ toString BeamcProofs.Spec.termNil.toNat ++ "\"" ++ (match sfExcError with | some n => ", \"excError\": \"" ++ toString n ++ "\"" | none => "") ++ "}, \"abi\": {\"xRegs\": " ++ toString abiReal.xRegs ++ ", \"stackGuard\": " ++
     toString abiReal.stackGuard ++ ", \"ctxOff\": {" ++ String.intercalate ", " offs ++ "}}, \"rows\": {" ++

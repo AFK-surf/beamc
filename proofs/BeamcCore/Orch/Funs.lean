@@ -981,6 +981,254 @@ def closure_rows.check_linked_indices
               closure_rows.check_linked_indices_loop1 out.funcs fun_index
                 fun_free tail first rows n ok1 0#u32 0#usize 0#usize
 
+/-- [beamc_core::opt::util::sift_down]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/util.rs' -/
+@[rust_loop_body]
+def opt.util.sift_down_loop.body
+  («end» : Std.Usize) (v : Slice Std.U64) (root : Std.Usize) (done1 : Bool) :
+  Result (ControlFlow ((Slice Std.U64) × Std.Usize × Bool) (Slice Std.U64))
+  := do
+  if done1
+  then ok (done v)
+  else
+    let i ← 2#usize * root
+    let child ← i + 1#usize
+    if child >= «end»
+    then ok (cont (v, root, true))
+    else
+      let i1 ← Slice.index_usize v root
+      let i2 ← Slice.index_usize v child
+      let sw ← if i1 < i2
+                 then ok child
+                 else ok root
+      let i3 ← child + 1#usize
+      let sw1 ←
+        if i3 < «end»
+        then
+          do
+          let i4 ← Slice.index_usize v sw
+          let i5 ← Slice.index_usize v i3
+          if i4 < i5
+          then ok i3
+          else ok sw
+        else ok sw
+      if sw1 = root
+      then ok (cont (v, root, true))
+      else
+        let v1 ← core.slice.Slice.swap v root sw1
+        ok (cont (v1, sw1, done1))
+
+/-- [beamc_core::opt::util::sift_down]: loop 0:
+    Source: 'crates/beamc-core/src/opt/util.rs' -/
+@[rust_loop]
+def opt.util.sift_down_loop
+  (v : Slice Std.U64) («end» : Std.Usize) (root : Std.Usize) (done1 : Bool) :
+  Result (Slice Std.U64)
+  := do
+  loop
+    (fun (v1, root1, done2) => opt.util.sift_down_loop.body «end» v1 root1
+      done2)
+    (v, root, done1)
+
+/-- [beamc_core::opt::util::sift_down]:
+    Source: 'crates/beamc-core/src/opt/util.rs' -/
+@[reducible]
+def opt.util.sift_down
+  (v : Slice Std.U64) (start : Std.Usize) («end» : Std.Usize) :
+  Result (Slice Std.U64)
+  := do
+  opt.util.sift_down_loop v «end» start false
+
+/-- [beamc_core::opt::util::sort_u64]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.util.sort_u64_loop0.body
+  (n : Std.Usize) (v : Slice Std.U64) (start : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U64) × Std.Usize) (Slice Std.U64))
+  := do
+  if start > 0#usize
+  then
+    let start1 ← start - 1#usize
+    let v1 ← opt.util.sift_down v start1 n
+    ok (cont (v1, start1))
+  else ok (done v)
+
+/-- [beamc_core::opt::util::sort_u64]: loop 0:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.util.sort_u64_loop0
+  (v : Slice Std.U64) (n : Std.Usize) (start : Std.Usize) :
+  Result (Slice Std.U64)
+  := do
+  loop
+    (fun (v1, start1) => opt.util.sort_u64_loop0.body n v1 start1)
+    (v, start)
+
+/-- [beamc_core::opt::util::sort_u64]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.util.sort_u64_loop1.body
+  (v : Slice Std.U64) («end» : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U64) × Std.Usize) (Slice Std.U64))
+  := do
+  if «end» > 1#usize
+  then
+    let end1 ← «end» - 1#usize
+    let v1 ← core.slice.Slice.swap v 0#usize end1
+    let v2 ← opt.util.sift_down v1 0#usize end1
+    ok (cont (v2, end1))
+  else ok (done v)
+
+/-- [beamc_core::opt::util::sort_u64]: loop 1:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.util.sort_u64_loop1
+  (v : Slice Std.U64) («end» : Std.Usize) : Result (Slice Std.U64) := do
+  loop
+    (fun (v1, end1) => opt.util.sort_u64_loop1.body v1 end1)
+    (v, «end»)
+
+/-- [beamc_core::opt::util::sort_u64]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.sort_u64 (v : Slice Std.U64) : Result (Slice Std.U64) := do
+  let n := Slice.len v
+  if n < 2#usize
+  then ok v
+  else
+    let start ← n / 2#usize
+    let v1 ← opt.util.sort_u64_loop0 v n start
+    opt.util.sort_u64_loop1 v1 n
+
+/-- [beamc_core::closure_rows::check_linked_keys_unique]: loop body 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_linked_keys_unique_loop0.body
+  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize)
+  (keys : alloc.vec.Vec Std.U64) (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) (alloc.vec.Vec
+    Std.U64))
+  := do
+  if r < rows
+  then
+    let i ← closure_rows.ROW * r
+    let «at» ← first + i
+    let i1 ← «at» + 8#usize
+    let i2 ← closure_rows.rd32 tail i1
+    let i3 ← lift (UScalar.cast .U64 i2)
+    let i4 ← i3 <<< 32#i32
+    let i5 ← «at» + 20#usize
+    let i6 ← closure_rows.rd32 tail i5
+    let i7 ← lift (UScalar.cast .U64 i6)
+    let i8 ← lift (i4 ||| i7)
+    let keys1 ← alloc.vec.Vec.push keys i8
+    let r1 ← r + 1#usize
+    ok (cont (keys1, r1))
+  else ok (done keys)
+
+/-- [beamc_core::closure_rows::check_linked_keys_unique]: loop 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_linked_keys_unique_loop0
+  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize)
+  (keys : alloc.vec.Vec Std.U64) (r : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  loop
+    (fun (keys1, r1) => closure_rows.check_linked_keys_unique_loop0.body tail
+      first rows keys1 r1)
+    (keys, r)
+
+/-- [beamc_core::closure_rows::check_linked_keys_unique]: loop body 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_linked_keys_unique_loop1.body
+  (keys : alloc.vec.Vec Std.U64) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len keys
+  if k < i
+  then
+    let i1 ← k - 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) keys
+        i1
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) keys
+        k
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && (i2 < i3), k1))
+  else ok (done ok1)
+
+/-- [beamc_core::closure_rows::check_linked_keys_unique]: loop 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_linked_keys_unique_loop1
+  (keys : alloc.vec.Vec Std.U64) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => closure_rows.check_linked_keys_unique_loop1.body keys ok2
+      k1)
+    (ok1, k)
+
+/-- [beamc_core::closure_rows::check_linked_keys_unique]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.check_linked_keys_unique
+  (out : BeamcCore.Verify.encode.CompiledProgram) : Result Bool := do
+  let o ← encode.verify.export_table_offset out
+  match o with
+  | none => ok true
+  | some off =>
+    let i := alloc.vec.Vec.len out.rodata
+    if off > i
+    then ok true
+    else
+      let i1 := alloc.vec.Vec.len out.rodata
+      let i2 ← i1 - off
+      if i2 < 8#usize
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref out.rodata
+        let i3 ← off + 4#usize
+        let fmt ← closure_rows.rd32 s i3
+        let i4 ← fmt >>> 31#i32
+        if i4 = 0#u32
+        then ok true
+        else
+          let i5 ← lift (fmt &&& 2147483647#u32)
+          let i6 ← lift (UScalar.cast .Usize i5)
+          let i7 ← fmt % 8#u32
+          let i8 ← lift (UScalar.cast .Usize i7)
+          let disp ← i6 - i8
+          let i9 := alloc.vec.Vec.len out.rodata
+          let i10 ← i9 - off
+          if disp > i10
+          then ok true
+          else
+            let i11 ← off + disp
+            let tail ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                out.rodata { start := i11 }
+            let o1 ← closure_rows.table_rows tail (i7 = 1#u32)
+            match o1 with
+            | none => ok true
+            | some p =>
+              let (first, rows) := p
+              let keys := alloc.vec.Vec.with_capacity Std.U64 rows
+              let keys1 ←
+                closure_rows.check_linked_keys_unique_loop0 tail first rows
+                  keys 0#usize
+              let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut keys1)
+              let s2 ← opt.util.sort_u64 s1
+              let keys2 := deref_mut_back s2
+              closure_rows.check_linked_keys_unique_loop1 keys2 true 1#usize
+
 /-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -1931,8 +2179,23 @@ def compile_program_with_loop.body
                                         s11 s12
                                     if b2
                                     then
-                                      ok (done (core.result.Result.Ok val3,
-                                        ends1))
+                                      let b3 ←
+                                        closure_rows.check_linked_keys_unique
+                                          val3
+                                      if b3
+                                      then
+                                        ok (done (core.result.Result.Ok val3,
+                                          ends1))
+                                      else
+                                        let s13 ←
+                                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                            (toStr
+                                            "local fun table repeats a closure identity (module, FunT index)")
+                                        let ce ←
+                                          CompileError.new (toStr
+                                            "module reflection") s13
+                                        ok (done (core.result.Result.Err ce,
+                                          ends1))
                                     else
                                       let s13 ←
                                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2017,8 +2280,23 @@ def compile_program_with_loop.body
                                       s10
                                   if b2
                                   then
-                                    ok (done (core.result.Result.Ok val3,
-                                      ends1))
+                                    let b3 ←
+                                      closure_rows.check_linked_keys_unique
+                                        val3
+                                    if b3
+                                    then
+                                      ok (done (core.result.Result.Ok val3,
+                                        ends1))
+                                    else
+                                      let s11 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table repeats a closure identity (module, FunT index)")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s11
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
                                   else
                                     let s11 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2134,8 +2412,23 @@ def compile_program_with_loop.body
                                       s12
                                   if b2
                                   then
-                                    ok (done (core.result.Result.Ok val3,
-                                      ends1))
+                                    let b3 ←
+                                      closure_rows.check_linked_keys_unique
+                                        val3
+                                    if b3
+                                    then
+                                      ok (done (core.result.Result.Ok val3,
+                                        ends1))
+                                    else
+                                      let s13 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table repeats a closure identity (module, FunT index)")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s13
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
                                   else
                                     let s13 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2218,7 +2511,22 @@ def compile_program_with_loop.body
                                   closure_rows.check_linked_indices val3 s9 s10
                                 if b2
                                 then
-                                  ok (done (core.result.Result.Ok val3, ends1))
+                                  let b3 ←
+                                    closure_rows.check_linked_keys_unique val3
+                                  if b3
+                                  then
+                                    ok (done (core.result.Result.Ok val3,
+                                      ends1))
+                                  else
+                                    let s11 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table repeats a closure identity (module, FunT index)")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s11
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
                                 else
                                   let s11 ←
                                     alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2354,8 +2662,23 @@ def compile_program_with_loop.body
                                         s11 s12
                                     if b2
                                     then
-                                      ok (done (core.result.Result.Ok val4,
-                                        ends1))
+                                      let b3 ←
+                                        closure_rows.check_linked_keys_unique
+                                          val4
+                                      if b3
+                                      then
+                                        ok (done (core.result.Result.Ok val4,
+                                          ends1))
+                                      else
+                                        let s13 ←
+                                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                            (toStr
+                                            "local fun table repeats a closure identity (module, FunT index)")
+                                        let ce ←
+                                          CompileError.new (toStr
+                                            "module reflection") s13
+                                        ok (done (core.result.Result.Err ce,
+                                          ends1))
                                     else
                                       let s13 ←
                                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2440,8 +2763,23 @@ def compile_program_with_loop.body
                                       s10
                                   if b2
                                   then
-                                    ok (done (core.result.Result.Ok val4,
-                                      ends1))
+                                    let b3 ←
+                                      closure_rows.check_linked_keys_unique
+                                        val4
+                                    if b3
+                                    then
+                                      ok (done (core.result.Result.Ok val4,
+                                        ends1))
+                                    else
+                                      let s11 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table repeats a closure identity (module, FunT index)")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s11
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
                                   else
                                     let s11 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2557,8 +2895,23 @@ def compile_program_with_loop.body
                                       s12
                                   if b2
                                   then
-                                    ok (done (core.result.Result.Ok val4,
-                                      ends1))
+                                    let b3 ←
+                                      closure_rows.check_linked_keys_unique
+                                        val4
+                                    if b3
+                                    then
+                                      ok (done (core.result.Result.Ok val4,
+                                        ends1))
+                                    else
+                                      let s13 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table repeats a closure identity (module, FunT index)")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s13
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
                                   else
                                     let s13 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -2641,7 +2994,22 @@ def compile_program_with_loop.body
                                   closure_rows.check_linked_indices val4 s9 s10
                                 if b2
                                 then
-                                  ok (done (core.result.Result.Ok val4, ends1))
+                                  let b3 ←
+                                    closure_rows.check_linked_keys_unique val4
+                                  if b3
+                                  then
+                                    ok (done (core.result.Result.Ok val4,
+                                      ends1))
+                                  else
+                                    let s11 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table repeats a closure identity (module, FunT index)")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s11
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
                                 else
                                   let s11 ←
                                     alloc.string.String.Insts.CoreConvertFromShared0Str.from

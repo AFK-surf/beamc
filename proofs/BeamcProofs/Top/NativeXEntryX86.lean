@@ -2,6 +2,7 @@ import BeamcProofs.Sim.MachToIsa.X86LocalCheck
 import BeamcProofs.Sim.MachToIsa.X86RunWithin
 import BeamcProofs.Sim.MachToIsa.X86CallEmit
 import BeamcProofs.Sim.MachEvXEntry
+import BeamcProofs.Sim.MachEvXShiftOps
 
 /-!
 # The x-entry stub on x86-64 (MACHEV-XENTRY-ARGS)
@@ -150,5 +151,75 @@ theorem loads_xentryState (regOf : Nat → Std.U8) (off : Nat → Std.I32) (xWor
     rw [show ((15#u8 : Std.U8).val) = 15 from rfl, h15, hmem, hx n (by omega), hreg n (by omega),
       xentryRegs_succ xWords m (by omega)]
     rfl
+
+open BeamcProofs.Sim.MachEv in
+/-- `xentryState` loads only `cArgs`: past `|cArgs|` it no longer grows. -/
+theorem xentryState_of_ge (arch : Arch) (xWords : Nat → BitVec 64) {n : Nat}
+    (hn : arch.cArgs.length ≤ n) (m : MState) :
+    xentryState arch xWords n m = xentryState arch xWords arch.cArgs.length m := by
+  simp only [xentryState, List.take_of_length_le hn, List.take_length]
+
+/-- **The x-entry stub's run past the argument registers** (x86-64, `6 ≤ n`): the six `Load`s,
+then the shift loop's blocks (`sblocks`, each a `BlockInX86` of its op, the ops `shiftOps` with
+`r15` / `r10` / `r11`), then the `jmp rel32` to `target`; the state relates `shiftRun` of the
+loads' `xentryState`. -/
+theorem xentry_run_shift {code : List Std.U8} (stub : List (List Std.U8 × Std.U8 × Std.I32))
+    (sblocks : List (List Std.U8 × mach.MachOp)) (c : MachEv.ShiftCfg) (k : Nat)
+    (de : BitVec 32) (target : Nat) (s : X86St) (m : MState)
+    (hs : ∀ e ∈ stub, e.2.1.val < 16 ∧ 0 < e.1.length ∧ decodeX86 (e.1.map (·.bv)) = some
+      ⟨0, true, [0x8B], e.2.1.bv.setWidth 4, some (.mem ((15#u8).bv.setWidth 4) e.2.2.bv), []⟩)
+    (hsb : ∀ e ∈ sblocks, BlockInX86 e.1 (effOp e.2))
+    (hops : sblocks.map (·.2) = MachEv.shiftOps c 15#u8 10#u8 11#u8 k)
+    (hc : c.b = 15 ∧ c.s0 = 10 ∧ c.s1 = 11)
+    (bytes : X86BytesAt code s.pc (stub.flatMap (·.1) ++ sblocks.flatMap (·.1) ++ jmp32Bytes de))
+    (tgt : x86Target (s.pc + (stub.flatMap (·.1)).length + (sblocks.flatMap (·.1)).length) 5 de =
+      some target)
+    (rel : RegsRelX86 m s) :
+    ∃ y, RunWithin (x86LTS code) X86St.pc s.pc
+        (s.pc + (stub.flatMap (·.1)).length + (sblocks.flatMap (·.1)).length + 5) s y ∧
+      y.pc = target ∧
+      RegsRelX86 (MachEv.shiftRun c k
+        (stub.foldl (fun m e => effOp (.Load e.2.1 15#u8 e.2.2) m) m)) y := by
+  let blocks := stub.map (fun e => (e.1, effOp (.Load e.2.1 15#u8 e.2.2))) ++
+    sblocks.map (fun e => (e.1, effOp e.2))
+  have hfm : blocks.flatMap (·.1) = stub.flatMap (·.1) ++ sblocks.flatMap (·.1) := by
+    simp [blocks, List.flatMap_append, List.flatMap_map]
+  have hfold : blocks.foldl (fun m b => b.2 m) m = MachEv.shiftRun c k
+      (stub.foldl (fun m e => effOp (.Load e.2.1 15#u8 e.2.2) m) m) := by
+    simp only [blocks, List.foldl_append, List.foldl_map]
+    rw [← MachEv.shiftOps_fold c (b := 15#u8) (s0 := 10#u8) (s1 := 11#u8) (by rw [hc.1]; rfl)
+      (by rw [hc.2.1]; rfl) (by rw [hc.2.2]; rfl), ← hops, List.foldl_map]
+  have hb : ∀ b ∈ blocks, BlockInX86 b.1 b.2 := by
+    intro b hmem
+    rcases List.mem_append.mp hmem with h | h
+    · obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
+      obtain ⟨hd, hne, dec⟩ := hs e he
+      exact x86_load_blockIn hd (by decide) hne dec
+    · obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
+      exact hsb e he
+  have bytes0 : X86BytesAt code s.pc (blocks.flatMap (·.1) ++ jmp32Bytes de) := by
+    rw [hfm]; simpa [List.append_assoc] using bytes
+  obtain ⟨s1, run1, pc1, rel1⟩ := blocks_run blocks s m hb (X86BytesAt.left bytes0) rel
+  rw [hfm, List.length_append] at run1 pc1
+  rw [hfold] at rel1
+  have hj : X86BytesAt code s1.pc (jmp32Bytes de) := by
+    have := X86BytesAt.right bytes0
+    rw [hfm, List.length_append] at this; rw [pc1]; simpa [Nat.add_assoc] using this
+  let y : X86St := { s1 with pc := target }
+  have ex : ExecX86 (jmp32Bytes de).length s1
+      ⟨0, false, [0xE9], 0, none, (le32 de).map (·.bv)⟩ y := by
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert (show x86Target s1.pc 5 de = some target by rw [pc1, ← Nat.add_assoc]; exact tgt) using 2
+    exact le32val_le32 de
+  have notNan : ¬ X86NanSelf s1 ⟨0, false, [0xE9], 0, none, (le32 de).map (·.bv)⟩ := by
+    rintro ⟨d', r', heq, -⟩
+    simp at heq
+  have run2 := x86_within_one hj (decode_jmp32 de) ex notNan (by rw [jmp32Bytes_length]; omega)
+  rw [jmp32Bytes_length, pc1] at run2
+  refine ⟨y, ?_, rfl, rel1⟩
+  have := RunWithin.append run1 run2 (by omega) (by omega)
+  simpa [Nat.add_assoc] using this
 
 end BeamcProofs.Top

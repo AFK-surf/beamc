@@ -308,7 +308,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_, ?_, ?_,
-    ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_⟩
   · rcases hsubK r hr' with h | h
     · exact keepReg r h
     · subst h; exact keep30
@@ -429,6 +429,8 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rintro ⟨pin, young, ctxs⟩
     exact ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
       fun f hf => by rw [xPtr]; exact ctxs f hf⟩
+  · -- HEAP-ALIGN: the grow thunk keeps the heap register.
+    intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) h26).trans h
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (AArch64). -/
 theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}

@@ -59,7 +59,7 @@ set_option maxHeartbeats 1600000 in
 /-- **`redsAt` at `instX86`** (x86-64, certified build), `costs := siteCost reds`. -/
 theorem redsAt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {reds rets}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
@@ -71,19 +71,19 @@ theorem redsAt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram
           x < out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val) →
         ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
           x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)) :
-    ∀ f ops k c, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops →
-      opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) ≠
-        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k →
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = some c →
+    ∀ f ops k c, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs[f]? = some ops →
+      opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) ≠
+        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k →
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) = some c →
       ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
         (∃ j, LabelAt ops l j) ∧
         (∀ j, LabelAt ops l j →
-          ¬ (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) ≤
-              opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j ∧
-            opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j <
-              opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1 + 1))) ∧
-        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k < out.text.val.length ∧
-        ∀ x : X86St, x.pc = opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k →
+          ¬ (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) ≤
+              opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f j ∧
+            opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f j <
+              opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1 + 1))) ∧
+        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k < out.text.val.length ∧
+        ∀ x : X86St, x.pc = opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k →
           ∃ taken t, X86Reduction out.text.val x c taken t := by
   intro f ops k c hf hne hc
   simp only [instX86_opAddr_enc] at hne hc ⊢
@@ -94,7 +94,7 @@ theorem redsAt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram
     List.getElem?_eq_getElem hg
   have hops : ops = st.mach.functions.val[f].ops.val := by
     have := (mfIn_instX86 (st := st) (img := img) (out := out) (w := w) (addrs := addrs)
-      (bootRet := bootRet) (literals := literals) (bifOfKey := bifOfKey) f hg).hops
+      (bootRet := bootRet) (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) f hg).hops
     rw [hf] at this; exact Option.some.inj this
   have hfo : fnOps st.mach f = ops := by rw [VerifyLocalX86.fnOps_of hff, hops]
   have hk : k < (fnOps st.mach f).length := by

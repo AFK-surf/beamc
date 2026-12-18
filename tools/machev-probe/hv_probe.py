@@ -111,6 +111,7 @@ VERDICTS = {
     "RowSat.21": ("(XExtraPlaced abi s → ∀ j, j < xExtraCap abi → row.bufWrites j = false", "probe:C22", "the 240-word x_extra buffer unchanged across every probed call (sfrows, hello88)"),
     "RowSat.22": ("(XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s')", "probe:C22", "ctx.x_extra = Process.stack_lo (so + 8·240 = stackLo) at entry and return of every probed call; the heap-side half of XExtraSep (off / literals / bins apart) is C20's blocks and U-RT-SEPARATED's bins"),
     "RowSat.23": ("(XExtraPlaced abi s → XExtraPlaced abi s')", "probe:C22", "the pin at the return; the young / ctx placement as C20"),
+    "RowSat.24": ("HeapAlignKept arch s s'", "probe:C24", "HEAP-ALIGN: a heap register aligned at the call is aligned at the return"),
     "TCB.TCB-LINK": ("the system linker", "untested:U-LINK-RESOLVE", ""),
     "TCB.META-LOAD": ("ExportBoot.entered", "untested:U-LOAD-WORLD-MAILBOX", "xprobe.py report mode; noExit, the stack bounds, world and the heap clauses are probed; the user entry (xuser.erl) too; a non-empty mailbox is not"),
     "TCB.TCB-ORACLE": ("single-process semantics", "hv:F0-ONE-PROCESS", ""),

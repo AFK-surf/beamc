@@ -1008,18 +1008,37 @@ def main(obligations_file):
     if stale:
         fail("WEIGHTS names fields that are not counted [O] / [D] fields: %s" % ", ".join(stale))
     weight = lambda name: WEIGHTS.get(name, (1, ""))[0]
+    # BACKEND-COMPOSE's [D] deliverables the headline proves (lead 12-18 10:21, V5): BackendSim's simulates /
+    # progress are fields of Stmt.compose, which compose_all proves on the F0 route (endToEnd_all := ...
+    # generalObligations, compose := compose_all; 0 axioms beyond the three standard ones). Not counted.
+    proved_deliver = {"simulates", "progress"}
+    unknown = sorted(proved_deliver - {f[1] for f in deliver})
+    if unknown:
+        fail("proved_deliver names fields that are not BackendSim [D] fields: %s" % ", ".join(unknown))
+    open_deliver = [f for f in deliver if f[1] not in proved_deliver]
+    # Env-premise ops the headline covers by instance on an ISA (lead 12-18 10:21, V5): on x86-64 the first hop takes
+    # DivRem / LeaSym / PrimDesc / FloatNeg under the instance's env (Top/NativeDispatchX86.lean:386-388 envOp_plan with
+    # X86OpFacts.envLayout / envConsts :84-90; Top/NativeInstX86.lean:40-47 x86ConstsOf; Top/NativeStmtX86.lean:160
+    # leaSym_instX86; all reachable from endToEnd_all). The AArch64 half stays (A64, paused).
+    env_instance_isas = {"x86_64"}
+    env_open_isas = [isa for isa in covered if isa not in env_instance_isas]
     layers = [
         ("top-level [O] fields, weighted (%d fields)" % len(plain), sum(weight(f[1]) for f in plain),
          "fields mechanical, weights from WEIGHTS"),
-        ("BACKEND-COMPOSE: [D] deliverables, weighted (%d fields)" % len(deliver),
-         sum(weight(f[1]) for f in deliver), "fields mechanical, weights from WEIGHTS"),
+        ("BACKEND-COMPOSE: [D] deliverables not proved by the headline, weighted (%d fields; proved: %s)"
+         % (len(open_deliver), " ".join(sorted(proved_deliver)) or "-"),
+         sum(weight(f[1]) for f in open_deliver),
+         "fields mechanical, weights from WEIGHTS; the proved set is marked by hand (lead 12-18 10:21) and checked to be [D] fields"),
+        ("SCOPE-CUTSWITCH: what the CUT headline still lacks (composeCut_of premises, #1663 CutPremises open fields, CUT-FRONT)",
+         len(CUT_COMPOSE_PREMISES), "non-mechanical"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
         ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
             "%s %d/%d" % (isa, len([o for o in effect if o in c]), len(effect)) for isa, c in covered.items()),
          sum(len([o for o in effect if o not in c]) for c in covered.values()),
          "mechanical (EffectOp from Top/Obligations.lean, lemmas from Encoded* (Frag* before V1.2a))"),
-        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s)" % " ".join(env_ops),
-         len(env_ops) * len(covered), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
+        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s; ISAs: %s; covered by"
+         " instance: %s)" % (" ".join(env_ops), " ".join(env_open_isas) or "-", " ".join(sorted(env_instance_isas))),
+         len(env_ops) * len(env_open_isas), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
         ("MachEv (G1) byte facts: call / runtime / frame ops x ISA without ISA lemmas (%s)" % ", ".join(
@@ -1071,7 +1090,7 @@ def main(obligations_file):
     layers = [l for l in layers if l not in default_layers]
     total = sum(n for _, n, _ in layers)
     default_total = sum(n for _, n, _ in default_layers)
-    fields_total = len(plain) + len(deliver)
+    fields_total = len(plain) + len(open_deliver)
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows,"
           " mechanical; without the optimizer input premise rows): %d" % (total, fields_total))
@@ -1154,7 +1173,7 @@ def main(obligations_file):
     missing = [x for x in SPINE_FIELDS if x not in field_names]
     if missing:
         fail("SPINE_FIELDS names fields that are not counted: %s" % ", ".join(missing))
-    spine_fields = sum(weight(f[1]) for f in plain + deliver if f[1] in SPINE_FIELDS)
+    spine_fields = sum(weight(f[1]) for f in plain + open_deliver if f[1] in SPINE_FIELDS)
     spine_layers = 0
     for x in SPINE_LAYERS:
         hits = [n for label, n, _ in layers if x in label]
@@ -1168,6 +1187,8 @@ def main(obligations_file):
     for f in plain + deliver:
         big = LARGE.get(f[1])
         w, why = WEIGHTS.get(f[1], (1, ""))
+        if f[1] in proved_deliver:
+            w, why = 0, "proved by compose_all on the F0 route; the CUT build owes it again: SCOPE-CUTSWITCH premises"
         print("    %-18s %-24s weight %d%s%s" % (f[1], f[3], w, (" (" + why + ")") if why else "",
                                                 ("  LARGE: " + big) if big else ""))
     print("  evidence (witnessed / on-path; 'no' = not shown):")
@@ -1223,6 +1244,9 @@ def main(obligations_file):
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
+        print("    " + p)
+    print("  SCOPE-CUTSWITCH: what the CUT headline still lacks:")
+    for p in CUT_COMPOSE_PREMISES:
         print("    " + p)
     print("  FAILSTOP items:")
     for p in FAILSTOP_GAPS:
