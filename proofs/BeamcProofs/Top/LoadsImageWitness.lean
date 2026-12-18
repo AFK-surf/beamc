@@ -759,7 +759,7 @@ theorem loadsImage_f0_x86 :
       loads := rfl
       bifTable := linkF0_bifTable
       thunkReturn := thunkReturn_f0
-      linkData := fun _ => rfl }⟩
+      linkData := NativeModel.LinkData.of_eq fun _ => rfl }⟩
 
 /-! ## Non-vacuity (R10) -/
 

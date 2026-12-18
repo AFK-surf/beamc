@@ -7,7 +7,7 @@ ENC-IN's env layout (`X86EnvLayout.leaSym`) puts a literal's `lea dst, [rip + di
 address with an `X86Pc32` data relocation (addend −4) to the literal's symbol `S` at its
 displacement field, and the next op seven bytes on. On the linked image the instruction loads
 `S`'s linked address (`x86LTSR`'s data step, `X86DataLeaAt`): when `S` is linked at `a`
-(`dataAddr S = some a`, `TCB-LINK-DATA`) and no other relocation patches the seven bytes, the
+(`dataAddr S = some a`, `TCB-LINK` `LINK-DATA`) and no other relocation patches the seven bytes, the
 `lea` is one native step writing `a` to `dst`. Under the function's constants whose `syms` of the
 literal is `a` (`instX86`'s `x86SymAddrD`), that step is the op's `MachStep`: one block, one
 `localOp` edge (`single_exit`).

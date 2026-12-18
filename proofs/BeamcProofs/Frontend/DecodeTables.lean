@@ -13,10 +13,10 @@ structure Linkage where
   builtin : Nat → Nat → Nat → Bool
   /-- The linked address of each data symbol (ISA-DATA-RELOC): the linker places data symbol `S`
   at `dataAddr S`; `none` where unlinked. The headline ties it to the object's own symbol table
-  (`LoadsImage.linkData`, `TCB-LINK-DATA`): section base plus the symbol's offset. -/
+  (`LoadsImage.linkData`, `TCB-LINK` `LINK-DATA`): section base plus the symbol's offset. -/
   dataAddr : String → Option (BitVec 64) := fun _ => none
   /-- The load address of each data section of this object, by section index (`Image.secIdx`:
-  `.rodata` 1, `.data.rel.ro` 2, `.bss` 3; `TCB-LINK-DATA`): where the linker puts the object's
+  `.rodata` 1, `.data.rel.ro` 2, `.bss` 3; `TCB-LINK` `LINK-DATA`): where the linker puts the object's
   input section, not the output section it is merged into (beamrt's and libc's sections surround it).
   One input section per kind, never split (`--gc-sections` drops whole sections only). -/
   dataBase : Nat → BitVec 64 := fun _ => 0

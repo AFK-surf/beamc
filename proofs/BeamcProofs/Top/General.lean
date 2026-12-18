@@ -81,15 +81,24 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=
   ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
 
-/-- **`TCB-LINK-DATA`** (layout only): the linker places each literal symbol of the object at the
-load address of this object's input data section plus the symbol's offset (`obj.dataSyms`, read
-from the written object), and links no other data symbol. `obj.dataSyms` is not tied to the
+/-- **`LINK-DATA`** (`TCB-LINK`'s named clause, formerly row `TCB-LINK-DATA`; layout only): the linker
+places each literal symbol of the object at the load address of this object's input data section
+plus the symbol's offset (`obj.dataSyms`, read from the written object). Only the `some` half: a
+name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` is not tied to the
 compiled image: the driver's entry glue moves rodata symbols (OPEN `LIT-SYMS-POST-GLUE`). That the object at that place represents the literal's value is not trusted: the
 extracted literal-area check (`encode/verify/lits.rs`) proves it (OPEN `LIT-VALUE-FROM-VERIFY`). -/
 def _root_.BeamcProofs.Top.NativeModel.LinkData {St World : Type} (model : NativeModel St World)
     (obj : Image) : Prop :=
-  ∀ S, model.link.dataAddr S =
-    (obj.dataSyms S).map fun p => model.link.dataBase p.1 + BitVec.ofNat 64 p.2
+  ∀ S p, obj.dataSyms S = some p →
+    model.link.dataAddr S = some (model.link.dataBase p.1 + BitVec.ofNat 64 p.2)
+
+/-- `LinkData` from a link whose data addresses are exactly the object's placements. -/
+theorem _root_.BeamcProofs.Top.NativeModel.LinkData.of_eq {St World : Type}
+    {model : NativeModel St World} {obj : Image}
+    (h : ∀ S, model.link.dataAddr S =
+      (obj.dataSyms S).map fun p => model.link.dataBase p.1 + BitVec.ofNat 64 p.2) :
+    model.LinkData obj :=
+  fun S p hs => by simp [h S, hs]
 
 /-- **The runtime / loader conventions of the headline**, one named clause: what the native model of
 beamrt loading `obj` is assumed to satisfy, the same for every program. Nothing here is about the
@@ -122,7 +131,7 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
   /-- The linker places each literal symbol of the object at its data section's load address plus
-  the symbol's offset (`TCB-LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
+  the symbol's offset (`TCB-LINK`'s clause `LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
   there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to
   `dataAddr S` (`x86LTSR`'s data step). -/
   linkData : model.LinkData obj
