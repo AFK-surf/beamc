@@ -1805,10 +1805,18 @@ fn first_refused_function(lifted: &SsaProgram) -> usize {
     bad
 }
 
+/// A line annotation (`line`, `executable_line`, `debug_line`): the only instructions
+/// `scan_functions`' back-scan crosses between a function's leading label and its `func_info`.
+fn line_op(op: u16) -> bool {
+    op == OP_LINE || op == OP_EXECUTABLE_LINE || op == OP_DEBUG_LINE
+}
+
 /// One function range of `build_module` (`start`, `info_idx`, `end`) in the shape
 /// `LiftF0Rows.F0Function` names (`F0-FUNCTION`): the leading label strictly before `func_info`
-/// and no other label up to it, the entry label right after `func_info` and strictly inside the
-/// range, no other `func_info` in the range, and `end + 2` inside `u32`.
+/// and only line annotations between them (`line_op`), the entry label right after `func_info`
+/// and strictly inside the range, no other `func_info` in the range, and `end + 2` inside `u32`.
+/// The function head's block (from `start` to `func_info`) then lifts no instruction that opens a
+/// block, so its cursor is the head block when `func_info` raises (`LiftF0Block`).
 fn range_ok(m: &BeamModule, start: usize, info_idx: usize, end: usize) -> bool {
     if start >= info_idx
         || info_idx + 1 >= end
@@ -1825,6 +1833,9 @@ fn range_ok(m: &BeamModule, start: usize, info_idx: usize, end: usize) -> bool {
                 ok = false;
             }
             if op == OP_LABEL && start < k && k <= info_idx {
+                ok = false;
+            }
+            if start < k && k < info_idx && !line_op(op) {
                 ok = false;
             }
             k += 1;

@@ -4016,6 +4016,16 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftIndirect.WriteSite runtime source program s t sourceDst value finish →
       FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame finish →
       LocalStepSite runtime source program s t site
+  /-- **A cross-block step that writes no BEAM register** (the Placed cross-block site, #1930):
+  the source moves to the next instruction with no event, the target runs a silent prefix of
+  internal rows (for `nif_start`: the query row and the `Branch` into the fresh row), and the two
+  successors are placed (`FramePlacement.advanceFresh`). -/
+  | quietAdvance {raw : Trace} {after : State World} :
+      LiftGuard.sourceStep runtime source s = .next [] s.advance →
+      LiftBranchTrace.Prefix runtime program t after raw →
+      EmissionSpan (LiftSsaExt.step runtime program) t raw after →
+      FrameSite core s.advance.frame after.frame →
+      LocalStepSite runtime source program s t site
   | label {instruction : beam.BeamInstr} {stop : Usize} :
       site.lifted.input.m.code.val[site.bytecode.val]? = some instruction → instruction.opcode = 1#u16 →
       source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
@@ -4443,6 +4453,12 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     cases step
     exact ⟨raw, after, .ordinary (.next beam (.refl _)) setup.steps setup.silent.symm, .emitted span,
       restore_frame_agreement agreement (by rwa [frame]) rfl setup.stack
+        (by change s.process = { s.process with reds := s.process.reds }; cases s.process; rfl) setup.process, trivial⟩
+  | quietAdvance beam setup span destination =>
+    rw [beam] at step
+    cases step
+    exact ⟨_, _, .ordinary (.next beam (.refl _)) setup.steps setup.silent.symm, .emitted span,
+      restore_frame_agreement agreement destination rfl setup.stack
         (by change s.process = { s.process with reds := s.process.reds }; cases s.process; rfl) setup.process, trivial⟩
   | label bytecode opcode sourceAt stopAt within offset =>
     obtain ⟨ran, observed, agrees⟩ := matched_in_block_label (program := program) agreement site

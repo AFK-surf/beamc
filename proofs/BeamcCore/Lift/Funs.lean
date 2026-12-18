@@ -33806,6 +33806,16 @@ def ssa.program.first_refused_function
   ssa.program.first_refused_function_loop0 lifted.atom_table lifted.functions
     lifted.exports lifted.literals lifted.on_load lifted.records bad 0#usize
 
+/-- [beamc_core::ssa::program::line_op]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.line_op (op : Std.U16) : Result Bool := do
+  if op = beam.opcodes.OP_LINE
+  then ok true
+  else
+    if op = beam.opcodes.OP_EXECUTABLE_LINE
+    then ok true
+    else ok (op = beam.opcodes.OP_DEBUG_LINE)
+
 /-- [beamc_core::ssa::program::range_ok]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -33836,8 +33846,20 @@ def ssa.program.range_ok_loop.body
                else ok ok2
           else ok ok2
         else ok ok2
+      let ok4 ←
+        if start < k
+        then
+          if k < info_idx
+          then
+            do
+            let b ← ssa.program.line_op bi.opcode
+            if b
+            then ok ok3
+            else ok false
+          else ok ok3
+        else ok ok3
       let k1 ← k + 1#usize
-      ok (cont (ok3, k1))
+      ok (cont (ok4, k1))
     else ok (done ok1)
   else ok (done ok1)
 

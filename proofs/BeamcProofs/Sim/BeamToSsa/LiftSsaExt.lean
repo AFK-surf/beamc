@@ -331,6 +331,13 @@ def instr (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat) (ent
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩))
           else none
+        -- `loaded = NifStart [M, F, A]` of a `-nifs` stub (`lift.rs` `lift_nif_start`): the
+        -- `nifStart` row on the entry parameters, as `CoreToFullSsa.instrExt` (NifStart link).
+        | .NifStart, [modId, funId, arityId], none => do
+          let boxed ← boolRep f dsts.val
+          return .reference (.ext (.nifStart (CoreToFullSsa.operand entry modId)
+            (CoreToFullSsa.operand entry funId) (CoreToFullSsa.operand entry arityId)
+            (entry.map (CoreToFullSsa.operand entry)) writes boxed))
         -- A Boolean test, in the representation of its destination
         -- (same branch as `CoreToFullSsa.instrExt`).
         | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
@@ -411,6 +418,18 @@ theorem runtime_raise_instruction {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFun
   have next := continuation_some (base := base) found empty
   cases raw <;> simp [instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
     primitiveBlock, rawFailure, callEdge, next, target]
+
+/-- **The NifStart link, lift side.** The stub's query `loaded = NifStart [M, F, A]` is the
+`.reference` of `CoreToFullSsa.instrExt`'s `nifStart` row (`instrExt_nifStart_query`). -/
+theorem instr_nifStart_query {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {dsts args : alloc.vec.Vec ssa.ValId} {modId funId arityId : ssa.ValId} {boxed : Bool}
+    (isArgs : args.val = [modId, funId, arityId]) (rep : boolRep f dsts.val = some boxed) :
+    instr names f base entry (.Prim dsts .NifStart args none) link =
+      some (.reference (.ext (.nifStart (CoreToFullSsa.operand entry modId)
+        (CoreToFullSsa.operand entry funId) (CoreToFullSsa.operand entry arityId)
+        (entry.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) boxed))) := by
+  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, isArgs, rep]
 
 theorem instr_reference {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
