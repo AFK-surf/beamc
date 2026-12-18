@@ -4020,6 +4020,11 @@ mod path_check {
 
     /// The value node of a contract expression over the src start values (`NONE`: kinds this
     /// side does not support yet, fail-closed).
+    ///
+    /// Kept in step with `mark_readable` (CUT-PAIR-STALE, Fable 12-18): every form that builds on
+    /// a value `Val(u)` here (today `Val` and `Const`) must mark `u` readable there, so that `u`
+    /// enters `paired_results`' seed (`start_named`); a new form (`UnboxI64`, `TupleField`, ...)
+    /// that names `u` without marking it would let a paired result share the start's node again.
     fn val_expr(ar: &mut Arena, f: &SsaFunction, e: &ValExpr) -> u32 {
         match e {
             ValExpr::Val(u) => ar.val(*u),
@@ -4069,6 +4074,9 @@ mod path_check {
         }
     }
 
+    /// The values the start contract names (every `Val(u)` / `Const(u)` meaning): readable by
+    /// `src_val`, and the seed of `paired_results` (CUT-PAIR-STALE). Must cover every form
+    /// `val_expr` builds on a value (see there).
     fn mark_readable(f: &SsaFunction, k: &ContractExt, readable: &mut Vec<bool>) {
         let mut i = 0;
         while i < k.mach_locs.len() {
@@ -4724,7 +4732,7 @@ mod path_check {
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
-        match paired_results(ar, f, pc, px) {
+        match paired_results(ar, f, pc, px, &ps.readable) {
             Some(r) => ps.bar_res = r,
             None => return CC_SYNC,
         }
@@ -4928,9 +4936,14 @@ mod path_check {
     /// result, an unpaired barrier) keep fresh results. Relies on each `dst` being defined once
     /// on the path (SSA, a cut path never re-enters a block): a `dst` named twice is refused
     /// (`None`, fail closed).
-    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt) -> Option<Vec<(u32, Vec<u32>)>> {
+    ///
+    /// CUT-PAIR-STALE: `seen` starts with the values the start contract names (`readable`). A
+    /// `dst` the start contract already binds is last round's value of a loop around the cut;
+    /// `Val(dst)` would be the same node for both and an unstored new result would pass as the
+    /// old one. Such a pairing is refused (fail closed).
+    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt, readable: &[bool]) -> Option<Vec<(u32, Vec<u32>)>> {
         let mut out: Vec<(u32, Vec<u32>)> = Vec::new();
-        let mut seen: Vec<u32> = Vec::new();
+        let mut seen: Vec<u32> = start_named(readable);
         let mut ok = true;
         let mut i = 0;
         while i < px.pairs.len() && ok {
@@ -4947,6 +4960,19 @@ mod path_check {
         } else {
             None
         }
+    }
+
+    /// The value ids the start contract names (`readable` set by `mark_readable`).
+    fn start_named(readable: &[bool]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut u = 0;
+        while u < readable.len() {
+            if readable[u] {
+                out.push(u as u32);
+            }
+            u += 1;
+        }
+        out
     }
 
     /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
@@ -7970,13 +7996,14 @@ mod path_check {
                 check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &bif_abi())
             };
             // The target stores each round's result into `rbx`: the honest loop.
-            assert_eq!(run(true, Vec::new()), VALID);
-            assert_eq!(run(true, alloc::vec![Loc::Reg(3)]), VALID);
-            // The target keeps last round's `y` in `rbx`: must be refused. Not a root: the GC
-            // may have moved it (refused at the end already).
-            assert_eq!(run(false, Vec::new()), CC_END);
-            // A root across the call: the stale word survives as `Val(y)`.
-            assert_ne!(run(false, alloc::vec![Loc::Reg(3)]), VALID);
+            // Minimal fix (fail closed): a pairing whose `dst` the start contract names is
+            // refused, the honest loop too (CC_SYNC).
+            assert_eq!(run(true, Vec::new()), CC_SYNC);
+            assert_eq!(run(true, alloc::vec![Loc::Reg(3)]), CC_SYNC);
+            // The target keeps last round's `y` in `rbx` (a root across the call, so the stale
+            // word survives as `Val(y)`, or not a root): refused.
+            assert_eq!(run(false, Vec::new()), CC_SYNC);
+            assert_eq!(run(false, alloc::vec![Loc::Reg(3)]), CC_SYNC);
         }
 
         #[test]
