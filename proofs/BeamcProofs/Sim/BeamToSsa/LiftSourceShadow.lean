@@ -27,6 +27,6 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     UScalar.eq_of_val_eq (by simp [UScalar.ofNatCore_val_eq, UScalar.val]; omega)
   unfold LiftSourceNames.bifShadowed
   simp only [hm, hf, dif_pos ha', e, LiftBifSearch.deref_ok sm hdm, LiftBifSearch.deref_ok sf hdf, bind_ok,
-    LiftBifSearch.resolves_false_of_search h1 h2]
+    LiftBifSearch.resolves_false_of_search h1 h2, Result.match.ok]
 
 end BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
