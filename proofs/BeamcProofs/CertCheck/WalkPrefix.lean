@@ -121,6 +121,7 @@ theorem iter_grows_v (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
       split at h
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
       obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      change (if b1 = true then _ else _) = _ at h
       split at h
       · obtain rfl : b1 = true := by assumption
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

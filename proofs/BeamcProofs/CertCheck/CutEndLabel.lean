@@ -261,6 +261,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
       split at h
       · peel_bind h
         peel_bind h
@@ -378,6 +379,7 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
       peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
       split at h
       · peel_bind h
         peel_bind h
@@ -494,6 +496,7 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
       split at h
       · peel_bind h
         peel_bind h
