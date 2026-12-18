@@ -229,8 +229,9 @@ theorem shadowedN_of_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
     · rename_i ha
       dsimp only at h
       split at h
-      · rename_i b r
+      · rename_i b hr
         subst h
+        have r := Result.match.isOk.mp hr
         obtain ⟨dm, hdm, r⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp r
         obtain ⟨df, hdf, r⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp r
         exact ⟨dm, df, _, ⟨sm, sf, UScalar.ofNatCore_val_eq .., hm, hf, hdm, hdf⟩, r⟩
@@ -246,7 +247,7 @@ theorem bifShadowed_of_shadowedN {link : Frontend.Linkage} {m f a : Nat}
   have e : UScalar.ofNatCore (ty := .U32) a ha = ua :=
     UScalar.eq_of_val_eq (by rw [UScalar.ofNatCore_val_eq, uaVal])
   unfold LiftSourceNames.bifShadowed
-  simp only [hm, hf, dif_pos ha, e, hdm, hdf, bind_ok, hb]
+  simp only [hm, hf, dif_pos ha, e, hdm, hdf, bind_ok, hb, Result.match.ok]
 
 /-- **The lifter's export table holds no shadowed row** (`visible_exports`). -/
 theorem core_exports_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram}
