@@ -729,7 +729,7 @@ theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : S
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm ma pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} A S E ρ φ, Coh Zn R A S E ρ φ → StepEffect (wArena A) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv cm ma pin lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
   exact cohAt_write R R' h c fa nnv sia eff m1 m2 m3 m4
