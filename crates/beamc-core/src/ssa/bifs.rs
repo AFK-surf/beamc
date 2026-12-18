@@ -707,6 +707,19 @@ pub fn bif_first(m: &str, f: &str, a: u32) -> bool {
     resolves_to_bif(m, f, a) || crate::abi_names::is_closed_world_override(m, f, a)
 }
 
+/// A program's own export of `m:f/a` that is never a call or spawn target, so the lifter drops it
+/// (`program::visible_exports`) and the reference semantics resolves it as outside the program
+/// (`LiftSourceNames.bifShadowed` reads this same function): a closed-world override beamrt never
+/// resolves to the export (`abi_names::is_override_shadowed`) or a BIF-first name
+/// (`resolves_to_bif`).
+pub fn export_shadowed(m: &str, f: &str, a: u32) -> bool {
+    if crate::abi_names::is_override_shadowed(m, f, a) {
+        true
+    } else {
+        resolves_to_bif(m, f, a)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
