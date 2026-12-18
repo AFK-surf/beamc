@@ -254,6 +254,8 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
       ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st')
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAtK Zn' R' lits (ar', st') K)
+    (bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+      CohAtK Zn R' lits (ar', st') K)
     (zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn)
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAtK Zn' R' lits (ar', st') K := by
@@ -335,6 +337,11 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP`: a target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER), the premise `bifcmp`
+      rename_i hop
+      subst hop
+      exact bifcmp _ _ _ hk
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
@@ -412,6 +419,9 @@ theorem cohAtK_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice
     (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R R' hv hv' lits s x x' stp) (fa : Facts x'.1)
     (gcK : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
       CohAtK Zn' R' lits (BeamcProofs.RouteB.Checker.Walk.pair x') K)
+    (bifK : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+      CohAtK Zn R lits (BeamcProofs.RouteB.Checker.Walk.pair x) K →
+      CohAtK Zn R' lits (BeamcProofs.RouteB.Checker.Walk.pair x') K)
     (c : CohAtK Zn R lits (BeamcProofs.RouteB.Checker.Walk.pair x) K) :
     CohAtK Zn' R' lits (BeamcProofs.RouteB.Checker.Walk.pair x') K := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
@@ -419,6 +429,6 @@ theorem cohAtK_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice
   have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
   subst hr
   exact cohAtK_step R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
-    p.branch gcK p.zn p.bmt
+    p.branch gcK (fun imm args ro hk => bifK imm args ro hk c) p.zn p.bmt
 
 end BeamcProofs.CertCheck.Walk
