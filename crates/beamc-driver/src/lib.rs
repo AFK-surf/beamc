@@ -144,8 +144,31 @@ fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
     Ok(Cow::Owned(bytes))
 }
 
-/// Serialize a compiled program in the target's native relocatable object format.
+use beamc_core::encode::verify::objlits::LitSnapshot;
+
+/// Serialize a compiled program in the target's native relocatable object format. A certified
+/// build writes with `write_object_with` (the literal snapshot); here it fails.
 pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+    write_object_with(p, None)
+}
+
+/// The literal snapshot (`objlits::snapshot`) of an image as compiled, taken before the caller
+/// adds startup glue or prunes symbols, for `write_object_with`. `None` outside a certified
+/// build (no literal check).
+pub fn literal_snapshot(p: &CompiledProgram) -> Result<Option<LitSnapshot>, String> {
+    if pipeline::certified_build() {
+        beamc_core::encode::verify::objlits::snapshot(p)
+            .map(Some)
+            .map_err(|e| format!("literal snapshot ({:?}): [{}] {}", p.target, e.stage, e.message))
+    } else {
+        Ok(None)
+    }
+}
+
+/// `write_object` for an image the caller changed (startup glue, pruned symbols) after taking
+/// `snap` (`literal_snapshot`) from it as compiled: the written object's literals are checked
+/// against `snap`.
+pub fn write_object_with(p: &CompiledProgram, snap: Option<&LitSnapshot>) -> Result<Vec<u8>, String> {
     let obj = match p.target {
         Target::LinuxX86_64 | Target::LinuxAArch64 => obj_elf::write_elf(p),
         Target::MacOSAArch64 => obj_macho::write_macho(p),
@@ -160,6 +183,16 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         let what = if pipeline::certified_build() { "certified object-table check" } else { "object-table check" };
         beamc_core::encode::verify::objtab::verify_object_tables(p, &obj)
             .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        // The literal areas and symbols (`LIT-SYMS-POST-GLUE`) of a certified object, against
+        // the snapshot of the image as compiled, taken before glue and pruning
+        // (`literal_snapshot`): never against a snapshot of an image that may have changed. Only
+        // a certified build writes core's literal stream as encoded (`LiteralStream::compress`
+        // deflates it otherwise), so the check runs there.
+        if pipeline::certified_build() {
+            let snap = snap.ok_or_else(|| format!("{what} ({:?}): no literal snapshot of the image as compiled", p.target))?;
+            beamc_core::encode::verify::objlits::verify_object_literals(snap, &obj)
+                .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        }
         pipeline::note_checked_object();
     }
     Ok(obj)
@@ -2608,7 +2641,8 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
         built.ssa_functions,
         built.pruned_functions,
     );
-    let bytes = write_object(&built.program)?;
+    let snap = literal_snapshot(&built.program)?;
+    let bytes = write_object_with(&built.program, snap.as_ref())?;
     t.mark("write_object");
     // A whole-program optimizer fallback (warned about) is not cached as a program hit: the
     // next build runs the optimizer, and warns, again.

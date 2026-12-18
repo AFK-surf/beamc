@@ -44,6 +44,7 @@ pub mod inflate;
 pub mod objfile;
 pub mod objtab;
 mod lits;
+pub mod objlits;
 mod meta;
 
 use super::x86_64::{self as x86, X86Emitter};

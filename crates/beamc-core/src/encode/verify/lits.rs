@@ -41,12 +41,20 @@ enum Word {
     Ref(Place),
 }
 
-struct Areas {
+pub(super) struct Areas {
     ro: Vec<u64>,
     storage: Vec<Word>,
 }
 
-fn rd64(b: &[u8], p: usize) -> Option<u64> {
+/// The decoded literal areas of a program, with where its area header is: byte offset in
+/// `.relro`, size (16: unpacked, 32: packed).
+pub(super) struct Decoded {
+    pub(super) areas: Areas,
+    pub(super) header: usize,
+    pub(super) header_size: usize,
+}
+
+pub(super) fn rd64(b: &[u8], p: usize) -> Option<u64> {
     match (rd32(b, p), rd32(b, p + 4)) {
         (Some(lo), Some(hi)) => Some(u64::from(lo) | (u64::from(hi) << 32)),
         _ => None,
@@ -69,8 +77,17 @@ pub(super) fn find(out: &CompiledProgram, name: &str) -> Option<usize> {
     }
 }
 
-/// Decode both literal areas.
+/// Decode both literal areas; `.relro`'s relocations are exactly the header's.
 fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
+    let d = decode_areas(out)?;
+    if !relro_relocs_ok(out, d.header, d.header_size == 32) {
+        return Err(verr("literal area relocations differ"));
+    }
+    Ok(d.areas)
+}
+
+/// Decode both literal areas (their relocations unchecked).
+pub(super) fn decode_areas(out: &CompiledProgram) -> Result<Decoded, CompileError> {
     let pure = match find(out, "beamc_pure_literals") {
         Some(i) => i,
         None => return Err(verr("missing literal area")),
@@ -114,10 +131,23 @@ fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
     } else {
         return Err(verr("literal area header size differs"));
     }
-    if !relro_relocs_ok(out, hb, h.size == 32) {
-        return Err(verr("literal area relocations differ"));
+    Ok(Decoded { areas: Areas { ro, storage }, header: hb, header_size: h.size as usize })
+}
+
+/// The two decoded areas are equal word for word (places are area-relative).
+pub(super) fn same_areas(a: &Areas, b: &Areas) -> bool {
+    let mut ok = a.ro.len() == b.ro.len() && a.storage.len() == b.storage.len();
+    let mut i = 0;
+    while i < a.ro.len() && ok {
+        ok = a.ro[i] == b.ro[i];
+        i += 1;
     }
-    Ok(Areas { ro, storage })
+    let mut k = 0;
+    while k < a.storage.len() && ok {
+        ok = a.storage[k] == b.storage[k];
+        k += 1;
+    }
+    ok
 }
 
 /// `.relro`'s relocations are exactly the literal area header's: `ro_base` (the header's first
@@ -126,7 +156,7 @@ fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
 /// in `.relro` is relocated, so no relocation can rewrite the checked header or descriptors.
 /// Offset of `PackedLiteralAreaHeader::storage_base` (`ro_base` is at 0); the layout is
 /// asserted by `tests::relocated_header_words`.
-const STORAGE_BASE: usize = 8;
+pub(super) const STORAGE_BASE: usize = 8;
 
 fn relro_relocs_ok(out: &CompiledProgram, hb: usize, packed: bool) -> bool {
     let r = &out.relro_relocs;
@@ -142,7 +172,7 @@ fn relro_relocs_ok(out: &CompiledProgram, hb: usize, packed: bool) -> bool {
     ok
 }
 
-fn reloc_is(r: &super::super::Relocation, at: usize, symbol: &str) -> bool {
+pub(super) fn reloc_is(r: &super::super::Relocation, at: usize, symbol: &str) -> bool {
     (r.offset as usize == at) & (r.symbol == symbol) & (r.kind == RelocKind::Abs64) & (r.addend == 0)
 }
 
@@ -408,7 +438,7 @@ fn has_prefix(b: &[u8]) -> bool {
 }
 
 /// Parse `beamc_lit_<n>`.
-fn literal_index(name: &str) -> Option<u32> {
+pub(super) fn literal_index(name: &str) -> Option<u32> {
     let b = name.as_bytes();
     if b.len() <= 10 || b.len() > 20 {
         return None;
