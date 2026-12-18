@@ -3672,7 +3672,7 @@ mod path_check {
     /// `barrier_key`, its result the barrier's; `src_row` takes only `bif_first` names) and
     /// `Send` (the `B_SEND` barrier; its result is the message's own value, `src_row`). Kept here, not in the shared `instr_sym_ext`, so that the
     /// SSA validators (`certcheck`, `opt_verify`) keep their own handling of both. `CallBif`
-    /// with an exception edge stays `Unsupported`: exception edges are not related yet.
+    /// with an exception edge is related by `src_row` itself (U1: `exc_decide`), not here.
     pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
@@ -6416,6 +6416,20 @@ mod path_check {
                 // that `src_row`'s continuation is not duplicated per outcome).
                 let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
                 if ex == EXC_RAISED {
+                    // On the raised outcome the call defines nothing: its defs are cleared and
+                    // no longer readable from the start contract, so a later read of one (a loop
+                    // back to a cut after the call) is refused instead of taking the start
+                    // node `Val(dst)` or an earlier round's, and no end mapping can match a def
+                    // through it (fail-closed; review of #1792, item 3).
+                    let mut d = 0;
+                    while d < s.defs.len() {
+                        let u = s.defs[d].0 .0 as usize;
+                        ps.env[u] = NONE;
+                        if u < ps.readable.len() {
+                            ps.readable[u] = false;
+                        }
+                        d += 1;
+                    }
                     return RowOut::Left(handler, Vec::new());
                 }
                 if ex != VALID {
@@ -6807,6 +6821,9 @@ mod path_check {
     /// `instr_sym` builds it), pushed to source 3. Only the tuple outcome: a switch on a value
     /// not shown to be a tuple is refused, its default arm included (fail-closed; the src select
     /// would take the default on a non-tuple, which no decision here relates).
+    // The nested match stays: clippy's guard form would put `justifies` (which takes `&mut Arena`)
+    // into a match guard, outside the Aeneas subset.
+    #[allow(clippy::collapsible_match)]
     fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, work: &mut u64) -> bool {
         if !ta {
             return true;
