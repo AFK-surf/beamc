@@ -55,7 +55,7 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
       ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u) :
     RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true)
-      (X86Inv mabi prog tbl runtime) (fun s => ChainHere Arch.x86 prog tbl rows s ∧ PreHere Arch.x86 mabi prog tbl s ∧ InMem prog s) :=
+      (X86Inv mabi prog tbl runtime) (fun s => ChainHere Arch.x86 prog tbl rows s ∧ PreHere Arch.x86 mabi prog tbl s ∧ InMem mabi prog s) :=
   runningPlan_of (fun ha e => X86Inv.step ha e)
     (fun ha e => ha _ _ _ (RelSeg.cons e (.nil _)))
     (fun f pc l h => by
@@ -113,7 +113,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
   x86FirstHop (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite
 
 /-- A quiet run, then one more quiet step, in front of a lane. -/
 theorem lane_append_quiet {n : Nat} {u y : X86St} {v : EventState X86St W} {w : W}
@@ -172,7 +172,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
   · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
@@ -226,7 +226,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
   rcases (x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
       (fun ha e => X86Inv.step ha e)
       (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-      quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
+      quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck.1 (noFault k pre m' path)
 

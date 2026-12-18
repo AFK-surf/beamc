@@ -165,7 +165,7 @@ theorem cold_collect (runtime : Runtime W)
       room := by rw [spY, cr.stackTop, funcY]; exact envS.room
       heap := sepY.1
       stackYoung := sepY.2.1
-      ctxw := sepY.2.2
+      ctxw := sepY.2.2.1
       ent := by rw [cr.entered, funcY]; exact rel.entered }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm2 sy cr.running

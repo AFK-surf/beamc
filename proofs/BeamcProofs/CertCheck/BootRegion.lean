@@ -292,7 +292,7 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
     exact ⟨by omega, hst _ _ hw (by omega) (by omega)⟩
   · intro k hk
     obtain ⟨f, hf, hkf⟩ := ctx_real_offset_field hk
-    obtain ⟨hnw, -, -⟩ := sep.2.2 f hf
+    obtain ⟨hnw, -, -⟩ := sep.2.2.1 f hf
     have hkb : k.bv = BitVec.ofNat 64 (abiReal.ctxOff f) := by
       have hoff : abiReal.ctxOff f < 2 ^ 63 := by
         cases f <;> simp [abiReal, CtxReal] at hf ⊢ <;> omega

@@ -181,7 +181,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
   have hiU := pre.hi
   have loU := pre.lo
   have topLt := u.stackTop.isLt
-  obtain ⟨sep1, sep2, sep3⟩ := pre.sep
+  obtain ⟨sep1, sep2, sep3, sep4⟩ := pre.sep
   have env1 : MoveEnv arch abi prog ({ u with m := m', entered := ent } : MachEv.State W)
       (ctxWord abi u .heapLimit).toNat := {
     ctx := by
@@ -249,7 +249,10 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         by rw [slKept]; exact pre.limitLo, pre.bigLo⟩
       entered := ent'
       sep := by
-        refine ⟨?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_⟩
+        rotate_right
+        · show _ ≤ (m2.regs arch.heapReg).toNat
+          rw [keep2 _ heapP, regs' _ archOk.heap_sp]; exact sep4
         · show (m2.regs arch.heapReg).toNat ≤ _
           rw [keep2 _ heapP, hlKept, regs' _ archOk.heap_sp]; exact sep1
         · rw [hlKept]; exact sep2
@@ -333,7 +336,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
         (ctxWord abi u .heapLimit).toNat :=
       { ctx := pre.ctx, lo := pre.lo,
         room := by show (u.m.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat; omega,
-        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inr hf }
+        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2.1, ent := .inr hf }
     have eB : entrySpAt ({ u with m := m2, entered := u.entered } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]
@@ -399,7 +402,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
           show (m'.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat
           rw [spNat]; omega,
         heap := by show (m'.regs _).toNat ≤ _; rw [pregs _ archOk.heap_sp]; exact pre.sep.1,
-        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inl rfl }
+        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2.1, ent := .inl rfl }
     have eB : entrySpAt ({ u with m := m2, entered := true } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]
