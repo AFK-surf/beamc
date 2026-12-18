@@ -1678,7 +1678,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         // T14: a runtime entry whose row in the runtime-entry table (`RT_ENTRIES`) is a producer
         // pattern (`CallRt sym ⇒ Barrier{row}`).
-        MachOp::CallRt { sym, .. } => rt_row_call(p, mf, ar, pos, s, *sym),
+        MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
         _ => Err(ERR_OP),
     }
 }
@@ -1727,7 +1727,7 @@ fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<
 /// `CallInd` that follows; a `Fresh` row (`MakeFun`) is the barrier itself, its immediate the
 /// callee read off the `LeaSym` of the x-entry, its operands the x registers. No row, or an
 /// `Own` row (an entry with its own rule above): `ERR_CALLRT`.
-fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
+fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
     use crate::mach_verify::linear::table::{rt_row, RtResult};
     let row = match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
         Some(r) => r,
@@ -1756,6 +1756,21 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
                 Some(k) if k <= 0xFFFF => k as u32,
                 _ => return Err(ERR_CALLRT),
             };
+            // The user arity `k` (`args[2]`): the runtime builds the closure with it
+            // (`make_fun_impl(ctx, xentry, arity, nfree)`), so it must be the callee's parameter
+            // count minus its free variables (`mach.rs` `sel_make_fun`: `total - free.len()`);
+            // the barrier's source key carries no arity (B 12-18 04:29).
+            let k = match const_before(mf, pos, p.ri.args[2]) {
+                Some(k) => k,
+                None => return Err(ERR_CALLRT),
+            };
+            if (callee as usize) >= sigs.len() {
+                return Err(ERR_CALLRT);
+            }
+            let np = sigs[callee as usize].0;
+            if np < n || k != (np - n) as u64 {
+                return Err(ERR_CALLRT);
+            }
             let args = xreg_words(ar, n)?;
             let cret = p.ri.cret as u32;
             let ws = call_clobbers(p, ar, &[cret]);
@@ -2719,6 +2734,30 @@ mod tests {
     fn packed_call_to_an_export_is_refused() {
         assert!(matches!(run_atoms(&dyn_fn(packed_call(2, 3, 2))), Err(ERR_PACKED_MFA_NONTAIL)));
         assert!(matches!(run_atoms(&dyn_fn(packed_call(9, 1, 1))), Err(ERR_PACKED_MFA_NONTAIL)));
+    }
+
+    /// `MakeFun` (T14 `Fresh`): the user-arity immediate (`args[2]`) must be the callee's
+    /// parameter count minus the free variables (B 12-18 04:29); else refused.
+    #[test]
+    fn make_fun_checks_the_user_arity() {
+        use crate::mach_verify::linear::table::BAR_MAKE_FUN;
+        let ri = reg_info(Target::LinuxX86_64);
+        let body = |k: u64| {
+            alloc::vec![
+                MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
+                MachOp::MovRI { dst: ri.args[2], imm: k },
+                MachOp::MovRI { dst: ri.args[3], imm: 1 },
+                MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+            ]
+        };
+        // Callee 0 takes 3 parameters, 1 of them free: user arity 2.
+        let run3 = |m: &PhysMachFunction| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, 1, &[(3, 1)], &mfa_atoms())
+        };
+        assert_eq!(barrier_ops(&run3(&dyn_fn(body(2))).unwrap().segs[0]), alloc::vec![BAR_MAKE_FUN]);
+        assert!(matches!(run3(&dyn_fn(body(3))), Err(ERR_CALLRT)));
+        assert!(matches!(run3(&dyn_fn(body(1))), Err(ERR_CALLRT)));
     }
 
     /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).
