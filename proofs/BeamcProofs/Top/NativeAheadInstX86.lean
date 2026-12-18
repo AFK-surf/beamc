@@ -133,4 +133,36 @@ theorem ahead_instX86 {World : Type} {obj : Image}
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 entered
     safe init entryLink boot.argsRepr_reg boot.world boot.mailbox
 
+/-- **The native hop's boot guard** (`X86Ahead` at every boot state of an exported call of the
+selected program, at every validated layout): what `nativeMachEv_x86_sel` takes. On the certified
+build `aheadX86_of_compileSpec` gives it (F0's `progChecked`, through the strict check); on the CUT
+build it is `CUT-AHEAD` (Route B's boot relation, `bootAt_cut`, kept along steps, with `GuardOb`). -/
+def AheadX86 {World : Type} (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
+    encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)) →
+    DriverAgrees obj (Image.ofProgram final) → final.atom_table = out.atom_table →
+    ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) (some st.funIndex) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+        process s0 →
+      X86Ahead Sim.F0.AbiWitness.abiReal
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        model.runtime s0
+
+/-- The certified build's boot guard (`ahead_instX86` at every layout). -/
+theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
+    {extra : Slice ssa.FuncId} {st : Stages} {bootRet : BitVec 64} {literals : Mem}
+    (cs : CompileSpec certifiedMode raw .LinuxX86_64 witness extra st)
+    (loads : model.link.names = obj.atoms)
+    (bifTable : OtpBifTableN model.link model.link.names) :
+    AheadX86 obj model st bootRet literals :=
+  fun _ _ _ _ _ _ hv agrees hatoms => ahead_instX86 cs hv agrees hatoms loads bifTable
+
 end BeamcProofs.Top.General

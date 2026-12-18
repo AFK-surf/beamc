@@ -19,6 +19,7 @@ import BeamcProofs.Top.NativeStubsInstX86
 import BeamcProofs.Top.NativeXRetFactsX86
 import BeamcProofs.Top.NativeFrameFits
 import BeamcProofs.Top.NativeGrowZoneInstX86
+import BeamcProofs.Top.SelFactsX86
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -38,12 +39,21 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
 open BeamcProofs.Top
 
-/-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run.** -/
-theorem nativeMachEv_x86 {World : Type} {obj : Image}
+/-- **The x86-64 native hop from a run at any certified mode**, given the selected program's
+structural facts (`SelFactsX86`) and the boot guard (`AheadX86`): the certified build takes both from
+its strict check (`nativeMachEv_x86`), the CUT build from its structural check and Route B
+(`CUT-NATIVE` / `CUT-AHEAD`). -/
+theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
-    (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
+    {mode : Std.U64} (hc : certified mode = true)
+    (run : ∃ (eR : prod.Ends) (extra : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId) (e1 : prod.Ends),
+      CompileSpec mode (prod.canonicalOrder raw) .LinuxX86_64 witness (alloc.vec.Vec.deref extra) st ∧
+      prod.ends.extra_external eR st.low = ok extra ∧
+      prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
+    (sf : SelFactsX86 st.mach) (ahead : AheadX86 obj model st bootRet literals)
+    (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
         BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
@@ -59,28 +69,15 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
-  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode cutSwitch_certifiedMode
-  have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
-      fn.nparams.val ≤ Arch.x86.cArgs.length := by
-    intro g fn hg
-    obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
-    have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
-    rw [hfn] at this
-    exact this
-  have csrRows : ProgOfImageX86.CsrMaskRows st.mach := by
-    intro g f hf
-    have hmask : ProgOfImageX86.isCsrMask = Sim.F0.CertBridge.isCsrMask := by
-      funext r; unfold ProgOfImageX86.isCsrMask Sim.F0.CertBridge.isCsrMask; rfl
-    unfold ProgOfImageX86.CsrMaskRowsAt
-    rw [hmask]
-    exact Sim.F0.CertBridge.csr_mask_rows_of_strict hstrict g f hf
-  rw [certified_certifiedMode] at hfin
+  have paramsFit := sf.nparams
+  have csrRows : ProgOfImageX86.CsrMaskRows st.mach := sf.csrRows
+  rw [hc] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
-  obtain ⟨dep, D⟩ := frameDepth_of_strict_funcs hstrict
+  obtain ⟨dep, D⟩ := sf.depth
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
-  have P := pinnedSafe_of_strict_funcs hstrict
+  have P := sf.pinned
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
   have etext : (Image.ofProgram final).text = out.text.val := by
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
@@ -121,34 +118,34 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     exact (hO fi hfi f b fx hx hf hb).2 x h1 h2 j hj
   have hME := MovesEncX86.movesEnc_of_certified
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) ht hv rfl
-    (fun g k => instX86_opAddr_enc g k) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
-    (Sim.F0.CertBridge.hfr_of_strict hstrict)
+    (fun g k => instX86_opAddr_enc g k) sf.hmask
+    sf.hfr
   have hPl := PlainX86.plain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
-    (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict) hdj.2
+    sf.hmask sf.hfr hdj.2
   have hSP := SitePlainX86.sitePlain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
-    (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict) hdj.2
+    sf.hmask sf.hfr hdj.2
     (CallFieldX86.callField_of_certified ht hv rfl (fun g k => instX86_opAddr_enc g k))
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
-    (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
-    (Sim.F0.CertBridge.hfr_of_strict hstrict)
+    sf.hreg sf.hfreg
+    sf.hpreg sf.hmask
+    sf.hfr
   have hrA := RedsAtInstX86.redsAt_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) hdj.1 hdj.2
+    sf.hreg hdj.1 hdj.2
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
-    (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
+    sf.hreg sf.hfreg sf.hpreg
+    sf.hmask sf.hfr
     (by rw [hsites]; exact hPl)
     (by rw [hsites]; exact hrA) (by rw [hsites]; exact hSP) (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
-    (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
+    (movesJump_instX86 sf ht hv hME) (frame_instX86 sf)
+    (sf.regLt rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by
@@ -160,10 +157,10 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
   have hLea := LeaSymInstX86.leaSym_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) (abi := model.abi) (runtime := model.runtime)
     (redsB := x86RedsBackend out.text.val) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
-    (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
-    (Sim.F0.CertBridge.hfr_of_strict hstrict) (Sim.F0.CertBridge.hleaSym_of_strict hstrict rfl)
-    (BeamcProofs.Top.NoLiteralLeaCut.noLiteralLea_of_compileSpec cs certified_certifiedMode) quietI (fun _ => rfl) P D
+    sf.hreg sf.hfreg
+    sf.hpreg sf.hmask
+    sf.hfr sf.hleaSym
+    (BeamcProofs.Top.NoLiteralLeaCut.noLiteralLea_of_compileSpec cs hc) quietI (fun _ => rfl) P D
     (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
@@ -176,10 +173,37 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
-    (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-      cs certified_certifiedMode cutSwitch_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
+    (sf.frameFits (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
+      (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms loads bifTable)
+    (ahead _ _ _ _ _ _ hv agrees hatoms)
+
+/-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run.** The structural facts and
+the boot guard come from the run's strict check (`selFactsX86_of_compileSpec`,
+`aheadX86_of_compileSpec`). -/
+theorem nativeMachEv_x86 {World : Type} {obj : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
+    {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
+    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
+    (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s =>
+        BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length)
+    (marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat)
+    (loads : model.link.names = obj.atoms)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
+    (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
+      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
+        (objRows Arch.x86 obj)) :
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+      st img obj bootRet literals := by
+  obtain ⟨eR, extra, e1, cs, hx, hfin⟩ := run
+  exact nativeMachEv_x86_sel certified_certifiedMode ⟨eR, extra, e1, cs, hx, hfin⟩
+    (selFactsX86_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode)
+    (aheadX86_of_compileSpec cs loads bifTable) agrees boots marks loads bifTable thunks
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
