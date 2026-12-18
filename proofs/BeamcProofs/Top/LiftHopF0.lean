@@ -47,6 +47,13 @@ theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
     unfold Frontend.instructionWidth
     split <;> omega
 
+/-- The `width` field of `nif_start` (`LiftAdmit.specNifStart`, not yet in the table). -/
+theorem width_nifStart : WidthOk LiftAdmit.specNifStart := by
+  intro m ins op
+  simp only [LiftAdmit.specNifStart] at op
+  unfold Frontend.instructionWidth
+  split <;> omega
+
 /-- An admitted instruction is one PC wide. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_core.beam.BeamInstr}
     (h : LiftAdmit.Admitted ins) (m : beamc_core.beam.BeamModule) : Frontend.instructionWidth m ins = 1 := by

@@ -167,6 +167,15 @@ def specDeallocate : OpSpec := ⟨18, deallocateShape⟩
 def specInitYregs : OpSpec := ⟨172, initYregsShape⟩
 def specSwap : OpSpec := ⟨169, swapShape⟩
 
+/-- `nif_start` (no operands). **Not yet in `admittedSpecs`**: its five fields land one at a
+time. Width is `Top/LiftHopF0.lean` `width_nifStart`. The decode projection (`Top/DecodeProj.lean`)
+waits for the validator's module-prologue rule (no instruction but `label` / `line` before the
+first `func_info`), because `Frontend.lowerNifStart` reads the nearest earlier `func_info`.
+Lowering, emitter and placed site follow (emitter and placed site: C3). -/
+def nifStartShape (ins : beam.BeamInstr) : Prop := ins.args.val = []
+
+def specNifStart : OpSpec := ⟨179, nifStartShape⟩
+
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
