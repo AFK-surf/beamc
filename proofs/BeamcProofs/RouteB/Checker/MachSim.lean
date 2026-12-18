@@ -86,7 +86,11 @@ the opaque `accepted`), one obligation per checker rule:
   on `(ctx, class, reason)` throws `(class, reason)`, traces erased per SCOPE-STACKTRACE, as
   `FullSsa`'s `Raise`): `ends`;
 * the boot: the entry state is at the entry cut's contract with the lowered initial state:
-  `start`. -/
+  `start`, from a lowered initial state that is safe (`SafeFrom`). Rules that hold only because
+  the source does not go wrong (a fused test such as `TestArity` / `IsTaggedTuple` on a boxed
+  non-tuple, `.malformed` in `FullSsa`, which the Rust checker does not tag-check) read it off the
+  index: the instantiation of `Inv` carries `SafeFrom σs`, kept along source steps. At the top it
+  is the source safety the hop chain already has (`SafeHop`, `hop_noBadAhead`). -/
 structure CheckMachSound (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi)
     (prog : MachEv.Prog) (tbl : MachEv.AbiTable World) (runtime : Runtime World)
     (code : FullSsa.Program) (cert : MachRel.Cert) : Prop where
@@ -99,6 +103,7 @@ structure CheckMachSound (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Ab
     ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
       (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
       Sim.F0.BootOk arch abi prog s0 fc process args →
+      SafeFrom (resumeStep (FullSsa.step runtime code)) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ x, RelI C x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
 
 theorem srcSteps_relSeg {σs σs' : State World} {evs : Trace}
@@ -175,6 +180,7 @@ theorem machSim_of_checkMach {accepted : Prop} {cert : MachRel.Cert}
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
     {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (resumeStep (FullSsa.step runtime code)) (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     {guard : MachEv.State World → Prop}
     (guarded : ∀ (C : Checked (machSem arch abi prog tbl runtime code)), Obligations C →
       ∀ t σs x, ReachFromM arch abi prog tbl runtime s0 t → RelI C x σs t → guard t) :
@@ -184,6 +190,6 @@ theorem machSim_of_checkMach {accepted : Prop} {cert : MachRel.Cert}
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed → guard m := by
   obtain ⟨C, ob, ends, start⟩ := snd.sound acc
-  exact machSim_of_certSim C ob (start s0 f fc process args init hfc boot) ends (guarded C ob)
+  exact machSim_of_certSim C ob (start s0 f fc process args init hfc boot safe) ends (guarded C ob)
 
 end BeamcProofs.RouteB.Checker
