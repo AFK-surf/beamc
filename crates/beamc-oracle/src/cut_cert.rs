@@ -221,25 +221,17 @@ fn derive_triple(steps: &mut Vec<Step>, row: u16, holds: bool) -> u32 {
 
 /// The DERIVE conclusion rows for a goal of operation `op` (`None`: not known here).
 fn derive_rows(op: Option<u16>, fails: bool) -> Vec<u16> {
-    use beamc_core::certcheck_derive::{
-        AX_HDR, AX_IMM_ARITH, AX_IMM_NE, AX_PRIM, AX_SMALL_ORD, AX_TAG_NE, AX_TERMCMP, AX_TYPE,
-        AX_WEQ,
-    };
+    use beamc_core::certcheck_derive::{AX_HDR, AX_IMM_NE, AX_TERMCMP, AX_TYPE, AX_WEQ};
     use beamc_core::ssa_sym::ssa::{OP_IS_TAGGED_TUPLE, OP_TEST_ARITY};
-    let cmp = |c: u16| -> Vec<u16> {
-        match c {
-            0 | 1 => vec![AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_TERMCMP],
-            2 | 3 => vec![AX_WEQ, AX_IMM_NE, AX_IMM_ARITH, AX_TERMCMP],
-            _ => vec![AX_SMALL_ORD, AX_TERMCMP],
-        }
-    };
+    // R3 row deletion: `AX_TAG_NE`, `AX_IMM_ARITH`, `AX_SMALL_ORD`, `AX_PRIM` are gone.
     match op {
-        _ if fails => vec![AX_PRIM],
-        Some(op) if (OP_CMP..=OP_CMP + 5).contains(&op) => cmp(op - OP_CMP),
+        _ if fails => vec![],
+        Some(op) if (OP_CMP..=OP_CMP + 3).contains(&op) => vec![AX_WEQ, AX_IMM_NE, AX_TERMCMP],
+        Some(op) if (OP_CMP..=OP_CMP + 5).contains(&op) => vec![AX_TERMCMP],
         Some(op) if (OP_TYPE_TEST..OP_TYPE_TEST + 100).contains(&op) => vec![AX_TYPE],
         Some(op) if op == OP_TEST_ARITY || op == OP_IS_TAGGED_TUPLE => vec![AX_HDR],
-        Some(op) if op == OP_EQ_I64 || op == OP_LT_I64 => vec![AX_PRIM],
-        _ => vec![AX_TYPE, AX_HDR, AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP, AX_PRIM],
+        Some(op) if op == OP_EQ_I64 || op == OP_LT_I64 => vec![],
+        _ => vec![AX_TYPE, AX_HDR, AX_WEQ, AX_IMM_NE, AX_TERMCMP],
     }
 }
 
