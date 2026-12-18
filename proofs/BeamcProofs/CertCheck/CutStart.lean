@@ -50,8 +50,9 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
     next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
     epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-    heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-    decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr }
+    heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
+    decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
+    gc_epochs := alloc.vec.Vec.new Std.U32 }
 
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
@@ -70,7 +71,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         (ar5 : BeamcCore.Opt.ssa_sym.sym.Arena) (w2 : Std.U64) (st3 : certcheck_mach.MState)
         (ps : certcheck_mach.path_check.P) (cur : certcheck_mach.Cursor)
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
-        (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
+        (heap heap0 : Std.U32) (room : Std.I64) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
       StartRun f cert abi bifs ci.val ar work w1 ar3 st env rd lits ∧
@@ -91,7 +92,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
-        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 } w2 =
+        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room } w2 =
         ok (fo, ar8, ps1, w3) ∧
       ((∃ t, fo = .Exit t) ∨ (∃ c r, fo = .Raise c r) ∨ fo = .Bad opt_verify.VALID ∨
        ∃ t a, fo = .Edge t a ∧ cert.cut.paths.val[pi.val].«end» = .Block t ∧
@@ -152,15 +153,16 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   have hi5' := Result.ok_injective hi5
   subst hi5'
   pb h as v16 with hv16
-  pb h as ⟨ar6, st4, i7⟩
-  pb h as ⟨ar7, st5, i8⟩
+  pb h as ⟨ar7, stH, hpv⟩
+  pb h as ⟨stH2, hp0⟩
+  pb h as ⟨stH3, rm⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   have hstart : StartRun f cert abi bifs ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
       v13 v15 l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       h1, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
-  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
-    i8, ar7, fo, ar8, ps1, work3, tr, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
+  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, hpv,
+    hp0, rm, ar7, fo, ar8, ps1, work3, tr, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
     hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
