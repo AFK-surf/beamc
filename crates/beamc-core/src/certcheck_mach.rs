@@ -3927,6 +3927,14 @@ mod path_check {
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
         }
+        if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
+            // A BIF call with an exception edge (U1): the same effect, its exception edge `exit`,
+            // into a try handler landing or a guard BIF's failure block alike (the call raised:
+            // the target's `exc_check` branches to the same block, `src_row`).
+            let mut defs = Vec::new();
+            defs.push((*dst, NONE));
+            return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
+        }
         instr_sym_ext(ar, f, ins, args)
     }
 
@@ -6409,6 +6417,10 @@ mod path_check {
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
+        if rule == crate::certcheck_word::W_LIT_SAME {
+            // The condition is the literal: it holds exactly as the literal's polarity says.
+            return lit == cond && pol == holds;
+        }
         let (op, a, b) = match ar.get(cond) {
             Node::Op(op, a, b) => (op, a, b),
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
@@ -6649,6 +6661,69 @@ mod path_check {
         }
     }
 
+    /// The block of an exit edge, `NONE` when there is none. (A helper, so that `src_row`'s
+    /// continuation is not split on the `Option`.)
+    fn exit_block(e: &Option<crate::ssa::BlockId>) -> u32 {
+        match e {
+            Some(h) => h.0,
+            None => NONE,
+        }
+    }
+
+    /// A row whose failure edge enters a handler landing and is not a BIF call (U1 relates
+    /// those). A helper, so that `src_row`'s continuation is not split on the `&&`.
+    fn handler_edge_unrelated(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        edge_into_handler(f, ins) && !is_call_bif(ins)
+    }
+
+    /// An effect row taken with no exception edge to leave by. A helper, so that `src_row`'s
+    /// continuation is not split on the `&&`.
+    fn takes_without_edge(takes: bool, handler: u32) -> bool {
+        takes && handler == NONE
+    }
+
+    /// `exc_decide`'s outcome: the call raised and the row leaves for its handler landing.
+    const EXC_RAISED: u8 = 255;
+
+    /// U1, a BIF call with an exception edge into `handler` (`NONE`: no edge, nothing to decide).
+    /// The target's exception check (`exc_check`: `CmpRI r, THE_NON_VALUE; Jcc Eq h`) is a branch
+    /// on exactly `SetCC(Eq, r, THE_NON_VALUE)` of the barrier's result word `r`. The call raised
+    /// iff that holds: one decision, justified like a fallible row's. `VALID`: not raised (the
+    /// row goes on), `EXC_RAISED`: taken, else the reject code.
+    fn exc_decide(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, res: &[u32], handler: u32, takes: bool, work: &mut u64) -> u8 {
+        if handler == NONE {
+            return VALID;
+        }
+        if res.len() != 1 {
+            return CC_SYNC;
+        }
+        let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
+        let raised = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), res[0], nv));
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return CC_DECIDE,
+        };
+        let justified = justifies(ar, ps, px, dc, raised, takes, work);
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        if !justified {
+            return CC_DECIDE;
+        }
+        if takes {
+            return EXC_RAISED;
+        }
+        VALID
+    }
+
+    /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
+    fn is_call_bif(ins: &SsaInstr) -> bool {
+        matches!(ins, SsaInstr::CallBif { .. })
+    }
+
     /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A
     /// helper of its own, so that `src_row`'s continuation is not split on the edge's `Option`.
     fn edge_into_handler(f: &SsaFunction, ins: &SsaInstr) -> bool {
@@ -6701,8 +6776,9 @@ mod path_check {
         }
         // A failure edge into an exception handler raises there (the lift's `caughtPrimitive`),
         // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
-        // a target barrier with a handler (`CC_COVER`).
-        if edge_into_handler(f, ins) {
+        // a target barrier with a handler (`CC_COVER`). A BIF call's handler edge is (U1, below:
+        // the target's exception check is a plain branch into the handler).
+        if handler_edge_unrelated(f, ins) {
             return RowOut::Bad(CC_UNDEF);
         }
         let s = instr_sym(ar, f, ins, &args);
@@ -6753,7 +6829,8 @@ mod path_check {
             Kind::Unsupported => RowOut::Bad(CC_UNDEF),
             _ => {
                 // An effect: the next tgt barrier, by the certificate's pair.
-                if takes {
+                let handler = exit_block(&s.exit);
+                if takes_without_edge(takes, handler) {
                     // Exception edges are not related on this side yet (uncovered).
                     return RowOut::Bad(CC_END);
                 }
@@ -6785,6 +6862,15 @@ mod path_check {
                     }
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
+                }
+                // U1: a BIF call with an exception edge decides whether it raised (a helper, so
+                // that `src_row`'s continuation is not duplicated per outcome).
+                let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
+                if ex == EXC_RAISED {
+                    return RowOut::Left(handler, Vec::new());
+                }
+                if ex != VALID {
+                    return RowOut::Bad(ex);
                 }
                 let mut d = 0;
                 while d < s.defs.len() {
@@ -8603,19 +8689,95 @@ mod path_check {
             let mut ar3 = Arena::new();
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
-            // With an exception edge it is not related yet.
+            // With an exception edge the row needs its exception check decided (U1): a target
+            // with no such check gives no decision.
             let mut g = bif_fn(0, 1, false);
             if let SsaInstr::CallBif { exc, .. } = &mut g.blocks[0].instrs[0] {
                 *exc = Some(BlockId(0));
             }
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
             // A call into a module (`lists:reverse/1`), even against a matching barrier.
             let h = bif_fn(2, 3, false);
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 2, 3, 0);
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
+        }
+
+        /// U1: `y = CallBif erlang:abs(x) [handler b1]; return y`, b1 a `GetException` landing
+        /// (its own cut). The target: the `B_CALL_BIF` barrier (result r0), then its exception
+        /// check `cmp r0, THE_NON_VALUE; je L1` (`exc_check`), `ret r0` / an edge into L1. Each
+        /// path decides the call's raising by the check's literal itself (`W_LIT_SAME`).
+        #[test]
+        fn call_bif_with_handler_decides_by_its_exception_check() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: Some(BlockId(1)) }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(2), ValId(3), ValId(4)], op: crate::ssa::PrimOp::GetException, args: Vec::new(), fail: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 5]);
+            let seg0 = |ar: &mut Arena, k: u64| {
+                let a = ar.intern(in_reg(0));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let nv = ar.imm(k);
+                let cmp = ar.intern(Node::Sub(r0, nv));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
+                        st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Edge { block: 1, args: Vec::new() }), (4, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let seg1 = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+            };
+            let cert = |rule: u16| {
+                let d = Decision::FromTgtWord { step: 2, rule, first: 0, count: 0 };
+                let raised = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) };
+                let normal = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit };
+                let mut p = px(alloc::vec![d]);
+                p.pairs = alloc::vec![(0, 0)];
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0), (1, 1)],
+                        paths: alloc::vec![raised, normal],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)]), contract(Vec::new())],
+                    paths: alloc::vec![p.clone(), p],
+                    cut_rank: alloc::vec![1, 0],
+                }
+            };
+            let nv = crate::abi::TERM_THE_NON_VALUE;
+            let mut ar = Arena::new();
+            let (s0, s1) = (seg0(&mut ar, nv), seg1(&mut ar));
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            // Another rule does not decide a word condition.
+            let mut ar2 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar2, nv), seg1(&mut ar2));
+            assert_eq!(check_mach_listed(&mut ar2, &f, &any_facts(&f), &[s0, s1], &cert(W_EXACT_EQ_IMM), &bif_abi()), CC_DECIDE);
+            // A check against another word is not the call's exception check.
+            let mut ar3 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar3, 0), seg1(&mut ar3));
+            assert_eq!(check_mach_listed(&mut ar3, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
         }
 
         #[test]
