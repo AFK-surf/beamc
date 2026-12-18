@@ -40,9 +40,9 @@ theorem finishBarrierLoop0_next {results : Slice Std.U32} {stp : opt_verify.seg.
 
 /-- **An accepted barrier moves the cursor to the step's `next`.** -/
 theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Segment}
-    {st st' : certcheck_mach.MState} {step : Std.U32} {results : Slice Std.U32}
+    {st st' : certcheck_mach.MState} {step : Std.U32} {results terms : Slice Std.U32}
     {cur cur' : certcheck_mach.Cursor}
-    (h : certcheck_mach.finish_barrier ar s st step results cur = ok (true, ar', st', cur')) :
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur')) :
     ∃ stp, s.steps.val[step.val]? = some stp ∧ cur' = { cur with step := stp.next } := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i with hi
@@ -96,6 +96,8 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as terms
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
     change (if b = true then _ else _) = _ at h
@@ -253,6 +255,9 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h
     · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
     peel_bind h
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h
     (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Gc
     peel_bind h as ⟨b, ar1, st1⟩
@@ -290,7 +295,10 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       peel_bind h as ⟨o1, ar1, st1⟩ with hr
       rcases o1 with _ | r'
       · change ok _ = _ at h; (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
-      change ok _ = _ at h
+      try simp only at h
+      peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       ok_inj h
       simp only [certcheck_mach.Ev.End.injEq] at h
       obtain ⟨rfl, rfl, rfl, ⟨h1, rfl⟩, -⟩ := h
@@ -352,6 +360,9 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h
     · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
     peel_bind h
+    split at h
+    · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    peel_bind h
     (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
   · -- Gc
     peel_bind h as ⟨b, ar1, st1⟩
@@ -389,7 +400,10 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       peel_bind h as ⟨o1, ar1, st1⟩ with hr
       rcases o1 with _ | r'
       · change ok _ = _ at h; (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
-      change ok _ = _ at h
+      try simp only at h
+      peel_bind h
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
       (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
 
 set_option maxHeartbeats 3000000 in
@@ -450,6 +464,9 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h
     · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
     peel_bind h
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h
     ok_inj h
     simp only [certcheck_mach.Ev.Barrier.injEq] at h
     obtain ⟨-, -, rfl, ⟨h1, -⟩, -⟩ := h
@@ -490,7 +507,10 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       peel_bind h as ⟨o1, ar1, st1⟩ with hr
       rcases o1 with _ | r'
       · change ok _ = _ at h; (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
-      change ok _ = _ at h
+      try simp only at h
+      peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
 
 
