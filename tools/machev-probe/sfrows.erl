@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         relocfn_outer/1, relocfn_inner/2]).
+         relocfn_outer/1, relocfn_inner/2, exit_victim/2]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -28,8 +28,9 @@ main() ->
     SA = spec_arith(),
     FR = fun_rows(),
     RF = relocfn_rows(),
+    EX = exit_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
     %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
     %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
     %% the executable still succeeds)
@@ -68,6 +69,25 @@ relocfn_inner(T, U) ->
     S = length(mk(30000, [])),
     erlang:garbage_collect(),
     case T =:= U of true -> {S, U, T}; false -> {relocfn_mismatch, T, U} end.
+%% The per-row exit clause (R-RT-FETCH, A1): an exit signal reaches a process that is not
+%% trapping exits while it loops through ApplyMfaPacked (erlang:apply/3 of a BIF) and, as its
+%% reductions run out, Yield; the call that fetches the exit ends the process inside it. The
+%% parent traps exits over a link (no monitor: a reference is not FullRepr, C9) and no receive in
+%% the loop (RecvPeek's fast path returns with an exit pending, A2, observed elsewhere).
+exit_rows() ->
+    Old = process_flag(trap_exit, true),
+    P = spawn_link(?MODULE, exit_victim, [self(), 0]),
+    receive {victim_started, P} -> ok end,
+    exit(P, sf_exit_signal),
+    R = receive {'EXIT', P, Why} -> Why end,
+    process_flag(trap_exit, Old),
+    R.
+exit_victim(Parent, 0) ->
+    Parent ! {victim_started, self()},
+    exit_victim(Parent, 1);
+exit_victim(Parent, N) ->
+    _ = erlang:apply(id(erlang), id(phash2), [{N, Parent}]),
+    exit_victim(Parent, N + 1).
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
 

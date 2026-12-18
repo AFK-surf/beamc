@@ -62,7 +62,12 @@ def snap():
     r = {k: int(fr.read_register(k)) & MASK for k in REGS}
     ctx = rd(r["r15"], CTX_BYTES)
     stk = rd(r["rsp"], STACK_BYTES)
-    return {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    out = {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    # the process's pending exit at every runtime entry and return (check.py's exit clause)
+    if LAYOUT is not None and "pending_exit" in LAYOUT:
+        pb = rd(r["r15"] + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
+        out["pe"] = pb.hex() if pb else None
+    return out
 
 def where(pc):
     if pc not in symcache:
@@ -943,6 +948,7 @@ class C12Fin(gdb.FinishBreakpoint):
         try:
             pid, now = c12_pid(self.p), c12_pe(self.p)
             c12_last_pe[pid] = now
+
             if now != self.pre:
                 c12_set_in_fetch[pid] = now
                 OUT.write(json.dumps({"c12": {"pid": pid, "caller": self.caller,

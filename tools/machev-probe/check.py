@@ -994,6 +994,48 @@ def main():
         print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
               (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
                c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+    # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
+    # of a certified runtime entry (Yield, Raise, ApplyMfaPacked) entered with no pending exit
+    # that returns to compiled code returns with no pending exit (an exit the call fetches ends
+    # the process inside it: Yield scheduler.rs:2319-2327, ApplyMfaPacked exports.rs:1555-1557;
+    # Raise fetches nothing). A2, observed only: RecvPeek's fast path may return with an exit
+    # pending (asm_ctx.rs:5519; not a certified row).
+    # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
+    # decides; the payload bytes of None are whatever the field last held
+    def pending(h):
+        return None if h is None else h[:2] != "00"
+    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked")
+    xc = collections.Counter()
+    for e in evs:
+        c = e["callee"]
+        pre = pending(e["pre"].get("pe"))
+        if c in EXIT_ROWS:
+            if pre is None:
+                xc[(c, "unread")] += 1
+            elif pre:
+                xc[(c, "entered-pending")] += 1
+            elif e["post"] is None:
+                xc[(c, "ended-in-call")] += 1
+            elif pending(e["post"].get("pe")) is None:
+                xc[(c, "unread")] += 1
+            elif pending(e["post"]["pe"]):
+                fails[("exit", "A1 exit pending at the return")].append(
+                    (e["id"], e.get("site", ""), "%s: no pending exit at the entry, %s at the return" % (c, e["post"]["pe"])))
+            else:
+                xc[(c, "checked")] += 1
+        elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
+            xc[(c, "returned-pending")] += 1
+    if not any(e["pre"].get("pe") is not None for e in evs):
+        print("- exit clause A1 not checked: no pending_exit read (the layout lacks it)")
+    else:
+        print("- exit clause A1 (Yield / Raise / ApplyMfaPacked entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
+              ("; ".join("%s checked %d, ended in the call %d, entered with an exit pending %d, unread %d" %
+                         (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
+               sum(v for (c, k), v in xc.items() if k == "returned-pending")))
+    for k in sorted(k for k in fails if k[0] == "exit"):
+        print("## exit / %s: %d" % (k[1], len(fails[k])))
+        for eid, site, msg in fails[k][:maxp]:
+            print("  #%s %s" % (eid, msg))
     for k in sorted(k for k in fails if k[0] == "c12"):
         print("## c12 / %s: %d" % (k[1], len(fails[k])))
         for eid, site, msg in fails[k][:maxp]:
