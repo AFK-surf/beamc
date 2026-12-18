@@ -1198,6 +1198,11 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   -- pending exit after the collection) are `mayExhaust` / `mayExit`, not functions of the state
   -- (audit, K2)
   | .gcAlloc, _ => True
+  -- `BifCmp` (R-RT-BifCmp, #1762): both operands are values (`cmp_on_os` decodes them); its
+  -- result word is total in them (`Runtime.termCmpWord`), so no other calling-state condition.
+  | .termCmp, s =>
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1269,6 +1274,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · rintro l caps rfl
       exact br.elim
   | gcAlloc => trivial
+  | termCmp =>
+    obtain ⟨-, -, -, va, vb, h1, h2, -⟩ := h
+    exact ⟨va, vb, h1, h2⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
