@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.ApplyGc
 import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.MemLeaf
+import BeamcProofs.CertCheck.SubstNoVal
 
 /-!
 # `gc_boundary`'s memory: root slots (loop 0) and CSR home slots (loop 1)
@@ -249,16 +250,18 @@ def RootCarry (R : Reads) (ar : Arena) (st : MState) (ep : Nat) (ub : Nat → Bo
   Stable (wArena ar) ep ub e.1.val ∧
     (e.2.1 = 8#u8 → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
     (ar.overflow = false → ∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∧
-    ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ Good R ar st ad e.1 ∧
+    ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧
+      BeamcProofs.CertCheck.SubstNoVal.GoodN (fun _ => False) ar st ad e.1 ∧ Good R ar st ad e.1 ∧
       ∃ w, (wArena ar)[e.2.2.val]? = some w ∧ BeamcProofs.SsaSym.W.isValueNode w = true
 
 theorem RootCarry.mono {R : Reads} {ar ar' : Arena} {st st' : MState} {ep : Nat} {ub : Nat → Bool}
     {roots : Slice Loc} {e : U32 × U8 × U32} (hs : Step (ar, st) (ar', st'))
     (h : RootCarry R ar st ep ub roots e) : RootCarry R ar' st' ep ub roots e := by
   have preW := wArena_prefix hs.1.1
-  obtain ⟨ha, hm8, hwr, ad, hm, hg, w, hw, hv⟩ := h
+  obtain ⟨ha, hm8, hwr, ad, hm, hn, hg, w, hw, hv⟩ := h
   refine ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc), fun ho => ?_,
-    ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, w,
+    ad, hm, BeamcProofs.CertCheck.SubstNoVal.goodN_mono _ ar st ar' st' ad e.1 hs hn,
+    good_mono R ar st ar' st' ad e.1 hs hg, w,
     BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩
   have ho' : ar.overflow = false := by
     cases hh : ar.overflow
@@ -361,10 +364,13 @@ theorem loop0_step (R : Reads) {roots : Slice Loc} {ep : U32} {rs : alloc.vec.Ve
       have hg : Good R ar3 st1 addr a := good_mono R ar1 st1 ar3 st1 addr a s3
         ((BeamcProofs.CertCheck.Rebuild.subst_good R
           (BeamcProofs.CertCheck.MemLeaf.memLeafOK R) hs).2 hane)
+      have hgn : BeamcProofs.CertCheck.SubstNoVal.GoodN (fun _ => False) ar3 st1 addr a :=
+        BeamcProofs.CertCheck.SubstNoVal.goodN_mono _ ar1 st1 ar3 st1 addr a s3
+          ((BeamcProofs.CertCheck.SubstNoVal.subst_goodN (fun _ => False) R hs).2 hane)
       subst hb3t
       have hval := slotCarries_value hb3
       refine ⟨Stable.up (wArena_prefix g3.1) hst, fun h8 => mem_read_word R hr hv0 h8,
-        fun hno => ?_, addr, hmem, hg, hval⟩
+        fun hno => ?_, addr, hmem, hgn, hg, hval⟩
       rcases mem_read_origin hr hv0 hno with h1 | ⟨w', hw', hnv⟩
       · exact h1
       · obtain ⟨w, hw, hv⟩ := hval
