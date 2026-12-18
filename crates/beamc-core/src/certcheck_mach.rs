@@ -6853,8 +6853,12 @@ mod path_check {
     /// `val` is decided a tuple; a path that does not decide it a tuple is refused (fail-closed),
     /// the default arm included.
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
-        // The two switch kinds (`Exact`, `TupleArity`): no other kind exists.
-        let ta = kind == crate::ssa::SwitchKind::TupleArity;
+        // Both switch kinds named: a new kind does not compile here instead of being read as
+        // `Exact` (fail-closed).
+        let ta = match kind {
+            crate::ssa::SwitchKind::Exact => false,
+            crate::ssa::SwitchKind::TupleArity => true,
+        };
         // The selected value is a `Term`: each case's `Op(OP_CMP, v, key)` is `opSig 200`,
         // both operands `Term` (rule 9 `TypedOps`); the key nodes (`Int` / `AtomC`) are.
         // `TestArity(v, n)` / `TypeTest(Tuple)(v)`: one `Term` operand (the key an `Int`).
