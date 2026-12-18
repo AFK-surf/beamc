@@ -1,6 +1,7 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftHop.BsMatchSites
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
+import BeamcProofs.Top.NarrowRegisters
 
 /-!
 G4-bsmatch: the pieces of the reference lowering of one `bs_match` command, read back
@@ -867,9 +868,13 @@ open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip
 open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
 /-- **A `bs_match` piece is a continuing site** (`ContinuingSite.piece`). The shared G4 inputs give
 the placement facts (`PlacementPieces`, `InBlockWidth`, `PlacementInsideAll`, `UniqueIds`, `PlacementFits`,
-`PlacementImmediates`, `RegistersBelow`, `PlacementEntered`, `F0CodeFits`); the remaining premises are
-`M1-X-NARROW`, plain destination registers, literal flag lists, and a failed read (with or without
-an enclosing handler). -/
+`PlacementImmediates`, `RegistersBelow`, `PlacementEntered`, `F0CodeFits`), and the register window of
+the placed module (`registersNarrow`, from the certified build's `check_narrow` by
+`NarrowRegisters.placedRegisters_of_narrow`) gives the plain destination registers
+(`NarrowRegisters.bsMatchUntyped_of_registers`, `BSM-DST-PLAIN`). The premise is the register clause
+only, not `check_narrow` itself, whose opcode allow list refuses 182 today and would make this theorem
+vacuous. The remaining premises are `M1-X-NARROW`, literal flag lists, and a failed read (with or
+without an enclosing handler). -/
 theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
     (immediates : BeamcProofs.Top.LiftHopGeneric.PlacementImmediates)
@@ -880,9 +885,7 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     (setting : Setting runtime core real program folded) (codeFits : BeamcProofs.Top.LiftHopGeneric.F0CodeFits real)
     {s t : State World} (agree : StatesAgree core program s t) (piece : MatchPiecePlacement core s.frame t.frame)
     (xNarrow : piece.site.state.lay.nx.val ≤ 1024)
-    (dstPlain : ∀ (dstArg : beam.BeamArg) (r : U32) (isY : Bool) (ty : U32),
-      (piece.commands.val[piece.cursor.val + 3]? = some dstArg ∨
-        piece.commands.val[piece.cursor.val + 5]? = some dstArg) → dstArg ≠ .TypedReg r isY ty)
+    (registersNarrow : ∀ ins ∈ piece.site.lifted.input.m.code.val, BeamcProofs.Top.NarrowRegisters.RegistersNarrow ins)
     (literalFlags : ∀ (flagsArg sizeArg : beam.BeamArg) (endian : Endian) (signed : Bool) (flags sizeFlag : U32),
       (∃ i, flagsArg = .LiteralRef i) →
       bitsFlags piece.site.context flagsArg = some (endian, signed) →
@@ -900,6 +903,18 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     :
     ContinuingSite runtime folded program core s t none := by
   obtain ⟨stop, stopAt, within⟩ := piece.inside piecesDecode insideAll setting
+  have dstPlain : ∀ (dstArg : beam.BeamArg) (r : U32) (isY : Bool) (ty : U32),
+      (piece.commands.val[piece.cursor.val + 3]? = some dstArg ∨
+        piece.commands.val[piece.cursor.val + 5]? = some dstArg) → dstArg ≠ .TypedReg r isY ty := by
+    intro dstArg r isY ty at_
+    obtain ⟨items, argIs, itemsIs⟩ := list_of_items piece.commandList
+      (List.ne_nil_of_length_pos (by have := piece.pending; omega))
+    have mem : dstArg ∈ items.val := by
+      rw [← itemsIs]
+      exact at_.elim List.mem_of_getElem? List.mem_of_getElem?
+    exact BeamcProofs.Top.NarrowRegisters.bsMatchUntyped_of_registers registersNarrow
+      piece.instruction (List.mem_of_getElem? piece.fetched) piece.opcode items
+      (by simp [piece.arguments, argIs]) dstArg mem r isY ty
   have linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted :=
     ⟨(immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
         ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).1,

@@ -34237,6 +34237,55 @@ def ssa.program.typed_register (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::list_untyped]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.list_untyped_loop.body
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len items
+  if i < i1
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        items i
+    let b ← ssa.program.typed_register ba
+    let i2 ← i + 1#usize
+    ok (cont (ok1 && (¬ b), i2))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::list_untyped]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.list_untyped_loop
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => ssa.program.list_untyped_loop.body items ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::ssa::program::list_untyped]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.list_untyped (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok true
+  | beam.BeamArg.BigInt _ => ok true
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok true
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok true
+  | beam.BeamArg.List items => ssa.program.list_untyped_loop items true 0#usize
+  | beam.BeamArg.AllocList _ => ok true
+  | beam.BeamArg.TypedReg _ _ _ => ok true
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok true
+
 /-- [beamc_core::ssa::program::registers_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -34257,7 +34306,12 @@ def ssa.program.registers_narrow_loop.body
         do
         let b1 ← ssa.program.typed_register ba
         ok ((ok1 && b) && (¬ b1))
-      else ok (ok1 && b)
+      else
+        if ins.opcode = beam.opcodes.OP_BS_MATCH
+        then do
+             let b1 ← ssa.program.list_untyped ba
+             ok ((ok1 && b) && b1)
+        else ok (ok1 && b)
     let k1 ← k + 1#usize
     ok (cont (ok2, k1))
   else ok (done ok1)

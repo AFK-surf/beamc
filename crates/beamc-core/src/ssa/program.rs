@@ -12,8 +12,8 @@ use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
-    OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_MOVE,
-    OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
+    OP_BS_MATCH, OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
+    OP_MOVE, OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -1965,9 +1965,28 @@ fn typed_register(a: &BeamArg) -> bool {
     matches!(a, BeamArg::TypedReg { .. })
 }
 
+/// An operand list names no typed register (`TypedReg`); any other operand passes.
+fn list_untyped(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::List(items) => {
+            let mut ok = true;
+            let mut i = 0;
+            while i < items.len() {
+                ok &= !typed_register(&items[i]);
+                i += 1;
+            }
+            ok
+        }
+        _ => true,
+    }
+}
+
 /// An instruction the narrow build's register layout covers: its implicit X count and every X
 /// operand stay within `MAX_REG` (so `compute_layout` gives `nx <= MAX_REG`, below the reference
-/// Y window `1024 + i`), and a `move` names only plain registers (no `TypedReg`).
+/// Y window `1024 + i`), a `move` names only plain registers (no `TypedReg`), and a `bs_match`'s
+/// command list names no typed register (`BSM-DST-PLAIN`: its destinations, `integer` / `binary`
+/// at +5 and `get_tail` at +3, are plain X or Y registers; OTP 29's `beam_asm` types source
+/// operands only, and no `bs_match` of the OTP 29.1.2 library or of the fixtures has one there).
 fn registers_narrow(ins: &crate::beam::BeamInstr) -> bool {
     let mut ok = lift::implicit_x(ins) <= crate::beam::MAX_REG;
     let mut k = 0;
@@ -1975,6 +1994,8 @@ fn registers_narrow(ins: &crate::beam::BeamInstr) -> bool {
         ok &= x_operand_narrow(&ins.args[k]);
         if ins.opcode == OP_MOVE {
             ok &= !typed_register(&ins.args[k]);
+        } else if ins.opcode == OP_BS_MATCH {
+            ok &= list_untyped(&ins.args[k]);
         }
         k += 1;
     }
@@ -3059,6 +3080,19 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+        // `bs_match Fail Ctx [Commands]`: no typed register among the commands (`BSM-DST-PLAIN`).
+        let bsm = |dst: BeamArg| BeamInstr {
+            opcode: OP_BS_MATCH,
+            args: alloc::vec![
+                BeamArg::Label(3),
+                BeamArg::XReg(0),
+                BeamArg::List(alloc::vec![BeamArg::Atom(1), BeamArg::XReg(1), BeamArg::Nil, BeamArg::Unsigned(8), BeamArg::Unsigned(1), dst]),
+            ],
+        };
+        assert!(registers_narrow(&bsm(BeamArg::XReg(2))));
+        assert!(registers_narrow(&bsm(BeamArg::YReg(0))));
+        assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 2, is_y: false, type_idx: 0 })));
+        assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 0, is_y: true, type_idx: 0 })));
     }
 
     /// Select keys outside small integers and atoms, and native record literals, are refused.
