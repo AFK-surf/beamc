@@ -18,17 +18,17 @@ open BeamcProofs.Opt.Extracted.LiftLayout (RemappedBlock compact_and_mark_loop_l
 
 variable {direct made : ssa.FuncId → Nat → Prop}
 
-/-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
-result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call.
-A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
-closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
-needs nothing of closure creations takes `fun _ _ => True`. -/
 /-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
 `PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT). -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | _ => False
 
+/-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
+result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call.
+A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
+closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
+needs nothing of closure creations takes `fun _ _ => True`. -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ => True
