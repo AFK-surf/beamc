@@ -746,7 +746,7 @@ theorem source_export_not_builtin {link : Frontend.Linkage}
     split at exported
     · split at exported <;> cases exported
     rename_i notShadowed
-    refine ⟨?_, by rw [← sameAtom]; simpa using notShadowed, k, mod, mc, modAt, mcAt, sameAtom.symm,
+    refine ⟨?_, by rw [sameAtom]; simpa using notShadowed, k, mod, mc, modAt, mcAt, sameAtom.symm,
       by rw [sameAtom]; exact named⟩
     rw [sameAtom]
     exact LiftGuard.projectSource_function_not_builtin srcProjected exported

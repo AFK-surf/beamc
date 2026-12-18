@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftMarkerReceivePrepare
 import BeamcProofs.Sim.BeamToSsa.LiftMarkerReceiveResults
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.MarkerReceive
 
@@ -27,6 +28,13 @@ theorem source_projected (table : ssa.atoms.AtomTable) :
   (Option.some_get (source_some table)).symm
 
 theorem source_entry (table : ssa.atoms.AtomTable) : (decoded table).1.tables.exports 31 32 1 = .function 2 := by
+  have sp : (LiftGuard.projectSource linkage beamModule (literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 1) (m := beamModule) (mc := moduleContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := linkage) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
   with_unfolding_all rfl
 
 private def referenceRows : Array FullBeam.Instr :=
