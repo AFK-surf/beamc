@@ -17,14 +17,15 @@ value (`CoreToFullSsa.literalTable`, what FullSsa's `ConstLiteral` reads), in ev
 that holds the loaded literal areas:
 
 * `LitWordRepr` — the predicate V2's selection row (`LitRowOk`, #1895) takes as a named premise;
-* `LitAreaLoaded` — **the new trusted clause** (`META-RT`, row `LIT-AREA-LOADED`): the words the
-  runtime holds at the literal areas are the words the extracted checker decodes;
+* `LitAreaLoaded` — **trusted, META-LOAD's named clause `LIT-AREA-LOADED`** (not a new TCB row,
+  lead's ruling 12-18 12:59): the words the runtime holds at the literal areas after program
+  registration are the words the extracted checker decodes;
 * `litWordRepr_of_check` — the proof obligation (due 12-19 18:00): from the extracted
   literal-area check `encode.verify.lits.check` (run by `verify_encoded`, fail-closed),
   `LitAreaLoaded` and the symbol placement, every materialised pointer literal's word represents
   its value.
 
-## The new trust: `LitAreaLoaded`
+## The trusted clause: `LitAreaLoaded` (META-LOAD)
 
 `lits.rs` decodes two areas from the written object: the read-only area (`beamc_pure_literals`,
 `.rodata`, `ro` words) and the storage image (packed after it: a `u64` bitmap per 64 words, a set
@@ -32,19 +33,21 @@ bit a `u32` reference `offset | READONLY`, a clear bit a `u64`), which beamrt un
 `.bss` (`beamc_literal_storage`, `literal_bss_size` bytes) at startup, resolving each reference to
 the address of its place. The clause says the runtime's memory holds exactly that: each `ro`
 word at `dataBase rodata + pure + 8 i`, each storage word at `dataBase bss + 8 i`, a reference
-resolved to its place's address. It is a property of beamrt's loader (`program::unpack_literals`)
-and of the loader not writing the areas later (literals are never collected or mutated), the
-same for every program: `META-RT`.
+resolved to its place's address. It is the precise form of META-LOAD's existing sentence on
+the constant area (#1698: beamrt materialises the packed stream at program registration,
+`program/literals.rs` `register` → `materialize` → `restore`, trusted, not proved). That the
+areas are not written afterwards is not part of it: it is R-GC-1 (META-RT).
 
 **Without it** the value side of a literal `LeaSym` would have to be trusted per literal
 (`LitWordRepr` as a premise of the headline for every program), i.e. the compiler's literal
 encoder would be trusted. With it, the encoder is checked (`lits.rs` compares each object with
 its `LitNode`) and only the loader's copy is trusted.
 
-**Non-empty witness (hello88):** to be attached with the review: hello88's object has a packed
-area (`h.size == 32`, storage words > 0); a beamrt differential (`machev-probe`, the unpacked
-`.bss` words dumped at startup vs `decode`'s `storage` resolved by `litWord`) is the acceptance
-check of the clause, as `ROWPRE-NONDEGENERATE` is for `RowSem.pre`.
+**Evidence:** #1919 (SF xprobe) compared the `BEAMC_DUMP_LITERAL_AREAS` dump with memory at the
+first `beamrt_call_xentry` on the production OTP boot hello image: read-only 25,508 and storage
+119,376 words, 0 mismatches (side evidence, production build). On a certified image it is
+untested (`TCB_UNTESTED` `LIT-AREA-LOADED-CERT`), closed by the certified hello88 comparison in
+SF's xprobe PR (12-19 14:00).
 -/
 
 namespace BeamcProofs.Top.LitValue
@@ -76,7 +79,7 @@ noncomputable def litWord (link : Frontend.Linkage) (out : encode.CompiledProgra
   | .Imm v => UInt64.ofNat v.val
   | .Ref pl => UInt64.ofNat ((if pl.readonly then roBase link out else bssBase link) + pl.offset.val)
 
-/-- **`LIT-AREA-LOADED`** (`META-RT`, new; the trusted half of LIT-VALUE-FROM-VERIFY (1)): memory
+/-- **`LIT-AREA-LOADED`** (META-LOAD's named clause; the trusted half of LIT-VALUE-FROM-VERIFY (1)): memory
 `m` holds the literal areas as the extracted checker decodes them, references resolved. -/
 def LitAreaLoaded (link : Frontend.Linkage) (out : encode.CompiledProgram) (m : Mem) : Prop :=
   ∀ areas, encode.verify.lits.decode out = ok (.Ok areas) →
