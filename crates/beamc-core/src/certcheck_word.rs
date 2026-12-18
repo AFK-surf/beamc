@@ -63,6 +63,9 @@ pub const W_TYPE_SET: u16 = 27;
 /// sign test of `TermCmp(exact, wa, wb, e)` against 0 (`<`: `Lt`; `>=`: not `Lt`; `==` / `=:=`:
 /// `Eq`; `/=` / `=/=`: not `Eq`), `exact` set for `=:=` / `=/=` (R-RT-BifCmp).
 pub const W_TERM_CMP: u16 = 28;
+/// The decided condition is the target literal itself (same interned node, same polarity): a
+/// BIF call's exception check `SetCC(Eq, r, THE_NON_VALUE)` on its barrier result word (U1).
+pub const W_LIT_SAME: u16 = 29;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;
@@ -256,12 +259,14 @@ fn kids(ar: &Arena, n: u32) -> [u32; 2] {
 }
 
 /// The word of `n` with expanded operands (`memo`); `NONE` when no row applies.
-fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> u32 {
+fn row(ar: &mut Arena, lits: &Lits, alive: &[u32], memo: &[(u32, u32)], n: u32, epoch: u32) -> u32 {
     match ar.get(n) {
-        Node::Val(_) => n,
+        // A leaf is its own word only while it is alive in `epoch` (`alive`, WORD-ALIVE): a
+        // value the epoch's collections did not keep has no word in it (fail-closed).
+        Node::Val(_) => alive_leaf(alive, n),
         // A barrier's result (`Arena::fresh`, shared by the paired src row and tgt barrier) is
         // a leaf like `Val`: the value and the word the call left in its result location.
-        Node::Fresh(_) => n,
+        Node::Fresh(_) => alive_leaf(alive, n),
         Node::Int(c) => {
             if c >= -(1i64 << 59) && c < (1i64 << 59) {
                 ar.imm(((c as u64) << 4) | 0xF)
@@ -353,9 +358,25 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
     }
 }
 
+/// `n` if the leaf `n` is in `alive` (linear scan), else `NONE`.
+pub fn alive_leaf(alive: &[u32], n: u32) -> u32 {
+    let mut found = false;
+    let mut i = 0;
+    while i < alive.len() && !found {
+        found = alive[i] == n;
+        i += 1;
+    }
+    if found {
+        n
+    } else {
+        NONE
+    }
+}
+
 /// The machine word representing value node `n` on this path (memory reads in epoch `epoch`),
-/// or `NONE` (fail-closed). Charges one unit of `work` per node visited.
-pub fn wexpand(ar: &mut Arena, lits: &Lits, n: u32, epoch: u32, work: &mut u64) -> u32 {
+/// or `NONE` (fail-closed). `alive`: the `Val` / `Fresh` leaves alive in `epoch` (WORD-ALIVE);
+/// a leaf outside it has no word. Charges one unit of `work` per node visited.
+pub fn wexpand(ar: &mut Arena, lits: &Lits, alive: &[u32], n: u32, epoch: u32, work: &mut u64) -> u32 {
     if n == NONE {
         return NONE;
     }
@@ -391,7 +412,7 @@ pub fn wexpand(ar: &mut Arena, lits: &Lits, n: u32, epoch: u32, work: &mut u64) 
                 k += 1;
             }
             if !pending {
-                let r = row(ar, lits, &memo, top, epoch);
+                let r = row(ar, lits, alive, &memo, top, epoch);
                 if r == NONE {
                     bad = true;
                 } else {
@@ -577,6 +598,48 @@ fn push_word_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
 mod tests {
     use super::*;
 
+    /// Every `Val` / `Fresh` leaf of the arena alive (the rows' own tests).
+    fn wx(ar: &mut Arena, lits: &Lits, n: u32, epoch: u32, work: &mut u64) -> u32 {
+        let mut all: Vec<u32> = Vec::new();
+        let mut i = 0u32;
+        while (i as usize) < ar.nodes.len() {
+            match ar.get(i) {
+                Node::Val(_) | Node::Fresh(_) => all.push(i),
+                _ => {}
+            }
+            i += 1;
+        }
+        wexpand(ar, lits, &all, n, epoch, work)
+    }
+
+    /// WORD-ALIVE: a `Val` / `Fresh` leaf outside the epoch's alive set has no word, and so has
+    /// every node reading it; alive leaves are unaffected.
+    #[test]
+    fn dead_leaves_have_no_word() {
+        let mut ar = Arena::new();
+        let mut w = 0u64;
+        let lits = Lits::new();
+        let live = ar.val(1);
+        let dead = ar.val(2);
+        let res = ar.fresh();
+        let alive = alloc::vec![live, res];
+        assert_eq!(wexpand(&mut ar, &lits, &alive, live, 1, &mut w), live);
+        assert_eq!(wexpand(&mut ar, &lits, &alive, res, 1, &mut w), res);
+        assert_eq!(wexpand(&mut ar, &lits, &alive, dead, 1, &mut w), NONE);
+        let gone = ar.fresh();
+        assert_eq!(wexpand(&mut ar, &lits, &alive, gone, 1, &mut w), NONE);
+        // Through a value operation: `CONS_HEAD dead` reads the dead word.
+        let hd = op(&mut ar, OP_CONS_HEAD, dead, NONE);
+        assert_eq!(wexpand(&mut ar, &lits, &alive, hd, 1, &mut w), NONE);
+        let hl = op(&mut ar, OP_CONS_HEAD, live, NONE);
+        let m1 = ar.imm(1u64.wrapping_neg());
+        let addr = ar.add(live, m1, false);
+        let want = ar.intern(Node::Load(addr, 1));
+        assert_eq!(wexpand(&mut ar, &lits, &alive, hl, 1, &mut w), want);
+        // Nothing alive: no leaf has a word.
+        assert_eq!(wexpand(&mut ar, &lits, &[], live, 0, &mut w), NONE);
+    }
+
     fn op(ar: &mut Arena, o: u16, a: u32, b: u32) -> u32 {
         ar.intern(Node::Op(o, a, b))
     }
@@ -596,10 +659,10 @@ mod tests {
         let n = op(&mut ar, OP_ADD_TERM, a, b);
         let mut lits = Lits::new();
         let mut w = 0u64;
-        assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), NONE);
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), NONE);
         small_lit(&mut ar, &mut lits, a);
         small_lit(&mut ar, &mut lits, b);
-        assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), NONE);
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), NONE);
         let f = ar.imm(15);
         let b15 = ar.add(b, f, true);
         let sum = ar.intern(Node::Add(a, b15));
@@ -607,7 +670,7 @@ mod tests {
         let l = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
         lits.push(l, true);
         let want = ar.add(a, b15, false);
-        assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), want);
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), want);
         assert!(w > 0);
     }
 
@@ -617,22 +680,22 @@ mod tests {
         let mut w = 0u64;
         let lits = Lits::new();
         let c = ar.intern(Node::Int(3));
-        assert_eq!(wexpand(&mut ar, &lits, c, 0, &mut w), ar.imm((3 << 4) | 15));
+        assert_eq!(wx(&mut ar, &lits, c, 0, &mut w), ar.imm((3 << 4) | 15));
         let t = ar.val(4);
         let i1 = ar.intern(Node::Int(1));
         let g = op(&mut ar, OP_TUPLE_GET, t, i1);
         let d = ar.imm(14);
         let addr = ar.add(t, d, false);
         let want = ar.intern(Node::Load(addr, 2));
-        assert_eq!(wexpand(&mut ar, &lits, g, 2, &mut w), want);
+        assert_eq!(wx(&mut ar, &lits, g, 2, &mut w), want);
         // A barrier result is a leaf: its own word.
         let x = ar.fresh();
-        assert_eq!(wexpand(&mut ar, &lits, x, 0, &mut w), x);
+        assert_eq!(wx(&mut ar, &lits, x, 0, &mut w), x);
         let big = ar.intern(Node::Int(1i64 << 60));
-        assert_eq!(wexpand(&mut ar, &lits, big, 0, &mut w), NONE);
+        assert_eq!(wx(&mut ar, &lits, big, 0, &mut w), NONE);
         let lit = ar.intern(Node::LitC(5));
         let sym = ar.intern(Node::Literal(5));
-        assert_eq!(wexpand(&mut ar, &lits, lit, 0, &mut w), sym);
+        assert_eq!(wx(&mut ar, &lits, lit, 0, &mut w), sym);
     }
 
     #[test]
@@ -642,18 +705,18 @@ mod tests {
         let mut lits = Lits::new();
         let x = ar.val(1);
         let u = op(&mut ar, OP_UNBOX_I64, x, NONE);
-        assert_eq!(wexpand(&mut ar, &lits, u, 0, &mut w), NONE);
+        assert_eq!(wx(&mut ar, &lits, u, 0, &mut w), NONE);
         small_lit(&mut ar, &mut lits, x);
-        assert_eq!(wexpand(&mut ar, &lits, u, 0, &mut w), ar.shift(ShiftOp::Sar, x, 4));
+        assert_eq!(wx(&mut ar, &lits, u, 0, &mut w), ar.shift(ShiftOp::Sar, x, 4));
         let y = ar.val(2);
         let bx = op(&mut ar, OP_BOX_I64, y, NONE);
-        assert_eq!(wexpand(&mut ar, &lits, bx, 0, &mut w), NONE);
+        assert_eq!(wx(&mut ar, &lits, bx, 0, &mut w), NONE);
         let shl = ar.shift(ShiftOp::Shl, y, 4);
         let back = ar.shift(ShiftOp::Sar, shl, 4);
         let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), back, y));
         lits.push(l, true);
         let f = ar.imm(15);
         let want = ar.alu(AluOp::Or, shl, f);
-        assert_eq!(wexpand(&mut ar, &lits, bx, 0, &mut w), want);
+        assert_eq!(wx(&mut ar, &lits, bx, 0, &mut w), want);
     }
 }

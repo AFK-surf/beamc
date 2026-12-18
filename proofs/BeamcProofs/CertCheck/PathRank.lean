@@ -91,8 +91,8 @@ theorem valid_ne_rank : opt_verify.VALID ≠ certcheck.CC_RANK := by
   unfold opt_verify.VALID certcheck.CC_RANK; decide
 
 /-- The start-contract loop returns the contract's own fields. -/
-theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st code i r}
-    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) :
+theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st alive0 code i r}
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
     ∃ ar' w' st' c', r = (ar', w', k.copies, k.claims, k.pending, k.avail, k.live, k.mach,
       k.mach_locs, st', c') := by
   unfold certcheck_mach.path_check.path_loop0 at h
@@ -119,7 +119,8 @@ conclusion names what `path` builds before the src walk, so the src walk lemma (
 walk interface apply to the same run: the tgt walk (`path_loop1`) from the start state `st` on
 segment `segs[ci]` with the certificate's arms, its initial `P` (env all `NONE`, `readable` from
 `mark_readable` of the start contract, start-fact literals `lits`, no barriers, no decided
-conditions, the paired barrier results `br` from `paired_results`, cursors at 0),
+conditions, the paired barrier results `br` from `paired_results`, the start's alive set `al`,
+cursors at 0),
 consuming every arm; and the src walk on `f`, the certificate's own path, from the tgt walk's `P`
 with its epoch, memory and heap words. -/
 theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -140,7 +141,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
         (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
-        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
+        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
+        (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)),
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
@@ -150,7 +152,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
             heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
             decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-            gc_epochs := alloc.vec.Vec.new Std.U32 }
+            gc_epochs := alloc.vec.Vec.new Std.U32, alive := al }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -191,6 +193,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h
   pb h as vub
   pb h as ⟨homes, ar0⟩
+  pb h as ⟨alive0, ar0a⟩
   pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
@@ -204,6 +207,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as v11
   pb h as l
   pb h as v12 with hv12
+  pb h as al
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
@@ -234,7 +238,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as ⟨ar7, st5, i8⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
-    fo, ar8, ps1, work3, tr, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, al, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

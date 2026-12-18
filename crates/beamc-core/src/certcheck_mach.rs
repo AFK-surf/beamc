@@ -3672,7 +3672,7 @@ mod path_check {
     /// `barrier_key`, its result the barrier's; `src_row` takes only `bif_first` names) and
     /// `Send` (the `B_SEND` barrier; its result is the message's own value, `src_row`). Kept here, not in the shared `instr_sym_ext`, so that the
     /// SSA validators (`certcheck`, `opt_verify`) keep their own handling of both. `CallBif`
-    /// with an exception edge stays `Unsupported`: exception edges are not related yet.
+    /// with an exception edge is related by `src_row` itself (U1: `exc_decide`), not here.
     pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
@@ -3687,6 +3687,14 @@ mod path_check {
             let mut defs = Vec::new();
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
+        }
+        if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
+            // A BIF call with an exception edge (U1): the same effect, its exception edge `exit`,
+            // into a try handler landing or a guard BIF's failure block alike (the call raised:
+            // the target's `exc_check` branches to the same block, `src_row`).
+            let mut defs = Vec::new();
+            defs.push((*dst, NONE));
+            return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
         }
         instr_sym_ext(ar, f, ins, args)
     }
@@ -3912,6 +3920,144 @@ mod path_check {
         /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
         /// is unchanged from one of them until the next.
         gc_epochs: Vec<u32>,
+        /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
+        /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
+        /// (`start_alive`); each boundary: `boundary_alive`.
+        alive: Vec<(u32, Vec<u32>)>,
+    }
+
+    /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
+    /// has a word, fail-closed).
+    fn alive_at(ps: &P, ep: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < ps.alive.len() {
+            if ps.alive[i].0 == ep {
+                out = ps.alive[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Push the `Val` / `Fresh` leaves of value node `v` (through `Op` / `Fails` operands) to
+    /// `out`, once each. Bounded like `unborn_leaf`: past 4096 nodes the rest is not visited,
+    /// so fewer leaves are alive (fail-closed).
+    fn push_leaves(ar: &Arena, v: u32, out: &mut Vec<u32>) {
+        let mut todo: Vec<u32> = Vec::new();
+        todo.push(v);
+        let mut i = 0;
+        while i < todo.len() && i < 4096 {
+            let n = todo[i];
+            match ar.get(n) {
+                Node::Val(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Fresh(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Op(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                Node::Fails(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// WORD-ALIVE, epoch 0: the leaves of the values the start contract binds (`LocMeaning::Val`).
+    fn start_alive(ar: &mut Arena, f: &SsaFunction, k: &ContractExt) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < k.mach_locs.len() {
+            let v = start_val(ar, f, &k.mach_locs[i].1);
+            if v != NONE {
+                push_leaves(ar, v, &mut out);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The value node a start-contract meaning binds (`NONE` for an `EntryWord`). A helper, so
+    /// that `start_alive`'s loop is not split on the meaning's variant (Aeneas: "Could not match
+    /// the contexts").
+    fn start_val(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning) -> u32 {
+        match mng {
+            LocMeaning::Val { e, .. } => val_expr(ar, f, e),
+            LocMeaning::EntryWord { .. } => NONE,
+        }
+    }
+
+    /// WORD-ALIVE at a boundary (a `Gc` step or a collecting barrier; `st` the state after it,
+    /// `prev` the leaves alive in the epoch before): a `Val(u)` leaf of `prev` stays alive when
+    /// `unboxed[u]` (GC-STABLE-UNBOXED: its word is a raw number the collection leaves alone),
+    /// or a register or a carried memory word holds exactly that node (`apply_gc` /
+    /// `barrier_gc`: for a Term-lane value only a root the collector relocates with its value,
+    /// since a non-root kept word must be `gc_stable`). A `Fresh` leaf of `prev` (an earlier
+    /// barrier's result) never survives a collecting boundary: it is never a relocated root
+    /// (`is_value_node` is false for it), and a non-root kept word keeps its bits while the heap
+    /// object it may point to moves (review B, #1818). The barrier's results `res` are born in
+    /// the new epoch. Every other leaf is dead from here on.
+    fn boundary_alive(ar: &Arena, st: &MState, prev: &[u32], res: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < prev.len() {
+            let n = prev[i];
+            let is_val = matches!(ar.get(n), Node::Val(_));
+            let mut held = unboxed_val(ar, n, &st.unboxed);
+            let mut r = 0;
+            while r < st.regs.len() {
+                if st.regs[r].1 == n {
+                    held = true;
+                }
+                r += 1;
+            }
+            let mut m = 0;
+            while m < st.mem.len() {
+                if st.mem[m].2 == n {
+                    held = true;
+                }
+                m += 1;
+            }
+            if held && is_val && !contains(&out, n) {
+                out.push(n);
+            }
+            i += 1;
+        }
+        let mut j = 0;
+        while j < res.len() {
+            if !contains(&out, res[j]) {
+                out.push(res[j]);
+            }
+            j += 1;
+        }
+        out
+    }
+
+    /// Is `n` a `Val(u)` leaf with `unboxed[u]` (an index past the end: not unboxed)?
+    fn unboxed_val(ar: &Arena, n: u32, unboxed: &[bool]) -> bool {
+        match ar.get(n) {
+            Node::Val(u) => (u as usize) < unboxed.len() && unboxed[u as usize],
+            _ => false,
+        }
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -4593,10 +4739,11 @@ mod path_check {
         st.csr_homes = csr_home_nodes(ar, &abi.csr_slots);
         // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
         // location carries has no word here, so no fact about one is made up.
+        let alive0 = start_alive(ar, f, k);
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
-            code = start_loc(ar, f, &k.mach_locs[i], &mut st, work);
+            code = start_loc(ar, f, &k.mach_locs[i], &mut st, &alive0, work);
             i += 1;
         }
         if code != VALID {
@@ -4628,7 +4775,9 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            alive: Vec::new(),
         };
+        ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
@@ -4749,7 +4898,7 @@ mod path_check {
     }
 
     /// The start state's word at contract location `e.0` (meaning `e.1`).
-    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, work: &mut u64) -> u8 {
+    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, alive: &[u32], work: &mut u64) -> u8 {
         let (l, mng) = e;
         let v = meaning_node(ar, f, mng);
         if v == NONE {
@@ -4757,7 +4906,7 @@ mod path_check {
         }
         let lits0 = Lits::new();
         let w = match mng {
-            LocMeaning::Val { .. } => wexpand(ar, &lits0, v, 0, work),
+            LocMeaning::Val { .. } => wexpand(ar, &lits0, alive, v, 0, work),
             LocMeaning::EntryWord { .. } => v,
         };
         if w == NONE {
@@ -5040,11 +5189,22 @@ mod path_check {
                     r += 1;
                 }
                 let epoch = st.epoch;
+                let prev = alive_at(ps, epoch);
                 let terms = term_subset(ar, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                         ps.gc_epochs.push(st.epoch);
+                        let now = boundary_alive(ar, st, &prev, &res);
+                        ps.alive.push((st.epoch, now));
+                    } else {
+                        let mut now = prev.clone();
+                        let mut q = 0;
+                        while q < res.len() {
+                            now.push(res[q]);
+                            q += 1;
+                        }
+                        ps.alive.push((st.epoch, now));
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -5057,6 +5217,9 @@ mod path_check {
                 if !bifcmp_step(seg, step) {
                     ps.gc_epochs.push(st.epoch);
                 }
+                let prev = alive_at(ps, st.epoch - 1);
+                let now = boundary_alive(ar, st, &prev, &[]);
+                ps.alive.push((st.epoch, now));
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -5215,7 +5378,8 @@ mod path_check {
                 } else if epoch == ps.epoch {
                     vword(ar, ps, v, work)
                 } else {
-                    wexpand(ar, &ps.lits, v, epoch, work)
+                    let alive = alive_at(ps, epoch);
+                    wexpand(ar, &ps.lits, &alive, v, epoch, work)
                 }
             }
             LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
@@ -5397,7 +5561,7 @@ mod path_check {
             return None;
         }
         let floor = gc_floor(&ps.gc_epochs, ep);
-        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), alive: alive_at(ps, ep), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -5948,13 +6112,18 @@ mod path_check {
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
+        if rule == crate::certcheck_word::W_LIT_SAME {
+            // The condition is the literal: it holds exactly as the literal's polarity says.
+            return lit == cond && pol == holds;
+        }
         let (op, a, b) = match ar.get(cond) {
             Node::Op(op, a, b) => (op, a, b),
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
             _ => return false,
         };
-        let wa = wexpand(ar, &ps.lits, a, ep, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ep, work) };
+        let alive = alive_at(ps, ep);
+        let wa = wexpand(ar, &ps.lits, &alive, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, &alive, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -6187,6 +6356,80 @@ mod path_check {
         }
     }
 
+    /// The block of an exit edge, `NONE` when there is none. (A helper, so that `src_row`'s
+    /// continuation is not split on the `Option`.)
+    fn exit_block(e: &Option<crate::ssa::BlockId>) -> u32 {
+        match e {
+            Some(h) => h.0,
+            None => NONE,
+        }
+    }
+
+    /// A row whose failure edge enters a handler landing and is not a BIF call (U1 relates
+    /// those). A helper, so that `src_row`'s continuation is not split on the `&&`.
+    fn handler_edge_unrelated(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        edge_into_handler(f, ins) && !is_call_bif(ins)
+    }
+
+    /// An effect row taken with no exception edge to leave by. A helper, so that `src_row`'s
+    /// continuation is not split on the `&&`.
+    fn takes_without_edge(takes: bool, handler: u32) -> bool {
+        takes && handler == NONE
+    }
+
+    /// `exc_decide`'s outcome: the call raised and the row leaves for its handler landing.
+    const EXC_RAISED: u8 = 255;
+
+    /// U1, a BIF call with an exception edge into `handler` (`NONE`: no edge, nothing to decide).
+    /// The target's exception check (`exc_check`: `CmpRI r, THE_NON_VALUE; Jcc Eq h`) is a branch
+    /// on exactly `SetCC(Eq, r, THE_NON_VALUE)` of the barrier's result word `r`. The call raised
+    /// iff that holds: one decision, justified like a fallible row's. `VALID`: not raised (the
+    /// row goes on), `EXC_RAISED`: taken, else the reject code.
+    fn exc_decide(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, res: &[u32], handler: u32, takes: bool, work: &mut u64) -> u8 {
+        if handler == NONE {
+            return VALID;
+        }
+        if res.len() != 1 {
+            return CC_SYNC;
+        }
+        let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
+        let raised = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), res[0], nv));
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return CC_DECIDE,
+        };
+        // Only a target-word decision (`W_LIT_SAME` on the check's literal): no DERIVE row
+        // concludes a word-layer `SetCC`, so a `Derive` here could pass only through `⊥`
+        // (RULES.md U1-EXC-TGT-WORD).
+        if !is_from_tgt_word(dc) {
+            return CC_DECIDE;
+        }
+        let justified = justifies(ar, ps, px, dc, raised, takes, work);
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        if !justified {
+            return CC_DECIDE;
+        }
+        if takes {
+            return EXC_RAISED;
+        }
+        VALID
+    }
+
+    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts)?
+    fn is_from_tgt_word(d: Decision) -> bool {
+        matches!(d, Decision::FromTgtWord { .. })
+    }
+
+    /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
+    fn is_call_bif(ins: &SsaInstr) -> bool {
+        matches!(ins, SsaInstr::CallBif { .. })
+    }
+
     /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A
     /// helper of its own, so that `src_row`'s continuation is not split on the edge's `Option`.
     fn edge_into_handler(f: &SsaFunction, ins: &SsaInstr) -> bool {
@@ -6239,8 +6482,9 @@ mod path_check {
         }
         // A failure edge into an exception handler raises there (the lift's `caughtPrimitive`),
         // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
-        // a target barrier with a handler (`CC_COVER`).
-        if edge_into_handler(f, ins) {
+        // a target barrier with a handler (`CC_COVER`). A BIF call's handler edge is (U1, below:
+        // the target's exception check is a plain branch into the handler).
+        if handler_edge_unrelated(f, ins) {
             return RowOut::Bad(CC_UNDEF);
         }
         let s = instr_sym(ar, f, ins, &args);
@@ -6291,7 +6535,8 @@ mod path_check {
             Kind::Unsupported => RowOut::Bad(CC_UNDEF),
             _ => {
                 // An effect: the next tgt barrier, by the certificate's pair.
-                if takes {
+                let handler = exit_block(&s.exit);
+                if takes_without_edge(takes, handler) {
                     // Exception edges are not related on this side yet (uncovered).
                     return RowOut::Bad(CC_END);
                 }
@@ -6323,6 +6568,29 @@ mod path_check {
                     }
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
+                }
+                // U1: a BIF call with an exception edge decides whether it raised (a helper, so
+                // that `src_row`'s continuation is not duplicated per outcome).
+                let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
+                if ex == EXC_RAISED {
+                    // On the raised outcome the call defines nothing: its defs are cleared and
+                    // no longer readable from the start contract, so a later read of one (a loop
+                    // back to a cut after the call) is refused instead of taking the start
+                    // node `Val(dst)` or an earlier round's, and no end mapping can match a def
+                    // through it (fail-closed; review of #1792, item 3).
+                    let mut d = 0;
+                    while d < s.defs.len() {
+                        let u = s.defs[d].0 .0 as usize;
+                        ps.env[u] = NONE;
+                        if u < ps.readable.len() {
+                            ps.readable[u] = false;
+                        }
+                        d += 1;
+                    }
+                    return RowOut::Left(handler, Vec::new());
+                }
+                if ex != VALID {
+                    return RowOut::Bad(ex);
                 }
                 let mut d = 0;
                 while d < s.defs.len() {
@@ -6409,6 +6677,168 @@ mod path_check {
         }
     }
 
+    /// BRANCH-JOIN (RULES.md): a src Branch on `c1` (in block `b`) whose false edge E (`arm ==
+    /// 1`) is also the false edge of the Branch on `c2` that ends its true successor T, where T
+    /// has no parameters, receives no arguments, holds only `Line` markers and pure one-def rows,
+    /// and is neither `b` nor E's target. If decision `d` justifies `c2` false over the path's
+    /// facts as they are (nothing assumed), the src takes E with E's arguments whichever value
+    /// `c1` has: `c1` false takes E directly; `c1` true runs T (pure) and, `c2` being false,
+    /// takes T's false edge, which is E with the same argument symbols. `c1` is not decided:
+    /// nothing is pushed to `ps.decided`. Not tried when `done` (`c1` false was justified
+    /// directly). One step, the join fixed at E, no arm is walked (unlike the removed Fork).
+    #[allow(clippy::too_many_arguments)]
+    fn branch_join_step(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, d: Decision, b: usize, edges: &[(crate::ssa::BlockId, Vec<u32>)], arm: u32, done: bool, work: &mut u64) -> bool {
+        if done || arm != 1 || edges.len() != 2 {
+            return false;
+        }
+        let c2 = join_cond(ar, f, ps, b, edges);
+        if c2 == NONE {
+            return false;
+        }
+        justifies(ar, ps, px, d, c2, false, work)
+    }
+
+    /// The condition `c2` of BRANCH-JOIN's block T (the true edge's target), `NONE` when the
+    /// shape does not match: T is the Branch's own block `b` or E's target (a loop), T has
+    /// parameters or the edge arguments, T has a row other than a marker (`Line`) or a pure
+    /// one-def row, T does not end in a Branch, that Branch's false edge passes one of T's own
+    /// values, or it is not E with the same argument symbols. T's pure rows are evaluated into
+    /// `ps.env` for this check only and unbound (`NONE`, not readable) after it (they have no
+    /// effect; a later read of one of T's values is refused).
+    fn join_cond(ar: &mut Arena, f: &SsaFunction, ps: &mut P, b: usize, edges: &[(crate::ssa::BlockId, Vec<u32>)]) -> u32 {
+        let t = edges[0].0 .0 as usize;
+        if t >= f.blocks.len() || t == b || t == edges[1].0 .0 as usize || !edges[0].1.is_empty() || !f.blocks[t].params.is_empty() {
+            return NONE;
+        }
+        if !ends_in_branch(&f.blocks[t]) || false_args_use_defs(&f.blocks[t]) {
+            return NONE;
+        }
+        // T's rows: markers, or pure one-def rows bound into `ps.env` (old values saved).
+        let mut saved: Vec<(usize, u32)> = Vec::new();
+        let mut ok = true;
+        let mut k = 0;
+        while k < f.blocks[t].instrs.len() && ok {
+            ok = join_row(ar, f, ps, &f.blocks[t].instrs[k], &mut saved);
+            k += 1;
+        }
+        let mut c2 = NONE;
+        if ok && !ar.overflow {
+            let mut uses: Vec<ValId> = Vec::new();
+            term_uses(&f.blocks[t].term, &mut uses);
+            let ops = syms(ar, f, ps, &uses);
+            if !ar.overflow && !has_none(&ops) {
+                c2 = branch_join(term_sym(&f.blocks[t].term, &ops), &edges[1]);
+            }
+        }
+        // T's defs are left unbound (`NONE`, and not readable: `assume_row`), not restored: the
+        // walk does not run T on this step, so a later read of one of T's values gets only its
+        // constant node (the same on both arms) or is refused (`has_none`); the walk's env
+        // relation holds on both arms without an SSA-dominance premise (B3, review B).
+        let mut j = 0;
+        while j < saved.len() {
+            ps.env[saved[j].0] = NONE;
+            j += 1;
+        }
+        c2
+    }
+
+    /// Does the false edge of block `blk`'s Branch pass a value one of `blk`'s rows defines?
+    /// (Such an argument is not the same value on the `c1`-false edge, which T did not run.)
+    fn false_args_use_defs(blk: &SsaBlock) -> bool {
+        let mut defs: Vec<ValId> = Vec::new();
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            crate::ssa::verify::instr_defs(&blk.instrs[k], &mut defs);
+            k += 1;
+        }
+        match &blk.term {
+            SsaTerm::Branch { else_args, .. } => {
+                let mut hit = false;
+                let mut i = 0;
+                while i < else_args.len() && !hit {
+                    let mut j = 0;
+                    while j < defs.len() && !hit {
+                        hit = defs[j].0 == else_args[i].0;
+                        j += 1;
+                    }
+                    i += 1;
+                }
+                hit
+            }
+            _ => true,
+        }
+    }
+
+    /// Does block `blk` end in a Branch? (A helper, so that `assume_cond` is not split on the
+    /// terminator's variant: Aeneas "Could not match the contexts".)
+    fn ends_in_branch(blk: &SsaBlock) -> bool {
+        matches!(blk.term, SsaTerm::Branch { .. })
+    }
+
+    /// One row of BRANCH-JOIN's block T: a marker, or a pure one-def row whose symbol is bound
+    /// into `ps.env` (its index recorded in `saved`); `false` for any other row.
+    fn join_row(ar: &mut Arena, f: &SsaFunction, ps: &mut P, ins: &SsaInstr, saved: &mut Vec<(usize, u32)>) -> bool {
+        let mut uses: Vec<ValId> = Vec::new();
+        instr_uses(ins, &mut uses);
+        let args = syms(ar, f, ps, &uses);
+        if ar.overflow || has_none(&args) || edge_into_handler(f, ins) {
+            return false;
+        }
+        let s = instr_sym(ar, f, ins, &args);
+        if ar.overflow {
+            return false;
+        }
+        match s.kind {
+            Kind::Marker => true,
+            Kind::Pure => {
+                if s.defs.len() != 1 || s.defs[0].1 == NONE {
+                    return false;
+                }
+                let u = s.defs[0].0 .0 as usize;
+                if u >= ps.env.len() || u >= ps.readable.len() {
+                    return false;
+                }
+                saved.push((u, ps.env[u]));
+                ps.env[u] = s.defs[0].1;
+                // Not readable from the start contract either: after the step a read of `u`
+                // must not fall back to its start value `Val(u)` (`src_val`), which the
+                // `c1`-true run (T just redefined `u`) does not have (review B on #1820).
+                ps.readable[u] = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `c2` of a Branch term whose false edge equals `fe` (target and argument symbols), else
+    /// `NONE`. (A helper, so that `assume_cond` is not split on the term's variant.)
+    fn branch_join(ts: TermSym, fe: &(crate::ssa::BlockId, Vec<u32>)) -> u32 {
+        match ts {
+            TermSym::Goto { cond, edges } => {
+                if cond != NONE && edges.len() == 2 && edges[1].0 == fe.0 && same_syms(&edges[1].1, &fe.1) {
+                    cond
+                } else {
+                    NONE
+                }
+            }
+            _ => NONE,
+        }
+    }
+
+    /// Equal symbol lists, entry by entry.
+    fn same_syms(a: &[u32], b: &[u32]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut eq = true;
+        let mut i = 0;
+        while i < a.len() && eq {
+            eq = a[i] == b[i];
+            i += 1;
+        }
+        eq
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -6473,10 +6903,18 @@ mod path_check {
                     if ar.overflow {
                         return SrcOut::Bad(REJECT_SIZE);
                     }
-                    if !justified {
+                    // BRANCH-JOIN: the false edge, shared with the true successor's `c2` false
+                    // edge, taken on `c2` false (only tried when `cond` false is not justified).
+                    let joined = branch_join_step(ar, f, px, ps, d, b, edges, arm, justified, work);
+                    if ar.overflow {
+                        return SrcOut::Bad(REJECT_SIZE);
+                    }
+                    if !justified && !joined {
                         return SrcOut::Bad(CC_DECIDE);
                     }
-                    ps.decided.push((*cond, arm == 0));
+                    if justified {
+                        ps.decided.push((*cond, arm == 0));
+                    }
                 }
                 let (tb, a) = &edges[arm as usize];
                 SrcOut::Edge(tb.0, a.clone())
@@ -6504,26 +6942,83 @@ mod path_check {
         }
     }
 
-    /// `Switch { kind: Exact }` on atom / small keys, read as a decision tree: arm `k < n` is
-    /// taken iff `val =:= key_k` and `val =/= key_j` for every `j < k`; the default (arm `n`)
-    /// iff `val =/= key_j` for every key. Each key compared consumes one decision, justified as
-    /// a `Branch` condition (`justifies`: `W_EXACT_EQ_IMM` on the key's immediate word). Any
-    /// other switch kind stays unrelated (fail-closed).
-    /// The constant node of a switch key (a helper outside the key loop: Aeneas does not expand
-    /// a match on an enum place inside a loop body).
-    fn switch_key_node(ar: &mut Arena, key: crate::ssa::SwitchKey) -> u32 {
+    /// A switch key's condition on the selected value's node `v`: `v =:= key` (`Cmp(EqExact)`,
+    /// `OP_CMP + 0`, as `instr_sym` builds it) for an exact switch, `TestArity(v, key)`
+    /// (`OP_TEST_ARITY`, as `instr_sym` builds `TestArity`) for a tuple-arity switch. `NONE`
+    /// for a tuple-arity key that is not a small `>= 0` (no tuple has that arity: refused). A
+    /// helper outside the key loop: Aeneas does not expand a match on an enum place inside a
+    /// loop body.
+    fn switch_cond(ar: &mut Arena, ta: bool, v: u32, key: crate::ssa::SwitchKey) -> u32 {
         match key {
-            crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
-            crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
+            crate::ssa::SwitchKey::Atom(x) => {
+                if ta {
+                    NONE
+                } else {
+                    let k = ar.intern(Node::AtomC(x));
+                    ar.intern(Node::Op(OP_CMP, v, k))
+                }
+            }
+            crate::ssa::SwitchKey::Small(x) => {
+                if ta && x < 0 {
+                    NONE
+                } else {
+                    let k = ar.intern(Node::Int(x));
+                    if ta {
+                        ar.intern(Node::Op(OP_TEST_ARITY, v, k))
+                    } else {
+                        ar.intern(Node::Op(OP_CMP, v, k))
+                    }
+                }
+            }
         }
     }
 
-    fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
-        if kind != crate::ssa::SwitchKind::Exact {
-            return SrcOut::Bad(CC_UNDEF);
+    /// U2: for a tuple-arity switch (`ta`; an exact switch gives `true`), the one decision that
+    /// the selected value's node `v` is a tuple (`TypeTest(Tuple)` true, `OP_TYPE_TEST + 12` as
+    /// `instr_sym` builds it), pushed to source 3. Only the tuple outcome: a switch on a value
+    /// not shown to be a tuple is refused, its default arm included (fail-closed; the src select
+    /// would take the default on a non-tuple, which no decision here relates).
+    // The nested match stays: clippy's guard form would put `justifies` (which takes `&mut Arena`)
+    // into a match guard, outside the Aeneas subset.
+    #[allow(clippy::collapsible_match)]
+    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, work: &mut u64) -> bool {
+        if !ta {
+            return true;
         }
+        let cond = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
+        match next_dec(ps, px) {
+            Some(d) => {
+                if justifies(ar, ps, px, d, cond, true, work) {
+                    ps.decided.push((cond, true));
+                    true
+                } else {
+                    false
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// `Switch { kind: Exact }` on atom / small keys, read as a decision tree: arm `k < n` is
+    /// taken iff `val =:= key_k` and `val =/= key_j` for every `j < k`; the default (arm `n`)
+    /// iff `val =/= key_j` for every key. Each key compared consumes one decision, justified as
+    /// a `Branch` condition (`justifies`: `W_EXACT_EQ_IMM` on the key's immediate word).
+    /// `Switch { kind: TupleArity }` (U2) on small keys `>= 0`: the same tree over
+    /// `TestArity(val, key)` (`W_HDR_ARITY`, the target's `[w - 2] >> 6` compare), after one
+    /// decision whether `val` is a tuple (`TypeTest(Tuple)`): on a non-tuple the src select takes
+    /// the default while `TestArity` means nothing, so the arity decisions are only taken once
+    /// `val` is decided a tuple; a path that does not decide it a tuple is refused (fail-closed),
+    /// the default arm included.
+    fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        // Both switch kinds named: a new kind does not compile here instead of being read as
+        // `Exact` (fail-closed).
+        let ta = match kind {
+            crate::ssa::SwitchKind::Exact => false,
+            crate::ssa::SwitchKind::TupleArity => true,
+        };
         // The selected value is a `Term`: each case's `Op(OP_CMP, v, key)` is `opSig 200`,
         // both operands `Term` (rule 9 `TypedOps`); the key nodes (`Int` / `AtomC`) are.
+        // `TestArity(v, n)` / `TypeTest(Tuple)(v)`: one `Term` operand (the key an `Int`).
         let vi = val.0 as usize;
         if vi >= f.val_types.len() || f.val_types[vi] != crate::ssa::ValType::Term {
             return SrcOut::Bad(CC_UNDEF);
@@ -6540,24 +7035,31 @@ mod path_check {
         if v == NONE {
             return SrcOut::Bad(CC_UNLISTED);
         }
+        // U2: a tuple-arity switch first decides whether the value is a tuple (helpers, no
+        // branch here: Aeneas would copy the loop into each arm of a branch before it).
+        let mut ok = switch_is_tuple(ar, ps, px, ta, v, work);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
         // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
         let last = if a < n { a + 1 } else { n };
         // No early return inside the loop (Aeneas): a failed decision stops the walk through `ok`.
         let mut j = 0;
-        let mut ok = true;
         while ok && j < last {
-            let k = switch_key_node(ar, cases[j].key);
-            // `val =:= key` (`Cmp(EqExact)`, `OP_CMP + 0`, as `instr_sym` builds it).
-            let cond = ar.intern(Node::Op(OP_CMP, v, k));
-            match next_dec(ps, px) {
-                Some(d) => {
-                    if justifies(ar, ps, px, d, cond, j == a, work) {
-                        ps.decided.push((cond, j == a));
-                    } else {
-                        ok = false;
+            let cond = switch_cond(ar, ta, v, cases[j].key);
+            if cond == NONE {
+                ok = false;
+            } else {
+                match next_dec(ps, px) {
+                    Some(d) => {
+                        if justifies(ar, ps, px, d, cond, j == a, work) {
+                            ps.decided.push((cond, j == a));
+                        } else {
+                            ok = false;
+                        }
                     }
+                    None => ok = false,
                 }
-                None => ok = false,
             }
             if ar.overflow {
                 ok = false;
@@ -6592,7 +7094,8 @@ mod path_check {
     /// `vword` in epoch `epoch` of this path: `wexpand` at that epoch; `W_ALLOC` only in the
     /// path's last epoch (it reads that epoch's writes, `ps.mem`).
     fn vword_at(ar: &mut Arena, ps: &P, v: u32, epoch: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, v, epoch, work);
+        let alive = alive_at(ps, epoch);
+        let w = wexpand(ar, &ps.lits, &alive, v, epoch, work);
         if w != NONE {
             w
         } else if epoch == ps.epoch {
@@ -6710,7 +7213,8 @@ mod path_check {
 
     /// `vword` of a field, one allocation level deeper.
     fn field_word(ar: &mut Arena, ps: &P, x: u32, depth: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, x, ps.epoch, work);
+        let alive = alive_at(ps, ps.epoch);
+        let w = wexpand(ar, &ps.lits, &alive, x, ps.epoch, work);
         if w != NONE {
             w
         } else {
@@ -7385,6 +7889,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -7395,6 +7900,35 @@ mod path_check {
             assert!(premises(&ps, &x, 0, 1, 1).is_none());
             assert!(premises(&ps, &x, 1, 1, 1).is_some());
             assert!(premises(&ps, &x, 0, 2, 1).is_none());
+        }
+
+        /// WORD-ALIVE at a boundary: a leaf stays alive only if a register or a carried word
+        /// holds it (or it is GC-stable); the barrier's results are born; the rest is dead.
+        #[test]
+        fn boundary_keeps_only_held_leaves() {
+            let mut ar = Arena::new();
+            let held = ar.val(0);
+            let slot = ar.val(1);
+            let dead = ar.val(2);
+            let unboxed = ar.val(3);
+            let res = ar.fresh();
+            // An earlier barrier's result, alive before and held by a kept non-root register.
+            let r0 = ar.fresh();
+            let mut st = MState::new();
+            st.epoch = 1;
+            st.regs = alloc::vec![(0, held), (1, res), (2, r0)];
+            let sp = ar.intern(Node::SpEntry);
+            st.mem = alloc::vec![(sp, 8, slot)];
+            st.unboxed = alloc::vec![false, false, false, true];
+            let now = boundary_alive(&ar, &st, &[held, slot, dead, unboxed, r0], &[res]);
+            assert_eq!(now, alloc::vec![held, slot, unboxed, res]);
+            // A dead leaf's word is refused in the new epoch, a held one is its own word; an
+            // earlier result never survives a collecting boundary, held or not.
+            let lits = Lits::new();
+            let mut w = 0u64;
+            assert_eq!(wexpand(&mut ar, &lits, &now, dead, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, r0, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, held, 1, &mut w), held);
         }
 
         /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
@@ -7422,6 +7956,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -7695,17 +8230,164 @@ mod path_check {
             let mut ar3 = Arena::new();
             let swapped = switch_seg(&mut ar3, w6, w5);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[swapped], &switch_cert(), &one), CC_DECIDE);
-            // A tuple-arity switch is not related.
+            // A tuple-arity switch on atom keys: its first decision (`is_tuple`) is not justified
+            // by a key compare.
             let g = switch_fn(crate::ssa::SwitchKind::TupleArity);
             let mut ar4 = Arena::new();
             let seg4 = switch_seg(&mut ar4, w5, w6);
-            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &switch_cert(), &one), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &switch_cert(), &one), CC_DECIDE);
             // An exact switch on a non-`Term` value is not related.
             let mut h = switch_fn(crate::ssa::SwitchKind::Exact);
             h.val_types[0] = ValType::I64;
             let mut ar5 = Arena::new();
             let seg5 = switch_seg(&mut ar5, w5, w6);
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &switch_cert(), &one), CC_UNDEF);
+        }
+
+        /// `t = is_tuple(x); if t { switch x { {_, _} -> B1; {_, _, _} -> B2; _ -> B3 } } else
+        /// { B3 }` (tuple arity behind its `is_tuple` test, as BEAM emits `select_tuple_arity`),
+        /// every arm returning `x`.
+        fn arity_switch_fn() -> SsaFunction {
+            use crate::ssa::{SwitchCase, SwitchKey};
+            let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(4), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b4 = SsaBlock {
+                id: BlockId(4),
+                params: Vec::new(),
+                instrs: Vec::new(),
+                term: SsaTerm::Switch {
+                    val: ValId(0),
+                    kind: crate::ssa::SwitchKind::TupleArity,
+                    cases: alloc::vec![
+                        SwitchCase { key: SwitchKey::Small(2), target: BlockId(1), args: Vec::new() },
+                        SwitchCase { key: SwitchKey::Small(3), target: BlockId(2), args: Vec::new() },
+                    ],
+                    default: BlockId(3),
+                    default_args: Vec::new(),
+                },
+            };
+            func(alloc::vec![b0, ret(1), ret(2), ret(3), b4], alloc::vec![ValType::Term, ValType::Bool])
+        }
+
+        /// `and t, r0, 3; cmp t, 2; jne D; mov h, [r0-2]; and h, 60; cmp h, sub; jne D;
+        /// mov a, [r0-2]; shr a, 6; cmp a, k1; je L1; cmp a, k2; je L2; D: ret r0` (each arm
+        /// returns r0), the selection `switch_key_register` emits behind a tuple check.
+        fn arity_switch_seg(ar: &mut Arena, sub: u64, k1: u64, k2: u64) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let k3 = ar.imm(3);
+            let t = ar.intern(Node::And(r0, k3));
+            let two = ar.imm(2);
+            let c1 = ar.intern(Node::Sub(t, two));
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h = ar.intern(in_mem(ha, 8));
+            let k60 = ar.imm(60);
+            let hs = ar.intern(Node::And(h, k60));
+            let sw = ar.imm(sub);
+            let c2 = ar.intern(Node::Sub(hs, sw));
+            let sh = ar.intern(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h, 6));
+            let a1 = ar.imm(k1);
+            let a2 = ar.imm(k2);
+            let c3 = ar.intern(Node::Sub(sh, a1));
+            let c4 = ar.intern(Node::Sub(sh, a2));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let fw = |c: u32, next: u32| st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c }], next);
+            let br = |then_step: u32, else_step: u32| st(StepKind::Branch { cond: eq, then_step, else_step }, Vec::new(), NONE);
+            let end = || st(StepKind::End, Vec::new(), NONE);
+            Segment {
+                steps: alloc::vec![fw(c1, 1), br(2, 11), fw(c2, 3), br(4, 12), fw(c3, 5), br(6, 7), end(), fw(c4, 8), br(9, 10), end(), end(), end(), end()],
+                ends: alloc::vec![
+                    (6, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (9, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (10, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (11, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (12, SegEnd::Return { vals: alloc::vec![r0] }),
+                ],
+            }
+        }
+
+        /// The paths of `arity_switch_seg`: the src `Branch` on `is_tuple` and the switch's own
+        /// `is_tuple` decision both from the subtag compare (step 3, premise: the boxed-tag literal
+        /// of step 1), then the arity compares (steps 5, 8); the two non-tuple paths decide the
+        /// `Branch` false (to `B3`).
+        fn arity_switch_cert() -> Cert {
+            use crate::certfmt::WordPremise;
+            let ts = Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 };
+            let ka = |step: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count: 0 };
+            let sw = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, 4, tb], f_arms: alloc::vec![0, arm, 0], end: PathEnd::Exit };
+            let no = |g: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, 3], f_arms: alloc::vec![1, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let with_pre = |d: Vec<Decision>| {
+                let mut p = px(d);
+                p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: true }];
+                p
+            };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![
+                        sw(alloc::vec![0, 0, 0], 0, 1),
+                        sw(alloc::vec![0, 0, 1, 0], 1, 2),
+                        sw(alloc::vec![0, 0, 1, 1], 2, 3),
+                        no(alloc::vec![0, 1]),
+                        no(alloc::vec![1]),
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![
+                    with_pre(alloc::vec![ts, ts, ka(5)]),
+                    with_pre(alloc::vec![ts, ts, ka(5), ka(8)]),
+                    with_pre(alloc::vec![ts, ts, ka(5), ka(8)]),
+                    with_pre(alloc::vec![ts]),
+                    px(alloc::vec![Decision::FromTgtWord { step: 1, rule: W_TYPE_SET, first: 0, count: 0 }]),
+                ],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        /// U2: a tuple-arity switch decides `is_tuple` first, then each arity key on the
+        /// target's `[w - 2] >> 6` compare.
+        #[test]
+        fn tuple_arity_switch_after_is_tuple() {
+            use crate::abi::{HDR_MAP, HDR_TUPLE};
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let f = arity_switch_fn();
+            let mut ar = Arena::new();
+            let seg = arity_switch_seg(&mut ar, HDR_TUPLE, 2, 3);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &arity_switch_cert(), &one), VALID);
+            // The target compares other arities: the arms are not justified.
+            let mut ar2 = Arena::new();
+            let wrong = arity_switch_seg(&mut ar2, HDR_TUPLE, 2, 4);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[wrong], &arity_switch_cert(), &one), CC_DECIDE);
+            // Not shown a tuple (the map subtag): nothing decides `is_tuple`.
+            let mut ar3 = Arena::new();
+            let map = arity_switch_seg(&mut ar3, HDR_MAP, 2, 3);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[map], &arity_switch_cert(), &one), CC_DECIDE);
+            // Without the switch's own `is_tuple` decision (the arity compares right after the
+            // `Branch`): refused.
+            let mut c4 = arity_switch_cert();
+            let ka = |step: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count: 0 };
+            let ts = Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 };
+            c4.paths[0].decisions = alloc::vec![ts, ka(5)];
+            let mut ar4 = Arena::new();
+            let seg4 = arity_switch_seg(&mut ar4, HDR_TUPLE, 2, 3);
+            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[seg4], &c4, &one), CC_DECIDE);
+            // A negative arity key: refused.
+            let mut g = arity_switch_fn();
+            if let SsaTerm::Switch { cases, .. } = &mut g.blocks[4].term {
+                cases[0].key = crate::ssa::SwitchKey::Small(-1);
+            }
+            let mut ar5 = Arena::new();
+            let seg5 = arity_switch_seg(&mut ar5, HDR_TUPLE, 2, 3);
+            assert_eq!(check_mach(&mut ar5, &g, &any_facts(&g), &[seg5], &arity_switch_cert(), &one), CC_DECIDE);
         }
 
         /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
@@ -7836,19 +8518,173 @@ mod path_check {
             let mut ar3 = Arena::new();
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
-            // With an exception edge it is not related yet.
+            // With an exception edge the row needs its exception check decided (U1): a target
+            // with no such check gives no decision.
             let mut g = bif_fn(0, 1, false);
             if let SsaInstr::CallBif { exc, .. } = &mut g.blocks[0].instrs[0] {
                 *exc = Some(BlockId(0));
             }
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
             // A call into a module (`lists:reverse/1`), even against a matching barrier.
             let h = bif_fn(2, 3, false);
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 2, 3, 0);
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
+        }
+
+        /// U1: `y = CallBif erlang:abs(x) [handler b1]; return y`, b1 a `GetException` landing
+        /// (its own cut). The target: the `B_CALL_BIF` barrier (result r0), then its exception
+        /// check `cmp r0, THE_NON_VALUE; je L1` (`exc_check`), `ret r0` / an edge into L1. Each
+        /// path decides the call's raising by the check's literal itself (`W_LIT_SAME`).
+        #[test]
+        fn call_bif_with_handler_decides_by_its_exception_check() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: Some(BlockId(1)) }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(2), ValId(3), ValId(4)], op: crate::ssa::PrimOp::GetException, args: Vec::new(), fail: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 5]);
+            let seg0 = |ar: &mut Arena, k: u64| {
+                let a = ar.intern(in_reg(0));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let nv = ar.imm(k);
+                let cmp = ar.intern(Node::Sub(r0, nv));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
+                        st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Edge { block: 1, args: Vec::new() }), (4, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let seg1 = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+            };
+            let cert = |rule: u16| {
+                let d = Decision::FromTgtWord { step: 2, rule, first: 0, count: 0 };
+                let raised = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) };
+                let normal = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit };
+                let mut p = px(alloc::vec![d]);
+                p.pairs = alloc::vec![(0, 0)];
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0), (1, 1)],
+                        paths: alloc::vec![raised, normal],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)]), contract(Vec::new())],
+                    paths: alloc::vec![p.clone(), p],
+                    cut_rank: alloc::vec![1, 0],
+                }
+            };
+            let nv = crate::abi::TERM_THE_NON_VALUE;
+            let mut ar = Arena::new();
+            let (s0, s1) = (seg0(&mut ar, nv), seg1(&mut ar));
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            // Another rule does not decide a word condition.
+            let mut ar2 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar2, nv), seg1(&mut ar2));
+            assert_eq!(check_mach_listed(&mut ar2, &f, &any_facts(&f), &[s0, s1], &cert(W_EXACT_EQ_IMM), &bif_abi()), CC_DECIDE);
+            // A check against another word is not the call's exception check.
+            let mut ar3 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar3, 0), seg1(&mut ar3));
+            assert_eq!(check_mach_listed(&mut ar3, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
+            // A `Derive` decision is refused at the exception check, even a `⊥` derivation
+            // (the kind alone refuses, before any replay).
+            let mut ar4 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar4, nv), seg1(&mut ar4));
+            let mut cd = cert(crate::certcheck_word::W_LIT_SAME);
+            let mut q = 0;
+            while q < cd.paths.len() {
+                cd.paths[q].decisions = alloc::vec![Decision::Derive { step: 2, first: 0, count: 0 }];
+                q += 1;
+            }
+            assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
+        }
+
+        /// U1 with the exception edge into a plain failure block (no handler, no
+        /// `GetException`): `y = CallBif m:n(x) [exc -> b1]; return y`, `b1: return x`, one cut.
+        /// The target copies `x` to r3 before the call (the barrier writes only r0 and the
+        /// flags) and returns r3 on the raised branch, r0 otherwise. On the raised path the call
+        /// defines nothing, so a failure block that returns `y` is refused.
+        #[test]
+        fn call_bif_exception_edge_into_a_failure_block() {
+            let f_of = |ret: u32| {
+                let b0 = SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: Some(BlockId(1)) }],
+                    term: SsaTerm::Return(alloc::vec![ValId(1)]),
+                };
+                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(ret)]) };
+                func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 2])
+            };
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let placeholder = ar.imm(0);
+                let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
+                let cmp = ar.intern(Node::Sub(r0, nv));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r1], roots: alloc::vec![Loc::Reg(1)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
+                        st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Return { vals: alloc::vec![r1] }), (4, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let d = Decision::FromTgtWord { step: 2, rule: crate::certcheck_word::W_LIT_SAME, first: 0, count: 0 };
+            let raised = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit };
+            let normal = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit };
+            let mut p = px(alloc::vec![d]);
+            p.pairs = alloc::vec![(0, 0)];
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let cert = Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![raised, normal],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(1), term)])],
+                paths: alloc::vec![p.clone(), p],
+                cut_rank: alloc::vec![0],
+            };
+            // The argument in r1, so the barrier's result (r0) does not overwrite it.
+            let mut abi1 = bif_abi();
+            abi1.arg_locs = alloc::vec![MachLoc::Reg(1)];
+            let f = f_of(0);
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar);
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0], &cert, &abi1), VALID);
+            // The raised path defines no `y`: a failure block that returns it is refused.
+            let g = f_of(1);
+            let mut ar2 = Arena::new();
+            let s0 = seg(&mut ar2);
+            assert_ne!(check_mach_listed(&mut ar2, &g, &any_facts(&g), &[s0], &cert, &abi1), VALID);
         }
 
         #[test]
@@ -8369,6 +9205,140 @@ mod path_check {
             assert_eq!(check(make_header(HDR_MAP, 2), false), CC_DECIDE);
             assert_eq!(check(2, false), CC_DECIDE);
             assert_eq!(check(make_header(HDR_TUPLE, 2), true), CC_DECIDE);
+        }
+
+        /// BRANCH-JOIN: `is_tuple(v) -> [test_arity(v, 2) -> ret v | fail] | fail` against the
+        /// fused target `r0 & 3 == 2; [r0 - 2] == k; ret r0` (each `jne ud2`). On the target path
+        /// where the header is not `k`, neither outcome of `is_tuple` is derivable, but
+        /// `test_arity(v, 2)` is false (`W_HDR_ARITY` on the header literal, nothing assumed), and
+        /// both src arms reach the fail block with the same arguments: one decision takes src there.
+        #[test]
+        fn branch_join_takes_a_fused_tuple_arity_test() {
+            use crate::abi::{make_header, HDR_TUPLE};
+            use crate::certfmt::WordPremise;
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::TestArity(2), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(2), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b3 = SsaBlock { id: BlockId(3), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable };
+            let f = func(alloc::vec![b0, b1, b2, b3], alloc::vec![ValType::Term, ValType::Bool, ValType::Bool]);
+            // The fused target: the tag test, then one header compare (no separate subtag test).
+            let seg = |ar: &mut Arena, hdr: u64| {
+                let r0 = ar.intern(in_reg(0));
+                let k3 = ar.imm(3);
+                let t = ar.intern(Node::And(r0, k3));
+                let two = ar.imm(2);
+                let c1 = ar.intern(Node::Sub(t, two));
+                let km2 = ar.imm((-2i64) as u64);
+                let ha = ar.intern(Node::Add(r0, km2));
+                let h = ar.intern(in_mem(ha, 8));
+                let kh = ar.imm(hdr);
+                let c2 = ar.intern(Node::Sub(h, kh));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 6 }, Vec::new(), NONE),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 3),
+                        st(StepKind::Branch { cond: eq, then_step: 4, else_step: 5 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(4, SegEnd::Return { vals: alloc::vec![r0] }), (5, SegEnd::Unreachable), (6, SegEnd::Unreachable)],
+                }
+            };
+            let cert = |hdr_fail: Decision| {
+                let d = |step: u32, rule: u16, count: u32| Decision::FromTgtWord { step, rule, first: 0, count };
+                let path = |g: Vec<u32>, fb: Vec<u32>, fa: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: fb, f_arms: fa, end: PathEnd::Exit };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let boxed = |ds: Vec<Decision>| {
+                    let mut p = px(ds);
+                    p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: true }];
+                    p
+                };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![
+                            path(alloc::vec![0, 0], alloc::vec![0, 1, 2], alloc::vec![0, 0, 0]),
+                            path(alloc::vec![0, 1], alloc::vec![0, 3], alloc::vec![1, 0]),
+                            path(alloc::vec![1], alloc::vec![0, 3], alloc::vec![1, 0]),
+                        ],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                    paths: alloc::vec![
+                        boxed(alloc::vec![d(3, W_HDR_ARITY, 1), d(3, W_HDR_ARITY, 1)]),
+                        boxed(alloc::vec![hdr_fail]),
+                        px(alloc::vec![d(1, W_TYPE_SET, 0)]),
+                    ],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let check = |hdr: u64, hdr_fail: Decision| {
+                let mut ar = Arena::new();
+                let s0 = seg(&mut ar, hdr);
+                check_mach(&mut ar, &f, &any_facts(&f), &[s0], &cert(hdr_fail), &one)
+            };
+            let h2 = make_header(HDR_TUPLE, 2);
+            let on_hdr = Decision::FromTgtWord { step: 3, rule: W_HDR_ARITY, first: 0, count: 1 };
+            assert_eq!(check(h2, on_hdr), VALID);
+            // The header compared is not the arity the src tests: `test_arity(v, 2)` false is
+            // not derivable, so the joined step is refused.
+            assert_eq!(check(make_header(HDR_TUPLE, 3), on_hdr), CC_DECIDE);
+            // A word rule that does not decide `test_arity` false refuses it too.
+            assert_eq!(check(h2, Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 }), CC_DECIDE);
+            // A T def that the start contract makes readable (a value of an earlier iteration)
+            // and is read after F: after the joined step it is neither bound nor readable, so the
+            // read cannot fall back to its start value (`Val(2)`) and the path is refused; the
+            // same read is fine when `is_tuple` false is decided directly (the tag fails).
+            let mut g = f.clone();
+            g.blocks[0].params = alloc::vec![ValId(0), ValId(2)];
+            g.blocks[3].term = SsaTerm::Return(alloc::vec![ValId(2)]);
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let check2 = |hdr: u64| {
+                let mut ar = Arena::new();
+                let mut s0 = seg(&mut ar, hdr);
+                let r1 = ar.intern(in_reg(1));
+                s0.ends[1] = (5, SegEnd::Return { vals: alloc::vec![r1] });
+                s0.ends[2] = (6, SegEnd::Return { vals: alloc::vec![r1] });
+                let mut c = cert(on_hdr);
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let t2 = LocMeaning::Val { lane: crate::certfmt::LANE_BOOL, e: ValExpr::Val(2) };
+                c.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), t2)])];
+                check_mach(&mut ar, &g, &any_facts(&g), &[s0], &c, &two)
+            };
+            assert_eq!(check2(h2), CC_UNLISTED);
+            // T's false edge passes one of T's own values, here `is_tuple(v)` recomputed in T (the
+            // same symbol as `c1`'s false edge passes): refused all the same (a T value on E is
+            // not a value the `c1`-false edge has; the check is on the SSA value, not the symbol).
+            let mut h = f.clone();
+            h.val_types.push(ValType::Bool);
+            h.val_types.push(ValType::Bool);
+            h.blocks[3].params = alloc::vec![ValId(4)];
+            h.blocks[1].instrs.push(SsaInstr::Prim { dsts: alloc::vec![ValId(3)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None });
+            if let SsaTerm::Branch { else_args, .. } = &mut h.blocks[0].term {
+                *else_args = alloc::vec![ValId(1)];
+            }
+            if let SsaTerm::Branch { else_args, .. } = &mut h.blocks[1].term {
+                *else_args = alloc::vec![ValId(3)];
+            }
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar, h2);
+            assert_eq!(check_mach(&mut ar, &h, &any_facts(&h), &[s0], &cert(on_hdr), &one), CC_DECIDE);
         }
 
         /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.
