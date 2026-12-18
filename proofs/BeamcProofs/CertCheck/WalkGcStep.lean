@@ -187,7 +187,7 @@ theorem cls_carry {R : Reads} {st1 : MState} {en : Bool} {roots : Slice Loc} {e 
     (h : CarryOK R ar1 st1 en roots e) :
     Cls ar1 ar2 st1.epoch.val (ubS st1) e.1.val ∧ Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.2.val := by
   have preW := wArena_prefix pre
-  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hr, hne, hn⟩
+  rcases h with ⟨ha, -, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hr, hne, hn⟩
   · exact ⟨.inl ha, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
   · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne
     exact ⟨.inl (homes r' e.1 hm), .inr ⟨_, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW (hn no1),
@@ -396,7 +396,7 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       have := (List.getElem?_eq_some_iff.mp hw).1
       simp only [wArena, List.length_map] at this
       omega
-    rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩
+    rcases hcar e he with ⟨ha, -, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩
     · have a1 := inA ha
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW hw⟩
@@ -541,6 +541,27 @@ theorem spImm_noVal {A : WArena} {a : Nat} (h : SpImm A a) :
   · rw [ha0] at hw; cases hw; rfl
   · rw [hs] at hw; cases hw; rfl
   · rw [hi] at hw; cases hw; rfl
+
+/-- An `SpEntry + Imm c` node reaches no read leaf (SLOT-ADDR-NOVAL's root slot input). -/
+theorem spImm_noLeaf {A : WArena} {a : Nat} (h : SpImm A a) :
+    BeamcProofs.CertCheck.SubstNoVal.NoLeaf A a := by
+  obtain ⟨s, i, c, ha, hs, hi⟩ := h
+  have key : ∀ y, Relation.ReflTransGen (BeamcProofs.CertCheck.SubstNoVal.KidA A) a y →
+      A[y]? = some (.Add s i) ∨ A[y]? = some .SpEntry ∨ A[y]? = some (.Imm c) := by
+    intro y hy
+    induction hy with
+    | refl => exact .inl ha
+    | tail _ hk ih =>
+      obtain ⟨w, hw, k, hk, rfl⟩ := hk
+      rcases ih with h1 | h1 | h1 <;> rw [h1] at hw <;> cases hw
+      · simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hk
+        rcases hk with rfl | rfl
+        · exact .inr (.inl hs)
+        · exact .inr (.inr hi)
+      · simp [kidsW] at hk
+      · simp [kidsW] at hk
+  intro y w hy hw
+  rcases key y hy with h1 | h1 | h1 <;> rw [h1] at hw <;> cases hw <;> rfl
 
 /-- **`CSR-HOME-STABLE` witness**: homes built as `SpEntry + Imm off` (`csr_home_nodes`). -/
 theorem homesStable_of_spImm {ar : Arena} {st : MState}

@@ -146,8 +146,10 @@ named premises:
 * `termRoots`: a root register's or carried root slot's value node is of the `Term` lane
   (#1754 `is_term_value`; TERMS-OK);
 * `unbLane` (UNBOXED-LANE): a value node `MState.unboxed` marks is not of the `Term` lane;
-* `addrNoVal` (SLOT-ADDR-NOVAL): a carried address reaches no value node (root slots and CSR
-  homes are `SpEntry`-relative);
+* `rootNoLeaf` / `homeNoVal` (SLOT-ADDR-NOVAL, on the inputs): a root slot's address reaches no
+  read leaf, a CSR home reaches no value node (both are `SpEntry + Imm`: `spImm_noLeaf`,
+  `spImm_noVal`); then every carried address reaches no value node (`SubstNoVal.subst_goodN`
+  through loop 0's `subst`);
 A register or carried CSR home slot holding `Csr(k)` then holds `E`'s entry word of `k`
 (CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` (the register
 is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`. -/
@@ -167,7 +169,9 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
         ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term))
     (unbLane : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ i w, (wArena ar1)[i]? = some w →
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
-    (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
+    (rootNoLeaf : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
+      BeamcProofs.CertCheck.SubstNoVal.NoLeaf (wArena ar1) ad.val)
+    (homeNoVal : ∀ r a, (r, a) ∈ st1.csr_homes.val → ∀ y w, Reaches (wArena ar1) a.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
     GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
@@ -197,6 +201,21 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       rw [hn] at hw
       exact ⟨f, (Option.some.inj hw).symm⟩
   have nt := unbLane E ρ φ hc
+  -- SLOT-ADDR-NOVAL: a carried address reaches no value node
+  have addrNoVal : ∀ e ∈ carry.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
+      (wArena ar1)[y]? = some w → isValueNode w = false := by
+    intro e he y w hy hw
+    rcases hcar e he with ⟨-, -, -, ad, hm, hn, -⟩ | ⟨-, -, r, hr, hne, -⟩
+    · have preW := wArena_prefix pre
+      have wf1 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar1) := fun i n hi =>
+        wf2 i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hi)
+      have sm1 : ar1.nodes.val.length ≤ 4294967295 := le_trans pre.length_le sm2
+      have rl := hn.2 ar1 st1 (step_refl _) no1 sm1 wf1 (slotTree ad _ hm).1 (rootNoLeaf ad _ hm)
+      cases hv : isValueNode w
+      · rfl
+      · exact (rl y hy (by rw [hw]; simp [hv])).elim
+    · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
+      exact homeNoVal r' e.1 hm y w hy hw
   have notTermS : ∀ x, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x →
       ¬ TermNode (wArena ar1) E x := by
     intro x hs ht
@@ -312,7 +331,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ ρ e.1.val = evalC (wArena ar1) E ρ R ad.val ∧
         R.mem.read64 (ρ e.1.val) = ρ e.2.2.val := by
     intro e he hv
-    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, hm8, -, ad, hm, -, ⟨-, hgood⟩, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
     · have hb : e.2.2.val < ar1.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
@@ -379,7 +398,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
   have carryWordLive : ∀ e ∈ carry.val, ((wArena ar2)[e.2.2.val]?.any isValueNode) = true →
       live' e.2.2.val := by
     intro e he hv
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
     · have hb := lt1 hw
       rw [old hb] at hv
       obtain ⟨-, -, ad, hm, hev, hrd⟩ := carryRoot e he hv
@@ -530,7 +549,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     have hs := addrStable e he
     obtain ⟨w', hw', -⟩ := hs _ .refl
     rw [cvOld _ (lt1 hw') (.inl hs), relocW, if_neg (notTermS _ hs)]
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, hrd, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, -, w, hw, hv⟩ | ⟨-, hrd, r, -, -, hn⟩
     · have hv1 : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
