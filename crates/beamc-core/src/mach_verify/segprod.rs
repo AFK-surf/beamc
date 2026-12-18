@@ -2758,6 +2758,17 @@ mod tests {
         assert_eq!(barrier_ops(&run3(&dyn_fn(body(2))).unwrap().segs[0]), alloc::vec![BAR_MAKE_FUN]);
         assert!(matches!(run3(&dyn_fn(body(3))), Err(ERR_CALLRT)));
         assert!(matches!(run3(&dyn_fn(body(1))), Err(ERR_CALLRT)));
+        // A wrong capture count (2 free: user arity 1, not 2).
+        let mut two_free = body(2);
+        two_free[2] = MachOp::MovRI { dst: ri.args[3], imm: 2 };
+        assert!(matches!(run3(&dyn_fn(two_free)), Err(ERR_CALLRT)));
+        // A non-constant arity (no `MovRI` into `args[2]`).
+        let no_k = alloc::vec![
+            MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
+            MachOp::MovRI { dst: ri.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+        ];
+        assert!(matches!(run3(&dyn_fn(no_k)), Err(ERR_CALLRT)));
     }
 
     /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).

@@ -3677,10 +3677,9 @@ mod path_check {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
             SsaInstr::Send { dst, .. } => Some(*dst),
-            // Runtime-table producer rows (T14): the apply / fun-call resolvers' calls and
-            // `MakeFun`, paired by `barrier_key` (`B_CALL_APPLY` / `B_CALL_FUN` / `B_MAKE_FUN`).
-            SsaInstr::CallApply { dst, exc: None, .. } => Some(*dst),
-            SsaInstr::CallFun { dst, exc: None, .. } => Some(*dst),
+            // Runtime-table producer rows (T14): `MakeFun`, paired by `barrier_key` (`B_MAKE_FUN`).
+            // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
+            // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
             _ => None,
         };
