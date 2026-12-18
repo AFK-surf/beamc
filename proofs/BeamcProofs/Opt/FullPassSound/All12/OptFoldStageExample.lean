@@ -68,7 +68,9 @@ private theorem checked_fixture {contract : ProgramPassContract} {mid target : P
     resultCode := target
     foldedLowered := folded
     resultLowered := lowered
-    fold := fun _ => .literal literal_checks
+    fold := fun _ => .literal literal_checks (Fold.ContractCalleesNotApply.of_arity fun _ member => by
+      cases List.mem_singleton.mp member
+      constructor <;> simp)
     cleanup := fun _ steps => Cleanup.ScheduledInput.ofCleanup steps cleanup_core_removes_raw
       (cleanup_checks folded lowered) no_schedule rfl }⟩
 

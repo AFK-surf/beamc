@@ -26,7 +26,6 @@ open BeamcProofs.Top.LiftB0Bif
 open BeamcProofs.Top.LiftB0BifTrampoline
 
 open private named_bif_operands select_bif_arithmetic emit_bif_result from BeamcProofs.Sim.BeamToSsa.LiftLiteral
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private native_call_dispatch_parts from BeamcProofs.Sim.BeamToSsa.LiftLiteral
 open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
@@ -165,6 +164,7 @@ theorem bif_caught_site
     (partialCall : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = false)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     {handler : Handler} {outer : List Handler} (sourceHandler : s.frame.handlers = handler :: outer)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace)) :
@@ -241,7 +241,8 @@ theorem bif_caught_site
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
   -- the handler edge is present
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   have stackFull : ready.hstack.val ≠ [] := by
     intro empty
     have h := site.handlers.1
@@ -376,7 +377,7 @@ theorem bif_caught_site
       ⟨s.frame.regs.write dst.beamSlot value, rfl,
         LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := value) site doneT stopAt
           within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange
-          aliasFree layoutA writtenRegs stackA freshD handlersReady⟩)
+          aliasFree layoutA writtenRegs stackA freshD handlersReady⟩) notApply
 
 /-! ### The family: one site for every BIF call -/
 
@@ -430,6 +431,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
       select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (notTry : destLabel ≠ 0#u32 → LabelNotTry site destLabel) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN)
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
@@ -442,7 +444,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
   by_cases total : ∃ e, FnLift.eff site.state site.bytecode = ok e ∧ e.bif_total = true
   · obtain ⟨e, effRun, isTotal⟩ := total
     refine bif_import_site setting site unique fits stopAt within found opcode split linked inRange dstRange
-      aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin invoked ?_
+      aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
     · intro ready edge edged _ effSame choice
       rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨e', effRun', partial', _⟩
       · exact ⟨rfl, rfl⟩
@@ -463,7 +465,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
       cases handlers : s.frame.handlers with
       | nil =>
         refine bif_import_site setting site unique fits stopAt within found opcode split linked inRange dstRange
-          aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin invoked ?_
+          aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
         · intro ready edge edged stack _ choice
           rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨_, _, _, failRun⟩
           · exact ⟨rfl, rfl⟩
@@ -476,7 +478,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
           exact ⟨rfl, handlers, site.handlers.2.1⟩
       | cons handler outer =>
         exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode split linked inRange dstRange
-          aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin handlers invoked⟩
+          aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin notApply handlers invoked⟩
     · obtain ⟨pc, rfl, failPc⟩ := failOf.2 zero
       exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode split
         zero linked inRange dstRange aliasFree fetched failPc sources srcsRead width mfa plain partialCall nextPc
@@ -645,7 +647,7 @@ theorem bif0_site
   case raised exc =>
     have sourceClear := raiseClear exc rfl
     exact ⟨none, .bifImportRaise fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceClear
-      site.handlers.2.1 invoked⟩
+      site.handlers.2.1 invoked (by simp [Runtime.isApply])⟩
   rename_i value
   have written : s.frame.regs.writeMany [dst.beamSlot] [value] = some (s.frame.regs.write dst.beamSlot value) := rfl
   have layoutA : after.lay = site.state.lay := by rw [writeShape]; exact emittedLay
@@ -667,6 +669,6 @@ theorem bif0_site
     (by rw [nextIdx, ← skipped]; exact nextPc) targetPcA dstRange aliasFree layoutA writtenRegs stackA
     (by rw [dVal]) site.handlers
   exact ⟨none, .placed site (.bifImport fetched srcsRead setup targetAt targetRead sameModule targetBuiltin
-    invoked written resume)⟩
+    invoked written resume (by simp [Runtime.isApply]))⟩
 
 end BeamcProofs.Top.LiftB0BifCaught

@@ -252,10 +252,10 @@ theorem grow_returnCall (value : FullVal) : GrowResult s mode (returnCallM s mod
     | [d] => exact grow_same rfl
     | _ :: _ :: _ => trivial
 
-theorem grow_invoke (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
+theorem grow_resolved (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
     (ma fa : Nat) (args : List FullVal) :
-    GrowResult s mode (invokeExport runtime exports s ma fa args mode) := by
-  unfold invokeExport
+    GrowResult s mode (invokeResolved runtime exports s ma fa args mode) := by
+  unfold invokeResolved
   split
   · exact grow_enter _ _
   · apply GrowResult.prepend
@@ -263,6 +263,47 @@ theorem grow_invoke (q : NoReferenceHandlers s) (runtime : Runtime World) (expor
     · exact (grow_returnCall (s := { s with process := _ }) _).transfer rfl rfl
     · exact grow_raise' q _ _
   · exact grow_raise q _
+
+theorem grow_localFun (q : NoReferenceHandlers s) (funs : FunEntries) (funVal : FullVal)
+    (m index arity : Nat) (captures args : List FullVal) :
+    GrowResult s mode (enterLocalFun funs s funVal m index arity captures args mode) := by
+  unfold enterLocalFun
+  split
+  · exact grow_raise q _
+  · split
+    · split
+      · exact grow_enter _ _
+      · trivial
+    · trivial
+
+/-- An external call, `erlang:apply/2,3` unwrapping included. -/
+theorem grow_invoke (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
+    (funs : FunEntries) (ma fa : Nat) (args : List FullVal) :
+    GrowResult s mode (invokeExport runtime exports funs s ma fa args mode) := by
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime ma fa args with
+    | stuck => trivial
+    | call m f xs evs cost =>
+      dsimp only
+      rw [charge_eq]
+      dsimp only
+      exact (((grow_resolved (s := { s with process := { s.process with
+        reds := (Spec.charge runtime.sliceReds s.process.reds cost).2 } }) q runtime exports m f xs).transfer
+        rfl rfl).prepend _).prepend _
+    | localFun funVal m index arity captures xs evs cost =>
+      dsimp only
+      rw [charge_eq]
+      dsimp only
+      exact (((grow_localFun (s := { s with process := { s.process with
+        reds := (Spec.charge runtime.sliceReds s.process.reds cost).2 } }) q funs funVal m index arity
+        captures xs).transfer rfl rfl).prepend _).prepend _
+    | raise exc evs cost =>
+      dsimp only
+      rw [charge_eq]
+      dsimp only
+      exact ((grow_raise' q _ exc).prepend _).prepend _
+  · exact grow_resolved q runtime exports ma fa args
 
 theorem grow_callLocal (runtime : Runtime World) (pc : Nat) (args : List FullVal) :
     GrowResult s mode (FullMachine.callLocal runtime s pc args mode) := by
@@ -272,22 +313,22 @@ theorem grow_callLocal (runtime : Runtime World) (pc : Nat) (args : List FullVal
   exact GrowResult.transfer (grow_enter _ _) rfl rfl
 
 theorem grow_callExt (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
-    (ma fa : Nat) (args : List FullVal) :
-    GrowResult s mode (FullMachine.callExt runtime exports s ma fa args mode) := by
+    (funs : FunEntries) (ma fa : Nat) (args : List FullVal) :
+    GrowResult s mode (FullMachine.callExt runtime exports funs s ma fa args mode) := by
   unfold FullMachine.callExt
   rw [charge_eq]
   refine GrowResult.prepend ?_ _
-  exact ((grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports ma fa args).transfer rfl rfl)
+  exact ((grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports funs ma fa args).transfer rfl rfl)
 
 theorem grow_apply (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
-    (mv fv : FullVal) (args : List FullVal) :
-    GrowResult s mode (FullMachine.apply runtime exports s mv fv args mode) := by
+    (funs : FunEntries) (mv fv : FullVal) (args : List FullVal) :
+    GrowResult s mode (FullMachine.apply runtime exports funs s mv fv args mode) := by
   unfold FullMachine.apply
   rw [charge_eq]
   dsimp only
   apply GrowResult.prepend
   split
-  · exact (((grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports _ _ args).transfer rfl rfl)).prepend _
+  · exact (((grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports funs _ _ args).transfer rfl rfl)).prepend _
   · exact grow_raise' q _ _
 
 theorem grow_callFun (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
@@ -308,7 +349,7 @@ theorem grow_callFun (q : NoReferenceHandlers s) (runtime : Runtime World) (expo
           · trivial
         · trivial
     · split
-      · exact (grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports _ _ args).transfer rfl rfl
+      · exact (grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports funs _ _ args).transfer rfl rfl
       · exact grow_raise' q _ _
     · trivial
   · exact grow_raise' q _ _
@@ -337,7 +378,7 @@ theorem grow_term (q : NoReferenceHandlers s) (runtime : Runtime World) (p : Ful
     cases hmode m rfl
     simp only [execTerm]
     split
-    · exact grow_callExt q runtime p.exports ma fa _
+    · exact grow_callExt q runtime p.exports p.funs ma fa _
     · trivial
   case callClosure fo args m =>
     cases hmode m rfl
@@ -349,7 +390,7 @@ theorem grow_term (q : NoReferenceHandlers s) (runtime : Runtime World) (p : Ful
     cases hmode m rfl
     simp only [execTerm]
     split
-    · exact grow_apply q runtime p.exports _ _ _
+    · exact grow_apply q runtime p.exports p.funs _ _ _
     · trivial
   case condBr c yes no =>
     simp only [execTerm]

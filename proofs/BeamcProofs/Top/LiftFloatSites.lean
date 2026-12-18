@@ -29,7 +29,6 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftFloatRegs
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private floatArith evalIndependent from BeamcProofs.Spec.FullPrim
 
 variable {World : Type}
@@ -440,7 +439,8 @@ theorem float_prim_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := mono.fields
   have readyActive : readState.cur = some site.current := curR.trans site.active
   obtain ⟨rowF, rowAtF, grownF⟩ := mono.row _ site.prefixAt

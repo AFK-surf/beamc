@@ -776,6 +776,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
     (rok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc m f args unpack)
     (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (builtin : code.exports m f args.length = .builtin) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
@@ -787,7 +788,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have wf := (ok.certWf s.func fc at_.hfc).2
   obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, pre, post⟩ :=
     tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
-      wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 row' reads
+      wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 applyFree exportsFree row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit

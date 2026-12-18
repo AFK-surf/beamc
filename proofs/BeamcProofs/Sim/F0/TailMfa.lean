@@ -43,12 +43,44 @@ variable {W : Type}
 
 /-! ## The source side -/
 
+/-- **No F0 builtin is `erlang:apply/2,3` to the runtime**: an MFA the Mach program names as an F0
+builtin is not unwrapped by the source's `invokeExport` (`Runtime.isApply`, by the runtime's atom
+names). It holds when the runtime's atom table is the program's (`RuntimeAtomsAgree.names`), since
+`f0Builtins` has no `erlang:apply`; the hop takes it as a premise. -/
+def F0ApplyFree (runtime : Runtime W) (prog : Prog) : Prop :=
+  ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → runtime.isApply m f n = false
+
+/-- **No export of the source program is `erlang:apply/2,3` to the runtime**: a direct tail call
+to a program export enters it (the runtime unwraps `erlang:apply/2,3` before the export table).
+In the certified build no module is named `erlang` (`NO-ERLANG-MODULE`). -/
+def ExportsApplyFree (runtime : Runtime W) (code : Program) : Prop :=
+  ∀ m f n pc, code.exports m f n = .function pc → runtime.isApply m f n = false
+
+private theorem mapM_length {α β : Type} (f : α → Option β) :
+    ∀ (l : List α) {vs : List β}, l.mapM f = some vs → vs.length = l.length
+  | [], vs, h => by
+    simp only [List.mapM_nil] at h
+    cases h; rfl
+  | x :: xs, vs, h => by
+    rw [List.mapM_cons] at h
+    cases hx : f x with
+    | none => rw [hx] at h; simp at h
+    | some b =>
+      cases hxs : xs.mapM f with
+      | none => rw [hx, hxs] at h; simp at h
+      | some bs =>
+        rw [hx, hxs] at h
+        simp at h
+        subst h
+        simp [mapM_length f xs hxs]
+
 /-- The source step of a lowered top-level builtin tail call. -/
 theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
     {m f : Nat} {args : List Operand}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f args .tail)))
     {vals : List FullVal} (reads : args.mapM (Operand.read t.frame.regs) = some vals)
+    (notApply : runtime.isApply m f vals.length = false)
     (builtin : code.exports m f vals.length = .builtin)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseInternalEvents trc = [] ∧
@@ -61,7 +93,8 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
   refine ⟨tr, htr, ?_⟩
   intro result
   simp only [FullSsa.step, State.currentModule, row, exec, execTerm, reads, callExt,
-    State.charge, hc, invokeExport, builtin, Runtime.callBif_bifStep]
+    State.charge, hc, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin,
+    Runtime.callBif_bifStep]
   cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
   | mk outcome rest =>
     obtain ⟨w, bt⟩ := rest
@@ -133,6 +166,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     (ok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc m f args unpack)
     (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
     {vals : List FullVal}
@@ -164,7 +198,10 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     cases hst : t.stack with
     | nil => rfl
     | cons c cs => rw [hst] at frames; simp [FramesRel] at frames
-  refine ⟨step_tail_bif runtime code t row reads builtin rel.plain.1 stack, ?_⟩
+  have notApply : runtime.isApply m f vals.length = false := by
+    rw [mapM_length _ _ reads, List.length_map]
+    exact applyFree m f _ f0
+  refine ⟨step_tail_bif runtime code t row reads notApply builtin rel.plain.1 stack, ?_⟩
   obtain ⟨ops, k, moves, thunk, sym, cret, cmp, cold, kCold, kTail, a1, packed, cm, kRet, hops,
     hk, laid, movesOk, hcall, hthunk, hcmp, hcmp0, hcretGpr, hcret, hjcc, hcold, exitOps, htail,
     ha1, hpacked, hunpack, argLocs, laidCold, cmOk, hcmRet, exitCold, hret, hcc⟩ := ok.ops

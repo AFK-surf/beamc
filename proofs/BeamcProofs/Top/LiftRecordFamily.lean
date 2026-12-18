@@ -38,7 +38,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 open BeamcProofs.Top.LiftFloatSites (reprocess set_instr_edge_prim_none set_instr_edge_prim_some
   not_malformed_of_step)
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private recordFieldGet lift_record_field_get_eq putRecord putRecordFields bindFields bind_fields_success
   isRecordCreation lift_put_record_eq dispatch_put_record dispatch_get_elements from BeamcProofs.Sim.BeamToSsa.LiftRelocData
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
@@ -172,7 +171,8 @@ theorem handler_prim_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := mono.fields
   have readyActive : readState.cur = some site.current := curR.trans site.active
   obtain ⟨rowF, rowAtF, grownF⟩ := mono.row _ site.prefixAt

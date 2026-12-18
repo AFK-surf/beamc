@@ -210,7 +210,7 @@ theorem returnCall_eq (s : State World) (mode : CallMode) (val : FullVal) :
   | keep => rfl
   | keepMany dsts => rcases dsts with _ | ⟨d, _ | ⟨d2, rest⟩⟩ <;> rfl
 
-def fInvokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
+def fInvokeResolved (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) : FrameOut World :=
   match exports modAtom funAtom args.length with
   | .function pc => fEnterCall s ⟨modAtom, pc⟩ args mode
@@ -222,11 +222,11 @@ def fInvokeExport (runtime : Runtime World) (exports : Exports) (s : State World
     | .raised exc => unwindFrame next.process exc next.frame
   | .undefined => unwindFrame s.process ⟨.error, .atom atomUndef, .nil⟩ s.frame
 
-theorem invokeExport_eq (runtime : Runtime World) (exports : Exports) (s : State World)
+theorem invokeResolved_eq (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
-    invokeExport runtime exports s modAtom funAtom args mode =
-      (fInvokeExport runtime exports s modAtom funAtom args mode).resume s.stack := by
-  unfold invokeExport fInvokeExport
+    invokeResolved runtime exports s modAtom funAtom args mode =
+      (fInvokeResolved runtime exports s modAtom funAtom args mode).resume s.stack := by
+  unfold invokeResolved fInvokeResolved
   cases exports modAtom funAtom args.length with
   | function pc => exact enterCall_eq _ _ _ _
   | builtin =>
@@ -240,30 +240,104 @@ theorem invokeExport_eq (runtime : Runtime World) (exports : Exports) (s : State
     | raised exc => exact raise_eq _ _
   | undefined => exact raise_eq _ _
 
-def fCallExt (runtime : Runtime World) (exports : Exports) (s : State World)
+def fEnterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) : FrameOut World :=
+  if args.length ≠ arity then
+    unwindFrame s.process
+      ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, args.foldr FullVal.cons .nil]], .nil⟩ s.frame
+  else match funs modAtom index with
+    | some entry =>
+      if entry.signature = ⟨arity, captures.length⟩ then
+        fEnterCall s ⟨modAtom, entry.pc⟩ (args ++ captures) mode
+      else .stuck
+    | none => .stuck
+
+theorem enterLocalFun_eq (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
+    enterLocalFun funs s funVal modAtom index arity captures args mode =
+      (fEnterLocalFun funs s funVal modAtom index arity captures args mode).resume s.stack := by
+  unfold enterLocalFun fEnterLocalFun
+  split
+  · exact raise_eq _ _
+  · cases funs modAtom index with
+    | none => rfl
+    | some entry =>
+      dsimp only
+      split
+      · exact enterCall_eq _ _ _ _
+      · rfl
+
+def fInvokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    FrameOut World :=
+  if runtime.isApply modAtom funAtom args.length then
+    match unwrapApply runtime modAtom funAtom args with
+    | .call m f xs evs cost =>
+      let (tr, next) := s.charge runtime cost
+      FrameOut.prepend tr <| FrameOut.prepend evs <| fInvokeResolved runtime exports next m f xs mode
+    | .localFun funVal m index arity captures xs evs cost =>
+      let (tr, next) := s.charge runtime cost
+      FrameOut.prepend tr <| FrameOut.prepend evs <|
+        fEnterLocalFun funs next funVal m index arity captures xs mode
+    | .raise exc evs cost =>
+      let (tr, next) := s.charge runtime cost
+      FrameOut.prepend tr <| FrameOut.prepend evs <| unwindFrame next.process exc next.frame
+    | .stuck => .stuck
+  else fInvokeResolved runtime exports s modAtom funAtom args mode
+
+theorem fInvokeExport_of_not_apply (runtime : Runtime World) (exports : Exports)
+    (funs : FunEntries) (s : State World) {modAtom funAtom : Nat} {args : List FullVal}
+    (mode : CallMode) (h : runtime.isApply modAtom funAtom args.length = false) :
+    fInvokeExport runtime exports funs s modAtom funAtom args mode =
+      fInvokeResolved runtime exports s modAtom funAtom args mode := by
+  simp only [fInvokeExport, h, Bool.false_eq_true, ↓reduceIte]
+
+theorem invokeExport_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    invokeExport runtime exports funs s modAtom funAtom args mode =
+      (fInvokeExport runtime exports funs s modAtom funAtom args mode).resume s.stack := by
+  unfold invokeExport fInvokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => rfl
+    | call m f xs evs cost =>
+      dsimp only
+      rw [FrameOut.resume_prepend, FrameOut.resume_prepend, ← charge_stack runtime s cost,
+        ← invokeResolved_eq]
+    | localFun funVal m index arity captures xs evs cost =>
+      dsimp only
+      rw [FrameOut.resume_prepend, FrameOut.resume_prepend, ← charge_stack runtime s cost,
+        ← enterLocalFun_eq]
+    | raise exc evs cost =>
+      dsimp only
+      rw [FrameOut.resume_prepend, FrameOut.resume_prepend, ← charge_stack runtime s cost,
+        ← raise_eq]
+  · exact invokeResolved_eq _ _ _ _ _ _ _
+
+def fCallExt (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) : FrameOut World :=
   let (tr, next) := s.charge runtime 1
-  (fInvokeExport runtime exports next modAtom funAtom args mode).prepend tr
+  (fInvokeExport runtime exports funs next modAtom funAtom args mode).prepend tr
 
-theorem callExt_eq (runtime : Runtime World) (exports : Exports) (s : State World)
-    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
-    callExt runtime exports s modAtom funAtom args mode =
-      (fCallExt runtime exports s modAtom funAtom args mode).resume s.stack := by
+theorem callExt_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    callExt runtime exports funs s modAtom funAtom args mode =
+      (fCallExt runtime exports funs s modAtom funAtom args mode).resume s.stack := by
   unfold callExt fCallExt
   rw [FrameOut.resume_prepend, ← charge_stack runtime s 1, ← invokeExport_eq]
 
-def fApply (runtime : Runtime World) (exports : Exports) (s : State World)
+def fApply (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) : FrameOut World :=
   let (tr, next) := s.charge runtime 1
   FrameOut.prepend tr <| match modVal, funVal with
   | .atom modAtom, .atom funAtom =>
-    (fInvokeExport runtime exports next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
+    (fInvokeExport runtime exports funs next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
   | _, _ => unwindFrame next.process badarg next.frame
 
-theorem apply_eq (runtime : Runtime World) (exports : Exports) (s : State World)
-    (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) :
-    apply runtime exports s modVal funVal args mode =
-      (fApply runtime exports s modVal funVal args mode).resume s.stack := by
+theorem apply_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) :
+    apply runtime exports funs s modVal funVal args mode =
+      (fApply runtime exports funs s modVal funVal args mode).resume s.stack := by
   unfold apply fApply
   rw [FrameOut.resume_prepend]
   rcases h : s.charge runtime 1 with ⟨tr, next⟩
@@ -294,7 +368,7 @@ def fCallFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (
           else .stuck
         | none => .stuck
     | .exported modAtom funAtom arity =>
-      if args.length = arity then fInvokeExport runtime exports next modAtom funAtom args mode
+      if args.length = arity then fInvokeExport runtime exports funs next modAtom funAtom args mode
       else badArity
     | .legacy _ => .stuck
   | _ => unwindFrame next.process ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ next.frame
@@ -323,7 +397,7 @@ theorem callFun_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntr
           · rfl
         · rfl
     · fsplit
-      · exact invokeExport_eq _ _ _ _ _ _ _
+      · exact invokeExport_eq _ _ _ _ _ _ _ _
       · exact raise_eq _ _
     · rfl
   · exact raise_eq _ _
@@ -506,7 +580,7 @@ def fExecTerm (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callImport modAtom funAtom args mode =>
     match args.mapM (Operand.read s.frame.regs) with
-    | some values => fCallExt runtime p.exports s modAtom funAtom values mode
+    | some values => fCallExt runtime p.exports p.funs s modAtom funAtom values mode
     | none => .stuck
   | .callClosure funOperand args mode =>
     match funOperand.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with
@@ -515,7 +589,7 @@ def fExecTerm (runtime : Runtime World) (p : Program) (s : State World) :
   | .callApply modOperand funOperand args mode =>
     match modOperand.read s.frame.regs, funOperand.read s.frame.regs,
           args.mapM (Operand.read s.frame.regs) with
-    | some modVal, some funVal, some values => fApply runtime p.exports s modVal funVal values mode
+    | some modVal, some funVal, some values => fApply runtime p.exports p.funs s modVal funVal values mode
     | _, _, _ => .stuck
   | .recvWait resume timeout =>
     match timeout.read s.frame.regs with
@@ -548,9 +622,9 @@ theorem execTerm_eq (runtime : Runtime World) (p : Program) (s : State World) (t
   case callDirect => fsplit <;> first | rfl | exact callLocal_eq _ _ _ _ _
   case reenterLocal => fsplit <;> rfl
   case callWorker => fsplit <;> first | rfl | (split <;> first | rfl | exact callLocal_eq _ _ _ _ _)
-  case callImport => fsplit <;> first | rfl | exact callExt_eq _ _ _ _ _ _ _
+  case callImport => fsplit <;> first | rfl | exact callExt_eq _ _ _ _ _ _ _ _
   case callClosure => fsplit <;> first | rfl | exact callFun_eq _ _ _ _ _ _ _
-  case callApply => fsplit <;> first | rfl | exact apply_eq _ _ _ _ _ _ _
+  case callApply => fsplit <;> first | rfl | exact apply_eq _ _ _ _ _ _ _ _
   case recvWait => fsplit <;> first | rfl | exact waitTimeout_eq _ _ _ _
   case recvWaitForever => exact waitTimeout_eq _ _ _ _
   case checkReductions => rfl
@@ -783,7 +857,7 @@ def fExecExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBloc
         if s.frame.handlers.isEmpty then
           match nifTarget modVal funVal, args.mapM (Operand.read s.frame.regs) with
           | some (modAtom, funAtom), some values =>
-            fApply runtime nifExports s (.atom modAtom) (.atom funAtom) values .tail
+            fApply runtime nifExports nifFuns s (.atom modAtom) (.atom funAtom) values .tail
           | _, _ => .stuck
         else .stuck
       else
@@ -825,7 +899,7 @@ theorem execExt_eq (runtime : Runtime World) (p : Program) (s : State World) (bl
   case recvWaitForever => exact execWait_eq _ _ _ _ _
   case nifStart =>
     unfold execNifStart nifCall
-    repeat' (first | rfl | exact apply_eq _ _ _ _ _ _ _ | fsplit)
+    repeat' (first | rfl | exact apply_eq _ _ _ _ _ _ _ _ | fsplit)
   case landing =>
     fsplit
     · fsplit

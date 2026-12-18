@@ -133,11 +133,11 @@ theorem callBif_budget (runtime : Runtime World) (process : Process World) (b ca
   rw [Runtime.callBif_of_bifStep (process := { process with reds := b }) h,
     Runtime.callBif_of_bifStep h]
 
-theorem fInvokeExport_budget (runtime : Runtime World) (exports : Exports) (s : State World)
+theorem fInvokeResolved_budget (runtime : Runtime World) (exports : Exports) (s : State World)
     (b modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
-    observed (fInvokeExport runtime exports (rb s b) modAtom funAtom args mode) =
-      observed (fInvokeExport runtime exports s modAtom funAtom args mode) := by
-  unfold fInvokeExport
+    observed (fInvokeResolved runtime exports (rb s b) modAtom funAtom args mode) =
+      observed (fInvokeResolved runtime exports s modAtom funAtom args mode) := by
+  unfold fInvokeResolved
   fsplit
   · exact fEnterCall_budget s b _ args mode
   · simp only [State.currentModule, callBif_budget, observed_prepend]
@@ -147,18 +147,58 @@ theorem fInvokeExport_budget (runtime : Runtime World) (exports : Exports) (s : 
     · exact unwindFrame_same (by rfl) _ _
   · exact unwindFrame_same (by rfl) _ _
 
-theorem fCallExt_budget (runtime : Runtime World) (exports : Exports) (s : State World)
+theorem fEnterLocalFun_budget (funs : FunEntries) (s : State World) (b : Nat) (funVal : FullVal)
+    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
+    observed (fEnterLocalFun funs (rb s b) funVal modAtom index arity captures args mode) =
+      observed (fEnterLocalFun funs s funVal modAtom index arity captures args mode) := by
+  unfold fEnterLocalFun
+  repeat' (first
+    | rfl
+    | exact unwindFrame_same (by rfl) _ _
+    | exact fEnterCall_budget s b _ _ mode
+    | fsplit)
+
+theorem fInvokeExport_budget (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (b modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    observed (fInvokeExport runtime exports funs (rb s b) modAtom funAtom args mode) =
+      observed (fInvokeExport runtime exports funs s modAtom funAtom args mode) := by
+  unfold fInvokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => rfl
+    | call m f xs evs cost =>
+      dsimp only
+      rw [charge_rb, charge_s]
+      dsimp only
+      simp only [observed_prepend]
+      simp only [fInvokeResolved_budget, erase_charge]
+    | localFun funVal m index arity captures xs evs cost =>
+      dsimp only
+      rw [charge_rb, charge_s]
+      dsimp only
+      simp only [observed_prepend]
+      simp only [fEnterLocalFun_budget, erase_charge]
+    | raise exc evs cost =>
+      dsimp only
+      rw [charge_rb, charge_s]
+      dsimp only
+      simp only [observed_prepend, erase_charge]
+      congr 2
+      exact unwindFrame_same (by rfl) _ _
+  · exact fInvokeResolved_budget runtime exports s b modAtom funAtom args mode
+
+theorem fCallExt_budget (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (b modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
-    observed (fCallExt runtime exports (rb s b) modAtom funAtom args mode) =
-      observed (fCallExt runtime exports s modAtom funAtom args mode) := by
+    observed (fCallExt runtime exports funs (rb s b) modAtom funAtom args mode) =
+      observed (fCallExt runtime exports funs s modAtom funAtom args mode) := by
   unfold fCallExt
   charges
-  exact (fInvokeExport_budget _ _ _ _ _ _ _ _).trans (fInvokeExport_budget _ _ _ _ _ _ _ _).symm
+  exact (fInvokeExport_budget _ _ _ _ _ _ _ _ _).trans (fInvokeExport_budget _ _ _ _ _ _ _ _ _).symm
 
-theorem fApply_budget (runtime : Runtime World) (exports : Exports) (s : State World) (b : Nat)
+theorem fApply_budget (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World) (b : Nat)
     (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) :
-    observed (fApply runtime exports (rb s b) modVal funVal args mode) =
-      observed (fApply runtime exports s modVal funVal args mode) := by
+    observed (fApply runtime exports funs (rb s b) modVal funVal args mode) =
+      observed (fApply runtime exports funs s modVal funVal args mode) := by
   unfold fApply
   charges
   fsplit
@@ -175,7 +215,7 @@ theorem fCallFun_budget (runtime : Runtime World) (exports : Exports) (funs : Fu
     | rfl
     | exact unwindFrame_same (by rfl) _ _
     | exact (fEnterCall_budget _ _ _ _ _).trans (fEnterCall_budget _ _ _ _ _).symm
-    | exact (fInvokeExport_budget _ _ _ _ _ _ _ _).trans (fInvokeExport_budget _ _ _ _ _ _ _ _).symm
+    | exact (fInvokeExport_budget _ _ _ _ _ _ _ _ _).trans (fInvokeExport_budget _ _ _ _ _ _ _ _ _).symm
     | (simp only [observed_prepend]; congr 1)
     | fsplit)
 
@@ -286,9 +326,9 @@ theorem fExecTerm_budget (runtime : Runtime World) (p : Program) (s : State Worl
   case reenterLocal => fsplit <;> first | rfl | cfin
   case callWorker =>
     repeat' (first | rfl | exact fCallLocal_budget runtime s b _ _ _ | fsplit)
-  case callImport => fsplit <;> first | rfl | exact fCallExt_budget runtime _ s b _ _ _ _
+  case callImport => fsplit <;> first | rfl | exact fCallExt_budget runtime _ _ s b _ _ _ _
   case callClosure => fsplit <;> first | rfl | exact fCallFun_budget runtime _ _ s b _ _ _
-  case callApply => fsplit <;> first | rfl | exact fApply_budget runtime _ s b _ _ _ _
+  case callApply => fsplit <;> first | rfl | exact fApply_budget runtime _ _ s b _ _ _ _
   case recvWait => fsplit <;> first | rfl | exact fWaitTimeout_budget runtime s b _ _
   case recvWaitForever => exact fWaitTimeout_budget runtime s b _ _
   case checkReductions =>
@@ -415,7 +455,7 @@ theorem fExecExt_budget (runtime : Runtime World) (p : Program) (s : State World
   case recvWaitForever => exact fExecWait_budget runtime s b _ _ _
   case nifStart =>
     try simp only [rb_world]
-    repeat' (first | rfl | exact fApply_budget runtime nifExports s b _ _ _ _ | fsplit)
+    repeat' (first | rfl | exact fApply_budget runtime nifExports nifFuns s b _ _ _ _ | fsplit)
   case landing => repeat' (first | rfl | fsplit)
 
 theorem fExec_budget (runtime : Runtime World) (p : Program) (s : State World) (b : Nat)

@@ -104,7 +104,7 @@ theorem Related.term (runtime : Runtime World) {source target : Program}
     | none => exact LockStep.stuck _
     | some values =>
       rw [readsAll found]
-      exact related.callExt runtime tables (fun notTail => resumes (.inl ⟨mode, rfl, notTail⟩))
+      exact related.callExt runtime tables closures (fun notTail => resumes (.inl ⟨mode, rfl, notTail⟩))
         (fun isTail => flat (.inr (.inr (by rw [isTail]; rfl))))
   | callClosure f args mode =>
     subst moved
@@ -131,7 +131,7 @@ theorem Related.term (runtime : Runtime World) {source target : Program}
         | none => exact LockStep.stuck _
         | some values =>
           rw [readsOne foundM, readsOne foundF, readsAll found]
-          exact related.apply runtime tables modVal funVal (fun notTail => resumes (.inl ⟨mode, rfl, notTail⟩))
+          exact related.apply runtime tables closures modVal funVal (fun notTail => resumes (.inl ⟨mode, rfl, notTail⟩))
             (fun isTail => flat (.inr (.inr (by rw [isTail]; rfl))))
   | checkReductions cost =>
     subst moved

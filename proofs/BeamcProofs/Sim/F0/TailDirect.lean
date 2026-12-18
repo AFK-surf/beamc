@@ -297,6 +297,7 @@ variable {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 post-state of the tail jump is the callee's boot state, from which its entry template completes
 the instance at its first boundary, the source having stepped into the callee's entry frame. -/
 theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
+    (exportsFree : ExportsApplyFree runtime code)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
@@ -348,7 +349,8 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thu
         have hexp' : code.exports m n vals.length = .function fc'.base := by rw [hl]; exact hexp
         subst hm
         simp only [FullSsa.step, State.currentModule, row', FullSsa.exec, FullSsa.execTerm, h,
-          callExt, State.charge, hc, invokeExport, hexp', enterCall, TracedStep.prepend,
+          callExt, State.charge, hc, invokeExport_of_not_apply _ _ _ _ _ (exportsFree _ _ _ _ hexp'),
+          invokeResolved, hexp', enterCall, TracedStep.prepend,
           List.append_nil, at_.stk]
         rfl
   have hlen : vals.length = args.length := by

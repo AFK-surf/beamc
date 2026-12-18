@@ -149,9 +149,9 @@ private theorem round_cursor {round : U32} {before : opt.OptRun} {fi : Usize}
   | start => rfl
   | step _ inside row _ ih => cases ih; exact row_stays inside row
 
-theorem round_checks {target : Program}
+theorem round_checks {contract : ProgramPassContract} {target : Program}
     (lowered : CoreToFullSsa.program (funIndex := none) output external = some target) :
-    ScalarRounds.StaticInput prepared external := by
+    ScalarRounds.StaticInput contract prepared external := by
   intro round initial before after fi history sweep inside row
   cases round_start history
   cases round_cursor sweep

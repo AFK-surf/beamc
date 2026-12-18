@@ -941,6 +941,10 @@ private theorem intBranchUnbox_runtimeReplayInputs {World : Type} (runtime : Run
       simp [intBranchUnboxBlk1] at hlt2
       interval_cases col <;> simp [intBranchUnboxBlk1] at hcol
     · simp [intBranchUnboxBlk2] at hcol
+  calleesNotApply :=
+    BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApply.of_arity (fun _ member => by
+      cases List.mem_singleton.mp member
+      constructor <;> simp) runtime
   float := by
     intro run fi f base code table _ hf _ row col blk dsts args fail hrow hcol
     have hfi : fi.val = 0 := by

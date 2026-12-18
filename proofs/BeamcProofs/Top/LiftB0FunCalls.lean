@@ -228,9 +228,9 @@ inductive ClosureCallee (runtime : Runtime World) (core : ssa.SsaProgram) [ProgO
     (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program) (s t : State World)
     (values : List FullVal) (fn : FullVal) : Prop
   | enters {entry targetEntry : Point} {passed : List FullVal} :
-      LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values (.closure fn)
         (.enter entry passed) →
-      LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.closure fn)
         (.enter targetEntry passed) →
       CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
         ⟨targetEntry, fun i => passed[i]?, [], none⟩ →
@@ -241,6 +241,28 @@ inductive ClosureCallee (runtime : Runtime World) (core : ssa.SsaProgram) [ProgO
       program.tables.exports m f values.length = .builtin →
       s.currentModule = t.currentModule →
       runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.isApply m f values.length = false →
+      ClosureCallee runtime core source program s t values fn
+  /-- The closure is the exported fun `erlang:apply/2,3`; both sides unwrap it into linked entries
+  (`APPLY-VIA-CALLFUN`). -/
+  | unwrapEnters {entry targetEntry : Point} {passed : List FullVal} {cost : Nat} {evs : Trace} :
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values (.closure fn)
+        (.unwrapped cost evs (.enter entry passed)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.closure fn)
+        (.unwrapped cost evs (.enter targetEntry passed)) →
+      CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
+        ⟨targetEntry, fun i => passed[i]?, [], none⟩ →
+      ClosureCallee runtime core source program s t values fn
+  /-- The closure is the exported fun `erlang:apply/2,3`; both sides unwrap it into a builtin that
+  returns (`APPLY-VIA-CALLFUN`). -/
+  | unwrapBuiltin {m f cost : Nat} {xs : List FullVal} {evs : Trace} {value : FullVal} {world : World}
+      {bifTrace : Trace} :
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values (.closure fn)
+        (.unwrapped cost evs (.builtin m f xs)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.closure fn)
+        (.unwrapped cost evs (.builtin m f xs)) →
+      s.currentModule = t.currentModule →
+      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
       ClosureCallee runtime core source program s t values fn
 
 set_option maxHeartbeats 1600000 in
@@ -357,10 +379,16 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
   | enters sourceResolves targetResolves calleeEntry =>
     exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
       calleeEntry)⟩
-  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked notApply =>
     subst isFn
     exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
-      (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
+      (by simpa [FullBeam.Src.read] using fnRead) funRead notApply) fetched sameModule sourceBuiltin targetBuiltin
+      invoked (resume _))⟩
+  | unwrapEnters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectUnwrapCall pair fetched sourceResolves targetResolves
+      (.resumeSingle _ saved) calleeEntry)⟩
+  | unwrapBuiltin sourceResolves targetResolves sameModule invoked =>
+    exact ⟨none, .placed site (.indirectUnwrapBuiltin pair fetched sourceResolves targetResolves sameModule
       invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
@@ -477,10 +505,16 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
   | enters sourceResolves targetResolves calleeEntry =>
     exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
       calleeEntry)⟩
-  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked notApply =>
     subst isFn
     exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
-      (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
+      (by simpa [FullBeam.Src.read] using fnRead) funRead notApply) fetched sameModule sourceBuiltin targetBuiltin
+      invoked (resume _))⟩
+  | unwrapEnters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectUnwrapCall pair fetched sourceResolves targetResolves
+      (.resumeSingle _ saved) calleeEntry)⟩
+  | unwrapBuiltin sourceResolves targetResolves sameModule invoked =>
+    exact ⟨none, .placed site (.indirectUnwrapBuiltin pair fetched sourceResolves targetResolves sameModule
       invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
@@ -508,9 +542,9 @@ theorem apply_call_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
     {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.apply m f)
+    (sourceResolves : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values (.apply m f)
       (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.apply m f)
+    (targetResolves : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.apply m f)
       (.enter targetEntry passed))
     (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
       ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
@@ -683,9 +717,9 @@ theorem apply_last_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
     {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.apply m f)
+    (sourceResolves : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values (.apply m f)
       (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.apply m f)
+    (targetResolves : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.apply m f)
       (.enter targetEntry passed))
     (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
       ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
@@ -810,9 +844,14 @@ theorem closure_tail_site {runtime : Runtime World} {source : LiftGuard.SourcePr
   cases callee with
   | enters sourceResolves targetResolves calleeEntry =>
     exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
-  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked notApply =>
     subst isFn
-    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked⟩
+    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked
+      notApply⟩
+  | unwrapEnters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectUnwrapCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  | unwrapBuiltin sourceResolves targetResolves sameModule invoked =>
+    exact ⟨_, .indirectUnwrapTailBuiltin pair fetched sourceResolves targetResolves sameModule invoked⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: `call_fun2` (178) on an X register in tail position, at a frame placement.** Before a `return`
@@ -887,9 +926,14 @@ theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceP
   cases callee with
   | enters sourceResolves targetResolves calleeEntry =>
     exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
-  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked notApply =>
     subst isFn
-    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked⟩
+    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked
+      notApply⟩
+  | unwrapEnters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectUnwrapCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  | unwrapBuiltin sourceResolves targetResolves sameModule invoked =>
+    exact ⟨_, .indirectUnwrapTailBuiltin pair fetched sourceResolves targetResolves sameModule invoked⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: a non-tail `call_fun` (75) of a local closure inside a `try`, at a frame placement.** The
@@ -998,7 +1042,7 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
     rw [← site.registers.1 n.val xBank closure bound]
     exact fnRead
   have clear := site.handlers.2.1
-  have callSite : ProtectedCallSite source program s t target (values ++ captures) ⟨m, sourcePc⟩ ⟨m, targetPc⟩
+  have callSite : ProtectedCallSite runtime source program s t target (values ++ captures) ⟨m, sourcePc⟩ ⟨m, targetPc⟩
       (CoreToFullSsa.slot site.entry.params.val d) none
       [.evFunCall (.local m index values.length) values] [.evFunCall (.local m index values.length) values] :=
     .localClosure m index sourcePc targetPc _ sourceAt fetched valuesRead (reads.trans valuesRead)

@@ -31,7 +31,9 @@ inductive CallSite (p : Program) (s : State World) (operands : List Operand) : P
 The inlined target retains its existing frame. -/
 theorem CallSite.enter {p : Program} {s : State World} {operands : List Operand} {point : Point}
     (site : CallSite p s operands point) (runtime : Runtime World)
-    {values : List FullVal} (read : operands.mapM (Operand.read s.frame.regs) = some values) :
+    {values : List FullVal} (read : operands.mapM (Operand.read s.frame.regs) = some values)
+    (notApply : ∀ m n dsts, CoreToFullSsa.codeAt p s = some (.control (.callImport m n operands (.keepMany dsts))) →
+      runtime.isApply m n values.length = false) :
     ∃ (saved : Continuation) (entered : State World),
       ControlStep runtime p s 1 entered ∧ entered.frame.point = point ∧
       entered.frame.regs = (fun slot => values[slot]?) ∧
@@ -71,7 +73,8 @@ theorem CallSite.enter {p : Program} {s : State World} {operands : List Operand}
         saved :: s.stack, (s.charge runtime 1).2.process⟩
     refine ⟨saved, entered, ⟨?_, rfl⟩, rfl, rfl, rfl, rfl⟩
     rw [step_at _ code]
-    simp only [exec, execTerm, read, callExt, invokeExport, linked, enterCall,
+    simp only [exec, execTerm, read, callExt,
+      invokeExport_of_not_apply _ _ _ _ _ (notApply m n dsts code), invokeResolved, linked, enterCall,
       TracedStep.prepend, List.append_nil]
     rfl
 
