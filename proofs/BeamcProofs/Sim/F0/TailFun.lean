@@ -24,7 +24,10 @@ every step the row allows, the call emits no event and
   exception (`[.evExit e]` / `.exited e`).
 
 **Named premises**: `funcAtZero` (`0` is no x-entry: the layout of `FUNINDEX-OF-IMAGE`'s image,
-as `xretNotEntry` for `beamc_xret`), `FullReprFunctional`, and the closure's function being the
+as `xretNotEntry` for `beamc_xret`), `notLegacy` (the source fun is no `.legacy` one: a legacy fun
+only comes from ETF decoding, and a certified program's closures are built only by its own
+`MakeFun`, META-LOAD `ValidEntryValue.localFun`; `RowSem.applyFun` has no step for a non-local
+fun either), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the closure's function being the
 source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that follows). `ApplyFun`'s admission
 (`CERTIFIED_RT_THUNKS`) stays closed (`U-LOAD-CLOSURE-KEY`, `U-RT-FUN-ROWS`).
 -/
