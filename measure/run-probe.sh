@@ -2,8 +2,8 @@ set -u
 W0=$(pwd); OTP=$HOME/.cache/shelf/otp-29.1.2/erlang; export PATH=$OTP/bin:$HOME/.cargo/bin:$PATH
 B=$W0/target/release/beamc; O=$W0/out2; rm -rf "$O"; mkdir -p "$O/in"
 [ -x "$B" ] || { echo "no beamc"; exit 1; }
-tar xzf probe.tgz -C "$O/in" && (cd "$O/in" && erlc sfcut.erl sfcutf.erl) || exit 1
-for prog in sfcut sfcutf; do for mode in strict cut; do
+tar xzf probe.tgz -C "$O/in" && (cd "$O/in" && erlc *.erl) || exit 1
+for prog in ${PROGS:-sfcut sfcutf}; do for mode in strict cut; do
   flag=(); [ $mode = cut ] && flag=(--cut-switch)
   d=$O/$mode-$prog; mkdir -p $d
   ( cd $d && MEASURE_KEEP_DIR=$d "$B" --certified "${flag[@]}" --target x86_64-linux --emit exe --runtime $W0/out/libbeamrt.a --entry $prog:main/0 -o $d/$prog.exe "$O/in/$prog.beam" > $d/build.log 2>&1; echo "rc=$?" >> $d/build.log )
