@@ -366,4 +366,123 @@ theorem query_run {runtime : Runtime World} {program : LiftSsaExt.Program} {s : 
 
 end Run
 
+/-! ## The rows at a placed `nif_start`
+
+At a frame placement on `nif_start` the dispatch is `lift_nif_start`'s (`dispatch_nif_start`); the
+placed row's emitted form is the prefix row with the query rows and the `Branch` (it is closed by
+the dispatch, `LiftClosedRows.closed_row_final`), the `nif` row is final too, and the cursor stands
+on the fresh `cont` row (`placed_rows`). -/
+
+section Placed
+
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows in
+/-- The dispatch of `nif_start` (179) is `lift_nif_start`'s. -/
+theorem dispatch_nif_start {state after : FnLift} {input : LiftInput} {idx b skip : Usize}
+    {ins : beam.BeamInstr} (found : input.m.code.val[idx.val]? = some ins) (opcode : ins.opcode = 179#u16)
+    (run : FnLift.lift_instr state input idx b = ok (.Ok skip, after)) :
+    FnLift.lift_nif_start state input idx = ok (.Ok (), after) ∧ skip.val = 0 := by
+  unfold FnLift.lift_instr at run
+  obtain ⟨ins', indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, insEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexed
+  have atIdx : input.m.code.val[idx.val]? = some ins' := by
+    rw [insEq]; exact List.getElem?_eq_getElem inside
+  obtain rfl := Option.some.inj (atIdx.symm.trans found)
+  rw [opcode] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, metaRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold FnLift.lift_metadata at metaRun
+  reduce_at metaRun
+  obtain ⟨⟨r', s2⟩, nifRun, metaRun⟩ := (bind_eq_ok _ _ _).mp metaRun
+  cases r' with
+  | Err e =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at metaRun
+    obtain ⟨rfl, rfl⟩ := metaRun
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok u =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at metaRun
+    obtain ⟨rfl, rfl⟩ := metaRun
+    simp [core.result.Result.Insts.CoreOpsTry.branch] at run
+    obtain ⟨rfl, rfl⟩ := run
+    exact ⟨nifRun, rfl⟩
+
+/-- The rows before an emission position include every row of the function's start. -/
+theorem start_rows_le {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+    {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
+    lifted.start.blocks.val.length ≤ state.blocks.val.length := by
+  obtain ⟨_, blockIn, blockOut, start, finish, path, run, _, suffix, started, before, after, last⟩ := emission
+  obtain ⟨number, numberAt, cursor, sameRows⟩ := LiftClosedRows.block_start_cursor started
+  have walked := (LiftEmissionGrowth.emission_steps_grow before).rows.length_le
+  have prefixRows := (LiftEmissionGrowth.function_steps_grow path).2.2.length_le
+  dsimp only at walked prefixRows
+  rw [sameRows] at walked
+  omega
+
+/-- **The rows of a placed `nif_start`.** -/
+theorem placed_rows {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
+    (site : FramePlacement core s t) {stop skip : Usize} {after : FnLift}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (run : FnLift.lift_nif_start site.state site.lifted.input site.bytecode = ok (.Ok (), after))
+    (narrow : site.state.fi.arity.val < 256) (noHandler : site.state.hstack.val = [])
+    (valsFit : site.state.val_types.val.length + 4 < 2 ^ 32)
+    (rowsFit : site.state.blocks.val.length + 2 < 2 ^ 32)
+    (fits : site.lifted.emitted.blocks.val.length < 2 ^ 32) :
+    ∃ (ids : alloc.vec.Vec ssa.ValId) (mv fv av loaded : ssa.ValId) (arity : I64)
+      (dsts args : alloc.vec.Vec ssa.ValId) (nif cont : U32) (instrs : alloc.vec.Vec ssa.SsaInstr),
+      FnLift.x_args site.state site.lifted.input site.state.fi.arity site.bytecode = ok (.Ok ids) ∧
+      arity.val = site.state.fi.arity.val ∧
+      mv.val = site.state.val_types.val.length ∧ fv.val = mv.val + 1 ∧ av.val = mv.val + 2 ∧
+      loaded.val = mv.val + 3 ∧ dsts.val = [loaded] ∧ args.val = [mv, fv, av] ∧
+      instrs.val = site.prefixRow.instrs.val ++ [.ConstAtom mv site.lifted.input.mc.mod_atom,
+        .ConstAtom fv site.state.fi.fun_atom, .ConstSmall av arity, .Prim dsts .NifStart args none] ∧
+      nif.val = site.state.blocks.val.length ∧ cont.val = site.state.blocks.val.length + 1 ∧
+      after = { site.state with val_types := after.val_types, blocks := after.blocks, cur := some cont } ∧
+      after.val_types.val = site.state.val_types.val ++ [.Term, .Term, .Term, .Bool] ∧
+      site.original =
+        { site.prefixRow with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) } ∧
+      site.lifted.emitted.blocks.val[nif.val]? = some { LiftExcEdge.newRow nif with term := .TailCallApply mv fv ids } ∧
+      after.blocks.val[cont.val]? = some (LiftExcEdge.newRow cont) ∧
+      ∃ contRow, site.lifted.emitted.blocks.val[cont.val]? = some contRow := by
+  obtain ⟨ids, mv, fv, av, loaded, arity, dsts, args, nif, cont, instrs, xRun, arityVal, mvEq, fvEq, avEq,
+    loadedEq, dstsEq, argsEq, instrsEq, nifVal, contVal, afterEq, typesEq, blocksEq⟩ :=
+    lift_nif_start_query run narrow noHandler site.active site.prefixAt valsFit rowsFit
+  have inside := (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have afterLen : after.blocks.val.length = site.state.blocks.val.length + 2 := by
+    rw [blocksEq]; simp
+  have curAfter : after.cur = some cont := by rw [afterEq]
+  have away : ∀ c : U32, c.val ≠ cont.val → after.cur ≠ some c := by
+    intro c ne same
+    rw [curAfter] at same
+    exact ne (congrArg UScalar.val (Option.some.inj same)).symm
+  -- the placed row is closed
+  have curRow : after.blocks.val[site.current.val]? = some
+      { site.prefixRow with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) } := by
+    rw [blocksEq, List.getElem?_append_left (by simpa using inside), List.getElem?_set_self inside]
+  have currentFinal := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (away _ (by omega)) (by omega) fits
+  rw [site.originalAt, curRow] at currentFinal
+  -- the `nif` row is final
+  have startLe := start_rows_le site.lifted site.emission
+  have nifAfter : after.blocks.val[nif.val]? = some { LiftExcEdge.newRow nif with term := .TailCallApply mv fv ids } := by
+    rw [blocksEq, List.getElem?_append_right (by simp [nifVal]), nifVal]
+    simp
+  have nifFinal := LiftClosedRows.row_final site.lifted site.emission (.inr (by omega)) site.active stopAt within
+    dispatch (away _ (by omega)) (by omega) fits
+  rw [nifAfter] at nifFinal
+  -- the `cont` row
+  have contAfter : after.blocks.val[cont.val]? = some (LiftExcEdge.newRow cont) := by
+    rw [blocksEq, List.getElem?_append_right (by simp [contVal]), contVal]
+    simp
+  obtain ⟨_, _, emissionAfter⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  obtain ⟨contRow, contAt, _, _⟩ := (site.lifted.emitsIn_retained emissionAfter).1 _ _ contAfter
+  exact ⟨ids, mv, fv, av, loaded, arity, dsts, args, nif, cont, instrs, xRun, arityVal, mvEq, fvEq, avEq,
+    loadedEq, dstsEq, argsEq, instrsEq, nifVal, contVal, afterEq, typesEq, (Option.some.inj currentFinal).symm,
+    nifFinal, contAfter, contRow, contAt⟩
+
+end Placed
+
 end BeamcProofs.Top.LiftNifStart
