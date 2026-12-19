@@ -27,11 +27,13 @@ open BeamcCore.CertCheck
 
 /-- A branch that stops the walk (`running = false`) is no silent iteration. -/
 local macro "stops" h:ident : tactic =>
-  `(tactic| (ok_inj $h:ident; exact absurd $h:ident.2.2.2.2 (by simp)))
+  `(tactic| first
+    | (ok_inj $h:ident; first | done | exact absurd $h:ident.2.2.2.2 (by simp))
+    | (split at $h:ident <;> (ok_inj $h:ident; first | done | exact absurd $h:ident.2.2.2.2 (by simp))))
 
 /-- A silent iteration's cursor moves to the step's `next`. -/
 local macro "moves" h:ident hs:ident : tactic =>
-  `(tactic| (ok_inj $h:ident; obtain ⟨-, -, rfl, -, -⟩ := $h:ident; exact ⟨_, $hs:ident, rfl⟩))
+  `(tactic| (ok_inj $h:ident; obtain ⟨-, -, hc, -, -⟩ := $h:ident; exact ⟨_, $hs:ident, by rw [← hc]⟩))
 
 /-- **A silent iteration moves the cursor to the step's `next`.** -/
 theorem body_silent_next {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -70,15 +72,11 @@ theorem body_silent_next {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · stops h
       split at h
-      · split at h
-        · stops h
-        · stops h
+      · stops h
       · peel_bind h as ⟨b, ar2, st2⟩
         try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
         split at h
-        · split at h
-          · stops h
-          · stops h
+        · stops h
         · stops h
     · peel_bind h as ⟨b, ar1, st1⟩
       try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
