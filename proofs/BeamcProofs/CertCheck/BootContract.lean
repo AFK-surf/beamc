@@ -19,6 +19,8 @@ CUT-P-BOOT):
 - `hk` / `hfacts`: the entry contract's locations are `EntryLocR` and its invariant has no facts
   (`startRun_entry`).
 - `hP` / `hw`: each parameter's word represents its src value (`BootOk.argsRepr`).
+- `hwc`: a parameter at `CtxWord off` (`cut_abi` past the register arguments) has its word at
+  `[ctx + off]` (G7's `BootCtxArgs`, BOOT-ARGS-CTXWORDS).
 - `hcsr`: the entry CSRs are the machine's registers.
 - `hrg`: the entry regions lie in the machine's zones (V2, `MachEv.Init`).
 - `hcb`, `hcr`, `hty`, `hlitT`: the entry cut is block 0; `ConstRegs` at `(0, 0)`; the initial
@@ -106,6 +108,9 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       BeamcProofs.Sim.LaneRepr pin.view t (w u) x)
     (hw : ∀ (u : U32) (j : Nat) (r : U32), ps[j]? = some u → X.abi.arg_locs.val[j]? = some (.Reg r) →
       (Reads.ofState σt.m).reg r.val = w u.val)
+    (hwc : ∀ (u : U32) (j : Nat) (off : U32), ps[j]? = some u →
+      X.abi.arg_locs.val[j]? = some (.CtxWord off) →
+      (Reads.ofState σt.m).mem.read64 (pin.ctx + BitVec.ofNat 64 off.val) = w u.val)
     (hcsr : ∀ k : Nat, k < 256 → entryCsr k = (Reads.ofState σt.m).reg k)
     (hrg : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
@@ -150,7 +155,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   let d := R.reg X.abi.heap_reg.val
   obtain ⟨Zn, hz⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
   have coh := boot_cohAtE_entry (Zn := Zn) (R := R) (E := E) (ρ := ρ0) (φ := φ0) (w := w) (d := d)
-    (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw
+    (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw hwc
     (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl hz
     hterms
   have htyp : EnvTyped X.f Es := by
