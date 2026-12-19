@@ -530,18 +530,24 @@ theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site :
       site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction := by
     intro i instruction listed
     rw [shape]
-    simpa [instrsEq] using listed
+    show instrs.val[_]? = _
+    rw [instrsEq, List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
+    exact listed
   obtain ⟨b0, l0, f0⟩ := site.fetch_data_instruction projected located fits (emitted 0 _ rfl)
     (by simp [ssa.verify.instr_edge])
-  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation])
+  rw [LiftSsaExt.Program.lower_reference (body := .prim ⟨.move, [.constant (.atom site.lifted.input.mc.mod_atom.val)],
+      [CoreToFullSsa.slot site.entry.params.val mv], none⟩) (by simp [CoreToFullSsa.instr, operation])
     (by simp [ssa.verify.instr_edge])] at l0
   obtain ⟨b1, l1, f1⟩ := site.fetch_data_instruction projected located fits (emitted 1 _ rfl)
     (by simp [ssa.verify.instr_edge])
-  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation])
+  rw [LiftSsaExt.Program.lower_reference (body := .prim ⟨.move, [.constant (.atom site.state.fi.fun_atom.val)],
+      [CoreToFullSsa.slot site.entry.params.val fv], none⟩) (by simp [CoreToFullSsa.instr, operation])
     (by simp [ssa.verify.instr_edge])] at l1
   obtain ⟨b2, l2, f2⟩ := site.fetch_data_instruction projected located fits (emitted 2 _ rfl)
     (by simp [ssa.verify.instr_edge])
-  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation, smallValue, valueType, avTerm])
+  rw [LiftSsaExt.Program.lower_reference (body := .prim ⟨.move, [.constant (.int arity.val)],
+      [CoreToFullSsa.slot site.entry.params.val av], none⟩)
+    (by simp [CoreToFullSsa.instr, operation, smallValue, valueType, avTerm])
     (by simp [ssa.verify.instr_edge])] at l2
   obtain ⟨b3, l3, f3⟩ := site.fetch_data_instruction projected located fits (emitted 3 _ rfl)
     (by simp [ssa.verify.instr_edge])
