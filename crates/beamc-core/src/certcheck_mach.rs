@@ -8850,7 +8850,7 @@ mod cut_tests {
     fn program_header_is_the_lowered_programs() {
         let t = crate::Target::LinuxX86_64;
         let low = one_fn_low(0);
-        assert_eq!(path_check::cut_header(&low, &one_fn_mach()), (0, VALID));
+        assert_eq!(path_check::cut_header(&low, &one_fn_mach()), (0, crate::opt_verify::VALID));
         // The header holds, so the check stops later (no certificate).
         let past = check_program_cut(&low, t, &one_fn_mach(), &[]).1;
         assert!(past != CUT_HEADER && past != CUT_EXPORT_ARITY);
@@ -8873,7 +8873,7 @@ mod cut_tests {
 
         let mut good = one_fn_low(0);
         good.exports.push((0, 1, 0, crate::ssa::FuncId(0)));
-        assert_eq!(path_check::cut_header(&good, &one_fn_mach()), (0, VALID));
+        assert_eq!(path_check::cut_header(&good, &one_fn_mach()), (0, crate::opt_verify::VALID));
     }
 
     /// The function count bound: `CUT_MAX_FUNCS` is `u32::MAX - 24`, and the header check
