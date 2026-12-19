@@ -246,18 +246,39 @@ theorem opaqueFlagsCond_sub {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
 
 /-! ### Several substitutions (`resolve_all`: a barrier's arguments, an end's operands) -/
 
-/-- What the step lemmas need of the arena they end in. -/
+/-- `arena_facts_ok`'s check (1) on the value nodes (`kids_needed` of `Op` / `Fails`; LV 12-19
+FIN-PRE-OF-FACTS): every operand is `NONE` or an earlier node, and the operand that is always there
+is not `NONE`: the arity of `Op(OP_MAKE_TUPLE, list, Int n)` (whose element list is `NONE` for the
+empty tuple), the first operand of any other `Op` and of `Fails`. With `Arena.WF (wArena ar)` (the
+machine nodes) this is B3's `KidsIn` and the value side's `Arena.WF` (`FinPre.lean`). -/
+def ValKids (ar : Arena) : Prop :=
+  ∀ (i : Nat) (o : U16) (a b : U32),
+    (ar.nodes.val[i]? = some (.Op o a b) →
+      (a ≠ ssa_sym.sym.NONE → a.val < i) ∧ (b ≠ ssa_sym.sym.NONE → b.val < i) ∧
+      (o.val = 14 → b ≠ ssa_sym.sym.NONE) ∧ (o.val ≠ 14 → a ≠ ssa_sym.sym.NONE)) ∧
+    (ar.nodes.val[i]? = some (.Fails o a b) →
+      (a ≠ ssa_sym.sym.NONE → a.val < i) ∧ (b ≠ ssa_sym.sym.NONE → b.val < i) ∧
+      a ≠ ssa_sym.sym.NONE)
+
+/-- `ValKids` holds of every prefix (the arena only appends). -/
+theorem ValKids.of_prefix {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) (h : ValKids ar') :
+    ValKids ar := fun i o a b =>
+  ⟨fun hi => (h i o a b).1 (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
+    fun hi => (h i o a b).2 (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)⟩
+
+/-- What the step lemmas need of the arena they end in: what `arena_facts_ok` checks of the final
+arena of a `check_mach` run (`certcheck_mach.rs`), and no overflow. -/
 def Facts (ar : Arena) : Prop :=
   Arena.WF (wArena ar) ∧ FreshUnique (wArena ar) ∧ ar.overflow = false ∧
-    ar.nodes.val.length ≤ 4294967295
+    ar.nodes.val.length ≤ 4294967295 ∧ ValKids ar
 
 theorem facts_back {a b : Arena × MState} (s : Step a b) (h : Facts b.1) : Facts a.1 := by
-  obtain ⟨wf, fu, no, sm⟩ := h
+  obtain ⟨wf, fu, no, sm, vk⟩ := h
   have pre := wArena_prefix s.1.1
   refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
     fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
       (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_,
-    le_trans s.1.1.length_le sm⟩
+    le_trans s.1.1.length_le sm, vk.of_prefix s.1.1⟩
   cases ho : a.1.overflow
   · rfl
   · have := s.1.2 ho; rw [no] at this; cases this
@@ -366,7 +387,7 @@ theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
           T.overflow = false → T.nodes.val.length ≤ 4294967295 → Arena.WF (wArena T) →
           MachTree (wArena T) n.val → BeamcProofs.CertCheck.LiveStep.ReachL E.live (wArena T) r.val) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have ss := (substS R h).1
   obtain ⟨ba', -⟩ := ss.2 ba no
   obtain ⟨-, E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, hci, hcm⟩ :=
@@ -466,7 +487,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, fv, flv, rfl, rfl⟩ :=
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h
@@ -695,11 +716,12 @@ theorem grow_trans {a b c : Arena × MState} (h1 : Grow a b) (h2 : Grow b c) : G
   ⟨h1.1.trans h2.1, fun h => h2.2 (h1.2 h)⟩
 
 theorem facts_back' {a b : Arena × MState} (g : Grow a b) (h : Facts b.1) : Facts a.1 := by
-  obtain ⟨wf, fu, no, sm⟩ := h
+  obtain ⟨wf, fu, no, sm, vk⟩ := h
   have pre := wArena_prefix g.1
   refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
     fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
-      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm⟩
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm,
+    vk.of_prefix g.1⟩
   cases ho : a.1.overflow
   · rfl
   · have := g.2 ho; rw [no] at this; cases this

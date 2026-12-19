@@ -202,7 +202,7 @@ theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
       ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) :
     CohAt Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar', st) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have stp := BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g
   have ss : SStep (ar, st) (ar', st) := sstep_same stp rfl
   obtain ⟨ba', -⟩ := ss.2 ba no
@@ -323,7 +323,7 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
       ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
     CohAt Zn' R' hv' cm ma vn pin lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have out := FinishBarrier.finish_barrier_spec h (fun stp c1 ar1 st1 ws hs hg => by
     obtain ⟨-, -, rfl⟩ := barrierGc_nc hg (nc stp hs)
     exact ba.1)

@@ -210,7 +210,7 @@ theorem liveCover_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena �
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
       BeamcProofs.CertCheck.Live.LiveCover (wArena a.1) E a.2 := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, opq, cv, -, -, -⟩ := c
-  obtain ⟨wf, -, no, sm⟩ := fa
+  obtain ⟨wf, -, no, sm, -⟩ := fa
   exact ⟨E, ρ, φ, hc, opq, fun x hx y hy hv =>
     cv x (.inl hx) a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
 
@@ -221,7 +221,7 @@ theorem lits_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MSt
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ LitsTrue ρ lits ∧
       BeamcProofs.CertCheck.Live.LitsLive (wArena a.1) E lits := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, lt, ll, -⟩ := c
-  obtain ⟨wf, -, no, sm⟩ := fa
+  obtain ⟨wf, -, no, sm, -⟩ := fa
   exact ⟨E, ρ, φ, hc, lt, fun p hp y hy hv =>
     ll p hp a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
 
