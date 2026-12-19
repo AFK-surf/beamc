@@ -463,15 +463,15 @@ theorem placed_rows {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachin
       { site.prefixRow with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) } := by
     rw [blocksEq, List.getElem?_append_left (by simpa using inside), List.getElem?_set_self inside]
   have currentFinal := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
-    (away _ (by omega)) (by omega) fits
+    (away site.current (by omega)) (by omega) fits
   rw [site.originalAt, curRow] at currentFinal
   -- the `nif` row is final
   have startLe := start_rows_le site.lifted site.emission
   have nifAfter : after.blocks.val[nif.val]? = some { LiftExcEdge.newRow nif with term := .TailCallApply mv fv ids } := by
     rw [blocksEq, List.getElem?_append_right (by simp [nifVal]), nifVal]
     simp
-  have nifFinal := LiftClosedRows.row_final site.lifted site.emission (.inr (by omega)) site.active stopAt within
-    dispatch (away _ (by omega)) (by omega) fits
+  have nifFinal := LiftClosedRows.row_final (current := nif) site.lifted site.emission (.inr (by omega))
+    site.active stopAt within dispatch (away nif (by omega)) (by omega) fits
   rw [nifAfter] at nifFinal
   -- the `cont` row
   have contAfter : after.blocks.val[cont.val]? = some (LiftExcEdge.newRow cont) := by
