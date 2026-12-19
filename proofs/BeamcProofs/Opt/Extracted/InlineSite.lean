@@ -74,7 +74,8 @@ private theorem splice_layout {program result : ssa.SsaProgram} {functions : Fun
       index.val < row.instrs.val.length)
     (run : splice program functions facts caller block index callee map entryHasPreds dests jumpArgs =
       ok (true, result, updated)) :
-    Nonempty (Splice functions facts caller block index callee map entryHasPreds dests jumpArgs result.functions updated) := by
+    Nonempty (Splice functions facts caller block index callee map entryHasPreds dests jumpArgs result.functions updated) ∧
+      result = { program with functions := result.functions } := by
   unfold splice at run
   obtain ⟨⟨f, writeFn⟩, fn, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨contId, contCast, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -142,7 +143,7 @@ private theorem splice_layout {program result : ssa.SsaProgram} {functions : Fun
   refine ⟨⟨f, row, atCaller, atRow, contId, base,
     (Result.ok_injective (by simpa only [lift] using contCast)).symm,
     baseId, head, tail, prefixCode, copied, withContinuation, ?_, blockMap, numbers,
-    withCallee, copy_history emission, tails⟩⟩
+    withCallee, copy_history emission, tails⟩, rfl⟩
   rw [push_ok _ _ _ pushed]
   simp [rows, blank, alloc.vec.Vec.set_val_eq, List.set_set]
 
@@ -191,6 +192,8 @@ structure Selected (program output : ssa.SsaProgram) (inputFacts outputFacts : o
   wiring : EntryWiring callee.blocks args fresh entryHasPreds map jumpArgs
   result : Splice allocated allocatedFacts caller block index callee map entryHasPreds dsts jumpArgs
     output.functions outputFacts
+  /-- Inlining rewrites only the function vector. -/
+  metadata : output = { program with functions := output.functions }
 
 private theorem selected_layout {program output : ssa.SsaProgram} {facts outputFacts : opt.facts.Facts}
     {caller calleeIndex block index : Usize} {callee : ssa.SsaFunction} {dsts args : Values}
@@ -219,8 +222,8 @@ private theorem selected_layout {program output : ssa.SsaProgram} {facts outputF
       (run : splice program allocated allocatedFacts caller block index callee map entry dsts jumpArgs =
         ok (true, output, outputFacts)) :
       Nonempty (Selected program output facts outputFacts caller calleeIndex block index callee dsts args) := by
-    obtain ⟨layout⟩ := splice_layout bound run
-    exact ⟨⟨allocated, allocatedFacts, fresh, entry, map, jumpArgs, history, pred, choice, layout⟩⟩
+    obtain ⟨⟨layout⟩, metadata⟩ := splice_layout bound run
+    exact ⟨⟨allocated, allocatedFacts, fresh, entry, map, jumpArgs, history, pred, choice, layout, metadata⟩⟩
   cases entryHasPreds
   · simp only [Bool.false_eq_true, ↓reduceIte] at run
     obtain ⟨entry, read, run⟩ := (bind_eq_ok _ _ _).mp run

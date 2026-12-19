@@ -25,6 +25,9 @@ structure StaticInput (contract : ProgramPassContract) {p output : ssa.SsaProgra
   prepareLowered : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some preparedCode
   inlineKeys : inlineMode.inlineInput execution.foldChecked external
   fold : OptFold.StaticInput contract execution.begun external
+  /-- `NO-APPLY-FACT-NOT-THREADED` (optimizer half): one fact on the optimizer's input; every
+  stage reads it on its own input through `Fold.ExportsWithin`. -/
+  callees : BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder contract p
   inlineTco : inlineMode.tcoInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
   rounds : ScalarRounds.StaticInput contract execution.prepared external
@@ -94,7 +97,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   have begun := (execution.begin_lowering external).trans before
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
   obtain ⟨foldedCode, foldedLowered, folded⟩ := OptFold.cleanup_history_stage (contract := contract)
-    phases begun outside checked.fold
+    phases begun outside checked.fold (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within checked.callees execution.begin_exports_within)
   have foldCode : CoreToFullSsa.program (funIndex := none) execution.folded.p external = some checked.foldedCode := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using checked.foldLowered
   have sameFolded := Option.some.inj (foldedLowered.symm.trans foldCode)
@@ -112,6 +115,8 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   have roundStages := ScalarRounds.finish_history_of_reached reached
   obtain ⟨finishCode, atFinish, rounds⟩ := ScalarRounds.finish_history_sound (contract := contract)
     roundStages checked.prepareLowered outside checked.rounds preparedSpecs
+    (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within checked.callees
+      (ExportsKept.prepared execution))
   have foldedToCheckpoint : ProductionOptStage contract source checked.foldedCode :=
     sameFolded ▸ folded.toProductionOptStage
   have earlier : ProductionOptStage contract source finishCode :=

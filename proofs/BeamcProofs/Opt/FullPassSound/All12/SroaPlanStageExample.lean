@@ -60,6 +60,7 @@ private theorem execution_checks {contract : ProgramPassContract} {source target
     prepareLowered := atPrepare.symm ▸ after
     inlineKeys := InlineTco.CheckedKeys.of_empty (atFoldChecked.symm ▸ (show folded.keys.val = [] from rfl))
     fold := atBegin.symm ▸ fold_checks (contract := contract) before
+    callees := Fold.ExportsNotApplyUnder.of_arity (by decide)
     inlineTco := atFoldChecked.symm ▸ tco_checks before
     specialize := ⟨atSpecialize.symm ▸ (show replaced.specs.val = [] from rfl),
       atInlineChecked.symm ▸ (fun _ => ⟨plan_ready, function_ids, verified_input, plan_room⟩)⟩
