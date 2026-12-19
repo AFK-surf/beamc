@@ -439,11 +439,19 @@ fn elf_bytes(obj: &[u8], shoff: usize, shnum: usize, i: usize) -> Option<Vec<u8>
     let s = shoff + i * 64;
     let ty = rd32(obj, s + 4)?;
     let flags = rd64(obj, s + 8)?;
-    if ty == 8 || flags & 0x800 != 0 {
+    if ty == 8 || flags & 0x800 != 0 || !placed_flags_ok(flags) {
         return None;
     }
     let (off, size) = elf_range(obj, shoff, i)?;
     Some(obj[off..off + size].to_vec())
+}
+
+/// Section flags `flags` of a section the linker places as one piece at its own address: allocated
+/// (`SHF_ALLOC`), and not mergeable (`SHF_MERGE`, which lets the linker split and deduplicate it),
+/// not in a group (`SHF_GROUP`, which a linker may discard as a COMDAT duplicate) and not excluded
+/// (`SHF_EXCLUDE`). `TCB-LINK`'s `LINK-DATA` (b) rests on this check.
+fn placed_flags_ok(flags: usize) -> bool {
+    (flags & 0x2 != 0) && (flags & 0x10 == 0) && (flags & 0x200 == 0) && (flags & 0x8000_0000 == 0)
 }
 
 /// The NUL-terminated UTF-8 name at `at` (bounded by `end`). An explicit `match` (not
@@ -683,7 +691,7 @@ fn elf_bss_size(obj: &[u8], shoff: usize, shnum: usize, i: usize) -> Option<usiz
         return Some(0);
     }
     let sh = shoff + i * 64;
-    if rd32(obj, sh + 4) != Some(8) {
+    if rd32(obj, sh + 4) != Some(8) || !placed_flags_ok(rd64(obj, sh + 8)?) {
         return None;
     }
     let size = rd64(obj, sh + 0x20)?;
@@ -712,9 +720,16 @@ fn elf_target(machine: usize) -> Option<crate::Target> {
 /// else than a well-formed ELF64 little-endian object (Mach-O included): the caller rejects.
 pub fn data_view(obj: &[u8]) -> Option<ObjView> {
     let (shoff, shnum, shstrndx) = elf_header(obj)?;
+    // A relocatable object (`ET_REL`): the linker places its sections.
+    if rd16(obj, 0x10)? != 1 {
+        return None;
+    }
     let machine = rd16(obj, 0x12)?;
     let target = elf_target(machine)?;
     let s = elf_sections(obj, shoff, shnum, shstrndx)?;
+    if s.text != shnum && !placed_flags_ok(rd64(obj, shoff + s.text * 64 + 8)?) {
+        return None;
+    }
     let rodata = elf_bytes(obj, shoff, shnum, s.rodata)?;
     let relro = elf_bytes(obj, shoff, shnum, s.relro)?;
     let bss_size = elf_bss_size(obj, shoff, shnum, s.bss)?;
