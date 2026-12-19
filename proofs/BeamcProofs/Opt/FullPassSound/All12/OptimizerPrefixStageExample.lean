@@ -96,5 +96,6 @@ theorem self_tail_call_prefix (contract : ProgramPassContract) :
       exact fold_checks before
     · rw [atFold]
       exact InlineTcoExample.checked_fixture after
+    · exact Fold.ExportsNotApplyUnder.of_arity (by decide)
 
 end BeamcProofs.Opt.FullPassSound.OptimizerPrefixExample

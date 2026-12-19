@@ -47,6 +47,7 @@ theorem fixture_checks_of_runs {contract : ProgramPassContract} {plan : witness.
     prepareLowered := atPrepare.symm ▸ between
     inlineKeys := InlineTco.CheckedKeys.of_empty (atFold.symm ▸ (show folded.keys.val = [] from rfl))
     fold := atBegin.symm ▸ OptimizerPrefixExample.fold_checks (contract := contract) before
+    callees := Fold.ExportsNotApplyUnder.of_arity (by decide)
     inlineTco := atFold.symm ▸ InlineTcoExample.checked_fixture between
     specialize := ⟨atSpecialize.symm ▸ (show converted.specs.val = [] from rfl),
       fun different => (different noPlans).elim⟩

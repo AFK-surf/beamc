@@ -64,10 +64,9 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open BeamcCore.Opt BeamcProofs.Spec
 
-/-- **Named premise (`NO-APPLY-FACT-NOT-THREADED`, OPEN, owner G7).** Under the pass contract, no
-linked callee of the program is `erlang:apply/2,3` to the runtime (`CalleesNotApply`). Discharge:
-thread the lifter's shadowing facts (a program's `erlang:apply/2,3` export is shadowed since #1649:
-`source_export_not_apply`, `core_exports_not_shadowed`) here with the contract's atom table (`BuiltinReturns`: `runtime.atomNames = atoms`). -/
+/-- Under the pass contract, no linked callee of the program is `erlang:apply/2,3` to the runtime
+(`CalleesNotApply`). The optimizer stages derive it from `Fold.ExportsNotApplyUnder` on the
+optimizer's input (`Fold.ExportsNotApplyUnder.callees` and `.within`, `NO-APPLY-FACT-NOT-THREADED`). -/
 def ContractCalleesNotApply (contract : ∀ {World : Type}, Runtime World → Prop) (p : ssa.SsaProgram) : Prop :=
   ∀ {World : Type} (runtime : Runtime World), contract runtime → CalleesNotApply runtime p
 

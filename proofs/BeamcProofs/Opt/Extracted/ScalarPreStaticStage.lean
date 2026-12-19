@@ -6,6 +6,7 @@ import BeamcProofs.Opt.Extracted.SroaSimulation
 import BeamcProofs.Opt.Extracted.SroaViewTerm
 import BeamcProofs.Opt.Extracted.UnboxStaticReplay
 import BeamcProofs.Opt.Extracted.ValidatedSteps
+import BeamcProofs.Opt.Extracted.ExportsKept
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -1093,8 +1094,6 @@ structure FoldChecks (contract : ProgramPassContract) (p q : ssa.SsaProgram) (fi
   static : StaticReplayProgram p
   ranges : FactsWellFormed facts
   literal : LiteralFoldInput original
-  /-- `NO-APPLY-FACT-NOT-THREADED` (OPEN). -/
-  callees : BeamcProofs.Opt.FullPassSound.Fold.ContractCalleesNotApply contract p
 
 structure UnboxChecks (contract : ProgramPassContract) (p : ssa.SsaProgram) (fi : Usize)
     (facts : opt.facts.Facts) (external : Exports) where
@@ -1124,8 +1123,6 @@ structure UnboxChecks (contract : ProgramPassContract) (p : ssa.SsaProgram) (fi 
   checked : opt.facts.check p witnesses = ok facts
   static : StaticReplayProgram p
   noBitOrFix : NoBitOrFix original facts fi
-  /-- `NO-APPLY-FACT-NOT-THREADED` (OPEN). -/
-  callees : BeamcProofs.Opt.FullPassSound.Fold.ContractCalleesNotApply contract p
 
 inductive PhiChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (phases : Execution p q fi facts next) (external : Exports) (source : Program) : Prop where
@@ -1178,8 +1175,13 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
     (phases : Execution p q fi facts next) (checks : StaticInput contract phases external)
     (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) q external = some target)
-    (outside : (∀ m n a pc, external m n a ≠ .function pc)) :
+    (outside : (∀ m n a pc, external m n a ≠ .function pc))
+    (callees : BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder contract p) :
     ProductionOptStage contract source target := by
+  have comparedKept := ExportsKept.canon_cmps phases.compare
+  have phiKept : BeamcProofs.Opt.FullPassSound.Fold.ExportsWithin phases.phiProgram p :=
+    (ExportsKept.sroa_phis phases.phis).trans ((ExportsKept.replace _ _ _).trans
+      ((ExportsKept.fold_function phases.fold).trans comparedKept))
   have compared := (CanonCmps.unchanged_on_projection phases.compare before).1
   have comparedLowered : CoreToFullSsa.program (funIndex := none) phases.compared external = some source :=
     compared.symm ▸ before
@@ -1189,7 +1191,9 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
     · let domain := checks.fold same
       exact .ofFoldLiteralInputs phases.fold domain.selected comparedLowered checks.foldedLowered
         outside domain.declarations domain.checked domain.structural domain.bounds domain.shapes
-        domain.static domain.ranges domain.literal domain.callees
+        domain.static domain.ranges domain.literal
+        (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.callees
+          (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within callees comparedKept))
   have first : ProductionOptStage contract checks.foldedCode checks.firstCleanCode :=
     clean_stage phases.firstSelected phases.cleanupFirst checks.foldedLowered checks.firstCleanLowered
       outside checks.cleanupFirst
@@ -1208,7 +1212,9 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
       exact .ofUnboxStaticReplay phases.unbox domain.selected domain.integerRun domain.middleSelected
         domain.conversion domain.squareRoot domain.truncation phiLowered domain.lowered checks.unboxedLowered
         domain.initial domain.intermediate domain.verified domain.indices domain.bounds domain.structural
-        domain.checked (fun m n a pc found => (outside m n a pc found).elim) domain.static domain.noBitOrFix domain.callees
+        domain.checked (fun m n a pc found => (outside m n a pc found).elim) domain.static domain.noBitOrFix
+        (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.callees
+          (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within callees phiKept))
   have second : ProductionOptStage contract checks.unboxedCode target :=
     clean_stage phases.secondSelected phases.cleanupSecond checks.unboxedLowered (phases.install ▸ after)
       outside checks.cleanupSecond
@@ -1226,9 +1232,10 @@ theorem RecordedChecks.stage {contract : ProgramPassContract}
     (checked : RecordedChecks contract phases external) {source target : Program}
     (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) q external = some target)
-    (outside : ∀ m n a pc, external m n a ≠ .function pc) :
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (callees : BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder contract p) :
     ProductionOptStage contract source target := by
   cases checked with
-  | full checks => exact ScalarPre.stage phases checks before after outside
+  | full checks => exact ScalarPre.stage phases checks before after outside callees
 
 end BeamcProofs.Opt.Extracted.ScalarPre

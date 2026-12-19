@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.OptimizerPrefixStage
 import BeamcProofs.Opt.Extracted.ScalarRoundsStaticStage
+import BeamcProofs.Opt.Extracted.ExportsKeptPrefix
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -55,7 +56,8 @@ theorem ProductionOptStage.ofOptimizeProgramMiddleStatic {contract : ProgramPass
     (afterPrepare : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some prepared)
     (outside : ScalarPost.ExternalWithoutCode external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
-    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external) :
+    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external)
+    (callees : Fold.ExportsNotApplyUnder contract p) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
       CoreToFullSsa.program (funIndex := none) finishInput.p external = some target ∧
@@ -71,6 +73,7 @@ theorem ProductionOptStage.ofOptimizeProgramMiddleStatic {contract : ProgramPass
   · obtain ⟨_, history⟩ := ScalarRounds.history_of_run rounds
     obtain ⟨target, lowered, scalar, _⟩ :=
       ScalarRounds.history_stage (contract := contract) history afterPrepare outside roundChecks preparedSpecs
+        (Fold.ExportsNotApplyUnder.within callees (ExportsKept.prepared execution))
     exact ⟨last, target, .inr ⟨enabled, rounds⟩, finished, lowered,
       ⟨fun runtime valid => (sroa.sound runtime valid).trans (scalar.sound runtime valid)⟩⟩
 
@@ -89,15 +92,17 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     (foldChecks : OptFold.StaticInput contract execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
-    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external) :
+    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external)
+    (callees : Fold.ExportsNotApplyUnder contract p) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
       CoreToFullSsa.program (funIndex := none) finishInput.p external = some target ∧
       ProductionOptStage contract source target := by
   have prefixStage : ProductionOptStage contract source inlined :=
     .ofOptimizeProgramPrefixStatic execution before afterFold afterInline inlineKeys outside foldChecks inlineChecks
+      callees
   obtain ⟨last, target, reached, finished, lowered, middle⟩ := ofOptimizeProgramMiddleStatic (contract := contract)
-    execution afterInline afterPrepare outside sroaChecks roundChecks
+    execution afterInline afterPrepare outside sroaChecks roundChecks callees
   exact ⟨last, target, reached, finished, lowered,
     ⟨fun runtime valid => (prefixStage.sound runtime valid).trans (middle.sound runtime valid)⟩⟩
 
