@@ -892,7 +892,7 @@ fn main() {
                             compiled.stack_maps.len(),
                             target,
                         );
-                                                add_entry_glue(&mut compiled);
+                        add_entry_glue(&mut compiled);
                         if strip_exec_symbols {
                             prune_executable_symbols(&mut compiled);
                         }
@@ -969,7 +969,7 @@ fn main() {
                     compiled.stack_maps.len(),
                     target,
                 );
-                                add_entry_glue(&mut compiled);
+                add_entry_glue(&mut compiled);
                 if strip_exec_symbols {
                     prune_executable_symbols(&mut compiled);
                 }
