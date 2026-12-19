@@ -377,6 +377,11 @@ theorem Ext.resolved (p : mach_verify.segprod.Prod) (x : Option (U32 × U32 × U
 theorem Ext.excBranches (p : mach_verify.segprod.Prod) (v : alloc.vec.Vec U32) :
     Ext p { p with exc_branches := v } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩
 
+/-- The packed-MFA resolver record (#1771's `CallFunc THUNK_APPLY_MFA_PACKED`). -/
+theorem Ext.resolvedPos (p : mach_verify.segprod.Prod) (x : Option (U32 × U32 × U32)) (pos : Usize) :
+    Ext p { p with resolved := x, resolver_pos := pos } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩
+
+
 /-- **`push_rt_clobbers`** appends one `Float` clobber step and links it. -/
 theorem push_rt_clobbers_ext {p p' : mach_verify.segprod.Prod} {first prev first' prev' : U32}
     {keep : Slice U32} {r : core.result.Result Unit U16}
@@ -411,6 +416,41 @@ theorem push_rt_clobbers_ext {p p' : mach_verify.segprod.Prod} {first prev first
 /-- Aeneas' `uncurry` on any pair (a variable included). -/
 theorem uncurry_eq {α β γ : Type} (f : α → β → γ) (x : α × β) : uncurry f x = f x.1 x.2 := by
   cases x; rfl
+
+set_option maxHeartbeats 2000000 in
+/-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) returns the producer unchanged. -/
+theorem rt_row_call_p {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : x.2.1 = p := by
+  unfold mach_verify.segprod.rt_row_call at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx)
+    | (simp only [uncurry_eq] at hx))
+  all_goals first
+    | (cases Result.ok_injective hx; rfl)
+    | (simp at hx)
+
+theorem rt_row_call_ext {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Ext p x.2.1 := by
+  rw [rt_row_call_p hx]; exact Ext.refl _
+
+set_option maxHeartbeats 1000000 in
+/-- **`call_ind`** (#1771: `CallInd` through the resolver) only clears the resolver record. -/
+theorem call_ind_ext {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Usize} {reg : U8}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod}
+    (hx : mach_verify.segprod.call_ind p mf pos reg = ok x) : Ext p x.2 := by
+  unfold mach_verify.segprod.call_ind at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx))
+  all_goals first
+    | (cases Result.ok_injective hx; exact ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩)
+    | (simp at hx)
 
 /-! ## `ext_auto`: peeling a producer call down to its results
 
@@ -464,6 +504,9 @@ macro "ext_step" : tactic => `(tactic| (
     | refine (jcc_ext hx).trans ?_
     | refine (excb_ext hx).trans ?_
     | refine (Ext.resolved _ _).trans ((push_step_ext hx).trans ?_)
+    | refine (Ext.resolvedPos _ _ _).trans ((push_step_ext hx).trans ?_)
+    | refine (rt_row_call_ext hx).trans ?_
+    | refine (call_ind_ext hx).trans ?_
     | skip))
 
 set_option hygiene false in
@@ -483,6 +526,7 @@ macro "ext_leaf" : tactic => `(tactic| (
   first
     | exact Ext.refl _
     | exact Ext.resolved _ _
+    | exact Ext.resolvedPos _ _ _
     | exact Ext.excBranches _ _
     | exact Ext.setKind ‹_› (by simp_all [skel])))
 
