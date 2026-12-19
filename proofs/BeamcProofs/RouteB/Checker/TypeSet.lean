@@ -1303,7 +1303,7 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
     (hside : Wexpand.WexpandSide) (hbinS : Wexpand.BinaryRuleSound) :
     RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
-  obtain ⟨small, -, -, -, -⟩ := hside f V E ρ ar' pre ep hov hp hep vs hpre
+  obtain ⟨small, -, -, -, -⟩ := hside f V E ρ ar' pre (alloc.vec.Vec.deref (alloc.vec.Vec.new Std.U32)) ep hov hp hep vs hpre
   obtain ⟨lo, top, hyo, hol⟩ := hrun
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
@@ -1319,12 +1319,13 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
   cases n with
   | Op op a b =>
     simp only at h
+    obtain ⟨alv, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
     kept_ok h ar2 a b wa wb
     have hb2 := second_opnd hwb
     have g12 := second_grows hb2
-    have p1 := hfr _ _ _ _ _ _ _ _ hwa
+    have p1 := hfr _ _ _ _ _ _ _ _ _ hwa
     have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
         certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') →
@@ -1409,7 +1410,7 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
       have la := lane_of vs fa hva
       have o2 := no_ovf_back g2.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
+      have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 (hlive hll2) va hva
       rw [la] at ra
       simp only [LaneRepr] at ra
@@ -1449,6 +1450,7 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
     simp only [lift] at hop1; ok_inj hop1
+    obtain ⟨alv, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     kept_ok h ar2 a b wa wb
