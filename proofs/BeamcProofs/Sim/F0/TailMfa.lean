@@ -143,6 +143,11 @@ structure TailMfaRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
     CallCert arch prog tbl g (k + moves.length) (.thunk .applyMfaPacked)
   roots : RootsInFrame arch prog g
   raFrame : ∀ r, arch.raReg = some r → prog.frameSize g ≠ 0
+  /-- The overflow buffer is not empty (`CTX_X_REG_COUNT` 16 < `CTX_X_MAX_ARGS` 256), so an arity
+  the in-`ctx` registers hold is below `resolve_call`'s `undef` bound (`exports.rs:1624-1625`).
+  A fact of the concrete ABI, closed by `decide` where the row is built (`abiReal`); kept here
+  rather than in `Abi` so that the pinned `AbiReal.lean` is unchanged. -/
+  xlt : abi.xRegs < abi.xMax := by decide
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
@@ -271,21 +276,30 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       have := (argLocs _ _ ha).1
       omega
   have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
-    show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
-    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe, ?_⟩
-    rw [if_pos f0]
-    exact ⟨vals, argsRep⟩
+    show RowSem.pre arch abi prog (.applyMfa (.packed unpack) exportOf) sc
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack,
+      fun _ => ⟨arityLe, ?_, fun _ => ⟨vals, ?_⟩⟩⟩
+    · -- an F0 builtin is not `erlang:apply/2,3`
+      rintro ⟨hm, hf, ha⟩
+      rw [hm, hf] at f0
+      rcases ha with ha | ha <;> rw [ha] at f0 <;> exact absurd f0 (by decide)
+    · have : (List.range args.length).map (fun i => xWord abi sc i) =
+          (List.range args.length).map (fun i => ctxWord abi sc (.xReg i)) :=
+        List.map_congr_left (fun i hi => xWord_lt (by simp at hi; omega))
+      rw [this]; exact argsRep
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
-        (.applyMfa unpack exportOf)) sc tr sr from sat)
-  obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
+        (.applyMfa (.packed unpack) exportOf)) sc tr sr from sat)
+  obtain ⟨mA, fA, nA, hun, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
+  rw [if_pos (Nat.lt_of_le_of_lt arityLe ok.xlt)] at branch
+  obtain ⟨-, -, -, branch⟩ := branch
   rw [if_pos f0] at branch
   obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
@@ -316,7 +330,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         have := (List.forall₂_iff_get.mp argsRepr).1; simp at this; omega
       have mrepr := (List.forall₂_iff_get.mp argsRepr).2 i (by simp; omega) hmi
       simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at mrepr
-      rw [word] at mrepr
+      rw [xWord_lt hix, word] at mrepr
       have lane' : FullRepr (heapView arch prog sc) (vlocWord arch s l) vals[i] := by
         show FullRepr (heapView arch prog { s with m := m1 }) _ _
         rw [view1]; exact lane
