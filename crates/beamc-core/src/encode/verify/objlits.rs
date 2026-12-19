@@ -156,10 +156,12 @@ fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
     let want = if packed { 2 } else { 1 };
     let mut ok = inside.len() == want && lits::rd64(&view.relro, hb) == Some(0);
     if ok {
-        ok = reloc_is(&view.relro_relocs[inside[0]], hb, PURE);
+        let k0 = inside[0];
+        ok = reloc_is(&view.relro_relocs[k0], hb, PURE);
     }
     if ok && packed {
-        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[inside[1]], hb + STORAGE_BASE, STORAGE);
+        let k1 = inside[1];
+        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[k1], hb + STORAGE_BASE, STORAGE);
     }
     ok
 }
