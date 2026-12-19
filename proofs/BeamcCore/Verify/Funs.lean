@@ -10578,29 +10578,36 @@ def encode.verify.lits.bind
   if ci >= i
   then ok (false, c)
   else
-    let ln ← Slice.index_usize lits ci
-    let o ← encode.verify.lits.immediate ln
-    let b := core.option.Option.is_some o
+    let b ←
+      encode.verify.lits.Place.Insts.CoreCmpPartialEqPlace.eq p
+        encode.verify.lits.NOWHERE
     if b
     then ok (false, c)
     else
-      let p1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.verify.lits.Place) c.place ci
-      let b1 ←
-        encode.verify.lits.Place.Insts.CoreCmpPartialEqPlace.eq p1
-          encode.verify.lits.NOWHERE
+      let ln ← Slice.index_usize lits ci
+      let o ← encode.verify.lits.immediate ln
+      let b1 := core.option.Option.is_some o
       if b1
-      then
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            encode.verify.lits.Place) c.place ci
-        let v ← alloc.vec.Vec.push c.work child
-        let v1 := index_mut_back p
-        ok (true, { c with place := v1, work := v })
+      then ok (false, c)
       else
-        let b2 ← encode.verify.lits.Place.Insts.CoreCmpPartialEqPlace.eq p1 p
-        ok (b2, c)
+        let p1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            encode.verify.lits.Place) c.place ci
+        let b2 ←
+          encode.verify.lits.Place.Insts.CoreCmpPartialEqPlace.eq p1
+            encode.verify.lits.NOWHERE
+        if b2
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              encode.verify.lits.Place) c.place ci
+          let v ← alloc.vec.Vec.push c.work child
+          let v1 := index_mut_back p
+          ok (true, { c with place := v1, work := v })
+        else
+          let b3 ←
+            encode.verify.lits.Place.Insts.CoreCmpPartialEqPlace.eq p1 p
+          ok (b3, c)
 
 /-- [beamc_core::encode::verify::lits::slot]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -10735,6 +10742,47 @@ def encode.verify.lits.bytes_words
   let i1 ← i + 7#usize
   let nw ← i1 / 8#usize
   encode.verify.lits.bytes_words_loop c «at» k bytes nw 0#usize true
+
+/-- [beamc_core::encode::verify::lits::big_not_small]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop_body]
+def encode.verify.lits.big_not_small_loop.body
+  (magnitude_le : Slice Std.U8) (high : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len magnitude_le
+  if k < i
+  then
+    let i1 ← Slice.index_usize magnitude_le k
+    let k1 ← k + 1#usize
+    ok (cont (high || (i1 != 0#u8), k1))
+  else ok (done high)
+
+/-- [beamc_core::encode::verify::lits::big_not_small]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop]
+def encode.verify.lits.big_not_small_loop
+  (magnitude_le : Slice Std.U8) (high : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (high1, k1) => encode.verify.lits.big_not_small_loop.body magnitude_le
+      high1 k1)
+    (high, k)
+
+/-- [beamc_core::encode::verify::lits::big_not_small]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.big_not_small
+  (negative : Bool) (magnitude_le : Slice Std.U8) : Result Bool := do
+  let high ← encode.verify.lits.big_not_small_loop magnitude_le false 8#usize
+  let low ← encode.verify.lits.le_word magnitude_le 0#usize
+  let least ←
+    if negative
+    then do
+         let i ← 1#u64 <<< 59#i32
+         i + 1#u64
+    else 1#u64 <<< 59#i32
+  ok (high || (low >= least))
 
 /-- [beamc_core::encode::verify::lits::object]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -10967,20 +11015,25 @@ def encode.verify.lits.object
                else beamc_core.abi.HDR_BIGNUM_POS
     if tag = beamc_core.abi.TAG_PRIMARY_BOXED
     then
-      let i4 := alloc.vec.Vec.len magnitude_le
-      let i5 ← i4 + 7#usize
-      let i6 ← i5 / 8#usize
-      let i7 ← lift (UScalar.cast .U64 i6)
-      let i8 ← beamc_core.abi.make_header st i7
-      let b ←
-        encode.verify.lits.imm c { «at» with offset := i3 } 0#usize i8
+      let s := alloc.vec.Vec.deref magnitude_le
+      let b ← encode.verify.lits.big_not_small negative s
       if b
       then
-        let s := alloc.vec.Vec.deref magnitude_le
-        let ok1 ←
-          encode.verify.lits.bytes_words c { «at» with offset := i3 } 1#usize
-            s
-        ok (ok1, c)
+        let i4 := alloc.vec.Vec.len magnitude_le
+        let i5 ← i4 + 7#usize
+        let i6 ← i5 / 8#usize
+        let i7 ← lift (UScalar.cast .U64 i6)
+        let i8 ← beamc_core.abi.make_header st i7
+        let b1 ←
+          encode.verify.lits.imm c { «at» with offset := i3 } 0#usize i8
+        if b1
+        then
+          let s1 := alloc.vec.Vec.deref magnitude_le
+          let ok1 ←
+            encode.verify.lits.bytes_words c { «at» with offset := i3 }
+              1#usize s1
+          ok (ok1, c)
+        else ok (false, c)
       else ok (false, c)
     else ok (false, c)
   | ssa.LitNode.Atom _ => ok (false, c)

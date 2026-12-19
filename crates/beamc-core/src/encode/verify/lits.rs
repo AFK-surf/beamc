@@ -269,10 +269,12 @@ struct Check {
     work: Vec<u32>,
 }
 
-/// Bind literal `c` to `p` (or check that it already lives there) and queue it.
+/// Bind literal `c` to `p` (or check that it already lives there) and queue it. `NOWHERE` is
+/// never a place: `place` uses it for "unbound", so binding to it would let a later bind move the
+/// literal while a symbol or a parent already points at the first place.
 fn bind(lits: &[LitNode], c: &mut Check, child: u32, p: Place) -> bool {
     let ci = child as usize;
-    if ci >= lits.len() || immediate(&lits[ci]).is_some() {
+    if ci >= lits.len() || p == NOWHERE || immediate(&lits[ci]).is_some() {
         return false;
     }
     if c.place[ci] == NOWHERE {
@@ -330,6 +332,21 @@ fn le_word(bytes: &[u8], l: usize) -> u64 {
     w
 }
 
+/// A bignum literal's value is outside the fixnum range of `encode_small` (`-2^59 ..= 2^59 - 1`):
+/// a fixnum is never boxed, so a boxed bignum object of a fixnum value is not that term.
+fn big_not_small(negative: bool, magnitude_le: &[u8]) -> bool {
+    let mut high = false;
+    let mut k = 8;
+    while k < magnitude_le.len() {
+        high = high | (magnitude_le[k] != 0);
+        k += 1;
+    }
+    let low = le_word(magnitude_le, 0);
+    // A negative magnitude of exactly 2^59 is the fixnum -2^59.
+    let least: u64 = if negative { (1 << 59) + 1 } else { 1 << 59 };
+    high | (low >= least)
+}
+
 /// The object of literal `n` at its bound place.
 fn object(lits: &[LitNode], c: &mut Check, n: u32) -> bool {
     let at = c.place[n as usize];
@@ -342,6 +359,7 @@ fn object(lits: &[LitNode], c: &mut Check, n: u32) -> bool {
         LitNode::BigInt { negative, magnitude_le } => {
             let st = if negative { HDR_BIGNUM_NEG } else { HDR_BIGNUM_POS };
             tag == TAG_PRIMARY_BOXED
+                && big_not_small(negative, &magnitude_le)
                 && imm(c, base, 0, make_header(st, ((magnitude_le.len() + 7) / 8) as u64))
                 && bytes_words(c, base, 1, &magnitude_le)
         }
@@ -953,6 +971,21 @@ fn symbol_known(out: &CompiledProgram, i: usize) -> bool {
 mod tests {
     use crate::abi_names::tables::{LiteralAreaHeader, PackedLiteralAreaHeader};
     use core::mem::offset_of;
+
+    /// Bignum literals in the fixnum range are refused; the range ends are exact.
+    #[test]
+    fn big_not_small_range() {
+        use super::big_not_small;
+        let le = |v: u64| v.to_le_bytes().to_vec();
+        assert!(!big_not_small(false, &le((1 << 59) - 1)));
+        assert!(big_not_small(false, &le(1 << 59)));
+        assert!(!big_not_small(true, &le(1 << 59)));
+        assert!(big_not_small(true, &le((1 << 59) + 1)));
+        assert!(!big_not_small(true, &[]));
+        assert!(!big_not_small(false, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(big_not_small(false, &[0, 0, 0, 0, 0, 0, 0, 0, 1]));
+        assert!(big_not_small(true, &[0, 0, 0, 0, 0, 0, 0, 0, 1]));
+    }
 
     /// The header words `relro_relocs_ok` expects relocated are where the encoder writes them.
     #[test]

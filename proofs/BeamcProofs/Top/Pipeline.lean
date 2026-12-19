@@ -224,9 +224,16 @@ structure Image where
   index (`Image.secIdx`) and offset in it (`IMAGE-DATA`, `CompiledProgram.symbols`). Read from the object, never chosen by
   a proof. `DriverAgrees` does not tie it to the compiled image: the driver's entry glue
   (`obj_startup::replace`) shifts the `.rodata` symbols after a repacked table, so the written
-  object's offsets differ from the image's (OPEN `LIT-SYMS-POST-GLUE`, which gates lifting
-  reason 69). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
+  object's offsets differ from the image's (`LIT-SYMS-POST-GLUE`, closed by #1966 (`objlits`) with
+  #1980 (area symbols in `dataSyms`, (1) proved on the written object)). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
   dataSyms : String → Option (Nat × Nat) := fun _ => none
+
+/-- The object data symbols `Image.dataSyms` keeps (TCB-LINK's clause LINK-DATA): the literal
+symbols `beamc_lit_n` and the two literal-area symbols `beamc_pure_literals` (`.rodata`) and
+`beamc_literal_storage` (`.bss`), whose final addresses `LitAreaLoaded` (LIT-VALUE-FROM-VERIFY (1))
+reads (V5 review 12-18 14:25: without them `LinkData` links neither and the clause is unsatisfiable). -/
+def Image.isDataSym (S : String) : Bool :=
+  "beamc_lit_".isPrefixOf S || S == "beamc_pure_literals" || S == "beamc_literal_storage"
 
 /-- A section's index in `Image.dataSyms` / `Linkage.dataBase`. -/
 def Image.secIdx : BeamcCore.Verify.encode.SymSection → Nat
@@ -305,7 +312,7 @@ noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.Compil
   xret := (out.symbols.val.find? fun s =>
     s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
   dataSyms S := (out.symbols.val.find? fun s =>
-    s.name == S && "beamc_lit_".isPrefixOf S && (match s.section with | .Text => false | _ => true)).map
+    s.name == S && Image.isDataSym S && (match s.section with | .Text => false | _ => true)).map
       fun s => (Image.secIdx s.section, s.offset.val)
 
 /-! ## The local fun rows of a compiled program (`IMAGE-DATA`, F-A #1451) -/

@@ -82,10 +82,11 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
   ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
 
 /-- **`LINK-DATA`** (`TCB-LINK`'s named clause, formerly row `TCB-LINK-DATA`; layout only): the linker
-places each literal symbol of the object at the load address of this object's input data section
+places each data symbol of the object (`beamc_lit_n` and the two literal-area symbols,
+`Image.isDataSym`) at the load address of this object's input data section
 plus the symbol's offset (`obj.dataSyms`, read from the written object). Only the `some` half: a
 name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` is not tied to the
-compiled image: the driver's entry glue moves rodata symbols (OPEN `LIT-SYMS-POST-GLUE`). That the object at that place represents the literal's value is not trusted: the
+compiled image: the driver's entry glue moves rodata symbols (`LIT-SYMS-POST-GLUE`, closed by #1966 (`objlits`) with #1980 (area symbols in `dataSyms`, (1) proved on the written object)). That the object at that place represents the literal's value is not trusted: the
 extracted literal-area check (`encode/verify/lits.rs`) proves it (OPEN `LIT-VALUE-FROM-VERIFY`). -/
 def _root_.BeamcProofs.Top.NativeModel.LinkData {St World : Type} (model : NativeModel St World)
     (obj : Image) : Prop :=
