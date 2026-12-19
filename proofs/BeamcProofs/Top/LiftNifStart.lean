@@ -256,4 +256,112 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   · rw [blocks9, blocks8, blocks7, blocks6, blocks5, blocks3, blocks2, blocks1]
     simp [List.set_append, List.set_set, List.length_set, inside, nifVal]
 
+/-! ## The unloaded run (NIFSTART-PLACED (b), machine level)
+
+With no NIF loaded, the source `nif_start` steps to the next instruction with no event, and the
+target's five rows (three constant moves, the `nifStart` query writing `false`, the `Branch`) run
+silently into the `no` edge. -/
+
+section Run
+
+variable {World : Type}
+
+open Spec FullMachine
+open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
+
+/-- The source `nif_start` of a stub whose NIF is not loaded falls through with no event. -/
+theorem source_unloaded {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
+    {modAtom funAtom : Nat} {args : List FullBeam.Src}
+    (fetched : source.fetch s.frame.point = some (.reference (.nifStart modAtom funAtom args)))
+    (unloaded : nifLoadedAt runtime s.process.world (.atom modAtom) (.atom funAtom) (.int args.length) = false) :
+    LiftGuard.sourceStep runtime source s = .next [] s.advance := by
+  rw [LiftGuard.source_fetch_reference runtime source s fetched]
+  simp [FullBeam.exec, unloaded]
+
+private theorem process_same (s : State World) : s.process = { s.process with reds := s.process.reds } := by
+  cases s.process; rfl
+
+/-- A constant move row is a silent step. -/
+theorem move_step {runtime : Runtime World} {program : LiftSsaExt.Program} {s : State World}
+    {value : FullVal} {dst : Nat}
+    (atCode : program.fetch s.frame.point = some (.reference (.prim ⟨.move, [.constant value], [dst], none⟩))) :
+    LiftSsaExt.step runtime program s = .next [] (s.advance.withRegs (s.frame.regs.write dst value)) :=
+  (LiftSsaExt.step_of_fetch runtime program s atCode).trans rfl
+
+/-- The `nifStart` row of a stub whose NIF is not loaded writes `false` and falls through. -/
+theorem nifStart_step {runtime : Runtime World} {program : LiftSsaExt.Program} {s : State World}
+    {modOp funOp arityOp : FullSsa.Operand} {args : List FullSsa.Operand} {dst : Nat}
+    {modVal funVal arityVal : FullVal}
+    (atCode : program.fetch s.frame.point =
+      some (.reference (.ext (.nifStart modOp funOp arityOp args [dst] false))))
+    (readM : modOp.read s.frame.regs = some modVal) (readF : funOp.read s.frame.regs = some funVal)
+    (readA : arityOp.read s.frame.regs = some arityVal)
+    (unloaded : nifLoadedAt runtime s.process.world modVal funVal arityVal = false) :
+    LiftSsaExt.step runtime program s = .next [] (s.advance.withRegs (s.frame.regs.write dst (.bool false))) := by
+  rw [LiftSsaExt.step_of_fetch runtime program s atCode]
+  simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, readM, readF, readA, unloaded,
+    FullSsa.bindResults, FullSsa.nifFalse]
+
+/-- **The unloaded run of the query rows.** From the first constant row, the three moves, the query
+and the `Branch` on its result run silently, through the `no` edge. -/
+theorem query_run {runtime : Runtime World} {program : LiftSsaExt.Program} {s : State World}
+    {m f a : FullVal} {dm df da dl : Nat} {modOp funOp arityOp : FullSsa.Operand}
+    {args : List FullSsa.Operand} {yes no : FullSsa.Edge} {writes : List (Nat × FullVal)}
+    (moveM : program.fetch s.frame.point = some (.reference (.prim ⟨.move, [.constant m], [dm], none⟩)))
+    (moveF : program.fetch { s.frame.point with pc := s.frame.point.pc + 1 } =
+      some (.reference (.prim ⟨.move, [.constant f], [df], none⟩)))
+    (moveA : program.fetch { s.frame.point with pc := s.frame.point.pc + 2 } =
+      some (.reference (.prim ⟨.move, [.constant a], [da], none⟩)))
+    (query : program.fetch { s.frame.point with pc := s.frame.point.pc + 3 } =
+      some (.reference (.ext (.nifStart modOp funOp arityOp args [dl] false))))
+    (branch : program.fetch { s.frame.point with pc := s.frame.point.pc + 4 } =
+      some (.reference (.control (.condBr (.param (dl + 1)) yes no))))
+    (readM : modOp.read (((s.frame.regs.write dm m).write df f).write da a) = some m)
+    (readF : funOp.read (((s.frame.regs.write dm m).write df f).write da a) = some f)
+    (readA : arityOp.read (((s.frame.regs.write dm m).write df f).write da a) = some a)
+    (unloaded : nifLoadedAt runtime s.process.world m f a = false)
+    (edge : no.arguments.mapM (fun (d, operand) =>
+      (operand.read ((((s.frame.regs.write dm m).write df f).write da a).write dl (.bool false))).map (d, ·)) =
+        some writes) :
+    ∃ trace finish, Prefix runtime program s finish trace ∧
+      EmissionSpan (LiftSsaExt.step runtime program) s trace finish ∧
+      finish.frame = { s.frame with point := { s.frame.point with pc := no.target },
+        regs := writes.foldl (fun regs (d, value) => regs.write d value)
+          ((((s.frame.regs.write dm m).write df f).write da a).write dl (.bool false)) } := by
+  let s1 := s.advance.withRegs (s.frame.regs.write dm m)
+  let s2 := s1.advance.withRegs (s1.frame.regs.write df f)
+  let s3 := s2.advance.withRegs (s2.frame.regs.write da a)
+  let s4 := s3.advance.withRegs (s3.frame.regs.write dl (.bool false))
+  have step1 : LiftSsaExt.step runtime program s = .next [] s1 := move_step moveM
+  have step2 : LiftSsaExt.step runtime program s1 = .next [] s2 := move_step (by
+    simpa [s1, State.advance, State.atPc, State.withRegs] using moveF)
+  have step3 : LiftSsaExt.step runtime program s2 = .next [] s3 := move_step (by
+    simpa [s2, s1, State.advance, State.atPc, State.withRegs, Nat.add_assoc] using moveA)
+  have step4 : LiftSsaExt.step runtime program s3 = .next [] s4 := nifStart_step (by
+      simpa [s3, s2, s1, State.advance, State.atPc, State.withRegs, Nat.add_assoc] using query)
+    (by simpa [s3, s2, s1, State.advance, State.atPc, State.withRegs] using readM)
+    (by simpa [s3, s2, s1, State.advance, State.atPc, State.withRegs] using readF)
+    (by simpa [s3, s2, s1, State.advance, State.atPc, State.withRegs] using readA)
+    (by simpa [s3, s2, s1, State.advance, State.atPc, State.withRegs] using unloaded)
+  have atBranch : program.fetch s4.frame.point = some (.reference (.control (.condBr (.param (dl + 1)) yes no))) := by
+    simpa [s4, s3, s2, s1, State.advance, State.atPc, State.withRegs, Nat.add_assoc] using branch
+  have tested : (FullSsa.Operand.param (dl + 1)).read s4.frame.regs = some (.bool false) := by
+    simp [s4, State.withRegs, State.advance, State.atPc, FullSsa.Operand.read, RegFile.write]
+  have stepping := LiftBranchTrace.branch_execution (runtime := runtime) atBranch tested
+  simp only [Bool.false_eq_true, ↓reduceIte] at stepping
+  have ready : LiftBranchTrace.EdgeWrites s4 no writes := by
+    simpa [LiftBranchTrace.EdgeWrites, s4, s3, s2, s1, State.advance, State.atPc, State.withRegs] using edge
+  obtain ⟨trace, finish, jumped, frameEq, ran⟩ := LiftBranchTrace.edge_execution ready stepping
+  have silentSteps : BeamcProofs.Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime program) s [] s4 :=
+    .next step1 (.next step2 (.next step3 (.next step4 (.refl _))))
+  have head : Prefix runtime program s s4 [] :=
+    ⟨silentSteps, rfl, rfl, process_same s, rfl, rfl⟩
+  refine ⟨[] ++ trace, finish, head.append jumped, ?_, ?_⟩
+  · exact .emit step1 ((BeamcProofs.Opt.Extracted.ProgramSimulation.Steps.next step2 (.next step3 (.next step4 (.refl _)))).append
+      jumped.steps) (by simpa using jumped.silent)
+  · rw [frameEq]
+    simp [LiftBranchTrace.writeEdge, s4, s3, s2, s1, State.advance, State.atPc, State.withRegs]
+
+end Run
+
 end BeamcProofs.Top.LiftNifStart
