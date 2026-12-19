@@ -198,6 +198,7 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   arch := arch
   prog := prog
   tbl := tbl
+  litAddr := fun _ => none
 
 /-- The arguments the boot registers hold. -/
 def argOf (σt : BeamcProofs.Sim.MachEv.State World) (r : Nat) : Int64 :=
