@@ -174,7 +174,7 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (simp at hx; done)
     | (cases Result.ok_injective hx
        dsimp only
-       exact ⟨fun q hq => by cases hq, fun k ws hk => by cases hk <;> trivial⟩)
+       exact ⟨fun q hq => (by cases hq), fun k ws hk => (by cases hk <;> trivial)⟩)
 
 set_option maxHeartbeats 1000000 in
 /-- **`call_ind`** (#1771: `CallInd` through the resolver): an error with the producer unchanged,
@@ -183,8 +183,8 @@ theorem call_ind_cases {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {
     {reg : U8} {x : core.result.Result mach_verify.segprod.Op U16 × Prod'}
     (hx : mach_verify.segprod.call_ind p mf pos reg = ok x) :
     (∃ e, x = (.Err e, p)) ∨
-      ∃ i, x = (.Ok (.Goto i), { p with resolved := none,
-        resolver_pos := mach_verify.segprod.NOPOS, last_callind := pos }) := by
+      ∃ i, x = (.Ok (.Goto i),
+        { p with resolved := none, resolver_pos := mach_verify.segprod.NOPOS, last_callind := pos }) := by
   unfold mach_verify.segprod.call_ind at hx
   repeat' (first
     | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
