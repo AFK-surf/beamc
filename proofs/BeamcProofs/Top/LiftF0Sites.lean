@@ -295,32 +295,37 @@ def ImportResolvesF0 : Prop :=
     (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Apply ma fa) ∧
       ma.val = m ∧ fa.val = f)
 
-/-- **`APPLY-CALLEE-AGREE` at the agreeing pairs of one program** (`LiftMixed.ApplyCalleeAgree`, V5's
-link contract): on a reachable agreeing pair whose source is at an external call `callExt m f args`
-reading `values` and whose target, after a silent prefix, fetches `callApply` of the atoms `m`, `f`
-and the same values, the two calls step to agreeing states with the same events beyond the
-target's `evApply`. The narrow build gives it vacuously (`applyCallees_of_noApply`: no `callApply`
-row); the switch that admits `apply` gives it from `LiftApplyF0.ApplyCalleeF0` (owner V5). -/
+/-- **`APPLY-CALLEE-AGREE` at the reachable states of one program** (`LiftMixed.ApplyCallee`, V5's
+link contract): where the source's call continues, at an external call `callExt m f args` reading
+`values` on a state without handlers (as every reachable state of an F0 program, `f0Unhandled`),
+and a target state of the same module that fetches `callApply` of the atoms `m`, `f` and the same
+values, both sides enter code, or call a returning builtin, directly or after unwrapping
+`erlang:apply/2,3` (`ApplyCallee`). The narrow build gives it vacuously (`applyCallees_of_noApply`:
+no `callApply` row); the switch that admits `apply` gives it from `LiftApplyF0.ApplyCalleeF0` (owner
+V5). -/
 def ApplyCallees {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram)
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram) (entry : State World) : Prop :=
-  ∀ (s t ready : State World) (m f : Nat) (args : List FullBeam.Src) (mode : CallMode) (values : List FullVal)
-    (modOp funOp : FullSsa.Operand) (operands : List FullSsa.Operand) (targetMode : CallMode),
+  ∀ (s ready s' : State World) (trace : Trace) (m f : Nat) (args : List FullBeam.Src) (mode : CallMode)
+    (values : List FullVal) (modOp funOp : FullSsa.Operand) (operands : List FullSsa.Operand)
+    (targetMode : CallMode),
     BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
-    StatesAgree core lifted s t → LiftBranchTrace.Prefix runtime lifted t ready [] →
+    s.frame.handlers = [] → (∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = []) →
+    s.currentModule = ready.currentModule →
     folded.fetch s.frame.point = some (.reference (.callExt m f args mode)) →
     args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+    LiftGuard.sourceStep runtime folded s = .next trace s' →
     lifted.fetch ready.frame.point = some (.reference (.control (.callApply modOp funOp operands targetMode))) →
     operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
     modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
-    ApplyCalleeAgree core runtime folded lifted s ready m f values
+    ApplyCallee runtime core folded lifted s ready m f values
 
 /-- The narrow build has no `callApply` row (`F0NoApply`), so `ApplyCallees` holds vacuously. -/
 theorem applyCallees_of_noApply {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} (setting : Setting runtime core real lifted folded)
     (noApply : F0NoApply real) (entry : State World) : ApplyCallees runtime core lifted folded entry := by
-  intro _ _ ready _ _ _ _ _ modOp funOp operands targetMode _ _ _ _ _ targetAt
+  intro _ ready _ _ _ _ _ _ _ modOp funOp operands targetMode _ _ _ _ _ _ _ targetAt
   exact (noApply lifted setting.links ready.frame.point modOp funOp operands targetMode (.inl targetAt)).elim
 
 /-- **Named input (proved by `LiftApplyF0.applyTailF0`):** a placed
@@ -334,6 +339,7 @@ def ApplyTailSiteF0 : Prop :=
     (ins : beam.BeamInstr) (n i : U64) (ma fa : U32) (stop : Usize),
     Setting runtime core real lifted folded → F0Only real → ApplyCallees runtime core lifted folded entry →
     BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s → StatesAgree core lifted s t →
+    s.frame.handlers = [] → (∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = []) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → (ins.opcode = 8#u16 ∨ ins.opcode = 78#u16) →
     ins.args.val[0]? = some (.Unsigned n) → ins.args.val[1]? = some (.Unsigned i) → n.val ≤ 255 →
     n.val ≤ site.state.lay.nx.val → site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
@@ -1057,8 +1063,8 @@ theorem call_ext_f0 (inputs : F0Inputs)
   pick_goal 3
   · -- a name the lifter lowers to `apply`: `APPLY-TAIL-F0`
     exact inputs.applyTail runtime core real lifted folded entry s t s' events site ins n i ma fa stop setting allowed
-      callees reached agree found (.inr opcode16) (by simp [operands]) (by simp [operands]) byte arity stopAt within imported
-      fetched step
+      callees reached agree clear stackClear found (.inr opcode16) (by simp [operands]) (by simp [operands]) byte arity
+      stopAt within imported fetched step
   rotate_left
   · -- a function of the program: a direct tail call to its entry, or an import of its export
     obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
