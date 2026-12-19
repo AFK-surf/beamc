@@ -26,7 +26,8 @@ theorem small_fits_arity {v : I64} (small : 0 ≤ v.val ∧ v.val < 256) : ssa.p
   rw [if_pos (by unfold BeamcProofs.Abi.smallMin BeamcProofs.Abi.smallMax; omega)] at spec
   obtain ⟨t, encoded, -⟩ := spec
   rw [encoded]
-  rfl
+  simp only [bind_ok]
+  first | rfl | simp [core.option.Option.is_some]
 
 /-- `emit_constant` on the open row: one `Term` value, the constant row appended, the row set in
 place (`LiftReadPrefix.emit_constant_shape` with the block list). -/
@@ -176,7 +177,8 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   obtain rfl := (Result.ok_injective arityRun).symm
   have arityVal : (UScalar.hcast .I64 state.fi.arity).val = state.fi.arity.val := by
     rw [UScalar.hcast_val_eq]
-    omega
+    apply Int.bmod_eq_of_le
+    all_goals first | omega | (norm_num; omega) | (simp [IScalarTy.numBits]; omega)
   obtain ⟨⟨av, s3⟩, aRun, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold FnLift.const_small at aRun
   rw [small_fits_arity (by rw [arityVal]; omega), bind_ok, if_pos rfl] at aRun
@@ -215,6 +217,7 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   obtain ⟨b6, e6'⟩ : ∃ b, s6 = { state with val_types := v4, blocks := b } := ⟨_, e6⟩
   subst e6'
   dsimp only at nifVal blocks6
+  rw [len5] at nifVal
   obtain ⟨⟨cont, s7⟩, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨e7, contVal, blocks7⟩ := LiftExcEdge.new_block_row cRun
     (by dsimp only; rw [blocks6, List.length_append, len5]; simp; omega)
