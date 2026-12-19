@@ -191,4 +191,21 @@ theorem macro_land_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl
     · exact h1
   · rw [hk r hr', hst]
 
+/-- **The pinned SP moved by a frame op** (`FrameEnter` / `FrameExit`): the machine moves SP by the
+frame, the producer its offset by the same amount, so `SP = pin + offset` is kept. -/
+theorem sp_shift (P : BitVec 64) (y z : I64) (f : Int)
+    (hz : z.val = y.val + f) :
+    P + y.bv + BitVec.ofInt 64 f = P + z.bv := by
+  rw [BitVec.add_assoc]
+  congr 1
+  apply BitVec.eq_of_toInt_eq
+  have hy : y.val = y.bv.toInt := rfl
+  have hz' : z.val = z.bv.toInt := rfl
+  rw [BitVec.toInt_add, BitVec.toInt_ofInt, ← hz', ← hy, hz]
+  have b := z.hmin
+  have b' := z.hmax
+  rw [Int.add_bmod_bmod]
+  rw [← hz]
+  exact Int.bmod_eq_self_of_le (by simpa using b) (by simpa using b')
+
 end BeamcProofs.CertCheck.SegprodLand
