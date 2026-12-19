@@ -19834,6 +19834,24 @@ def encode.verify.objfile.elf_sections
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
       encode.verify.objfile.ElfSecs residual
 
+/-- [beamc_core::encode::verify::objfile::placed_flags_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.placed_flags_ok
+  (flags : Std.Usize) : Result Bool := do
+  let i ← lift (flags &&& 2#usize)
+  if i != 0#usize
+  then
+    let i1 ← lift (flags &&& 16#usize)
+    if i1 = 0#usize
+    then
+      let i2 ← lift (flags &&& 512#usize)
+      if i2 = 0#usize
+      then let i3 ← lift (flags &&& 2147483648#usize)
+           ok (i3 = 0#usize)
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::encode::verify::objfile::elf_bytes]:
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
 def encode.verify.objfile.elf_bytes
@@ -19863,21 +19881,26 @@ def encode.verify.objfile.elf_bytes
           if i4 != 0#usize
           then ok none
           else
-            let o2 ← encode.verify.objfile.elf_range obj shoff i
-            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue val2 =>
-              let (off, size) := val2
-              let i5 ← off + size
-              let s1 ←
-                core.slice.index.Slice.index
-                  (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) obj
-                  { start := off, «end» := i5 }
-              let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s1
-              ok (some v)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                (alloc.vec.Vec Std.U8) residual
+            let b ← encode.verify.objfile.placed_flags_ok val1
+            if b
+            then
+              let o2 ← encode.verify.objfile.elf_range obj shoff i
+              let cf2 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val2 =>
+                let (off, size) := val2
+                let i5 ← off + size
+                let s1 ←
+                  core.slice.index.Slice.index
+                    (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) obj
+                    { start := off, «end» := i5 }
+                let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s1
+                ok (some v)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (alloc.vec.Vec Std.U8) residual
+            else ok none
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
           (alloc.vec.Vec Std.U8) residual
@@ -20508,14 +20531,26 @@ def encode.verify.objfile.elf_bss_size
     if b
     then ok none
     else
-      let i3 ← sh + 32#usize
+      let i3 ← sh + 8#usize
       let o1 ← encode.verify.objfile.rd64 obj i3
       let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
       match cf with
       | core.ops.control_flow.ControlFlow.Continue val =>
-        if val > 4294967295#usize
-        then ok none
-        else ok (some val)
+        let b1 ← encode.verify.objfile.placed_flags_ok val
+        if b1
+        then
+          let i4 ← sh + 32#usize
+          let o2 ← encode.verify.objfile.rd64 obj i4
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            if val1 > 4294967295#usize
+            then ok none
+            else ok (some val1)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Std.Usize residual
+        else ok none
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
           Std.Usize residual
@@ -20540,87 +20575,244 @@ def encode.verify.objfile.data_view
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
     let (shoff, shnum, shstrndx) := val
-    let o1 ← encode.verify.objfile.rd16 obj 18#usize
+    let o1 ← encode.verify.objfile.rd16 obj 16#usize
     let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
     match cf1 with
     | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let o2 ← encode.verify.objfile.elf_target val1
-      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
-      match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue val2 =>
-        let o3 ← encode.verify.objfile.elf_sections obj shoff shnum shstrndx
-        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
-        match cf3 with
-        | core.ops.control_flow.ControlFlow.Continue val3 =>
-          let o4 ←
-            encode.verify.objfile.elf_bytes obj shoff shnum val3.rodata
-          let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
-          match cf4 with
-          | core.ops.control_flow.ControlFlow.Continue val4 =>
-            let o5 ←
-              encode.verify.objfile.elf_bytes obj shoff shnum val3.relro
-            let cf5 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
-            match cf5 with
-            | core.ops.control_flow.ControlFlow.Continue val5 =>
-              let o6 ←
-                encode.verify.objfile.elf_bss_size obj shoff shnum val3.bss
-              let cf6 ←
-                core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
-              match cf6 with
-              | core.ops.control_flow.ControlFlow.Continue val6 =>
-                let o7 ←
-                  encode.verify.objfile.elf_symbols obj shoff shnum val3
-                let cf7 ←
-                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
-                match cf7 with
-                | core.ops.control_flow.ControlFlow.Continue val7 =>
-                  let (o8, outside) ←
-                    encode.verify.objfile.elf_relocs obj shoff shnum
-                      val3.rela_text val3.text val1 val7 true
-                      (alloc.vec.Vec.new String)
-                  let cf8 ←
-                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o8
-                  match cf8 with
-                  | core.ops.control_flow.ControlFlow.Continue val8 =>
-                    let (o9, outside1) ←
-                      encode.verify.objfile.elf_relocs obj shoff shnum
-                        val3.rela_relro val3.relro val1 val7 false outside
-                    let cf9 ←
-                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o9
-                    match cf9 with
-                    | core.ops.control_flow.ControlFlow.Continue val9 =>
-                      let i ← lift (UScalar.cast .U32 val6)
-                      ok (some
-                        {
-                          data :=
-                            {
-                              target := val2,
-                              atom_table := (alloc.vec.Vec.new String),
-                              text := (alloc.vec.Vec.new Std.U8),
-                              relocs := val8,
-                              funcs := (alloc.vec.Vec.new encode.CompiledFunc),
-                              rodata := val4,
-                              relro := val5,
-                              literal_bss_size := i,
-                              relro_relocs := val9,
-                              symbols := val7.defined,
-                              stack_maps :=
-                                (alloc.vec.Vec.new beamc_core.abi.StackMapEntry),
-                              pcln := (alloc.vec.Vec.new beamc_core.abi.PclnEntry),
-                              reflection_atoms := (alloc.vec.Vec.new String),
-                              reds_sites :=
-                                (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-                              step_addrs :=
-                                (alloc.vec.Vec.new (alloc.vec.Vec Std.U32)),
-                              safepoint_rets :=
-                                (alloc.vec.Vec.new
-                                  (alloc.vec.Vec
-                                  (Std.U32
-                                  ×
-                                  Bool)))
-                            },
-                          outside := outside1
-                        })
+      if val1 != 1#usize
+      then ok none
+      else
+        let o2 ← encode.verify.objfile.rd16 obj 18#usize
+        let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let o3 ← encode.verify.objfile.elf_target val2
+          let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val3 =>
+            let o4 ←
+              encode.verify.objfile.elf_sections obj shoff shnum shstrndx
+            let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              if val4.text != shnum
+              then
+                let i ← val4.text * 64#usize
+                let i1 ← shoff + i
+                let i2 ← i1 + 8#usize
+                let o5 ← encode.verify.objfile.rd64 obj i2
+                let cf5 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                match cf5 with
+                | core.ops.control_flow.ControlFlow.Continue val5 =>
+                  let b ← encode.verify.objfile.placed_flags_ok val5
+                  if b
+                  then
+                    let o6 ←
+                      encode.verify.objfile.elf_bytes obj shoff shnum
+                        val4.rodata
+                    let cf6 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                    match cf6 with
+                    | core.ops.control_flow.ControlFlow.Continue val6 =>
+                      let o7 ←
+                        encode.verify.objfile.elf_bytes obj shoff shnum
+                          val4.relro
+                      let cf7 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                      match cf7 with
+                      | core.ops.control_flow.ControlFlow.Continue val7 =>
+                        let o8 ←
+                          encode.verify.objfile.elf_bss_size obj shoff shnum
+                            val4.bss
+                        let cf8 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o8
+                        match cf8 with
+                        | core.ops.control_flow.ControlFlow.Continue val8 =>
+                          let o9 ←
+                            encode.verify.objfile.elf_symbols obj shoff shnum
+                              val4
+                          let cf9 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o9
+                          match cf9 with
+                          | core.ops.control_flow.ControlFlow.Continue val9 =>
+                            let (o10, outside) ←
+                              encode.verify.objfile.elf_relocs obj shoff shnum
+                                val4.rela_text val4.text val2 val9 true
+                                (alloc.vec.Vec.new String)
+                            let cf10 ←
+                              core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                o10
+                            match cf10 with
+                            | core.ops.control_flow.ControlFlow.Continue val10
+                              =>
+                              let (o11, outside1) ←
+                                encode.verify.objfile.elf_relocs obj shoff
+                                  shnum val4.rela_relro val4.relro val2 val9
+                                  false outside
+                              let cf11 ←
+                                core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                  o11
+                              match cf11 with
+                              | core.ops.control_flow.ControlFlow.Continue
+                                val11 =>
+                                let i3 ← lift (UScalar.cast .U32 val8)
+                                ok (some
+                                  {
+                                    data :=
+                                      {
+                                        target := val3,
+                                        atom_table :=
+                                          (alloc.vec.Vec.new String),
+                                        text := (alloc.vec.Vec.new Std.U8),
+                                        relocs := val10,
+                                        funcs :=
+                                          (alloc.vec.Vec.new
+                                            encode.CompiledFunc),
+                                        rodata := val6,
+                                        relro := val7,
+                                        literal_bss_size := i3,
+                                        relro_relocs := val11,
+                                        symbols := val9.defined,
+                                        stack_maps :=
+                                          (alloc.vec.Vec.new beamc_core.abi.StackMapEntry),
+                                        pcln :=
+                                          (alloc.vec.Vec.new beamc_core.abi.PclnEntry),
+                                        reflection_atoms :=
+                                          (alloc.vec.Vec.new String),
+                                        reds_sites :=
+                                          (alloc.vec.Vec.new
+                                            (Std.U32
+                                            ×
+                                            Std.U32)),
+                                        step_addrs :=
+                                          (alloc.vec.Vec.new
+                                            (alloc.vec.Vec
+                                            Std.U32)),
+                                        safepoint_rets :=
+                                          (alloc.vec.Vec.new
+                                            (alloc.vec.Vec
+                                            (Std.U32
+                                            ×
+                                            Bool)))
+                                      },
+                                    outside := outside1
+                                  })
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                  encode.verify.objfile.ObjView residual
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                encode.verify.objfile.ObjView residual
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              encode.verify.objfile.ObjView residual
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            encode.verify.objfile.ObjView residual
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          encode.verify.objfile.ObjView residual
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        encode.verify.objfile.ObjView residual
+                  else ok none
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    encode.verify.objfile.ObjView residual
+              else
+                let o5 ←
+                  encode.verify.objfile.elf_bytes obj shoff shnum val4.rodata
+                let cf5 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                match cf5 with
+                | core.ops.control_flow.ControlFlow.Continue val5 =>
+                  let o6 ←
+                    encode.verify.objfile.elf_bytes obj shoff shnum val4.relro
+                  let cf6 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                  match cf6 with
+                  | core.ops.control_flow.ControlFlow.Continue val6 =>
+                    let o7 ←
+                      encode.verify.objfile.elf_bss_size obj shoff shnum
+                        val4.bss
+                    let cf7 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                    match cf7 with
+                    | core.ops.control_flow.ControlFlow.Continue val7 =>
+                      let o8 ←
+                        encode.verify.objfile.elf_symbols obj shoff shnum val4
+                      let cf8 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o8
+                      match cf8 with
+                      | core.ops.control_flow.ControlFlow.Continue val8 =>
+                        let (o9, outside) ←
+                          encode.verify.objfile.elf_relocs obj shoff shnum
+                            val4.rela_text val4.text val2 val8 true
+                            (alloc.vec.Vec.new String)
+                        let cf9 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o9
+                        match cf9 with
+                        | core.ops.control_flow.ControlFlow.Continue val9 =>
+                          let (o10, outside1) ←
+                            encode.verify.objfile.elf_relocs obj shoff shnum
+                              val4.rela_relro val4.relro val2 val8 false
+                              outside
+                          let cf10 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o10
+                          match cf10 with
+                          | core.ops.control_flow.ControlFlow.Continue val10 =>
+                            let i ← lift (UScalar.cast .U32 val7)
+                            ok (some
+                              {
+                                data :=
+                                  {
+                                    target := val3,
+                                    atom_table := (alloc.vec.Vec.new String),
+                                    text := (alloc.vec.Vec.new Std.U8),
+                                    relocs := val9,
+                                    funcs :=
+                                      (alloc.vec.Vec.new encode.CompiledFunc),
+                                    rodata := val5,
+                                    relro := val6,
+                                    literal_bss_size := i,
+                                    relro_relocs := val10,
+                                    symbols := val8.defined,
+                                    stack_maps :=
+                                      (alloc.vec.Vec.new beamc_core.abi.StackMapEntry),
+                                    pcln := (alloc.vec.Vec.new beamc_core.abi.PclnEntry),
+                                    reflection_atoms :=
+                                      (alloc.vec.Vec.new String),
+                                    reds_sites :=
+                                      (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+                                    step_addrs :=
+                                      (alloc.vec.Vec.new
+                                        (alloc.vec.Vec
+                                        Std.U32)),
+                                    safepoint_rets :=
+                                      (alloc.vec.Vec.new
+                                        (alloc.vec.Vec
+                                        (Std.U32
+                                        ×
+                                        Bool)))
+                                  },
+                                outside := outside1
+                              })
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              encode.verify.objfile.ObjView residual
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            encode.verify.objfile.ObjView residual
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          encode.verify.objfile.ObjView residual
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                         encode.verify.objfile.ObjView residual
@@ -20630,9 +20822,6 @@ def encode.verify.objfile.data_view
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                     encode.verify.objfile.ObjView residual
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                  encode.verify.objfile.ObjView residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                 encode.verify.objfile.ObjView residual
@@ -20642,9 +20831,6 @@ def encode.verify.objfile.data_view
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
             encode.verify.objfile.ObjView residual
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-          encode.verify.objfile.ObjView residual
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
         encode.verify.objfile.ObjView residual
@@ -20849,17 +21035,18 @@ def encode.verify.objlits.header_relocs_ok_loop.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         encode.Relocation) view.relro_relocs i
     let «at» ← lift (UScalar.cast .Usize r.offset)
+    let i2 ← «at» + 8#usize
     let inside1 ←
-      if «at» >= hb
+      if i2 > hb
       then
         do
-        let i2 ← hb + size
-        if «at» < i2
+        let i3 ← hb + size
+        if «at» < i3
         then alloc.vec.Vec.push inside i
         else ok inside
       else ok inside
-    let i2 ← i + 1#usize
-    ok (cont (inside1, i2))
+    let i3 ← i + 1#usize
+    ok (cont (inside1, i3))
   else ok (done (view.relro, view.relro_relocs, inside))
 
 /-- [beamc_core::encode::verify::objlits::header_relocs_ok]: loop 0:
