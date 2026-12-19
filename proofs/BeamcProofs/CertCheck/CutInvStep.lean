@@ -91,7 +91,9 @@ theorem SrcPart.congr {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
 layer: the machine runs the segment step at the cursor). For a coherent tgt valuation at the state
 before the step, the step's premises (`StepPrem`, with the reads of `σt` and `σt'`); a step that is
 not a collection only grows the machine's heap view; a collection keeps the frame of the valuation
-but its view, which lies below `σt'`'s (**GC-KEEPS**). -/
+but its view, which lies below `σt'`'s (**GC-KEEPS**). `prem`'s `ma` / `pin` / `pin'` are chosen
+per hop: nothing ties one hop's `pin'` to the next hop's `pin`, so a consumer that needs pins to
+persist across hops (`TERMCMP-OPERAND-WORDS`) must restate `Hop`. -/
 structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
