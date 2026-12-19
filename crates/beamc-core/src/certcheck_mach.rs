@@ -830,10 +830,13 @@ fn step_code(ar: &Arena, n0: usize, c: u8) -> u8 {
 
 /// The operand slots node `n`'s word shape reads (bit 0: `a`, bit 1: `b`), which
 /// `arena_facts_ok` requires to be a real earlier node (LV, P1 12-16 04:10: a slot may be `NONE`
-/// iff the shape does not read it; Lean `Arena.WF`, `SsaSym/DenoteW.lean`). `Op` / `Fails` keep
-/// both slots optional (value nodes, one-operand operations); the read leaves `in_reg` /
-/// `in_flags` read neither, `in_mem` reads `a`; `Add`..`Mul`, `SetCC` and any other `Opaque`
-/// read both; `Shift` / `Load` read `a`; the rest have no operands.
+/// iff the shape does not read it; Lean `Arena.WF`, `SsaSym/DenoteW.lean`). `Op` / `Fails` need
+/// their first operand, the second being the absent operand of a one-operand operation, except
+/// `Op(OP_MAKE_TUPLE, list, Int(n))`, whose element list is `NONE` for an empty tuple and whose
+/// arity is always there (the value side's `Arena.WF`, `SsaSym/Mirror.lean`, which reads it with
+/// its operands swapped; LV 12-19 FIN-PRE-OF-FACTS); the read leaves `in_reg` / `in_flags` read
+/// neither, `in_mem` reads `a`; `Add`..`Mul`, `SetCC` and any other `Opaque` read both; `Shift` /
+/// `Load` read `a`; the rest have no operands.
 fn kids_needed(n: Node) -> u32 {
     match n {
         Node::Add(_, _) | Node::Sub(_, _) | Node::And(_, _) => 3,
@@ -841,6 +844,14 @@ fn kids_needed(n: Node) -> u32 {
         Node::SetCC(_, _, _) => 3,
         Node::Shift(_, _, _) => 1,
         Node::Load(_, _) => 1,
+        Node::Op(o, _, _) => {
+            if o == crate::ssa_sym::ssa::OP_MAKE_TUPLE {
+                2
+            } else {
+                1
+            }
+        }
+        Node::Fails(_, _, _) => 1,
         Node::Opaque(_, _, _) => match leaf(n) {
             Some(Leaf::Reg(_)) => 0,
             Some(Leaf::Flags) => 0,
@@ -2282,6 +2293,21 @@ mod tests {
         leaves.nodes.push(Node::Opaque(OPQ_IN_MEM + 8, a, NONE));
         leaves.nodes.push(Node::Op(2, a, NONE));
         assert!(arena_facts_ok(&leaves));
+        // A value node's operand that is always there may not be `NONE` (LV 12-19): `Op` /
+        // `Fails` need their first operand, `Op(OP_MAKE_TUPLE, list, Int(n))` its arity; the
+        // empty tuple's element list stays `NONE`.
+        let mk = crate::ssa_sym::ssa::OP_MAKE_TUPLE;
+        for bad in [Node::Op(2, NONE, NONE), Node::Op(2, NONE, a), Node::Fails(3, NONE, a), Node::Op(mk, a, NONE)] {
+            let (mut v, _) = built();
+            v.nodes.push(bad);
+            assert!(!arena_facts_ok(&v), "{bad:?}");
+        }
+        let (mut tup, a) = built();
+        let n = tup.intern(Node::Int(0));
+        tup.nodes.push(Node::Op(mk, NONE, n));
+        tup.nodes.push(Node::Op(mk, a, n));
+        tup.nodes.push(Node::Fails(3, a, NONE));
+        assert!(arena_facts_ok(&tup));
     }
 
     /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`

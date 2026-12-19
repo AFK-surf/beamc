@@ -59,7 +59,7 @@ theorem cohAtK_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
           T.overflow = false → T.nodes.val.length ≤ 4294967295 → Arena.WF (wArena T) →
           MachTree (wArena T) n.val → BeamcProofs.CertCheck.LiveStep.ReachL E.live (wArena T) r.val) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hk, hc, opq, cv, lt, ll⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have ss := (substS R h).1
   obtain ⟨ba', -⟩ := ss.2 ba no
   obtain ⟨-, E', ρ', φ', hc', opq', -, -, ρold, hl, hk'⟩ := cohSubst R hc ba bm rb h wf fu opq no sm nnv
@@ -204,7 +204,7 @@ theorem cohAtK_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sl
     (swf : SegWF (wArena ar) ws) : CohAtK Zn R' lits (ar', st') K := by
   obtain ⟨mtv, nfv, mta, nfr⟩ := swf
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hk, hc, opq, cv, lt, ll⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', -, -, ρold, hl, hk'⟩ :=
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h

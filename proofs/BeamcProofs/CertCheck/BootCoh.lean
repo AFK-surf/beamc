@@ -82,7 +82,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
       (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (IsParam ps)))
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
   have fa' := fa
-  obtain ⟨wf, fu, no, sm⟩ := fa'
+  obtain ⟨wf, fu, no, sm, -⟩ := fa'
   have regs := es.regs no
   -- every register's node is in the arena
   have regLt : ∀ r x, RegHolds st r x → x < ar.nodes.val.length := by
