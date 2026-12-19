@@ -184,9 +184,9 @@ jobs:
           while [ ! -s "$RUNNER_TEMP/gdb.rc" ]; do sleep 1; done
           cat "$RUNNER_TEMP/gdb.log"
           exit "$(cat "$RUNNER_TEMP/gdb.rc")"
-      # The x-entry and nested-binary checks run beside the row probe (their outputs share no
-      # file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log, xcheck.txt; sfgc.*,
-      # gccheck.txt). Each prints its log and exits with its status in its own step below, as
+      # The x-entry, nested-binary and applyMfaPacked-past-x15 checks run beside the row probe
+      # (their outputs share no file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log,
+      # xcheck.txt; sfgc.*, gccheck.txt; xx/). Each prints its log and exits with its status in its own step below, as
       # when it ran there.
       - name: x-entry and nested-binary checks (background)
         if: steps.reuse.outputs.skip != 'true'
@@ -194,8 +194,8 @@ jobs:
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: |
-          for check in xrun gcrun; do
-            arg=; [ "$check" = xrun ] && arg=--no-build
+          for check in xrun gcrun xxrun; do
+            arg=; [ "$check" != gcrun ] && arg=--no-build
             nohup setsid bash -c 'rc=0; bash "tools/machev-probe/$1.sh" $2 || rc=$?; echo "$rc" > "$RUNNER_TEMP/$1.rc.tmp"; mv "$RUNNER_TEMP/$1.rc.tmp" "$RUNNER_TEMP/$1.rc"' \
               _ "$check" "$arg" > "$RUNNER_TEMP/$check.log" 2>&1 < /dev/null &
             echo "$!" > "$RUNNER_TEMP/$check.pid"
@@ -230,6 +230,24 @@ jobs:
           case "$rc" in
             0|3) exit 0;;
             *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
+          esac
+      - name: applyMfaPacked past x15 probe and check (C25, sfxx)
+        # U-APPLY-MFA-XEXTRA: an OTP boot calling an -on_load module with 17 and 20 arguments,
+        # the only way to an ApplyMfaPacked call of packed arity past x15 (tools/machev-probe/xxrun.sh)
+        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/xxrun.pid")
+          while [ ! -e "$RUNNER_TEMP/xxrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/xxrun.log"
+          [ -e "$RUNNER_TEMP/xxrun.rc" ] || { echo "::error title=C25 check::xxrun.sh ended without a status"; exit 1; }
+          rc=$(cat "$RUNNER_TEMP/xxrun.rc")
+          # as the row check: 3 failed clauses (report mode, a finding), 4 a gate failure; any other
+          # non-zero (2: no C25 call decided, the probe not running) is red
+          case "$rc" in
+            0|3) exit 0;;
+            4) exit 4;;
+            *) echo "::error title=C25 check::the probe did not run (xxrun.sh status $rc)"; exit "$rc";;
           esac
       - name: Nested-binary collection check
         if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}

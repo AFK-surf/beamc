@@ -77,7 +77,7 @@ VERDICTS = {
         "refsem-check.sh bif covers the oracle's 70 pure MFAs; hello88's direct calls are the ADMITTED world builtins, not among them"),
     "RowSem.bifDirect.6": ("match outcome with", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 result"),
     "RowSem.applyMfa.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
-    "RowSem.applyMfa.2": ("arity ≤ abi.xMax", "untested:U-APPLY-MFA-XEXTRA", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured); 17-255 arguments (read from ctx.x_extra through xWord, rooted there by liveX = arity) are trusted with no probed call"),
+    "RowSem.applyMfa.2": ("arity ≤ abi.xMax", "probe:C25", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured), sfrows none past x15; 17 and 20 arguments decided by C25 on sfxx (xxrun.sh: an OTP boot calling an -on_load module, the only way to a packed arity past x15): the arguments kept as terms, the rooted x_extra words relocated by a collection in the call (18 of 160), the words past the roots unchanged"),
     "RowSem.applyMfa.3": ("if F0Builtin", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first"),
     "RowSem.applyMfa.3.then": ("∃ vals outcome", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments / result"),
     "RowSem.applyMfa.3.else": ("match exportOf", "hv:ROW-APPLY-UNDEF", "2 calls to an undefined export on hello88"),
