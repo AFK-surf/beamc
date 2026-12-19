@@ -486,7 +486,7 @@ theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.
   rw [e, Option.map_eq_some_iff] at h
   obtain ⟨i, hi, rfl⟩ := h
   unfold lowerNifStart at hi
-  simp only [_root_.bind, Option.bind, pure] at hi
+  simp only [Bind.bind, Option.bind, Pure.pure] at hi
   repeat' split at hi
   all_goals first
     | (cases hi; exact ⟨_, _, _, rfl⟩)
