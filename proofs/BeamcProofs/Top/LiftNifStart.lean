@@ -325,9 +325,11 @@ theorem query_run {runtime : Runtime World} {program : LiftSsaExt.Program} {s : 
         some writes) :
     ∃ trace finish, Prefix runtime program s finish trace ∧
       EmissionSpan (LiftSsaExt.step runtime program) s trace finish ∧
-      finish.frame = { s.frame with point := { s.frame.point with pc := no.target },
-        regs := writes.foldl (fun regs (d, value) => regs.write d value)
-          ((((s.frame.regs.write dm m).write df f).write da a).write dl (.bool false)) } := by
+      finish.frame =
+        { s.frame with
+          point := { s.frame.point with pc := no.target }
+          regs := writes.foldl (fun regs (d, value) => regs.write d value)
+            ((((s.frame.regs.write dm m).write df f).write da a).write dl (.bool false)) } := by
   let s1 := s.advance.withRegs (s.frame.regs.write dm m)
   let s2 := s1.advance.withRegs (s1.frame.regs.write df f)
   let s3 := s2.advance.withRegs (s2.frame.regs.write da a)
