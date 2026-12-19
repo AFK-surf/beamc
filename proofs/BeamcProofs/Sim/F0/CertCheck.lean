@@ -905,6 +905,13 @@ theorem immStable_of {w : BitVec 64} (h3 : w.toNat % 4 = 3) : ImmStable w := by
   | hamtMap al lt =>
     exfalso
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h3; omega
+  | exportFun al lt =>
+    exfalso
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h3; omega
+  | ref al lt =>
+    exfalso
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h3; omega
+  | port hn => exact .port hn
   | legacy hr hc =>
   obtain ⟨old, hrv, rfl⟩ := hr
   refine .legacy ⟨old, ?_, rfl⟩ hc
@@ -1497,7 +1504,8 @@ theorem tailMfaRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
       by rw [hth]; exact pf.mfaThunk, by rw [hkl]; exact hcmp, by rw [himm]; rfl,
       by show a.val < 32; rw [ha]; exact retReg_gpr fits, ha, by rw [hkl]; exact hjcc, hlab,
       by rw [hkl]; exact exitOps_of fits.frame hx, htj', ha1, hpk, pf.unpack _ _ _ _ hp, ?_, claid,
-      cmok, csrc, cexit, cret, ?_⟩, rootsInFrame_of fits hroots, raFrame_of fits hra⟩
+      cmok, csrc, cexit, cret, ?_⟩, rootsInFrame_of fits hroots, raFrame_of fits hra,
+      by decide⟩
     · intro j a' hj
       have hjl : j < args.length := by
         apply Classical.byContradiction; intro hn

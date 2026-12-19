@@ -66,7 +66,7 @@ VERDICTS = {
     "RowSem.makeFun.3": ("∃ f index caps, prog.funcAt", "hv:ROW-REPR-BIFDIRECT-APPLY", "a capture without a FullRepr leaves the row with no successor; C16 checks the cell (code = x-entry, arity / num_free, captures equal x0..x(nfree-1) as decoded terms, module and index, OffSeparated) on sfrows, not that each capture has a FullRepr, nor on hello88"),
     "RowSem.applyFun.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) fv", "hv:ROW-REPR-BIFDIRECT-APPLY", "C17 only counts an HDR_FUN without a FullRepr (c17-fun-no-repr-row-not-covered), on sfrows"),
     "RowSem.applyFun.2": ("(arch.arg s.m 2).toNat = vals.length", "probe:C17", ""),
-    "RowSem.applyFun.3": ("vals.length ≤ abi.xRegs", "probe:C17", "arity + nfree > 16: counted, the row has no behaviour there"),
+    "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS counted c17-beyond-max-args; captures written past x15 are outside ApplyFunCapsFit (c17-xextra-write-premise-out)"),
     "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "hv:ROW-REPR-BIFDIRECT-APPLY", "C17 checks x0..x(arity-1) unchanged as decoded terms, not that each has a FullRepr"),
     "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "probe:C17", "local closure / badarity / badfun; an exported fun is the row's False case (counted)"),
     "RowSem.bifDirect.1": ("prog.bifOfKey", "probe:C11", "the key decodes to a direct_bif.rs id on every call (rt-rows)"),
@@ -76,11 +76,19 @@ VERDICTS = {
     "RowSem.bifDirect.5": ("runtime.bifStep", "untested:U-ORACLE-BEAMRT",
         "refsem-check.sh bif covers the oracle's 70 pure MFAs; hello88's direct calls are the ADMITTED world builtins, not among them"),
     "RowSem.bifDirect.6": ("match outcome with", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 result"),
-    "RowSem.applyMfa.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
-    "RowSem.applyMfa.2": ("arity ≤ abi.xRegs", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured)"),
-    "RowSem.applyMfa.3": ("if F0Builtin", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first"),
-    "RowSem.applyMfa.3.then": ("∃ vals outcome", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments / result"),
-    "RowSem.applyMfa.3.else": ("match exportOf", "hv:ROW-APPLY-UNDEF", "2 calls to an undefined export on hello88"),
+    "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
+    "RowSem.applyMfa.packed.2": ("if arity < abi.xMax then", "probe:C9,C11", "every probed packed arity is at most 4 (APPLY-ARGS-XREGS), below xMax"),
+    "RowSem.applyMfa.packed.2.then": ("resolveMfa arch abi prog runtime exportOf", "probe:C9,C11", "the MFA loop's own clauses: resolveMfa.* below"),
+    "RowSem.applyMfa.packed.2.else": ("tr = [] ∧ w₁ = s.proc.world", "untested:U-RT-APPLYMFA-TERMS", "undef past CTX_X_MAX_ARGS (exports.rs:1625), shared with .terms; never taken by a certified packed call (arity ≤ xRegs < xMax)"),
+    "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "untested:U-RT-APPLYMFA-TERMS", "CallRt ApplyMfa (dynamic M:F(Args)) is not admitted and no probe clause reads it yet"),
+    "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "untested:U-RT-APPLYMFA-TERMS", ""),
+    "RowSem.applyMfa.terms.3": ("match vm, vf with", "untested:U-RT-APPLYMFA-TERMS", "badarg / undef / the MFA loop"),
+    "resolveMfa.1": ("MfaArgsFit abi arity", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured); past xRegs the row has no successor (APPLY-ARITY-XREGS)"),
+    "resolveMfa.2": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first (ROW-APPLY-NIF)"),
+    "resolveMfa.3": ("¬ (prog.atomName modAtom = \"erlang\"", "probe:C11", "apply/2,3 never reaches the packed thunk's resolver as a builtin on hello88"),
+    "resolveMfa.4": ("if F0Builtin", "probe:C11", "the gate / ADMITTED check"),
+    "resolveMfa.4.then": ("∃ vals outcome", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments / result"),
+    "resolveMfa.4.else": ("match exportOf", "hv:ROW-APPLY-UNDEF", "2 calls to an undefined export on hello88"),
     "RowSem.gcAlloc.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.gcAlloc.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.gcAlloc.3": ("(s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat", "probe:C23", "heap_top + 8·words <= heap_limit at every beamrt_gc_alloc_thunk return (sfrows, hello88)"),
@@ -230,14 +238,30 @@ def assertions():
                 rows.append((rid + ".then", "%s:%d" % (MACHEV, bline + 1), ip[0]))
                 rows.append((rid + ".else", "%s:%d" % (MACHEV, bline + 1), ip[1]))
     for i in range(hs, he):
-        m = re.match(r"  \| \.(\w+)[^=]*=>\s*(.*)$", mv[i])
+        m = re.match(r"  \| \.(\w+)(?:\s+\(?\.(\w+))?[^=]*=>\s*(.*)$", mv[i])
         if m:
             flush()
-            branch, bline, buf = m.group(1), i, [m.group(2)]
+            # A constructor split by its first argument's constructor (`.applyMfa (.packed _)` /
+            # `.applyMfa .terms`) gets one branch per case: `RowSem.applyMfa.packed.<i>`.
+            name = m.group(1) + ("." + m.group(2) if m.group(2) else "")
+            branch, bline, buf = name, i, [m.group(3)]
         elif branch is not None:
             buf.append(mv[i])
     flush()
     rows = [r for r in rows if not r[0].startswith("RowSem.unmodeled")]
+    # resolveMfa: the MFA loop the apply rows share (`RowSem.applyMfa` both sources,
+    # `RowSem.applyFun`'s export arm), its top-level conjuncts as for a branch
+    rs = next(i for i, l in enumerate(mv) if l.startswith("def resolveMfa"))
+    rb = next(i for i in range(rs, len(mv)) if mv[i].rstrip().endswith(":= by") or mv[i].rstrip().endswith(":="))
+    re_ = next(i for i in range(rb + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
+    body = one_line("\n".join(mv[rb + 1:re_]))
+    for k, c in enumerate(split_top(body), 1):
+        rid = "resolveMfa.%d" % k
+        rows.append((rid, "%s:%d" % (MACHEV, rs + 1), c))
+        ip = if_parts(c)
+        if ip:
+            rows.append((rid + ".then", "%s:%d" % (MACHEV, rs + 1), ip[0]))
+            rows.append((rid + ".else", "%s:%d" % (MACHEV, rs + 1), ip[1]))
     # RowSat conjuncts
     ss = next(i for i, l in enumerate(mv) if l.startswith("def RowSat"))
     se = next(i for i in range(ss + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))

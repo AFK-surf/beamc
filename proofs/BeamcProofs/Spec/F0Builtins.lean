@@ -16,7 +16,12 @@ row: entries are added in audited batches, each with its runtime row checked aga
 `suspends`, `may_exit`, `ctx_writes`, `footprint`, `unrepr`, `raises`, with their `file:line`
 sources). The checked values are the builtin columns of `ADMITTED`
 (`mach_verify::linear::table`):
-* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
+* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table,
+  and for `attributes` / `compile` decodes the module's `Attr` / `CInf` chunk with the generic
+  external-term decoder (`module_info_etf`), which would build funs from `NEW_FUN_EXT` /
+  `EXPORT_EXT`; the certified build accepts only `Attr` / `CInf` ETF of the allowlisted tags, none
+  of them a fun (#1732, `reflection_etf`, `compileProgram_etfAllowed`; META-RT
+  RT-MODULE-INFO-ETF), so in a certified image its result holds no fun (APPLY-VIA-CALLFUN-MACH).
 * `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
   and returns `true`; it never raises. The write is a world effect the oracle answers, observed as
   the call's `evBif` (it is not a pure-BIF table MFA). It charges reductions by text length
@@ -109,6 +114,19 @@ def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
 
 instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
   inferInstanceAs (Decidable ((m, f, n) ∈ f0Builtins))
+
+/-- The calls beamrt's resolver sends to the program's own export before the BIF index during the
+OTP boot (`beamc_core::abi_names::BOOT_EXPORT_FIRST`, `exports.rs` `boot_export_first`; the Rust
+test `boot_export_first_matches_the_lean_list` reads this list). -/
+def bootExportFirst : List (String × String × Nat) :=
+  [("init", "get_argument", 1), ("init", "get_arguments", 0), ("init", "get_plain_arguments", 0),
+    ("code", "get_mode", 0)]
+
+/-- **No boot export-first name is an F0 builtin** (B2): `RowSem.applyMfa` runs a builtin before
+the exports, which is the runtime's order in an OTP boot image too, since the names the boot sends
+to the export first are none of them. A builtin row added in one of these names fails here. -/
+theorem bootExportFirst_not_f0Builtin : ∀ t ∈ bootExportFirst, ¬ F0Builtin t.1 t.2.1 t.2.2 := by
+  decide
 
 /-- `erlang:display/1` is an F0 builtin (the call of the certified hello world,
 `main() -> erlang:display(hello).`). -/
