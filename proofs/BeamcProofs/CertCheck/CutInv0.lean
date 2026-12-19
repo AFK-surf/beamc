@@ -150,7 +150,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hcsrE : E'.csr = fun r => some (entryCsr r) := by
     funext r
     exact hcsr' r (entryCsr r) (by rw [hcsr])
-  obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' psT hco' hcsrE (hsp'.trans hsp)
+  obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' (startP env rd lits bf br tr) hco' hcsrE (hsp'.trans hsp)
     (hctx'.trans hctx) (by rw [hvw', hvw]; exact hview)
   refine ⟨Zn, E'.valNode, npin, hcoF, hpp, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
