@@ -599,9 +599,10 @@ theorem call_endOp_not_goto {mf : BeamcCore.Mach.mach.PhysMachFunction}
   rw [hr] at e
   generalize hop : c.op = op at e he
   cases op <;> simp only [CutWalk.EndOp] at he
-  · exact absurd (BeamcProofs.RouteB.E2.one_op_ret e).1 (by simp)
-  · exact absurd (BeamcProofs.RouteB.E2.one_op_tailJmpFunc e).1 (by simp)
-  · unfold mach_verify.segprod.one_op at e
+  case Ret => exact absurd (BeamcProofs.RouteB.E2.one_op_ret e).1 (by simp)
+  case TailJmpFunc => exact absurd (BeamcProofs.RouteB.E2.one_op_tailJmpFunc e).1 (by simp)
+  case TailJmpInd =>
+    unfold mach_verify.segprod.one_op at e
     simp at e
 
 /-- **Nothing is absorbed at an op ending the activation**: an absorption from such a point to a
