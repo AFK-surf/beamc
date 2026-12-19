@@ -48,11 +48,13 @@ theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTab
     tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 := by
   cases h with
   | localOp _ hf st _ =>
-    have hop' := hop
-    simp only [Prog.opAt, hf] at hop'
     refine ⟨rfl, rfl, rfl, machStep_pc_succ st (fun l e => ?_) (fun c l e => ?_)⟩
-    · rw [hop'] at e; cases e; simp [AdvOp] at ha
-    · rw [hop'] at e; cases e; simp [AdvOp] at ha
+    · have h3 : prog.opAt s.func s.m.pc = some (.Jmp l) := by
+        simp only [Prog.opAt, hf]; exact e
+      rw [hop] at h3; cases h3; simp [AdvOp] at ha
+    · have h3 : prog.opAt s.func s.m.pc = some (.Jcc c l) := by
+        simp only [Prog.opAt, hf]; exact e
+      rw [hop] at h3; cases h3; simp [AdvOp] at ha
   | rtCall _ hc _ _ =>
     unfold AbiTable.calleeAt at hc
     rw [hop] at hc
