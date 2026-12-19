@@ -140,7 +140,7 @@ def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           y psT lits y',
         TgtAt X pi ci ar0 w0 i y psT lits → BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X (T.st k) (T.st k') Zn lits X.segs.val[ci.val]
+        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X (T.st k) (T.st k') Zn lits psT X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
 
 /-- **`StepSrc`** (named premise; rules 6 / 8 / 9, owners P1 / P2 / B3, composition LV): for the

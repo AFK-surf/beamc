@@ -86,6 +86,7 @@ per hop: nothing ties one hop's `pin'` to the next hop's `pin`, so a consumer th
 persist across hops (`TERMCMP-OPERAND-WORDS`) must restate `Hop`. -/
 structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
+    (psT : certcheck_mach.path_check.P)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
   prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
@@ -108,15 +109,19 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
   /-- **The hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
   for the run's prophecies and the frame's entry words, a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
-  results of any walk record `ps` (`PendPin.Pend`; P1's `cohAtF_*` step lemmas, `*_keepPend` on a
-  collection: BAR-RES-REPR, on the StepHop side). -/
-  coh : ∀ cm ma vn npin entryCsr sp ctx (ps : certcheck_mach.path_check.P),
+  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas,
+  `*_keepPend` on a collection: BAR-RES-REPR, on the StepHop side). Only `psT`, not any record
+  (reviewer B P1 on #1989, round 3): `*_keepPend` needs `PendOK` of the pending results (`Val`
+  leaves no state point names and no literal reaches), which holds for the walk's own pairing
+  (BAR-RES-NEW, owner LV, RULES.md; the StepHop prover has `psT` from `TgtAt`) and not for an
+  arbitrary record. -/
+  coh : ∀ cm ma vn npin entryCsr sp ctx,
     BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr sp ctx
       (y.1, y.2.1) →
     ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr sp ctx
-      (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps x → npin' x = npin x
+      (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD): from the producing call of `y`'s
   step to that of `y'`'s, over the absorbed ops in between. -/
   tgt : ∀ pin ci, X.segs.val[ci.val]? = some s → TgtPc X pin ci σt y → TgtPc X pin ci σt' y'
@@ -142,10 +147,10 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s)
     (hb : InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits)
-    (hop : ∀ Zn, Hop X σt σt' Zn lits s choices y y') :
+    (hop : ∀ Zn, Hop X σt σt' Zn lits psT s choices y y') :
     InvBody X entryCsr pin c cm ma pw σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ _ _ psT hco
+  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ _ _ hco
   refine ⟨Zn', vn, npin', hco', fun x hx => ?_, hsrc, (hop Zn).tgt pin ci hseg htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
@@ -164,7 +169,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-      Facts y'.1 → ∀ Zn, Hop X σt σt' Zn lits X.segs.val[ci.val]
+      Facts y'.1 → ∀ Zn, Hop X σt σt' Zn lits psT X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y')
     (silent : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
