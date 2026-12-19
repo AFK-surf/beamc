@@ -32,6 +32,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 
 abbrev Loc := opt_verify.seg.Loc
@@ -55,18 +56,18 @@ theorem Step.homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
-    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv cm ma pin lits (ar, st)) (fa : Facts ar')
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
-    CohAt Zn R hv cm ma pin lits (ar', st') := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c
+    CohAt Zn R hv cm ma vn pin lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, -, hci, hcm⟩ :=
+  obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, hci, hcm⟩ :=
     cohMove R hc ba bm rb ss wf fu opq no sm nnv
   have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
-    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci, hcm.trans ecm, hma.trans ema, pn.mono ss.1.1.1.length_le ρold⟩
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci, hcm.trans ecm, hma.trans ema, hkp.1.trans evn, pn.mono ss.1.1.1.length_le ρold⟩
 
 /-- `mem_read` only interns. -/
 theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U32}
@@ -98,9 +99,9 @@ theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1
     cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
-theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv cm ma pin lits (ar, st))
+theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv cm ma vn pin lits (ar, st))
     (g : Grow (ar, st) (ar', st)) (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
-    CohAt Zn R hv cm ma pin lits (ar', st) :=
+    CohAt Zn R hv cm ma vn pin lits (ar', st) :=
   (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2 fa nnv c
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and

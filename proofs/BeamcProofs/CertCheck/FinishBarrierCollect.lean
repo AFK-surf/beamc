@@ -54,6 +54,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
 
@@ -137,7 +138,7 @@ this theorem relies on it through `BarGcPrem`. -/
 theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
-    (c : CohAt Zn R hv cm ma pin lits (ar, st)) (fa : Facts ar')
+    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
     (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (col : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true)
@@ -149,7 +150,7 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin lits s step ar st results terms ar' st') :
-    CohAt Zn' R' hv' cm ma (fun _ => none) lits (ar', st') := by
+    CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
   obtain ⟨op, imm, args, roots, sv, hk, hgb⟩ := barrierGc_c hg (col stp hstp)
@@ -169,7 +170,7 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
   have faB : Facts arB := facts_back' (a := (arB, stB)) (b := (ar', st')) ⟨preBF, fun o => fg2.2.1 (g12.2.1 o)⟩ fa
   have homes : HomesStable arB stB := homesStable_step (a := (ar, st)) (b := (arB, stB)) ch.1 homes0
   have c1 := ch.2 faB (nnv.left (wArena_prefix preBF)) c
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c1
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c1
   obtain ⟨wf, fu, no, sm⟩ := fa
   have noA : arA.overflow = false := no_back fg2.2.1 no
   have noB : arB.overflow = false := no_back g12.2.1 noA
@@ -211,8 +212,8 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     rw [est2, hstA] at h0
     exact h0
   have hepl : stB.epoch.val ≤ st'.epoch.val := by rw [epoch', hep]; omega
-  obtain ⟨E0, fv, live', ag, ecm0, ema0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
-    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc pn ema opq cv lt ll vw
+  obtain ⟨E0, fv, live', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
+    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc pn evn ema opq cv lt ll vw
   -- what a register of `st'` holds
   have regCase : ∀ r x, RegHolds st' r x →
       (∃ e ∈ vv.val, e.1.val = r ∧ e.2.val = x) ∨
@@ -321,6 +322,6 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     hval regs flags' memEnv
     (fun e he => ⟨carry8 w8 (hcar e (by rw [← mem']; exact he)), memR e he⟩) region
     (by rw [facts', mem']; simp [alloc.vec.Vec.len])
-    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema)
+    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn)
 
 end BeamcProofs.CertCheck.FinishBarrierCollect

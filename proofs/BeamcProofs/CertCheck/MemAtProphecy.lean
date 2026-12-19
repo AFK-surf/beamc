@@ -111,7 +111,7 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (hlt : LitsTrue ρ lits)
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
     (litsLive : LitsRL live' ar lits) {hv : BeamcProofs.Sim.HeapView} (vw : E.view.Le hv) :
-    CohAt Zn' R hv cm mA (fun _ => none) lits (ar, st) := by
+    CohAt Zn' R hv cm mA E.valNode (fun _ => none) lits (ar, st) := by
   have memEnv : (startEnvP E cm mA).memAt st.epoch.val = some R.mem := hmA
   have ag := envAgree_startEnvP (wArena ar) st.epoch.val E cm mA hearly
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
@@ -127,7 +127,7 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
       exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
-    vw opf rfl rfl
+    vw opf rfl rfl rfl
 
 /-- At the path start (epoch 0, point 0) the prophecy `memAtOf` passes the start's check, and there
 is no earlier epoch to agree on. -/
