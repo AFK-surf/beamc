@@ -48,10 +48,18 @@ theorem step_jmp {s s' : BeamcProofs.Sim.MachEv.State W} {tr : Trace} {l : U32}
     rw [calleeAt_none hop (by simp) (by simp) (by simp)] at hc; cases hc
   all_goals refute_op hop
 
-/-- The producer's label table agrees with the function's labels at `l`. -/
+/-- The producer's label table agrees with the function's labels at `l`, for a label the
+function binds. -/
 def LabelPosOK (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
     (l : U32) : Prop :=
-  labelAt p l ≠ mach_verify.segprod.NOPOS.val → LabelAt mf.ops.val l (labelAt p l)
+  labelAt p l ≠ mach_verify.segprod.NOPOS.val → (∃ k, LabelAt mf.ops.val l k) →
+    LabelAt mf.ops.val l (labelAt p l)
+
+/-- **The function's labels are below its label count** (named premise, discharged by the
+certificate checker's `ProgOk.labels` check, `cert.rs` why 54, which refuses a label `≥
+num_labels` or bound twice). -/
+def LabelsBelow (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
+  ∀ k (l : U32), mf.ops.val[k]? = some (.Label l) → l.val < mf.num_labels.val
 
 /-- **An absorbed `Label`**: one step at the call's op emits nothing, moves the pc to `q`
 (`pos + 1`), and keeps the offset. -/
@@ -93,7 +101,7 @@ theorem absorb_jmp_step (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.G
     have hne' : labelAt c.pB l ≠ mach_verify.segprod.NOPOS.val := by
       rw [← hv]
       exact fun h' => hne (UScalar.eq_of_val_eq h')
-    have hk' := uniq l k _ hk (lp hne')
+    have hk' := uniq l k _ hk (lp hne' ⟨k, hk⟩)
     refine ⟨htr, ?_, hsp⟩
     rw [hk', ← hv]
 
