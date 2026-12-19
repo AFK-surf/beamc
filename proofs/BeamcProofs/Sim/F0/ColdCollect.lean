@@ -142,7 +142,7 @@ theorem cold_collect (runtime : Runtime W)
   intro trY sy sat
   rw [hrow] at sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ h => h) (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) sem) sc trY sy from sat)
   obtain ⟨htrY, hw₁⟩ := hsem _ _ _ _ holds
   refine ⟨htrY, ?_⟩

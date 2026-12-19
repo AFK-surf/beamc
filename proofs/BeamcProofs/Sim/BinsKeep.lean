@@ -153,12 +153,13 @@ may be written (`StepWritesKeep`). -/
 theorem machEvStep_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {s s' : State W} {tr : Trace}
     (h : MachEvStep arch abi prog tbl runtime s tr s')
-    (w : StepWritesKeep arch abi prog s) (inv : BinsInMem s ∧ BinsSeparated abi s) :
+    (w : StepWritesKeep arch abi prog s) (inv : BinsInMem s ∧ BinsSeparated abi s)
+    (xs : XExtraSep abi prog s) :
     BinsInMem s' ∧ BinsSeparated abi s' := by
   rcases machEvStep_frame h w with ⟨_, hrow⟩ | ⟨proc, lo, top, keep⟩
   · unfold RowSat at hrow
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, -, hbins, -, -, -⟩ := hrow
-    exact hbins inv
+    exact hbins (fun _ => xs) inv
   · exact bins_keep proc lo top (fun p hp => ⟨(keep p hp).2.1, (keep p hp).2.2.1⟩) inv
 
 /-- **Along a run** whose every state writes only writable bytes (`StepWritesKeep`, the premise
@@ -168,12 +169,14 @@ theorem relSeg_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (seg : RelSeg (MachEvStep arch abi prog tbl runtime) a n tr c)
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) a k tr' u →
       StepWritesKeep arch abi prog u)
-    (inv : BinsInMem a ∧ BinsSeparated abi a) : BinsInMem c ∧ BinsSeparated abi c := by
+    (inv : BinsInMem a ∧ BinsSeparated abi a) (xs : XExtraSep abi prog a) :
+    BinsInMem c ∧ BinsSeparated abi c := by
   induction seg with
   | nil => exact inv
   | cons e rest ih =>
+    have k0 := w _ 0 [] (.nil _)
     exact ih (fun u k tr' r => w u (k + 1) _ (.cons e r))
-      (machEvStep_bins e (w _ 0 [] (.nil _)) inv)
+      (machEvStep_bins e k0 inv xs) (machEvStep_xsep e k0 inv.2 xs)
 
 /-- **From boot** (`Init`), every state a run reaches, whose states write only writable bytes,
 has its off-heap binaries in memory and separated (MACHEV-BINS-IN-MEM; V3b's landing reads them
@@ -185,8 +188,8 @@ theorem reach_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
       StepWritesKeep arch abi prog u) :
     BinsInMem c ∧ BinsSeparated abi c := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, bm, bsp, -⟩ := init
-  exact relSeg_bins seg w ⟨bm, bsp⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, bm, bsp, xs⟩ := init
+  exact relSeg_bins seg w ⟨bm, bsp⟩ xs
 
 /-- **Along a run** whose every state writes only writable bytes given its own separation
 (`OffSeparated`, `BinsSeparated`), `OffInMem` / `OffSeparated` / `BinsInMem` / `BinsSeparated`
@@ -196,14 +199,15 @@ theorem relSeg_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (seg : RelSeg (MachEvStep arch abi prog tbl runtime) a n tr c)
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) a k tr' u →
       OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u)
-    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a) :
+    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a)
+    (xs : XExtraSep abi prog a) :
     (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
   induction seg with
   | nil => exact ⟨ho, hb⟩
   | cons e rest ih =>
     have k0 := w _ 0 [] (.nil _) ho.2 hb.2
     exact ih (fun u k tr' r => w u (k + 1) _ (.cons e r))
-      (machEvStep_off e k0 ho) (machEvStep_bins e k0 hb)
+      (machEvStep_off e k0 ho xs) (machEvStep_bins e k0 hb xs) (machEvStep_xsep e k0 hb.2 xs)
 
 /-- **From boot, the heap outside the young generation and the off-heap binaries stay in memory
 and separated** (`OffInMem`, `OffSeparated`, `BinsInMem`, `BinsSeparated`), for a run whose every
@@ -218,8 +222,8 @@ theorem reach_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
       OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u) :
     (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, -⟩ := init
-  exact relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, xs⟩ := init
+  exact relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩ xs
 
 end MachEv
 

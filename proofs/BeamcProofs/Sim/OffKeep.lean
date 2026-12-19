@@ -315,17 +315,19 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
   | trap => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
 
 /-- **Every `MachEv` edge keeps `OffInMem` and `OffSeparated`** (MACHEV-OFF-IN-MEM): the runtime
-rows by their contract (`RowSat`, R-RT-SEPARATED), every other edge when what it writes may be
+rows by their contract (`RowSat`, R-RT-SEPARATED; given `XExtraSep`, which a row that writes or
+roots the overflow buffer needs, `AbiRow.TouchesBuf`), every other edge when what it writes may be
 written (`StepWritesKeep`). -/
 theorem machEvStep_off {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {s s' : State W} {tr : Trace}
     (h : MachEvStep arch abi prog tbl runtime s tr s')
-    (w : StepWritesKeep arch abi prog s) (inv : OffInMem prog s ∧ OffSeparated abi prog s) :
+    (w : StepWritesKeep arch abi prog s) (inv : OffInMem prog s ∧ OffSeparated abi prog s)
+    (xs : XExtraSep abi prog s) :
     OffInMem prog s' ∧ OffSeparated abi prog s' := by
   rcases machEvStep_frame h w with ⟨_, hrow⟩ | ⟨proc, lo, top, keep⟩
   · unfold RowSat at hrow
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, hoff, -⟩ := hrow
-    exact hoff inv
+    exact hoff (fun _ => xs) inv
   · exact off_keep proc lo top keep inv
 
 /-! ## Where compiled code stores -/
