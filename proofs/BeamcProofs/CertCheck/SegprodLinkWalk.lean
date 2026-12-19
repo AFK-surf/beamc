@@ -26,6 +26,225 @@ open BeamcProofs.CertCheck.SubstMemo (vec_push_ok vec_index_mut_ok)
 
 variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
 
+/-! ### The label table (`LP`, SEGPROD `LabelPosOK`) -/
+
+/-- **The scan's table** (`produce_loop0`): `n` entries, every one other than `NOPOS` the position
+of a `Label` with the entry's id. -/
+def LPs (v : alloc.vec.Vec beamc_core.mach.MachOp) (n : Nat) (lp : alloc.vec.Vec Usize) : Prop :=
+  lp.val.length = n ∧ ∀ (l : Nat) (x : Usize), lp.val[l]? = some x →
+    x ≠ mach_verify.segprod.NOPOS → ∃ l' : U32, v.val[x.val]? = some (.Label l') ∧ l'.val = l
+
+/-- **The producer's label table** (after the scan and the fresh id `nl` of block 0's label,
+`label_pos[nl] = label_pos[0]`, `segprod.rs` `produce`): longer than the function's label count,
+and every entry other than `NOPOS` is the position of a `Label` with the entry's id, except
+possibly the last one (`nl`, past every label id the function can bind: `LabelsBelow`). -/
+def LP (mf : BeamcCore.Mach.mach.PhysMachFunction) (lp : alloc.vec.Vec Usize) : Prop :=
+  mf.num_labels.val < lp.val.length ∧ ∀ (l : Nat) (x : Usize), lp.val[l]? = some x →
+    x ≠ mach_verify.segprod.NOPOS → ∃ l' : U32, mf.ops.val[x.val]? = some (.Label l') ∧
+      (l'.val = l ∨ l + 1 = lp.val.length)
+
+/-- **One scan step keeps `LP`.** -/
+theorem produce_loop0_body_lp {v : alloc.vec.Vec beamc_core.mach.MachOp} {n : Nat}
+    {lp lp' : alloc.vec.Vec Usize} {i i' : Usize} (inv : LPs v n lp)
+    (h : mach_verify.segprod.produce_loop0.body v lp i = ok (cont (lp', i'))) : LPs v n lp' := by
+  unfold mach_verify.segprod.produce_loop0.body at h
+  by_cases hi : i < alloc.vec.Vec.len v
+  · rw [if_pos hi] at h
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+    obtain ⟨lp1, hlp1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    generalize hm : v.val[i.val] = mo at hlp1
+    cases mo
+    case Label l =>
+      dsimp only at hlp1
+      obtain ⟨j, hj, hlp1⟩ := (bind_eq_ok _ _ _).mp hlp1
+      have hjv : j.val = l.val := by
+        simp only [lift] at hj
+        rw [← Result.ok_injective hj]
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      by_cases hjl : j < alloc.vec.Vec.len lp
+      · rw [if_pos hjl] at hlp1
+        obtain ⟨j2, hj2, hlp1⟩ := (bind_eq_ok _ _ _).mp hlp1
+        have hj2v : j2 = j := by
+          simp only [lift] at hj hj2
+          rw [← Result.ok_injective hj, ← Result.ok_injective hj2]
+        subst j2
+        obtain ⟨pr, hpr, hlp1⟩ := (bind_eq_ok _ _ _).mp hlp1
+        obtain ⟨-, hset⟩ := vec_index_mut_ok hpr
+        obtain ⟨a, back⟩ := pr
+        dsimp only at hlp1 hset
+        have e := Result.ok_injective hlp1
+        subst e
+        refine ⟨by rw [hset i, List.length_set]; exact inv.1, fun l2 x hx hne => ?_⟩
+        rw [hset i] at hx
+        by_cases heq : j.val = l2
+        · subst heq
+          have hlen : j.val < lp.val.length := by scalar_tac
+          rw [List.getElem?_set_self hlen] at hx
+          obtain rfl := Option.some.inj hx
+          exact ⟨l, by rw [List.getElem?_eq_getElem hlt, hm], hjv.symm⟩
+        · rw [List.getElem?_set_ne heq] at hx
+          exact inv.2 l2 x hx hne
+      · rw [if_neg hjl] at hlp1
+        cases Result.ok_injective hlp1
+        exact inv
+    all_goals (dsimp only at hlp1; cases Result.ok_injective hlp1; exact inv)
+  · rw [if_neg hi] at h
+    cases Result.ok_injective h
+
+/-- **The scan keeps `LP`** (`produce_loop0`). -/
+theorem produce_loop0_lp {v : alloc.vec.Vec beamc_core.mach.MachOp} {n : Nat}
+    {lp lp' : alloc.vec.Vec Usize} {i : Usize} (inv : LPs v n lp)
+    (h : mach_verify.segprod.produce_loop0 v lp i = ok lp') : LPs v n lp' := by
+  unfold mach_verify.segprod.produce_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec Usize × Usize) => mach_verify.segprod.produce_loop0.body v x.1 x.2)
+    (fun x => LPs v n x.1) (fun y => LPs v n y) ?_ ?_ (lp, i) lp' inv h
+  · rintro ⟨a, b⟩ ⟨a', b'⟩ ha hs
+    exact produce_loop0_body_lp ha hs
+  · rintro ⟨a, b⟩ y ha hs
+    unfold mach_verify.segprod.produce_loop0.body at hs
+    dsimp only at hs
+    split at hs
+    · obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      cases Result.ok_injective hs
+    · have e := Result.ok_injective hs
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact ha
+
+/-- `resize` of an empty vector with `NOPOS` holds only `NOPOS`. -/
+theorem resize_nopos {n : Usize} {v : alloc.vec.Vec Usize}
+    (h : alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Usize) n
+      mach_verify.segprod.NOPOS = ok v) :
+    ∀ x ∈ v.val, x = mach_verify.segprod.NOPOS := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneUsize (alloc.vec.Vec.new Usize) n
+    mach_verify.segprod.NOPOS rfl
+  rw [h] at spec
+  have content : v.val = List.replicate n.val mach_verify.segprod.NOPOS := by
+    simpa [List.resize] using (WP.spec_ok v).mp spec
+  intro x hx
+  rw [content] at hx
+  exact List.eq_of_mem_replicate hx
+
+theorem resize_len {n : Usize} {v : alloc.vec.Vec Usize}
+    (h : alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Usize) n
+      mach_verify.segprod.NOPOS = ok v) : v.val.length = n.val := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneUsize (alloc.vec.Vec.new Usize) n
+    mach_verify.segprod.NOPOS rfl
+  rw [h] at spec
+  have content : v.val = List.replicate n.val mach_verify.segprod.NOPOS := by
+    simpa [List.resize] using (WP.spec_ok v).mp spec
+  rw [content, List.length_replicate]
+
+/-- `produce`'s copies of the scan (one per path of its extraction) are the scan. -/
+theorem produce_loop4_eq : mach_verify.segprod.produce_loop4 = mach_verify.segprod.produce_loop0 := by
+  funext v lp i
+  unfold mach_verify.segprod.produce_loop4 mach_verify.segprod.produce_loop0
+    mach_verify.segprod.produce_loop4.body mach_verify.segprod.produce_loop0.body
+  rfl
+
+theorem produce_loop8_eq : mach_verify.segprod.produce_loop8 = mach_verify.segprod.produce_loop0 := by
+  funext v lp i
+  unfold mach_verify.segprod.produce_loop8 mach_verify.segprod.produce_loop0
+    mach_verify.segprod.produce_loop8.body mach_verify.segprod.produce_loop0.body
+  rfl
+
+theorem produce_loop12_eq :
+    mach_verify.segprod.produce_loop12 = mach_verify.segprod.produce_loop0 := by
+  funext v lp i
+  unfold mach_verify.segprod.produce_loop12 mach_verify.segprod.produce_loop0
+    mach_verify.segprod.produce_loop12.body mach_verify.segprod.produce_loop0.body
+  rfl
+
+/-- **`produce`'s label table meets `LP`**: the scan from a table of `NOPOS` of `nl + 1` entries
+(`nl ≥ num_labels`), then block 0's label also at the fresh id `nl`. -/
+theorem produce_label_lp {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1 i3 : Usize}
+    {lp0 lp1 : alloc.vec.Vec Usize} {c1 l1 b1 : alloc.vec.Vec U32}
+    {x : alloc.vec.Vec Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    (h1 : lift (UScalar.cast .Usize mf.num_labels) = ok i)
+    (h2 : (if i > nb then ok (UScalar.cast .Usize mf.num_labels) else ok nb) = ok nl)
+    (h3 : nl + 1#usize = ok n1)
+    (h4 : alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Usize) n1
+      mach_verify.segprod.NOPOS = ok lp0)
+    (h5 : mach_verify.segprod.produce_loop0 mf.ops lp0 0#usize = ok lp1)
+    (h6 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) lp1 0#usize = ok i3)
+    (h7 : (if (i3 != mach_verify.segprod.NOPOS) = true then do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) c1 0#usize
+        let i4 ← lift (UScalar.cast .U32 nl)
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) lp1 nl
+        let i5 ← lift (UScalar.cast .U32 nl)
+        let cut_labels3 ← alloc.vec.Vec.push l1 i5
+        let cut_blocks2 ← alloc.vec.Vec.push b1 0#u32
+        let label_pos3 := index_mut_back1 i3
+        let cut_of3 := index_mut_back i4
+        ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+      else ok (lp1, c1, l1, b1)) = ok x) :
+    LP mf x.1 := by
+  have hiv : i.val = mf.num_labels.val := by
+    simp only [lift] at h1
+    rw [← Result.ok_injective h1]
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hnl : mf.num_labels.val ≤ nl.val := by
+    split at h2
+    · rw [← Result.ok_injective h2]
+      have : (UScalar.cast UScalarTy.Usize mf.num_labels).val = mf.num_labels.val :=
+        UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      omega
+    · rename_i hg
+      rw [← Result.ok_injective h2]
+      have : i.val ≤ nb.val := by scalar_tac
+      omega
+  have hn1 : n1.val = nl.val + 1 := by
+    have := UScalar.add_equiv nl 1#usize
+    rw [h3] at this
+    simp at this
+    omega
+  have s0 : LPs mf.ops n1.val lp0 :=
+    ⟨resize_len h4, fun l y hy hne => absurd ((resize_nopos h4) y (List.mem_of_getElem? hy)) hne⟩
+  have s1 := produce_loop0_lp s0 h5
+  obtain ⟨hlt0, hi3⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h6
+  split at h7
+  · obtain ⟨pr, hpr, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨a, f⟩ := pr
+    dsimp only at h7
+    obtain ⟨i4, -, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨pr2, hpr2, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨hnlt, hset⟩ := vec_index_mut_ok hpr2
+    obtain ⟨a2, f2⟩ := pr2
+    dsimp only at h7 hset
+    obtain ⟨i5, -, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨cl3, -, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨cb2, -, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    have e := Result.ok_injective h7
+    subst e
+    dsimp only
+    have hlen : (f2 i3).val.length = n1.val := by rw [hset, List.length_set]; exact s1.1
+    refine ⟨by rw [hlen]; omega, fun l y hy hne => ?_⟩
+    rw [hset] at hy
+    by_cases hl : nl.val = l
+    · subst hl
+      rw [List.getElem?_set_self hnlt] at hy
+      obtain rfl := Option.some.inj hy
+      obtain ⟨l', hl', -⟩ := s1.2 0 i3 (by rw [hi3]; exact List.getElem?_eq_getElem hlt0) hne
+      exact ⟨l', hl', .inr (by rw [hlen]; omega)⟩
+    · rw [List.getElem?_set_ne hl] at hy
+      obtain ⟨l', hl', he⟩ := s1.2 l y hy hne
+      exact ⟨l', hl', .inl he⟩
+  · have e := Result.ok_injective h7
+    subst e
+    exact ⟨by rw [s1.1]; omega, fun l y hy hne => by
+      obtain ⟨l', hl', he⟩ := s1.2 l y hy hne
+      exact ⟨l', hl', .inl he⟩⟩
+
 /-- A walk point: an op position and the stack offset there. -/
 abbrev Pt := Nat × I64
 
@@ -47,20 +266,23 @@ def Call.armExit (c : Call mf sigs atoms) (th : Bool) : Option Pt :=
 
 variable (mf sigs atoms) in
 /-- **Absorbed ops**: from `x` the walk reaches `y` over calls that push no step and only move
-the walk (`Goto`): a non-cut `Label`, a non-cut `Jmp`, a folded `Jcc`. -/
+the walk (`Goto`): a non-cut `Label`, a non-cut `Jmp`, a folded `Jcc`. Each call reads the
+function's real label table (`lp`, `LP`: the walk's table is `produce`'s scan), so a `Jmp`'s `q` is
+where the machine jumps (`absorb_jmp_step`). -/
 inductive Absorb : Pt → Pt → Prop
   | refl (x : Pt) : Absorb x x
   | goto (c : Call mf sigs atoms) {x y : Pt} {q : Usize} (hx : c.entry = x)
       (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length)
+      (lp : LP mf c.pB.label_pos)
       (rest : Absorb (q.val, c.sp') y) : Absorb x y
 
 theorem Absorb.snoc {x y : Pt} (a : Absorb mf sigs atoms x y) (c : Call mf sigs atoms) {q : Usize}
     (hy : c.entry = y) (hr : c.r = .Ok (.Goto q))
-    (np : c.pA.steps.val.length = c.pB.steps.val.length) :
+    (np : c.pA.steps.val.length = c.pB.steps.val.length) (lp : LP mf c.pB.label_pos) :
     Absorb mf sigs atoms x (q.val, c.sp') := by
   induction a with
-  | refl x => exact .goto c hy hr np (.refl _)
-  | goto c' hx hr' np' rest ih => exact .goto c' hx hr' np' (ih hy)
+  | refl x => exact .goto c hy hr np lp (.refl _)
+  | goto c' hx hr' np' lp' rest ih => exact .goto c' hx hr' np' lp' (ih hy)
 
 /-- Step `c'`'s call follows step `c`'s: the same call, or reached from where `c` leaves the walk. -/
 abbrev Follows (c c' : Call mf sigs atoms) : Prop :=
@@ -103,9 +325,11 @@ and its links. -/
 structure Inv (steps : List SymStep) (ar : XA) (C : Nat → Option (Call mf sigs atoms)) : Prop where
   out : ∀ j, steps.length ≤ j → C j = none
   get : ∀ j a, steps[j]? = some a → ∃ c, C j = some c ∧ OriginAt c ar j a ∧ LinkAt C c a
+  /-- Every call reads the function's real label table. -/
+  lp : ∀ j c, C j = some c → LP mf c.pB.label_pos
 
 theorem Inv.nil (ar : XA) : Inv mf sigs atoms [] ar (fun _ => none) :=
-  ⟨fun _ _ => rfl, fun j a h => by simp at h⟩
+  ⟨fun _ _ => rfl, fun j a h => by simp at h, fun j c h => by simp at h⟩
 
 theorem Inv.lt {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms steps ar C) {j : Nat} {c : Call mf sigs atoms} (h : C j = some c) :
@@ -116,9 +340,14 @@ theorem Inv.lt {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sig
 
 theorem Inv.grow {steps : List SymStep} {ar ar' : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms steps ar C) (g : Grows ar ar') : Inv mf sigs atoms steps ar' C := by
-  refine ⟨I.out, fun j a h => ?_⟩
+  refine ⟨I.out, fun j a h => ?_, I.lp⟩
   obtain ⟨c, hc, o, l⟩ := I.get j a h
   exact ⟨c, hc, o.mono (Same.refl a) g, l⟩
+
+theorem Inv.orig {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
+    (I : Inv mf sigs atoms steps ar C) : Orig mf sigs atoms steps ar := fun j a h => by
+  obtain ⟨c, -, o, -⟩ := I.get j a h
+  exact o.origin
 
 /-- Extending the assignment: indices in `[lo, hi)` get call `c`. -/
 def extC (C : Nat → Option (Call mf sigs atoms)) (lo hi : Nat) (c : Call mf sigs atoms) :
@@ -132,6 +361,17 @@ theorem extC_old {C : Nat → Option (Call mf sigs atoms)} {lo hi j : Nat} {c c'
 theorem extC_new {C : Nat → Option (Call mf sigs atoms)} {lo hi j : Nat} {c : Call mf sigs atoms}
     (h1 : lo ≤ j) (h2 : j < hi) : extC C lo hi c j = some c := by
   simp [extC, show ¬ j < lo by omega, h2]
+
+theorem extC_lp {C : Nat → Option (Call mf sigs atoms)} {lo hi : Nat} {c : Call mf sigs atoms}
+    (h : ∀ j c0, C j = some c0 → LP mf c0.pB.label_pos) (hc : LP mf c.pB.label_pos) :
+    ∀ j c0, extC C lo hi c j = some c0 → LP mf c0.pB.label_pos := by
+  intro j c0 hj
+  unfold extC at hj
+  split at hj
+  · exact h j c0 hj
+  · split at hj
+    · cases hj; exact hc
+    · cases hj
 
 theorem extC_out {C : Nat → Option (Call mf sigs atoms)} {lo hi j : Nat} {c : Call mf sigs atoms}
     (h1 : lo ≤ hi) (h2 : hi ≤ j) : extC C lo hi c j = none := by
@@ -156,12 +396,12 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
     (I : Inv mf sigs atoms c.pB.steps.val c.arB C)
     (lk : Good c.pB c.first c.prev c.pA c.first')
     (pend : c.prev ≠ opt_verify.seg.NONE → c.prev.val < c.pB.steps.val.length →
-      ∃ c0, C c.prev.val = some c0 ∧ Follows c0 c) :
+      ∃ c0, C c.prev.val = some c0 ∧ Follows c0 c) (hlp : LP mf c.pB.label_pos) :
     Inv mf sigs atoms c.pA.steps.val c.arA
       (extC C c.pB.steps.val.length c.pA.steps.val.length c) := by
   have hext := one_op_ext c.eq
   have hgr := one_op_grows c.eq
-  refine ⟨fun j hj => extC_out lk.len hj, fun j a ha => ?_⟩
+  refine ⟨fun j hj => extC_out lk.len hj, fun j a ha => ?_, extC_lp I.lp hlp⟩
   by_cases hj : j < c.pB.steps.val.length
   · obtain ⟨a0, ha0⟩ : ∃ a0, c.pB.steps.val[j]? = some a0 :=
       ⟨_, List.getElem?_eq_getElem hj⟩
@@ -208,10 +448,11 @@ theorem inv_push (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
     {kind : StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (I : Inv mf sigs atoms c.pA.steps.val c.arA C) (hr : c.r = .Ok (.Step kind ws))
     (hb : Bare kind) {p2 : Prod'}
-    (hs : p2.steps.val = c.pA.steps.val ++ [fresh kind ws]) :
+    (hs : p2.steps.val = c.pA.steps.val ++ [fresh kind ws]) (hlp : LP mf c.pB.label_pos) :
     Inv mf sigs atoms p2.steps.val c.arA
       (extC C c.pA.steps.val.length (c.pA.steps.val.length + 1) c) := by
-  refine ⟨fun j hj => extC_out (by omega) (by rw [hs] at hj; simpa using hj), fun j a ha => ?_⟩
+  refine ⟨fun j hj => extC_out (by omega) (by rw [hs] at hj; simpa using hj), fun j a ha => ?_,
+    extC_lp I.lp hlp⟩
   by_cases hj : j < c.pA.steps.val.length
   · rw [hs, List.getElem?_append_left hj] at ha
     obtain ⟨c0, hc0, o0, l0⟩ := I.get j a ha
@@ -242,7 +483,7 @@ theorem inv_link {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs atom
   · rw [hn hp]; exact I
   · obtain ⟨hlt, e⟩ := hs hp
     rw [e]
-    refine ⟨fun j hj => I.out j (by simpa using hj), fun j a ha => ?_⟩
+    refine ⟨fun j hj => I.out j (by simpa using hj), fun j a ha => ?_, I.lp⟩
     by_cases hjv : j = v.val
     · subst hjv
       rw [List.getElem?_set_self hlt] at ha
@@ -325,7 +566,7 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
   rcases set_arm_ok h with e | ⟨hlt, cond, t, e0, hk, hs⟩
   · rw [e]; exact I
   · rw [hs]
-    refine ⟨fun j hj => I.out j (by simpa using hj), fun j a ha => ?_⟩
+    refine ⟨fun j hj => I.out j (by simpa using hj), fun j a ha => ?_, I.lp⟩
     by_cases hjv : j = b.val
     · subst hjv
       rw [List.getElem?_set_self hlt] at ha
@@ -498,7 +739,8 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
       alloc.vec.Vec U32 × U32 × U32 × Bool × U16}
     (hb : mach_verify.segprod.walk_loop.body mf sigs atoms start p ar sub pos sp onPath first prev
       going err = ok (cont x'))
-    (w : WI mf sigs atoms tp C0 p ar sub pos sp first prev going) :
+    (w : WI mf sigs atoms tp C0 p ar sub pos sp first prev going)
+    (hlp : LP mf p.label_pos) :
     WI mf sigs atoms tp C0 x'.1 x'.2.1 x'.2.2.1 x'.2.2.2.1 x'.2.2.2.2.1 x'.2.2.2.2.2.2.1
       x'.2.2.2.2.2.2.2.1 x'.2.2.2.2.2.2.2.2.1 := by
   obtain ⟨C, I, ag, pend, fnone, fsome, tasks⟩ := w
@@ -536,7 +778,7 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
       generalize hcdef : (⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1, sp1, on1,
         f1, pv1, sub1, atOp, hc⟩ : Call mf sigs atoms) = c at pend'
       have I1 := inv_call c (by subst hcdef; exact I) (by subst hcdef; exact g)
-        (by subst hcdef; exact pend')
+        (by subst hcdef; exact pend') (by subst hcdef; exact hlp)
       have hpB : c.pB = p := by subst hcdef; rfl
       have hpA : c.pA = p1 := by subst hcdef; rfl
       have harA : c.arA = ar1 := by subst hcdef; rfl
@@ -605,7 +847,7 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
             subst e
             have hiN := hN i rfl
             have I2 := inv_push c (by rw [hpA, harA]; exact I1) hr (bare kind writes rfl)
-              (p2 := p2) (by rw [hpA]; exact hsteps)
+              (p2 := p2) (by rw [hpA]; exact hsteps) (by rw [hpB]; exact hlp)
             rw [hpA, harA] at I2
             set C2 := extC (extC C p.steps.val.length p1.steps.val.length c) p1.steps.val.length
               (p1.steps.val.length + 1) c with hC2
@@ -646,10 +888,12 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
             · rw [hpv] at hne ⊢
               obtain ⟨c0, h0, e, he, ha⟩ := pend hg hne
               have a2 := ha.snoc c hent (q := q) hr (by rw [hpA, hpB]; exact hlen)
+                (by rw [hpB]; exact hlp)
               rw [hsp'] at a2
               exact ⟨c0, extC_old (I.lt h0) h0, e, he, a2⟩
             · obtain ⟨hp0, ha⟩ := fnone (f1none hf) hg
               have a2 := ha.snoc c hent (q := q) hr (by rw [hpA, hpB]; exact hlen)
+                (by rw [hpB]; exact hlp)
               rw [hsp'] at a2
               exact ⟨hpv ▸ hp0, a2⟩
           · refine ⟨_, I1, ag1, fun _ _ => ⟨c, extC_new h1 h2, (q.val, sp1), ?_, .refl _⟩,
@@ -670,7 +914,8 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
     {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {r : core.result.Result U32 U16}
     {C0 : Nat → Option (Call mf sigs atoms)}
     (h : mach_verify.segprod.walk p mf sigs atoms ar t sub = ok (r, p', ar', sub'))
-    (I : Inv mf sigs atoms p.steps.val ar C0) (ts : ∀ t ∈ sub.val, TaskInv C0 t) :
+    (I : Inv mf sigs atoms p.steps.val ar C0) (ts : ∀ t ∈ sub.val, TaskInv C0 t)
+    (hlp : LP mf p.label_pos) :
     ∃ C : Nat → Option (Call mf sigs atoms), Inv mf sigs atoms p'.steps.val ar' C ∧
       (∀ j c0, C0 j = some c0 → C j = some c0) ∧
       (∀ first, r = .Ok first → first ≠ opt_verify.seg.NONE →
@@ -690,7 +935,7 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
         x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.1
         x.2.2.2.2.2.2.2.2.2)
       (fun x => WI mf sigs atoms (t.pos.val, t.sp) C0 x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
-        x.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.1)
+        x.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.1 ∧ LP mf x.1.label_pos)
       (fun y => ∃ C : Nat → Option (Call mf sigs atoms), Inv mf sigs atoms y.1.steps.val y.2.1 C ∧
         (∀ j c0, C0 j = some c0 → C j = some c0) ∧
         (y.2.2.2.1 ≠ opt_verify.seg.NONE →
@@ -698,14 +943,17 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
         (∀ t ∈ y.2.2.1.val, TaskInv C t))
       ?_ ?_ _ y ?_ hy
     · intro x x' hx hb
-      exact walk_body_link hb hx
+      refine ⟨walk_body_link hb hx.1 hx.2, ?_⟩
+      obtain ⟨C, I, -⟩ := hx.1
+      rw [(walk_body_orig mf sigs atoms hb I.orig).2.1.rest.labelPos]
+      exact hx.2
     · intro x y hx hb
       have e := walk_body_done mf sigs atoms hb
       subst e
-      obtain ⟨C, I, ag, -, -, fsome, tasks⟩ := hx
+      obtain ⟨C, I, ag, -, -, fsome, tasks⟩ := hx.1
       exact ⟨C, I, ag, fsome, tasks⟩
-    · exact ⟨C0, I, fun _ _ h => h, fun _ h => absurd rfl h, fun _ _ => ⟨rfl, .refl _⟩,
-        fun h => absurd rfl h, ts⟩
+    · exact ⟨⟨C0, I, fun _ _ h => h, fun _ h => absurd rfl h, fun _ _ => ⟨rfl, .refl _⟩,
+        fun h => absurd rfl h, ts⟩, hlp⟩
   obtain ⟨C, IC, ag, fs, tk⟩ := Q
   simp only [uncurry_eq] at h1
   split at h1
@@ -741,7 +989,7 @@ theorem run_tasks_body_link {st : Pt} {p : Prod'} {ar : XA}
     {x' : Prod' × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × U32 × U16}
     (hb : mach_verify.segprod.run_tasks_loop0.body mf sigs atoms p ar stack top root err =
       ok (cont x'))
-    (ri : RI mf sigs atoms st p ar stack top root) :
+    (ri : RI mf sigs atoms st p ar stack top root) (hlp : LP mf p.label_pos) :
     RI mf sigs atoms st x'.1 x'.2.1 x'.2.2.1 x'.2.2.2.1 x'.2.2.2.2.1 := by
   obtain ⟨C, I, htop, hst, hroot⟩ := ri
   unfold mach_verify.segprod.run_tasks_loop0.body at hb
@@ -763,7 +1011,7 @@ theorem run_tasks_body_link {st : Pt} {p : Prod'} {ar : XA}
       simp only [uncurry_eq] at h4
       have hstk : stack.val[top1.val]? = some t := by rw [htv]; exact List.getElem?_eq_getElem hlt
       obtain ⟨tnone, tsome⟩ := hst top1.val t (by omega) hstk
-      obtain ⟨C1, I1, ag, fs, tk⟩ := walk_link hw I (fun t ht => by simp at ht)
+      obtain ⟨C1, I1, ag, fs, tk⟩ := walk_link hw I (fun t ht => by simp at ht) hlp
       have hstk1 : ∀ k t', k < top1.val → stack.val[k]? = some t' →
           (t'.fix_step = opt_verify.seg.NONE → (t'.pos.val, t'.sp) = st) ∧
           (t'.fix_step ≠ opt_verify.seg.NONE → TaskInv C1 t') := by
@@ -830,7 +1078,7 @@ theorem run_tasks_body_link {st : Pt} {p : Prod'} {ar : XA}
 theorem run_tasks_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64} {root : U32}
     {C0 : Nat → Option (Call mf sigs atoms)}
     (h : mach_verify.segprod.run_tasks p mf sigs atoms ar start sp = ok (.Ok root, p', ar'))
-    (I : Inv mf sigs atoms p.steps.val ar C0) :
+    (I : Inv mf sigs atoms p.steps.val ar C0) (hlp : LP mf p.label_pos) :
     ∃ C : Nat → Option (Call mf sigs atoms), Inv mf sigs atoms p'.steps.val ar' C ∧
       (root ≠ opt_verify.seg.NONE →
         ∃ c0, C root.val = some c0 ∧ Absorb mf sigs atoms (start.val, sp) c0.entry) := by
@@ -844,17 +1092,22 @@ theorem run_tasks_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64} {
     refine BeamcProofs.Opt.Escape.loop_success
       (fun x => mach_verify.segprod.run_tasks_loop0.body mf sigs atoms x.1 x.2.1 x.2.2.1
         x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2)
-      (fun x => RI mf sigs atoms (start.val, sp) x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1)
+      (fun x => RI mf sigs atoms (start.val, sp) x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1 ∧
+        LP mf x.1.label_pos)
       (fun y => RI mf sigs atoms (start.val, sp) y.1 y.2.1 stack 0#usize y.2.2.1)
       ?_ ?_ _ y ?_ hy
     · intro x x' hx hb
-      exact run_tasks_body_link hb hx
+      refine ⟨run_tasks_body_link hb hx.1 hx.2, ?_⟩
+      obtain ⟨C, I, -⟩ := hx.1
+      rw [(run_tasks_loop0_body_orig mf sigs atoms hb I.orig).2.1.rest.labelPos]
+      exact hx.2
     · intro x y hx hb
       have e := run_tasks_loop0_body_done mf sigs atoms hb
       subst e
-      obtain ⟨C, I, -, -, hroot⟩ := hx
+      obtain ⟨C, I, -, -, hroot⟩ := hx.1
       exact ⟨C, I, by simp, fun k t hk => by simp at hk, hroot⟩
-    · refine ⟨C0, I, by rw [vec_push_ok hstack]; simp, fun k t hk ht => ?_, fun h => absurd rfl h⟩
+    · refine ⟨⟨C0, I, by rw [vec_push_ok hstack]; simp, fun k t hk ht => ?_, fun h => absurd rfl h⟩,
+        hlp⟩
       rw [vec_push_ok hstack] at ht
       have hk0 : k = 0 := by simp at hk; omega
       subst hk0
@@ -887,7 +1140,8 @@ theorem SegLink.grow {s : opt_verify.seg.Segment} {ar ar' : XA} (h : SegLink mf 
 
 theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {seg : opt_verify.seg.Segment} {exc : alloc.vec.Vec U32}
-    (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (.Ok (seg, exc), p', ar')) :
+    (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (.Ok (seg, exc), p', ar'))
+    (hlp : LP mf p.label_pos) :
     SegLink mf sigs atoms seg ar' := by
   unfold mach_verify.segprod.seg_at at h
   rw [bind_eq_ok] at h
@@ -909,7 +1163,7 @@ theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     subst e1
     exact absurd rfl (from_residual_err hr1 _)
   | Ok v =>
-    obtain ⟨C, IC, hroot⟩ := run_tasks_link hr (Inv.nil (mf := mf) (sigs := sigs) (atoms := atoms) ar)
+    obtain ⟨C, IC, hroot⟩ := run_tasks_link hr (Inv.nil (mf := mf) (sigs := sigs) (atoms := atoms) ar) hlp
     simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
     have hcf' := Result.ok_injective hcf
     subst hcf'
@@ -941,6 +1195,27 @@ theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
       rw [hv0] at h0
       exact ⟨C, _, IC, c0, h0, a⟩
 
+/-- `seg_at` keeps the label table, whatever it returns. -/
+theorem seg_at_lp {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+    {r : core.result.Result (opt_verify.seg.Segment × alloc.vec.Vec U32) U16}
+    (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (r, p', ar')) :
+    p'.label_pos = p.label_pos := by
+  unfold mach_verify.segprod.seg_at at h
+  rw [bind_eq_ok] at h
+  obtain ⟨⟨r0, p1, ar1⟩, hr, h1⟩ := h
+  have e1 := (run_tasks_orig mf sigs atoms hr (orig_nil mf sigs atoms ar)).2.1.rest.labelPos
+  simp only [uncurry_eq] at h1
+  rw [bind_eq_ok] at h1
+  obtain ⟨cf, -, h2⟩ := h1
+  repeat' (first
+    | (have e := Result.ok_injective h2
+       simp only [Prod.mk.injEq] at e
+       rw [← e.2.1]
+       exact e1)
+    | (rw [bind_eq_ok] at h2
+       obtain ⟨_, -, h2⟩ := h2)
+    | split at h2)
+
 variable (mf sigs atoms) in
 def SegsLink (segs : List opt_verify.seg.Segment) (ar : XA) : Prop :=
   ∀ s ∈ segs, SegLink mf sigs atoms s ar
@@ -952,8 +1227,8 @@ theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
       alloc.vec.Vec (alloc.vec.Vec U32) × U16 × Usize}
     (hb : mach_verify.segprod.all_segs_loop.body mf sigs atoms starts sps p ar segs excs err c =
       ok (cont x'))
-    (o : SegsLink mf sigs atoms segs.val ar) :
-    SegsLink mf sigs atoms x'.2.2.1.val x'.2.1 := by
+    (o : SegsLink mf sigs atoms segs.val ar) (hlp : LP mf p.label_pos) :
+    SegsLink mf sigs atoms x'.2.2.1.val x'.2.1 ∧ LP mf x'.1.label_pos := by
   unfold mach_verify.segprod.all_segs_loop.body at hb
   by_cases hc : c < Slice.len starts
   · simp only [hc, ↓reduceIte] at hb
@@ -975,10 +1250,11 @@ theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
       simp only [ControlFlow.cont.injEq] at e
       subst e
       have g := seg_at_grows mf sigs atoms hs
+      refine ⟨?_, by show LP mf p1.label_pos; rw [seg_at_lp hs]; exact hlp⟩
       cases r with
       | Ok v =>
         obtain ⟨seg, exc⟩ := v
-        have os := seg_at_link hs
+        have os := seg_at_link hs hlp
         simp only [uncurry_eq] at hq
         rw [bind_eq_ok] at hq
         obtain ⟨segs2, hsegs2, hq⟩ := hq
@@ -1007,7 +1283,8 @@ theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
 theorem all_segs_link {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
     {sps : Slice I64} {segs : alloc.vec.Vec opt_verify.seg.Segment}
     {excs : alloc.vec.Vec (alloc.vec.Vec U32)}
-    (h : mach_verify.segprod.all_segs p mf sigs atoms ar starts sps = ok (.Ok (segs, excs), p', ar')) :
+    (h : mach_verify.segprod.all_segs p mf sigs atoms ar starts sps = ok (.Ok (segs, excs), p', ar'))
+    (hlp : LP mf p.label_pos) :
     SegsLink mf sigs atoms segs.val ar' := by
   unfold mach_verify.segprod.all_segs at h
   rw [bind_eq_ok] at h
@@ -1017,15 +1294,15 @@ theorem all_segs_link {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
     refine BeamcProofs.Opt.Escape.loop_success
       (fun x => mach_verify.segprod.all_segs_loop.body mf sigs atoms starts sps x.1 x.2.1 x.2.2.1
         x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2)
-      (fun x => SegsLink mf sigs atoms x.2.2.1.val x.2.1)
+      (fun x => SegsLink mf sigs atoms x.2.2.1.val x.2.1 ∧ LP mf x.1.label_pos)
       (fun y => SegsLink mf sigs atoms y.2.2.1.val y.2.1)
-      ?_ ?_ _ y (fun s hs => by simp at hs) hy
+      ?_ ?_ _ y ⟨fun s hs => by simp at hs, hlp⟩ hy
     · intro x x' hx hb
-      exact all_segs_body_link hb hx
+      exact all_segs_body_link hb hx.1 hx.2
     · intro x y hx hb
       have e := all_segs_body_done mf sigs atoms hb
       subst e
-      exact hx
+      exact hx.1
   simp only [uncurry_eq] at h1
   split at h1
   · have e := Result.ok_injective h1
@@ -1043,11 +1320,11 @@ theorem all_segs_link_out {p : Prod'} {ar : XA} {starts : Slice Usize}
       alloc.vec.Vec (alloc.vec.Vec U32)) U16 × Prod' × XA}
     {val : alloc.vec.Vec opt_verify.seg.Segment × alloc.vec.Vec (alloc.vec.Vec U32)}
     (h : mach_verify.segprod.all_segs p mf sigs atoms ar starts sps = ok x)
-    (hc : x.1 = .Ok val) : SegsLink mf sigs atoms val.1.val x.2.2 := by
+    (hc : x.1 = .Ok val) (hlp : LP mf p.label_pos) : SegsLink mf sigs atoms val.1.val x.2.2 := by
   obtain ⟨r, p', ar'⟩ := x
   simp only at hc
   subst hc
-  exact all_segs_link h
+  exact all_segs_link h hlp
 
 set_option maxHeartbeats 3000000 in
 /-- **Layer 3 (`segSound_link`)**: every segment the producer returns assigns each step the
@@ -1076,7 +1353,15 @@ theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
            obtain ⟨rfl, rfl⟩ := e
-           exact all_segs_link_out ‹_› (branch_continue ‹_›))
+           first
+             | exact all_segs_link_out ‹_› (branch_continue ‹_›)
+                 (produce_label_lp ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›)
+             | exact all_segs_link_out ‹_› (branch_continue ‹_›)
+                 (produce_label_lp ‹_› ‹_› ‹_› ‹_› (by rw [← produce_loop4_eq]; assumption) ‹_› ‹_›)
+             | exact all_segs_link_out ‹_› (branch_continue ‹_›)
+                 (produce_label_lp ‹_› ‹_› ‹_› ‹_› (by rw [← produce_loop8_eq]; assumption) ‹_› ‹_›)
+             | exact all_segs_link_out ‹_› (branch_continue ‹_›)
+                 (produce_label_lp ‹_› ‹_› ‹_› ‹_› (by rw [← produce_loop12_eq]; assumption) ‹_› ‹_›))
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq] at e
            obtain ⟨e1, -⟩ := e
