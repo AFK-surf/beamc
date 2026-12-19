@@ -184,10 +184,13 @@ with the pins and both directions of `entered`, the hop to `σt'` runs the absor
 to `c`'s new offset (for the next call's register roles) and `EnterInv` / `Unent` there. Proved by
 op class: a local op (`MachStep`) and a runtime call (`RowSat`) by P4
 (`SegprodAbsorbStep.macro_run` gives the `EnterInv` / `Unent` half), a function call on LV's
-`CalleeOk` / `callFunc_back`. -/
-def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin)
+`CalleeOk` / `callFunc_back`. `c` is the walk step's call and `c'` its successor's, both in `W`'s
+table of segment `ci` (reviewer B P1 12-19 18:10: an absorbed chain passes other calls' entries). -/
+def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
+    (y y' : BeamcProofs.RouteB.Checker.Walk.WState)
     (σt σt' : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ (c c' : Call W.mf W.sigs W.atoms) (d : Std.I64) (e : Pt),
+    W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' →
     X.prog.funcs[X.func]? = some W.mf.ops.val → σt.func = X.func →
     Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry →
     σt.m.regs c.pB.ri.ctx.val = pin.ctx → σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv →
@@ -224,11 +227,11 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
 (`CallLand`), and the walk's next call is reached from there (`MoveSel`). -/
 theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
-    (ht : TgtPc X W pin ci σt y) (sel : MoveSel W ci y y') (land : CallLand X W pin σt σt') :
+    (ht : TgtPc X W pin ci σt y) (sel : MoveSel W ci y y') (land : CallLand X W pin ci y y' σt σt') :
     TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   obtain ⟨c', e, hc', hx, ha'⟩ := sel c hc
-  obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hops hf ha hctx hsp hen hun hx
+  obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hc hc' hops hf ha hctx hsp hen hun hx
   refine ⟨hf', hs, c', e.2, hops, hinv, hc', ?_, hctx', hsp', hen', hun'⟩
   rw [hpc']
   exact ha'
@@ -290,7 +293,7 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
     (k k' : Nat × Nat) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   y'.2.2.2.2 = true →
     (k.2 < E k.1 → StaySel W ci y y') ∧
-    (k.2 = E k.1 → MoveSel W ci y y' ∧ CallLand X W pin (T.st k.1) (T.st k'.1))
+    (k.2 = E k.1 → MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1))
 
 /-- **`Hop.tgt` for a hop of `semOfTrace`** from P4's selection: the empty step keeps the machine
 state (`tgtPc_stay`), the macro step lands it (`tgtPc_move`). -/
