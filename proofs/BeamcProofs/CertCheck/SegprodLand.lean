@@ -19,7 +19,7 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.CertCheck.SegprodLand
 
-open beamc_core BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 /-- **A local step off the jumps moves the pc to the next op.** -/
 theorem machStep_pc_succ {ops : List beamc_core.mach.MachOp} {m m' : MState}
@@ -42,7 +42,7 @@ def AdvOp : beamc_core.mach.MachOp → Bool
 /-- **A `MachEv` step at a falling-through op** emits nothing, keeps the function and the call
 stack, and moves the pc to the next op. -/
 theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
-    {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace} {op : beamc_core.mach.MachOp}
+    {runtime : BeamcProofs.Spec.Runtime W} {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace} {op : beamc_core.mach.MachOp}
     (h : MachEvStep arch abi prog tbl runtime s tr s') (hop : prog.opAt s.func s.m.pc = some op)
     (ha : AdvOp op = true) :
     tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 := by
