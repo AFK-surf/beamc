@@ -255,6 +255,32 @@ fn kids(ar: &Arena, n: u32) -> [u32; 2] {
     }
 }
 
+/// The operand word of a load row is an atom of an affine sum (`Arena::flatten` keeps it as one
+/// term): not `Add`, `Sub` or `Imm`. The words a tuple / cons value expands to are `Val`, `Fresh`,
+/// `Literal` or a load row's `Load`, all atoms.
+fn load_base_atom(ar: &Arena, a: u32) -> bool {
+    match ar.get(a) {
+        Node::Add(_, _) => false,
+        Node::Sub(_, _) => false,
+        Node::Imm(_) => false,
+        _ => true,
+    }
+}
+
+/// A load row's word (`TUPLE_GET`, `CONS_HEAD`, `CONS_TAIL`; LOAD-VIEW): the word at `a + d` of
+/// the current epoch's entry memory. Only for an atom base `a` (`load_base_atom`), else `NONE`
+/// (fail closed): for an atom and `d != 0`, `Add(a, Imm d)` is the node `Arena::add(a, Imm d)`
+/// builds (no term cancels), so the address is the canonical one the target's reads meet, and
+/// its only value operand is `a` itself (the operand's liveness follows from the load's).
+fn load_at(ar: &mut Arena, a: u32, d: u64, epoch: u32) -> u32 {
+    if a == NONE || d == 0 || !load_base_atom(ar, a) {
+        return NONE;
+    }
+    let dd = ar.imm(d);
+    let addr = ar.intern(Node::Add(a, dd));
+    ar.intern(Node::Load(addr, epoch))
+}
+
 /// The word of `n` with expanded operands (`memo`); `NONE` when no row applies.
 fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> u32 {
     match ar.get(n) {
@@ -312,9 +338,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 match ar.get(b0) {
                     Node::Int(i) => {
                         if i >= 0 {
-                            let d = ar.imm((8 * (i as u64 + 1)).wrapping_sub(2));
-                            let addr = ar.add(a, d, false);
-                            ar.intern(Node::Load(addr, epoch))
+                            load_at(ar, a, (8 * (i as u64 + 1)).wrapping_sub(2), epoch)
                         } else {
                             NONE
                         }
@@ -323,9 +347,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 }
             } else if op == OP_CONS_HEAD || op == OP_CONS_TAIL {
                 let d = if op == OP_CONS_HEAD { 1u64.wrapping_neg() } else { 7 };
-                let dd = ar.imm(d);
-                let addr = ar.add(a, dd, false);
-                ar.intern(Node::Load(addr, epoch))
+                load_at(ar, a, d, epoch)
             } else if op == OP_UNBOX_I64 {
                 if is_small(ar, lits, a) {
                     ar.shift(ShiftOp::Sar, a, 4)
@@ -633,6 +655,27 @@ mod tests {
         let lit = ar.intern(Node::LitC(5));
         let sym = ar.intern(Node::Literal(5));
         assert_eq!(wexpand(&mut ar, &lits, lit, 0, &mut w), sym);
+    }
+
+    #[test]
+    fn load_rows_take_an_atom_base_only() {
+        // LOAD-VIEW (`load_at`): the address is the raw `Add(base, Imm d)`, the node `Arena::add`
+        // builds for an atom base; a base word that is itself a sum is refused (fail closed).
+        let mut ar = Arena::new();
+        let mut w = 0u64;
+        let lits = Lits::new();
+        let l = ar.val(1);
+        let h = op(&mut ar, OP_CONS_HEAD, l, NONE);
+        let d = ar.imm(1u64.wrapping_neg());
+        let addr = ar.intern(Node::Add(l, d));
+        assert_eq!(addr, ar.add(l, d, false));
+        let want = ar.intern(Node::Load(addr, 3));
+        assert_eq!(wexpand(&mut ar, &lits, h, 3, &mut w), want);
+        let x = ar.val(2);
+        let y = ar.val(3);
+        let s = op(&mut ar, OP_ADD_I64, x, y);
+        let t = op(&mut ar, OP_CONS_TAIL, s, NONE);
+        assert_eq!(wexpand(&mut ar, &lits, t, 0, &mut w), NONE);
     }
 
     #[test]
