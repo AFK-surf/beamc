@@ -60668,6 +60668,49 @@ def mach_verify.segprod.direct_bif_fun
     then ok (core.result.Result.Err mach_verify.segprod.ERR_DIRECT_BIF_ATOM)
     else ok (core.result.Result.Ok (m, f, n))
 
+/-- [beamc_core::mach_verify::segprod::may_write]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.may_write
+  (op : beamc_core.mach.MachOp) (r : Std.U8) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok true
+  | beamc_core.mach.MachOp.MovRR dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.MovRI dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.Load dst _ _ => ok (dst = r)
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea dst _ _ => ok (dst = r)
+  | beamc_core.mach.MachOp.AluRR _ dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.AluRI _ dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.MulOvf dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.Shift _ dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ dst => ok (dst = r)
+  | beamc_core.mach.MachOp.Jmp _ => ok true
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok true
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok true
+  | beamc_core.mach.MachOp.CallRt _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok true
+  | beamc_core.mach.MachOp.GrowStack _ => ok true
+  | beamc_core.mach.MachOp.FrameEnter _ => ok true
+  | beamc_core.mach.MachOp.FrameExit _ => ok true
+  | beamc_core.mach.MachOp.Ret => ok true
+  | beamc_core.mach.MachOp.Trap => ok true
+  | beamc_core.mach.MachOp.LeaSym dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.PrimDesc dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.CallInd _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok true
+  | beamc_core.mach.MachOp.LoadIdx dst _ _ _ => ok (dst = r)
+  | beamc_core.mach.MachOp.Bswap dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.RorRI dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.FloatBin _ dst _ _ => ok (dst = r)
+  | beamc_core.mach.MachOp.FloatSqrt dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok true
+  | beamc_core.mach.MachOp.IntToFloat dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.FloatToInt dst _ => ok (dst = r)
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
 /-- [beamc_core::mach_verify::segprod::const_before]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -60686,64 +60729,190 @@ def mach_verify.segprod.const_before_loop.body
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
           mf.ops i1
       match mo with
-      | beamc_core.mach.MachOp.Label _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.MovRR dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Label _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MovRR _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
       | beamc_core.mach.MachOp.MovRI dst imm =>
         if dst = r
         then ok (cont (some imm, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Load dst _ _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Load _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Store _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Lea dst _ _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Store _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.AluRR _ dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Lea _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.AluRI _ dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.AluRR _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.MulOvf _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Shift _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CmpRR _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CmpRI _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.SetCC _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Jmp _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.Jcc _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.DivRem _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CallFunc _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.CallRt _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.TailJmpFunc _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.GrowStack _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FrameEnter _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FrameExit _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Ret => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Trap => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.LeaSym dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.AluRI _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.PrimDesc _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CallInd _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.TailJmpInd _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Bswap _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.RorRI _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatNeg _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.IntToFloat _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatToInt _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatCmp _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MulOvf _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Shift _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRR _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRI _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.SetCC _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jmp _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jcc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.DivRem _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallFunc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallRt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.TailJmpFunc _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.GrowStack _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameEnter _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameExit _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Ret =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Trap =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LeaSym _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.PrimDesc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallInd _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.TailJmpInd _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Bswap _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.RorRI _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatSqrt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatNeg _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.IntToFloat _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatToInt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatCmp _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
   else ok (done out)
 
 /-- [beamc_core::mach_verify::segprod::const_before]: loop 0:
@@ -61132,48 +61301,126 @@ def mach_verify.segprod.xentry_before_loop.body
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
           mf.ops i1
       match mo with
-      | beamc_core.mach.MachOp.Label _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.MovRR dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Label _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.MovRI dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.MovRR _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Load dst _ _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.MovRI _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Store _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Lea dst _ _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Load _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.AluRR _ dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Store _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.AluRI _ dst _ =>
-        if dst = r
+      | beamc_core.mach.MachOp.Lea _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
         then ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.MulOvf _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Shift _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CmpRR _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CmpRI _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.SetCC _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Jmp _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.Jcc _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.DivRem _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CallFunc _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.CallRt _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.TailJmpFunc _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.GrowStack _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FrameEnter _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FrameExit _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Ret => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Trap => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRR _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRI _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MulOvf _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Shift _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRR _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRI _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.SetCC _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jmp _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jcc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.DivRem _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallFunc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallRt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.TailJmpFunc _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.GrowStack _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameEnter _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameExit _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Ret =>
+        let b ← mach_verify.segprod.may_write beamc_core.mach.MachOp.Ret r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Trap =>
+        let b ← mach_verify.segprod.may_write beamc_core.mach.MachOp.Trap r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
       | beamc_core.mach.MachOp.LeaSym dst sym =>
         if dst = r
         then
@@ -61182,18 +61429,66 @@ def mach_verify.segprod.xentry_before_loop.body
           | beamc_core.mach.SymRef.XEntry f => ok (cont (some f, true, i1))
           | beamc_core.mach.SymRef.XRet => ok (cont (out, true, i1))
         else ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.PrimDesc _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.CallInd _ _ => ok (cont (out, true, i1))
-      | beamc_core.mach.MachOp.TailJmpInd _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.Bswap _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.RorRI _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatNeg _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.IntToFloat _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatToInt _ _ => ok (cont (out, done1, i1))
-      | beamc_core.mach.MachOp.FloatCmp _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.PrimDesc _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallInd _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.TailJmpInd _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Bswap _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.RorRI _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatSqrt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatNeg _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.IntToFloat _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatToInt _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatCmp _ _ =>
+        let b ← mach_verify.segprod.may_write mo r
+        if b
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
   else ok (done out)
 
 /-- [beamc_core::mach_verify::segprod::xentry_before]: loop 0:
