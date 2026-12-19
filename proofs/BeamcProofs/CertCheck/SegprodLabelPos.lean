@@ -11,6 +11,7 @@ why 54), the table's entry for a label the function binds is that label's positi
 -/
 
 open Aeneas Aeneas.Std
+open BeamcCore.CertCheck
 
 namespace BeamcProofs.CertCheck.SegprodTrace
 
