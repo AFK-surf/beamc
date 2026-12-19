@@ -147,7 +147,7 @@ def PendFreeIter (X : CutCtx World) : Prop :=
       (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory),
     Hop X W ci σt σt' Zn lits psT cm ma X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-    BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
+    y'.2.2.2.2 = true → BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)
 
@@ -164,13 +164,13 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
     (hop : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
     (pf : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
-      BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
+      y'.2.2.2.2 = true → BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hco.toCohAt.1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
+  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' hco.toCohAt.1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 
@@ -235,7 +235,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' hb
       (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
-      (fun Zn h hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hbw)
+      (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw)
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htrs, hbf, hwy⟩
