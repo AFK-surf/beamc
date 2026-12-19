@@ -1117,6 +1117,15 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   | .termCmp, s =>
     ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
+  -- The receive rows (F2): peek and next read no argument; remove needs a peeked message whose
+  -- word is a value; wait needs its timeout argument to be a value. Whether that value is a valid
+  -- timeout is `FullMachine.timeoutValue runtime`, and `pre` takes no runtime: a state whose
+  -- timeout the runtime rejects meets `pre` and has no successor (beamrt raises `timeout_value`).
+  | .recvPeek, _ => True
+  | .recvNext, _ => True
+  | .recvRemove, s =>
+    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ FullRepr (heapView arch prog s) w v
+  | .recvWait, s => ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1184,6 +1193,14 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   | termCmp =>
     obtain ⟨-, -, -, va, vb, h1, h2, -⟩ := h
     exact ⟨va, vb, h1, h2⟩
+  | recvPeek => trivial
+  | recvNext => trivial
+  | recvRemove =>
+    obtain ⟨-, w, mb, v, h1, -, -, h2, -⟩ := h
+    exact ⟨w, mb, v, h1, h2⟩
+  | recvWait =>
+    obtain ⟨tv, h1, -⟩ := h
+    exact ⟨tv, h1⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
