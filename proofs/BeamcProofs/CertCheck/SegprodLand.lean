@@ -518,4 +518,75 @@ theorem land_frameEnterT {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl
     · exact h1
   · rw [hri, h6, hst]; exact hctx
 
+/-- A `FrameExit` call is followed by the activation's end (`ends_after_exit`): the op after
+`c.pos` is `Ret` or a tail jump (`EndOp`). -/
+theorem frameExit_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) :
+    ∃ op, mf.ops.val[c.pos.val + 1]? = some op ∧ CutWalk.EndOp op := by
+  have e := c.eq
+  rw [hr, hc] at e
+  obtain ⟨-, -, hend, -⟩ := BeamcProofs.RouteB.E2.one_op_frameExit_paired e
+  obtain ⟨i, mo, hi, hmo, hk⟩ := BeamcProofs.RouteB.E2.ends_after_exit_true hend
+  have hiv : i.val = c.pos.val + 1 := by
+    have := BeamcProofs.RouteB.E2.uadd_val' hi; simpa using this
+  have hget : mf.ops.val[i.val]? = some mo := by
+    simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
+      alloc.vec.Vec.getElem?_Nat_eq] at hmo
+    rcases hx : mf.ops.val[i.val]? with _ | y
+    · rw [hx] at hmo; simp at hmo
+    · rw [hx] at hmo; exact congrArg some (Result.ok_injective hmo)
+  refine ⟨mo, hiv ▸ hget, ?_⟩
+  rcases hk with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> trivial
+
+/-- **`land_local` for a `FrameExit f` call, `f ≠ 0`** (the producer's: offset `-frame` to `0`): the
+trajectory runs the absorbed prefix and the `FrameExit`, landing at `c.pos + 1` with `ctx` kept (not
+SP, not a saved CSR, not the link register) and SP at `pin.sp + c.sp'`, `EnterInv` at the new offset;
+`Unent` is replaced by the next op ending the activation (`frameExit_endOp`). -/
+theorem land_frameExitT {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64}
+    {pin : CutWalk.EntryPin}
+    (c c' : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) (hf0 : f.val ≠ 0)
+    (hri : c'.pB.ri = c.pB.ri) (hspR : c.pB.ri.sp.val = arch.spReg) (hctxR : c.pB.ri.ctx.val ≠ arch.spReg)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (hsv : c.pB.ri.ctx.val ∉ prog.saved arch (st k).func)
+    (hlr : ∀ lr slot, arch.lr = some (lr, slot) → c.pB.ri.ctx.val ≠ lr)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry)
+    (hctx : (st k).m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : (st k).m.regs c.pB.ri.sp.val = pin.sp + d.bv)
+    (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
+    (cont : ∀ n, (st (k + n + 1)).outcome = .running ∧
+      ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ (st (k + n + 1)).func = (st k).func ∧
+      (st (k + n + 1)).m.pc = c.pos.val + 1 ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.ctx.val = pin.ctx ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.sp.val = pin.sp + c.sp'.bv ∧
+      BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n + 1)) c.sp'.val ∧
+      ∃ op, mf.ops.val[c.pos.val + 1]? = some op ∧ CutWalk.EndOp op := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hd' : d = c.sp := hd
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  have hop := SegprodTrace.call_opAt c hfunN hpcN
+  have hpinN : (st (k + n)).m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv := by
+    rw [hst, ← hd']; exact hsp
+  have hsvN : c.pB.ri.ctx.val ∉ prog.saved arch (st (k + n)).func := by rw [hst]; exact hsv
+  obtain ⟨h1, h2, h4, h5, h6⟩ :=
+    land_frameExit c hr hc hf0 (step (k + n)) hfunN hpcN hspR hctxR hsvN hlr hpinN
+  have inv' : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n)) c.sp.val := by
+    rw [hst]; exact hd' ▸ inv
+  refine ⟨n, fun j hj => ?_, by rw [h2, hst], h4, ?_, by rw [hri]; exact h5,
+    SegprodTrace.call_enterInv_step c hr (step (k + n)) hop inv' (cont n),
+    frameExit_endOp c hr hc⟩
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+    · exact hn j hj
+    · exact h1
+  · rw [hri, h6, hst]; exact hctx
+
 end BeamcProofs.CertCheck.SegprodLand
