@@ -19575,6 +19575,35 @@ def encode.verify.objfile.elf_name_slot
        else ok (true, i)
   else ok (true, slot)
 
+/-- [beamc_core::encode::verify::objfile::rela_applies_to]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.rela_applies_to
+  (obj : Slice Std.U8) (shoff : Std.Usize) (rela : Std.Usize)
+  (target : Std.Usize) (shnum : Std.Usize) :
+  Result Bool
+  := do
+  if rela = shnum
+  then ok true
+  else
+    let i ← rela * 64#usize
+    let i1 ← shoff + i
+    let i2 ← i1 + 4#usize
+    let o ← encode.verify.objfile.rd32 obj i2
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        core.cmp.PartialEqUsize o (some 4#usize)
+    if b
+    then
+      if target != shnum
+      then
+        let i3 ← shoff + i
+        let i4 ← i3 + 44#usize
+        let o1 ← encode.verify.objfile.rd32 obj i4
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqUsize o1 (some target)
+      else ok false
+    else ok false
+
 /-- [beamc_core::encode::verify::objfile::elf_sections]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
 @[rust_loop_body]
@@ -19701,17 +19730,41 @@ def encode.verify.objfile.elf_sections_loop.body
                 false)
           let i17 ← shoff + i1
           let i18 ← i17 + 4#usize
-          let o1 ← encode.verify.objfile.rd32 obj i18
+          let ty ← encode.verify.objfile.rd32 obj i18
           let b1 ←
             core.option.Option.Insts.CoreCmpPartialEqOption.eq
-              core.cmp.PartialEqUsize o1 (some 2#usize)
-          let b2 ←
+              core.cmp.PartialEqUsize ty (some 2#usize)
+          let ok4 ←
             if b1
             then if i16 != i
                  then ok false
                  else ok ok3
             else ok ok3
-          ok (i10, i11, i12, i13, i14, i15, i16, b2)
+          let b2 ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              core.cmp.PartialEqUsize ty (some 4#usize)
+          let b3 ←
+            if b2
+            then
+              if i13 != i
+              then if i14 != i
+                   then ok false
+                   else ok ok4
+              else ok ok4
+            else
+              do
+              let b4 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqUsize ty (some 9#usize)
+              if b4
+              then
+                if i13 != i
+                then if i14 != i
+                     then ok false
+                     else ok ok4
+                else ok ok4
+              else ok ok4
+          ok (i10, i11, i12, i13, i14, i15, i16, b3)
       let i10 ← i + 1#usize
       ok (cont (i3, i4, i5, i6, i7, i8, i9, ok2, i10))
     else
@@ -19756,16 +19809,25 @@ def encode.verify.objfile.elf_sections
     then
       if i6 != shnum
       then
-        ok (some
-          {
-            text := i,
-            rodata := i1,
-            relro := i2,
-            rela_text := i3,
-            rela_relro := i4,
-            bss := i5,
-            symtab := i6
-          })
+        let b ← encode.verify.objfile.rela_applies_to obj shoff i3 i shnum
+        if b
+        then
+          let b1 ←
+            encode.verify.objfile.rela_applies_to obj shoff i4 i2 shnum
+          if b1
+          then
+            ok (some
+              {
+                text := i,
+                rodata := i1,
+                relro := i2,
+                rela_text := i3,
+                rela_relro := i4,
+                bss := i5,
+                symtab := i6
+              })
+          else ok none
+        else ok none
       else ok none
     else ok none
   | core.ops.control_flow.ControlFlow.Break residual =>
@@ -19930,67 +19992,20 @@ def encode.verify.objfile.elf_symbol
           if a = 0#usize
           then
             let «name» ← alloc.string.String.new
-            if a != 0#usize
-            then
-              if b != 0#usize
-              then
-                let o4 ← encode.verify.objfile.elf_sym_section s b
-                match o4 with
-                | none =>
-                  let v ← alloc.vec.Vec.push out.names «name»
-                  let v1 ← alloc.vec.Vec.push out.kept false
-                  ok (true, { out with names := v, kept := v1 })
-                | some «section» =>
-                  if c > 4294967295#usize
-                  then ok (false, out)
-                  else
-                    if d > 4294967295#usize
-                    then ok (false, out)
-                    else
-                      let s1 ←
-                        alloc.string.String.Insts.CoreCloneClone.clone «name»
-                      let i3 ← lift (UScalar.cast .U32 c)
-                      let i4 ← lift (UScalar.cast .U32 d)
-                      let i5 ← e + 4#usize
-                      let i6 ← Slice.index_usize obj i5
-                      let i7 ← i6 >>> 4#i32
-                      let i8 ← Slice.index_usize obj i5
-                      let i9 ← lift (i8 &&& 15#u8)
-                      let v ←
-                        alloc.vec.Vec.push out.defined
-                          ({
-                             «name» := s1,
-                             «section»,
-                             offset := i3,
-                             size := i4,
-                             global := (i7 = 1#u8),
-                             is_func := (i9 = 2#u8)
-                           } : encode.DefinedSymbol)
-                      let v1 ← alloc.vec.Vec.push out.names «name»
-                      let v2 ← alloc.vec.Vec.push out.kept true
-                      ok (true, { names := v1, kept := v2, defined := v })
-              else
-                let v ← alloc.vec.Vec.push out.names «name»
-                let v1 ← alloc.vec.Vec.push out.kept false
-                ok (true, { out with names := v, kept := v1 })
+            let i3 ← e + 4#usize
+            let i4 ← Slice.index_usize obj i3
+            let i5 ← i4 >>> 4#i32
+            if i5 > 1#u8
+            then ok (false, out)
             else
-              let v ← alloc.vec.Vec.push out.names «name»
-              let v1 ← alloc.vec.Vec.push out.kept false
-              ok (true, { out with names := v, kept := v1 })
-          else
-            let i3 ← str_off + a
-            let o4 ← encode.verify.objfile.elf_name obj i3 str_end
-            match o4 with
-            | none => ok (false, out)
-            | some x =>
               if a != 0#usize
               then
                 if b != 0#usize
                 then
-                  let o5 ← encode.verify.objfile.elf_sym_section s b
-                  match o5 with
+                  let o4 ← encode.verify.objfile.elf_sym_section s b
+                  match o4 with
                   | none =>
-                    let v ← alloc.vec.Vec.push out.names x
+                    let v ← alloc.vec.Vec.push out.names «name»
                     let v1 ← alloc.vec.Vec.push out.kept false
                     ok (true, { out with names := v, kept := v1 })
                   | some «section» =>
@@ -20001,35 +20016,93 @@ def encode.verify.objfile.elf_symbol
                       then ok (false, out)
                       else
                         let s1 ←
-                          alloc.string.String.Insts.CoreCloneClone.clone x
-                        let i4 ← lift (UScalar.cast .U32 c)
-                        let i5 ← lift (UScalar.cast .U32 d)
-                        let i6 ← e + 4#usize
-                        let i7 ← Slice.index_usize obj i6
-                        let i8 ← i7 >>> 4#i32
-                        let i9 ← Slice.index_usize obj i6
-                        let i10 ← lift (i9 &&& 15#u8)
+                          alloc.string.String.Insts.CoreCloneClone.clone
+                            «name»
+                        let i6 ← lift (UScalar.cast .U32 c)
+                        let i7 ← lift (UScalar.cast .U32 d)
+                        let i8 ← Slice.index_usize obj i3
+                        let i9 ← i8 >>> 4#i32
+                        let i10 ← Slice.index_usize obj i3
+                        let i11 ← lift (i10 &&& 15#u8)
                         let v ←
                           alloc.vec.Vec.push out.defined
                             ({
                                «name» := s1,
                                «section»,
-                               offset := i4,
-                               size := i5,
-                               global := (i8 = 1#u8),
-                               is_func := (i10 = 2#u8)
+                               offset := i6,
+                               size := i7,
+                               global := (i9 = 1#u8),
+                               is_func := (i11 = 2#u8)
                              } : encode.DefinedSymbol)
-                        let v1 ← alloc.vec.Vec.push out.names x
+                        let v1 ← alloc.vec.Vec.push out.names «name»
                         let v2 ← alloc.vec.Vec.push out.kept true
                         ok (true, { names := v1, kept := v2, defined := v })
+                else
+                  let v ← alloc.vec.Vec.push out.names «name»
+                  let v1 ← alloc.vec.Vec.push out.kept false
+                  ok (true, { out with names := v, kept := v1 })
+              else
+                let v ← alloc.vec.Vec.push out.names «name»
+                let v1 ← alloc.vec.Vec.push out.kept false
+                ok (true, { out with names := v, kept := v1 })
+          else
+            let i3 ← str_off + a
+            let o4 ← encode.verify.objfile.elf_name obj i3 str_end
+            match o4 with
+            | none => ok (false, out)
+            | some x =>
+              let i4 ← e + 4#usize
+              let i5 ← Slice.index_usize obj i4
+              let i6 ← i5 >>> 4#i32
+              if i6 > 1#u8
+              then ok (false, out)
+              else
+                if a != 0#usize
+                then
+                  if b != 0#usize
+                  then
+                    let o5 ← encode.verify.objfile.elf_sym_section s b
+                    match o5 with
+                    | none =>
+                      let v ← alloc.vec.Vec.push out.names x
+                      let v1 ← alloc.vec.Vec.push out.kept false
+                      ok (true, { out with names := v, kept := v1 })
+                    | some «section» =>
+                      if c > 4294967295#usize
+                      then ok (false, out)
+                      else
+                        if d > 4294967295#usize
+                        then ok (false, out)
+                        else
+                          let s1 ←
+                            alloc.string.String.Insts.CoreCloneClone.clone x
+                          let i7 ← lift (UScalar.cast .U32 c)
+                          let i8 ← lift (UScalar.cast .U32 d)
+                          let i9 ← Slice.index_usize obj i4
+                          let i10 ← i9 >>> 4#i32
+                          let i11 ← Slice.index_usize obj i4
+                          let i12 ← lift (i11 &&& 15#u8)
+                          let v ←
+                            alloc.vec.Vec.push out.defined
+                              ({
+                                 «name» := s1,
+                                 «section»,
+                                 offset := i7,
+                                 size := i8,
+                                 global := (i10 = 1#u8),
+                                 is_func := (i12 = 2#u8)
+                               } : encode.DefinedSymbol)
+                          let v1 ← alloc.vec.Vec.push out.names x
+                          let v2 ← alloc.vec.Vec.push out.kept true
+                          ok (true, { names := v1, kept := v2, defined := v })
+                  else
+                    let v ← alloc.vec.Vec.push out.names x
+                    let v1 ← alloc.vec.Vec.push out.kept false
+                    ok (true, { out with names := v, kept := v1 })
                 else
                   let v ← alloc.vec.Vec.push out.names x
                   let v1 ← alloc.vec.Vec.push out.kept false
                   ok (true, { out with names := v, kept := v1 })
-              else
-                let v ← alloc.vec.Vec.push out.names x
-                let v1 ← alloc.vec.Vec.push out.kept false
-                ok (true, { out with names := v, kept := v1 })
 
 /-- [beamc_core::encode::verify::objfile::elf_symbols]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
