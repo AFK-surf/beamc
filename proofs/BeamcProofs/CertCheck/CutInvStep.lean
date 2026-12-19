@@ -109,7 +109,12 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
       ∃ E' ρ' φ', CohAtE Zn' (Reads.ofState σt'.m) lits (y'.1, y'.2.1) E' ρ' φ' ∧
         E'.valNode = E.valNode ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
         (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
-        E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
+        E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
+    -- BIFCMP-WALK with the frame kept (`StepPrem.bifcmp` keeping `Keeps`; open, owner P1, with
+    -- NONCOLLECT-FRAME-CARRY): the `B_BIFCMP` boundary keeps `CohAtK` for the same frame
+    (∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro → ∀ K,
+      CohAtK Zn (Reads.ofState σt.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y) K →
+      CohAtK Zn (Reads.ofState σt'.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y') K)
   /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
   direct-BIF call (by the image's table `X.tbl`) passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
   consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
@@ -132,7 +137,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hop : ∀ Zn, Hop X σt σt' Zn lits s choices y y') :
     InvBody X entryCsr pin c σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, Ew, ρ, φ, hco, hcsr, hsp, hctx, hvw, hsrc⟩ := hb
-  obtain ⟨Zn', stp, _, _, _, p, hview, hgc⟩ := (hop Zn).prem
+  obtain ⟨Zn', stp, _, _, _, p, hview, hgc, hbif⟩ := (hop Zn).prem
   by_cases hk : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hk
     obtain ⟨E', ρ', φ', hco', hv, hsp', hctx', hcsr', hvw'⟩ := hgc k ro ke rm hk Ew ρ φ hco
@@ -144,7 +149,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have cK : CohAtK Zn (Reads.ofState σt.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y) Ew :=
     ⟨b, bm, rb, lb, Ew, ρ, φ, Keeps.refl Ew, hc, opq, cov, lt, lrl⟩
   obtain ⟨b', bm', rb', lb', E', ρ', φ', hk', hc', opq', cov', lt', lrl'⟩ :=
-    cohAtK_iter hi p fa (fun k ro ke rm e => absurd e (nogc k ro ke rm)) cK
+    cohAtK_iter hi p fa (fun k ro ke rm e => absurd e (nogc k ro ke rm))
+      (fun imm args ro e => hbif imm args ro e Ew) cK
   refine ⟨Zn', E', ρ', φ', ⟨b', bm', rb', lb', hc', opq', cov', lt', lrl'⟩, ?_,
     hk'.2.2.1.trans hsp, hk'.2.2.2.1.trans hctx, ?_, hsrc.congr hk'.1⟩
   · funext r

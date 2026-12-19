@@ -95,6 +95,9 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
     obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
   /-- The atom names are the object's atom table. -/
   atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
+  /-- The atom count is within the object's atom table (`RowSem.termCmp` names atoms only below
+  it; Fable P1-1 on #1762). -/
+  atomCount : prog.atomCount ≤ obj.atoms.length
   /-- The constant area is the loaded one (INST-LITERALS). -/
   literals : prog.literals = literals
   /-- The entry activation returns to the boot landing. -/

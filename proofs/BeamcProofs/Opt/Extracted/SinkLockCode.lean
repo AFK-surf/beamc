@@ -114,22 +114,23 @@ theorem Related.plainTerm (runtime : Runtime World) {source target : Program} (t
       · exact LockStep.stuck _
     · exact LockStep.stuck _
   case callImport m n args mode =>
-    simp only [FullSsa.execTerm, readAll (fun o member => by simpa [termReads] using member), tables.exports]
+    simp only [FullSsa.execTerm, readAll (fun o member => by simpa [termReads] using member), tables.exports,
+      tables.funs]
     split
-    · exact related.callExt runtime _ (tables.exportsFixed _ _ _) advanced
+    · exact related.callExt runtime _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck _
   case callClosure funOperand args mode =>
     simp only [FullSsa.execTerm, readOne (operand := funOperand) (by simp [termReads]),
       readAll (operands := args) (fun o member => by simp [termReads, member]), tables.exports, tables.funs]
     split
-    · exact related.callFun runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) tables.funsFixed advanced
+    · exact related.callFun runtime _ _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck _
   case callApply modOperand funOperand args mode =>
     simp only [FullSsa.execTerm, readOne (show modOperand ∈ termReads _ by simp [termReads]),
       readOne (show funOperand ∈ termReads _ by simp [termReads]),
-      readAll (operands := args) (fun o member => by simp [termReads, member]), tables.exports]
+      readAll (operands := args) (fun o member => by simp [termReads, member]), tables.exports, tables.funs]
     split
-    · exact related.apply runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) advanced
+    · exact related.apply runtime _ _ _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck _
 
 theorem Related.withRegs {s t : State World} (related : Related rel live s t) {rs rt : RegFile}

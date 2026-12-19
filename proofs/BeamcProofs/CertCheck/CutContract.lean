@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
 import BeamcProofs.Sim.MachEv
 
-/-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, B3)
+/-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
 
 `CutContract X c σs σt`: the src state `σs` (resumed `FullSsa`) and the tgt state `σt` (`MachEv`)
 are at cut `c` of the checked function `X.f`, and **every run of the checker's walk preamble for

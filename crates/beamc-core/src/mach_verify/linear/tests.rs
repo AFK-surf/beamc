@@ -659,11 +659,15 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "system_flag", 3),
         ("erlang", "load_module", 2),
         ("erlang", "prepare_loading", 2),
+        ("erlang", "nif_error", 0),
+        ("erlang", "nif_error", 2),
+        ("erlang", "nif_erro", 1),
+        ("ets", "nif_error", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 5);
+    assert_eq!(ADMITTED.len(), 6);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -1722,6 +1726,13 @@ fn rt_entries_match_the_lean_table() {
         ".thunk .bifDirect" => T::CallBifDirect,
         ".thunk .applyMfaPacked" => T::ApplyMfaPacked,
         ".grow" => T::GrowStack,
+        ".rt .MakeFun" => T::MakeFun,
+        ".rt .ApplyFun" => T::ApplyFun,
+        ".rt .Send" => T::Send,
+        ".rt .RecvPeek" => T::RecvPeek,
+        ".thunk .recvNext" => T::RecvNext,
+        ".rt .RecvRemove" => T::RecvRemove,
+        ".rt .RecvWait" => T::RecvWait,
         ".rt .BifCmp" => T::BifCmp,
         other => panic!("unknown Lean key {other:?}"),
     };
@@ -1736,6 +1747,8 @@ fn rt_entries_match_the_lean_table() {
         ".rtRaise" => RtKind::RtRaise,
         ".rtGcAlloc" => RtKind::RtGcAlloc,
         ".rtGrow" => RtKind::RtGrow,
+        ".rtSend" => RtKind::RtSend,
+        ".rtRecv" => RtKind::RtRecv,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {
@@ -1743,6 +1756,7 @@ fn rt_entries_match_the_lean_table() {
         "fpWorld" => FP_WORLD,
         "fpProcLocal" => FP_PROC_LOCAL,
         "fpMailbox" => FP_MAILBOX,
+        "fpWorld ||| fpMailbox" => FP_WORLD | FP_MAILBOX,
         other => panic!("unknown Lean footprint {other:?}"),
     };
     let ctx = |c: &str| match c {
@@ -1756,7 +1770,7 @@ fn rt_entries_match_the_lean_table() {
         "false" => false,
         other => panic!("not a Bool {other:?}"),
     };
-    // Rows: `some ⟨key, kind, footprint, collects, ctxWrites, suspends, mayExit⟩`, possibly
+    // Rows: `some ⟨key, kind, footprint, collects, ctxWrites, suspends, mayExit, admitted⟩`, possibly
     // wrapped onto the next line.
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut lean = Vec::new();
@@ -1777,7 +1791,7 @@ fn rt_entries_match_the_lean_table() {
             }
         }
         fields.push(row[from..].trim());
-        assert_eq!(fields.len(), 7, "row {row:?}");
+        assert_eq!(fields.len(), 8, "row {row:?}");
         lean.push(RtEntry {
             key: key(fields[0]),
             kind: kind(fields[1]),
@@ -1786,21 +1800,27 @@ fn rt_entries_match_the_lean_table() {
             ctx_writes: ctx(fields[4]),
             suspends: flag(fields[5]),
             may_exit: flag(fields[6]),
-            admitted: false,
-            admitted_cut: false,
+            admitted: flag(fields[7]),
             fetch_local: true,
+            args: 0,
+            results: 0,
+            result: RtResult::Own,
+            writes_heap: false,
+            fail_sentinel: None,
+            barrier: 0,
         });
     }
-    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
-    // semantics yet) is not admitted.
+    // Every Lean row is the Rust row of its key on the columns `MachEv` reads (not the
+    // calling-convention columns, which only the producer reads); a Rust row with no Lean row (no
+    // `MachEv` semantics yet) is not admitted.
+    let lean_cols = |e: &RtEntry| (e.key, e.kind, e.footprint, e.collects, e.ctx_writes, e.suspends, e.may_exit, e.admitted);
     for l in lean.iter() {
         let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { admitted: false, admitted_cut: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(lean_cols(e), lean_cols(l), "row {:?}", e.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
             assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
-            assert!(!e.admitted_cut, "{:?} admitted on the cut route without a MachEv row", e.key);
         }
     }
 }
@@ -1817,13 +1837,20 @@ fn rt_entries_invariants() {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
         assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        // Calling-convention columns: an `Own` row carries none; a producer row names its
+        // barrier, does not suspend, and has at least the x-register count argument.
+        if e.result == RtResult::Own {
+            assert_eq!((e.args, e.results, e.barrier, e.fail_sentinel), (0, 0, 0, None), "{:?}", e.key);
+        } else {
+            assert!(e.barrier != 0 && !e.suspends && e.args >= 1 && e.results == 1, "{:?}", e.key);
+        }
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }
     }
-    for e in RT_ENTRIES.iter().filter(|e| e.admitted) {
-        assert!(e.fetch_local, "admitted thunk row {:?} without fetchLocal", e.key);
-    }
+    // FETCH-LOCAL is a property of builtin requests, not of thunk rows (Front C, 12-16): `Yield`
+    // is the row that fetches signals, so it says false.
+    assert!(!RT_ENTRIES.iter().find(|e| e.key == T::Yield).unwrap().fetch_local);
     // The builtin rows: every admitted builtin is non-suspending and fetch-local, within the
     // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
     // the thunk's or the builtin's.
@@ -1837,11 +1864,4 @@ fn rt_entries_invariants() {
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
     assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
-    // The cut route admits a superset (P1, 12-16: a thunk enters the relocs gate only where the
-    // call site's function carries a Route B certificate, never as a Route A callee).
-    for e in RT_ENTRIES.iter().filter(|e| e.admitted) {
-        assert!(e.admitted_cut, "{:?} admitted on Route A but not on the cut route", e.key);
-    }
-    let cut: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted_cut).map(|e| e.key).collect();
-    assert_eq!(cut, [T::Yield, T::GcAlloc, T::Raise, T::ApplyMfaPacked]);
 }

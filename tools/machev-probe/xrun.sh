@@ -65,7 +65,7 @@ cat "$out/xucheck.txt"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
 [ "$ustatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt"
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot) and xucheck.txt (user entry)"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -ne 0 ]; then
   exit "$status"

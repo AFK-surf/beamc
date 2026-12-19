@@ -26,8 +26,18 @@ def EntryTypesF0 : Prop :=
   ∀ {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {f : BeamcCore.Opt.ssa.SsaFunction}
     (linked : LiftMixed.LinkedLift core f), linked.emitted.val_types.val.length ≤ U32.max
 
+/-- **Input (frames switch, F-A; `ENTRY-ARITY-F0`).** A linked lift of a real F0 output has an arity
+inside the X area's cap (`MAX_REG + 2`), so the entry's parameters fit the X bank whatever the Y
+area (`compute_layout_arity`). -/
+def EntryArityF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
+    Setting runtime core real lifted folded → F0Only real →
+    ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (linked : LiftMixed.LinkedLift core f),
+      linked.ready.fi.arity.val ≤ 1026
+
 /-- **`ENTRY-LIFT-F0`.** -/
-theorem entryLiftF0_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
+theorem entryLiftF0_of (arity : EntryArityF0)
     (labelDefs : LabelDefsF0) (fits : EntryFitsF0) (types : EntryTypesF0) : EntryLiftF0 := by
   intro World runtime core _ real lifted folded setting f0 codeFits f linked
   have mem := linked_module_mem setting linked
@@ -40,8 +50,7 @@ theorem entryLiftF0_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ in
       entryBlock := fun entryLabel label b readRun named =>
         entryLift_entryBlock labelDefs setting codeFits linked entryLabel label b readRun named
       setup := fun _ _ _ _ _ _ _ allocated arguments installed planned jump =>
-        entryLift_setup linked
-          (fun ins member => ⟨plain ins (f0 _ mem ins member), f0_no_alloc (f0 _ mem ins member)⟩)
+        entryLift_setup linked (arity runtime core real lifted folded setting f0 f linked)
           allocated arguments installed planned jump }
 
 end BeamcProofs.Top.LiftHopGeneric

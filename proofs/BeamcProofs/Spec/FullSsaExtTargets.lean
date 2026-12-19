@@ -83,24 +83,15 @@ private theorem charge_state' (s : State World) (runtime : Runtime World) (cost 
   split
   exact ⟨rfl, rfl⟩
 
-/-- A loaded NIF's call (`nifCall`) that continues returned to a saved caller or unwound: it
-shrank the call stack or the frame's handlers. -/
-theorem nifCall_shrinks {runtime : Runtime World} {s t : State World} {modAtom funAtom : Nat}
-    {args : List FullVal} {trace : Trace} (run : nifCall runtime s modAtom funAtom args = .next trace t) :
+/-- The export-table call of a loaded NIF (every key a builtin) in tail position that continues
+returned to a saved caller or unwound. -/
+theorem nifResolved_shrinks {runtime : Runtime World} {s t : State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {trace : Trace}
+    (run : invokeResolved runtime nifExports s modAtom funAtom args .tail = .next trace t) :
     t.stack.length < s.stack.length ∨
       (t.stack = s.stack ∧ t.frame.handlers.length < s.frame.handlers.length) := by
-  unfold nifCall apply at run
-  split at run
-  rename_i tr next charged
-  have keeps : next.frame = s.frame ∧ next.stack = s.stack := by
-    have := charge_state' s runtime 1
-    rw [charged] at this
-    exact this
-  obtain ⟨_, run⟩ := prepend_next run
-  simp only at run
-  obtain ⟨_, run⟩ := prepend_next run
-  simp only [invokeExport, nifExports] at run
-  generalize runtime.callBif next.process next.currentModule modAtom funAtom args = call at run
+  simp only [invokeResolved, nifExports] at run
+  generalize runtime.callBif s.process s.currentModule modAtom funAtom args = call at run
   obtain ⟨outcome, process, ev⟩ := call
   simp only at run
   obtain ⟨_, run⟩ := prepend_next run
@@ -114,15 +105,59 @@ theorem nifCall_shrinks {runtime : Runtime World} {s t : State World} {modAtom f
       · simp only [TracedStep.next.injEq] at run
         obtain ⟨-, rfl⟩ := run
         left
-        have stackIs : next.stack = caller :: rest := shape
-        rw [← keeps.2, stackIs]
+        have stackIs : s.stack = caller :: rest := shape
+        rw [stackIs]
         simp
       · cases run
   | raised exc =>
     simp only at run
-    rcases unwind_changes run with shorter | ⟨same, fewer⟩
-    · exact .inl (by rw [← keeps.2]; exact shorter)
-    · exact .inr ⟨by rw [← keeps.2]; exact same, by rw [← keeps.1]; exact fewer⟩
+    exact unwind_changes run
+
+/-- Transport a shrink across a charge (which keeps the frame and the stack). -/
+private theorem shrinks_charged {runtime : Runtime World} {s t : State World} {cost : Nat}
+    (h : t.stack.length < (s.charge runtime cost).2.stack.length ∨
+      (t.stack = (s.charge runtime cost).2.stack ∧
+        t.frame.handlers.length < (s.charge runtime cost).2.frame.handlers.length)) :
+    t.stack.length < s.stack.length ∨
+      (t.stack = s.stack ∧ t.frame.handlers.length < s.frame.handlers.length) := by
+  obtain ⟨hf, hs⟩ := charge_state' s runtime cost
+  rw [hf, hs] at h
+  exact h
+
+/-- A loaded NIF's call (`nifCall`) that continues returned to a saved caller or unwound: it
+shrank the call stack or the frame's handlers. -/
+theorem nifCall_shrinks {runtime : Runtime World} {s t : State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {trace : Trace} (run : nifCall runtime s modAtom funAtom args = .next trace t) :
+    t.stack.length < s.stack.length ∨
+      (t.stack = s.stack ∧ t.frame.handlers.length < s.frame.handlers.length) := by
+  unfold nifCall apply at run
+  split at run
+  rename_i tr next charged
+  have keeps : next.frame = s.frame ∧ next.stack = s.stack := by
+    have := charge_state' s runtime 1
+    rw [charged] at this
+    exact this
+  rw [← keeps.1, ← keeps.2]
+  obtain ⟨_, run⟩ := prepend_next run
+  simp only at run
+  obtain ⟨_, run⟩ := prepend_next run
+  unfold invokeExport at run
+  split at run
+  · split at run
+    · obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      exact shrinks_charged (nifResolved_shrinks run)
+    · obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      unfold enterLocalFun at run
+      split at run
+      · exact shrinks_charged (unwind_changes run)
+      · simp [nifFuns] at run
+    · obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      exact shrinks_charged (unwind_changes run)
+    · cases run
+  · exact nifResolved_shrinks run
 
 /-- The outcome of a protected call run from an empty call stack under one
 handler: it entered a callee, returned to the next row, or landed on the handler. -/
@@ -173,12 +208,12 @@ theorem charge_state (s : State World) (runtime : Runtime World) (cost : Nat) :
   split
   exact ⟨rfl, rfl⟩
 
-theorem invokeExport_out {runtime : Runtime World} {exports : Exports} {s t : State World}
+theorem invokeResolved_out {runtime : Runtime World} {exports : Exports} {s t : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handler : Handler) (handlers : s.frame.handlers = [handler]) (keep : Returns mode)
-    (run : invokeExport runtime exports s modAtom funAtom args mode = .next trace t) :
+    (run : invokeResolved runtime exports s modAtom funAtom args mode = .next trace t) :
     CallOut s.frame s.stack mode.writes handler t := by
-  unfold invokeExport at run
+  unfold invokeResolved at run
   split at run
   · exact enterCall_out handler keep run
   · split at run
@@ -207,10 +242,52 @@ theorem charged_handlers {runtime : Runtime World} {s next : State World} {cost 
   rw [heq] at same
   rw [same.1]
 
-theorem callExt_out {runtime : Runtime World} {exports : Exports} {s t : State World}
+theorem enterLocalFun_out {funs : FunEntries} {s t : State World} {funVal : FullVal}
+    {modAtom index arity : Nat} {captures args : List FullVal} {mode : CallMode} {trace : Trace}
+    (handler : Handler) (handlers : s.frame.handlers = [handler]) (keep : Returns mode)
+    (run : enterLocalFun funs s funVal modAtom index arity captures args mode = .next trace t) :
+    CallOut s.frame s.stack mode.writes handler t := by
+  unfold enterLocalFun at run
+  split at run
+  · exact raise_single handlers run
+  · split at run
+    · split at run
+      · exact enterCall_out handler keep run
+      · cases run
+    · cases run
+
+theorem invokeExport_out {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s t : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
+    {trace : Trace} (handler : Handler) (handlers : s.frame.handlers = [handler])
+    (keep : Returns mode)
+    (run : invokeExport runtime exports funs s modAtom funAtom args mode = .next trace t) :
+    CallOut s.frame s.stack mode.writes handler t := by
+  unfold invokeExport at run
+  split at run
+  · split at run
+    · split at run
+      rename_i tr next heq
+      obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      exact charged_out heq (invokeResolved_out handler ((charged_handlers heq).trans handlers) keep run)
+    · split at run
+      rename_i tr next heq
+      obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      exact charged_out heq (enterLocalFun_out handler ((charged_handlers heq).trans handlers) keep run)
+    · split at run
+      rename_i tr next heq
+      obtain ⟨_, run⟩ := prepend_next run
+      obtain ⟨_, run⟩ := prepend_next run
+      exact charged_out heq (raise_single ((charged_handlers heq).trans handlers) run)
+    · cases run
+  · exact invokeResolved_out handler handlers keep run
+
+theorem callExt_out {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s t : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handler : Handler) (handlers : s.frame.handlers = [handler]) (keep : Returns mode)
-    (run : callExt runtime exports s modAtom funAtom args mode = .next trace t) :
+    (run : callExt runtime exports funs s modAtom funAtom args mode = .next trace t) :
     CallOut s.frame s.stack mode.writes handler t := by
   unfold callExt at run
   split at run
@@ -229,10 +306,11 @@ theorem callLocal_out {runtime : Runtime World} {s t : State World} {pc : Nat}
   obtain ⟨_, run⟩ := prepend_next run
   exact charged_out heq (enterCall_out handler keep run)
 
-theorem apply_out {runtime : Runtime World} {exports : Exports} {s t : State World}
+theorem apply_out {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s t : State World}
     {modVal funVal : FullVal} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handler : Handler) (handlers : s.frame.handlers = [handler]) (keep : Returns mode)
-    (run : apply runtime exports s modVal funVal args mode = .next trace t) :
+    (run : apply runtime exports funs s modVal funVal args mode = .next trace t) :
     CallOut s.frame s.stack mode.writes handler t := by
   unfold apply at run
   split at run

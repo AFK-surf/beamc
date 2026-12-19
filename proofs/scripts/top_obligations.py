@@ -592,7 +592,7 @@ E2E_SPLITS = {
             "exportOf": "exportOf : Nat → Nat → Nat → Option (BitVec 64)",
         },
         "open": {
-            # progS's er, the return word beamrt pushes at boot (F0-ENTRYRET; META-RT, R-RT-BOOT-RET): a
+            # progS's er, the return word beamrt pushes at boot (F0-HAND-WITNESS; META-RT, R-RT-BOOT-RET): a
             # counted open parameter until the wiring PR after #1200 ties it to BootsAtExports' bootRet
             "entryRet": "entryRet : BitVec 64",
             # hopOk is Sim.F0.WitnessStF0.hopOkS hv functional notNonValue: open are B3's three premises
@@ -612,13 +612,13 @@ E2E_SPLITS = {
         "defs": {
             "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er, for every er (not some er): the run's selected "
                      "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
-                     "parameter er, supplied by META-RT (F0-ENTRYRET, R-RT-BOOT-RET); retAddr from the run's steps "
+                     "parameter er, supplied by META-RT (F0-HAND-WITNESS, R-RT-BOOT-RET); retAddr from the run's steps "
                      "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
-                     "choices (F0-PROG-FUNCAT)"},
+                     "choices (F0-HAND-WITNESS, F0_HOP_PREMISES comment)"},
             "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low); "
-                     "the certificate fcA / fcB / fcC is modelled: F0-WITNESS-MODEL (1)"},
+                     "the certificate fcA / fcB / fcC is modelled: F0-HAND-WITNESS (1)"},
             "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
-                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-WITNESS-MODEL (5)"},
+                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-HAND-WITNESS (5)"},
             # sources given by V2 (main bcc17ed5) and checked by V5
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
                     "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
@@ -627,7 +627,7 @@ E2E_SPLITS = {
             "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
                         "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
                         "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475; modelled (one id): "
-                        "F0-WITNESS-MODEL (4)"},
+                        "F0-HAND-WITNESS (4)"},
             "exportOf": {"BeamcProofs.Sim.F0.WitnessStF0.exportOfS": "none: the runtime resolves a BIF before a "
                          "compiled export (crates/beamrt/src/exports.rs:665-677 lookup_target_miss::<true>), F0's "
                          "external calls are BIFs (bif.rs:4353) and F0 links no NIF (a NIF export is looked up "
@@ -655,7 +655,7 @@ E2E_PINNED = [
      "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
     # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
     {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",
-     "sha256": "f4dee25533f511d07c554182dc64556a9b0526e791a64fece69ead7ae7b4f8b1",
+     "sha256": "58e15b4f4551d0ae43bfb5e91ae170a1f4b01a5f007c7c77717e295bd1f71425",
      "imports": {"BeamcProofs.Sim.MachEv"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).
@@ -1008,18 +1008,37 @@ def main(obligations_file):
     if stale:
         fail("WEIGHTS names fields that are not counted [O] / [D] fields: %s" % ", ".join(stale))
     weight = lambda name: WEIGHTS.get(name, (1, ""))[0]
+    # BACKEND-COMPOSE's [D] deliverables the headline proves (lead 12-18 10:21, V5): BackendSim's simulates /
+    # progress are fields of Stmt.compose, which compose_all proves on the F0 route (endToEnd_all := ...
+    # generalObligations, compose := compose_all; 0 axioms beyond the three standard ones). Not counted.
+    proved_deliver = {"simulates", "progress"}
+    unknown = sorted(proved_deliver - {f[1] for f in deliver})
+    if unknown:
+        fail("proved_deliver names fields that are not BackendSim [D] fields: %s" % ", ".join(unknown))
+    open_deliver = [f for f in deliver if f[1] not in proved_deliver]
+    # Env-premise ops the headline covers by instance on an ISA (lead 12-18 10:21, V5): on x86-64 the first hop takes
+    # DivRem / LeaSym / PrimDesc / FloatNeg under the instance's env (Top/NativeDispatchX86.lean:386-388 envOp_plan with
+    # X86OpFacts.envLayout / envConsts :84-90; Top/NativeInstX86.lean:40-47 x86ConstsOf; Top/NativeStmtX86.lean:160
+    # leaSym_instX86; all reachable from endToEnd_all). The AArch64 half stays (A64, paused).
+    env_instance_isas = {"x86_64"}
+    env_open_isas = [isa for isa in covered if isa not in env_instance_isas]
     layers = [
         ("top-level [O] fields, weighted (%d fields)" % len(plain), sum(weight(f[1]) for f in plain),
          "fields mechanical, weights from WEIGHTS"),
-        ("BACKEND-COMPOSE: [D] deliverables, weighted (%d fields)" % len(deliver),
-         sum(weight(f[1]) for f in deliver), "fields mechanical, weights from WEIGHTS"),
+        ("BACKEND-COMPOSE: [D] deliverables not proved by the headline, weighted (%d fields; proved: %s)"
+         % (len(open_deliver), " ".join(sorted(proved_deliver)) or "-"),
+         sum(weight(f[1]) for f in open_deliver),
+         "fields mechanical, weights from WEIGHTS; the proved set is marked by hand (lead 12-18 10:21) and checked to be [D] fields"),
+        ("SCOPE-CUTSWITCH: what the CUT headline still lacks (composeCut_of premises, #1663 CutPremises open fields, CUT-FRONT)",
+         len(CUT_COMPOSE_PREMISES), "non-mechanical"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
         ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
             "%s %d/%d" % (isa, len([o for o in effect if o in c]), len(effect)) for isa, c in covered.items()),
          sum(len([o for o in effect if o not in c]) for c in covered.values()),
          "mechanical (EffectOp from Top/Obligations.lean, lemmas from Encoded* (Frag* before V1.2a))"),
-        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s)" % " ".join(env_ops),
-         len(env_ops) * len(covered), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
+        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s; ISAs: %s; covered by"
+         " instance: %s)" % (" ".join(env_ops), " ".join(env_open_isas) or "-", " ".join(sorted(env_instance_isas))),
+         len(env_ops) * len(env_open_isas), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
         ("MachEv (G1) byte facts: call / runtime / frame ops x ISA without ISA lemmas (%s)" % ", ".join(
@@ -1071,7 +1090,7 @@ def main(obligations_file):
     layers = [l for l in layers if l not in default_layers]
     total = sum(n for _, n, _ in layers)
     default_total = sum(n for _, n, _ in default_layers)
-    fields_total = len(plain) + len(deliver)
+    fields_total = len(plain) + len(open_deliver)
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows,"
           " mechanical; without the optimizer input premise rows): %d" % (total, fields_total))
@@ -1154,7 +1173,7 @@ def main(obligations_file):
     missing = [x for x in SPINE_FIELDS if x not in field_names]
     if missing:
         fail("SPINE_FIELDS names fields that are not counted: %s" % ", ".join(missing))
-    spine_fields = sum(weight(f[1]) for f in plain + deliver if f[1] in SPINE_FIELDS)
+    spine_fields = sum(weight(f[1]) for f in plain + open_deliver if f[1] in SPINE_FIELDS)
     spine_layers = 0
     for x in SPINE_LAYERS:
         hits = [n for label, n, _ in layers if x in label]
@@ -1168,6 +1187,8 @@ def main(obligations_file):
     for f in plain + deliver:
         big = LARGE.get(f[1])
         w, why = WEIGHTS.get(f[1], (1, ""))
+        if f[1] in proved_deliver:
+            w, why = 0, "proved by compose_all on the F0 route; the CUT build owes it again: SCOPE-CUTSWITCH premises"
         print("    %-18s %-24s weight %d%s%s" % (f[1], f[3], w, (" (" + why + ")") if why else "",
                                                 ("  LARGE: " + big) if big else ""))
     print("  evidence (witnessed / on-path; 'no' = not shown):")
@@ -1223,6 +1244,9 @@ def main(obligations_file):
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
+        print("    " + p)
+    print("  SCOPE-CUTSWITCH: what the CUT headline still lacks:")
+    for p in CUT_COMPOSE_PREMISES:
         print("    " + p)
     print("  FAILSTOP items:")
     for p in FAILSTOP_GAPS:

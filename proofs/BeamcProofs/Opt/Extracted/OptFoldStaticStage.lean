@@ -71,7 +71,10 @@ structure ProductionChecks (contract : ProgramPassContract) (p q : ssa.SsaProgra
 domain (`ProductionChecks`). -/
 inductive FoldChecks (contract : ProgramPassContract) (p q : ssa.SsaProgram) (fi : Usize) (facts final : opt.facts.Facts)
     (external : Exports) (target : Program) : Prop where
-  | literal : Nonempty (LiteralChecks p q fi facts) → FoldChecks contract p q fi facts final external target
+  | literal : Nonempty (LiteralChecks p q fi facts) →
+      /- `NO-APPLY-FACT-NOT-THREADED` (OPEN). -/
+      BeamcProofs.Opt.FullPassSound.Fold.ContractCalleesNotApply contract p →
+      FoldChecks contract p q fi facts final external target
   | production : ProductionChecks contract p q fi facts final external target →
       FoldChecks contract p q fi facts final external target
 
@@ -106,11 +109,11 @@ private theorem row_stage {contract : ProgramPassContract}
     by_cases same : p = row.folded
     · exact .ofIdentity contract (Option.some.inj ((same ▸ before).symm.trans checks.foldedLowered))
     · cases checks.fold same with
-      | literal literal =>
+      | literal literal callees =>
         obtain ⟨domain⟩ := literal
         exact .ofFoldLiteralInputsWithBitmap row.foldRun domain.selected before checks.foldedLowered
           outside domain.declarations domain.checked domain.structural domain.bounds domain.shapes
-          domain.static domain.ranges domain.literal (.inr domain.active)
+          domain.static domain.ranges domain.literal callees (.inr domain.active)
       | production domain =>
         exact .ofFoldProduction row.foldRun before checks.foldedLowered outside domain.declarations
           (fun linked runtime valid => domain.replay before linked runtime valid)

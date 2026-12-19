@@ -5,6 +5,7 @@ public import BeamcCore.Abi.Funs
 public import BeamcCore.Encode.Types
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
+public import BeamcCore.Verify.Funs
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -304,6 +305,7 @@ structure certcheck_word.Lits where
     Visibility: public -/
 structure certcheck_derive.Gamma where
   epoch : Std.U32
+  floor : Std.U32
   lits : certcheck_word.Lits
   vals : alloc.vec.Vec (Std.U32 × Bool)
   lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
@@ -504,9 +506,11 @@ structure certcheck_mach.path_check.P where
   mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)
   heap : Std.U32
   heap0 : Std.U32
+  room : Std.I64
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
   term_res : alloc.vec.Vec Std.U32
+  gc_epochs : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
@@ -548,14 +552,17 @@ inductive certcheck_mach.path_check.RowOut where
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Regs where
   pool : alloc.vec.Vec Std.U8
+  falloc : alloc.vec.Vec Std.U8
   args : alloc.vec.Vec Std.U8
   rets : alloc.vec.Vec Std.U8
   s0 : Std.U8
   s1 : Std.U8
   sp : Std.U8
   ctx : Std.U8
+  reds : Std.U8
   heap : Std.U8
   cret : Std.U8
+  fs0 : Std.U8
   fs1 : Std.U8
 
 /-- [beamc_core::mach_verify::segprod::Prod]
@@ -563,11 +570,13 @@ structure mach_verify.segprod.Regs where
 structure mach_verify.segprod.Prod where
   ri : mach_verify.segprod.Regs
   label_pos : alloc.vec.Vec Std.Usize
-  is_cut : alloc.vec.Vec Bool
+  cut_of : alloc.vec.Vec Std.U32
   frame : Option Std.U32
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
   resolved : Option (Std.U32 × Std.U32 × Std.U32)
+  resolver_pos : Std.Usize
+  last_callind : Std.Usize
   exc_branches : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach_verify::segprod::Stub]
@@ -617,11 +626,25 @@ structure mach_verify.segprod.Task where
   fix_step : Std.U32
   fix_then : Bool
 
+/-- [beamc_core::mach_verify::linear::table::Admitted]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+structure mach_verify.linear.table.Admitted where
+  module : Str
+  function : Str
+  arity : Std.Usize
+  footprint : Std.U8
+  collects : Bool
+  suspends : Bool
+  may_exit : Bool
+  fetch_local : Bool
+
 /-- [beamc_core::mach_verify::segprod::SegOut]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 structure mach_verify.segprod.SegOut where
   cut_labels : alloc.vec.Vec Std.U32
+  cut_blocks : alloc.vec.Vec Std.U32
   segs : alloc.vec.Vec opt_verify.seg.Segment
   exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
 

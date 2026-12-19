@@ -69,6 +69,11 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
   · -- a NIF bitmap word: refused (`NONE`, SEP-STATIC-FRESH; RC census lost 0)
     okc hm
     exact ⟨step_refl _, fun hr => absurd rfl hr⟩
+  obtain ⟨rl, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+  split at hm
+  · -- a word the runtime may have left in the address: refused (`NONE`, BITMAP-RT-LEAK)
+    okc hm
+    exact ⟨step_refl _, fun hr => absurd rfl hr⟩
   obtain ⟨out, dn, hloop, hm⟩ := bind2 hm
   -- the leaf's word at the step, for any final arena the read grew into
   have leafWord : ∀ (arF : Arena), BeamcProofs.CertCheck.AddSound.Grows ar arF →

@@ -51,7 +51,7 @@ return continuation when resolution fails. The saved protection is unchanged. -/
 theorem keep_fault_to_protected (runtime : Runtime World) (p : Program)
     (caller callee : State World) (edge : ExceptionTarget) (dst : Nat)
     {term : FullSsa.Term} {exc : Exception} {events : Trace} {skipped : List Continuation}
-    {innerDst : Nat} (fault : TailCallFault p callee term exc events)
+    {innerDst : Nat} (fault : TailCallFault runtime p callee term exc events)
     (fetched : p.fetch callee.frame.point = some (.reference (.control (callKeepingResult innerDst term))))
     (clear : callee.frame.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
     (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
@@ -61,9 +61,9 @@ theorem keep_fault_to_protected (runtime : Runtime World) (p : Program)
   have kept : exec runtime p callee (.reference (.control (callKeepingResult innerDst term))) =
       FullSsa.execTerm runtime p.tables callee (callKeepingResult innerDst term) := by
     cases fault with
-    | missing site _ => cases site <;> rfl
+    | missing site _ _ => cases site <;> rfl
     | badApply | badClosure | badArity => rfl
-  rw [step_of_fetch runtime p callee fetched, kept, TailCallFault.exec_keep fault runtime innerDst callee rfl,
+  rw [step_of_fetch runtime p callee fetched, kept, TailCallFault.exec_keep fault innerDst callee rfl,
     raise_to_protected caller (callee.charge runtime 1).2 exc edge dst none skipped clear skippedClear skippedPlain saved]
   simp [handlerLanding, State.currentModule, ExceptionTarget.handler, TracedStep.prepend]
 
@@ -73,11 +73,11 @@ theorem caught_indirect_deep_fault_modes (runtime : Runtime World) (p : Program)
     {dst : Nat} {call term : FullSsa.Term} {target : Point} {values : List FullVal}
     {entryEvents chainEvents faultEvents : Trace} {edge : ExceptionTarget} {exc : Exception}
     {callee : State World} {mostRecent : Continuation} {older : List Continuation}
-    (site : ProtectedIndirectEntry p caller.frame.regs dst call target values entryEvents)
+    (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values entryEvents)
     (atCall : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = [])
     (chain : HandlerFreeCallChain runtime p (enteredIndirect runtime caller target values edge dst)
       chainEvents callee (mostRecent :: older))
-    (fault : TailCallFault p callee term exc faultEvents)
+    (fault : TailCallFault runtime p callee term exc faultEvents)
     (atFault : p.fetch callee.frame.point = some (.reference (.control term)) ∨
       ∃ slot, p.fetch callee.frame.point = some (.reference (.control (callKeepingResult slot term)))) :
     Steps (step runtime p) caller

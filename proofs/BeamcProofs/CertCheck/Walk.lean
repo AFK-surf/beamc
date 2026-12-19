@@ -761,6 +761,8 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt Zn' R' hv' cm ma pin' lits (ar', st'))
+    (bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+      CohAt Zn R' hv cm ma pin lits (ar', st'))
     (zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn)
     (vle : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → hv.Le hv')
     (pins : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → ∀ x w, pin' x = some w →
@@ -849,6 +851,11 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP`: a target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER), the premise `bifcmp`
+      rename_i hop
+      subst hop
+      exact bifcmp _ _ _ hk
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
@@ -1002,6 +1009,25 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP`: BITMAP-PROVENANCE on its arguments (`resolve_all`: the arena grows), the
+      -- writes (the arena grows), then `new_epoch` (no arena change)
+      obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨hb, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, hev, -⟩ := e
+        have g0 := grow_of_step (chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
+        have g1 := applyWrites_grows R hw
+        exact ⟨g0.1.trans g1.1, fun h => g1.2 (g0.2 h)⟩
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h

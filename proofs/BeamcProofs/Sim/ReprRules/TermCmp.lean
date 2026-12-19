@@ -434,19 +434,21 @@ theorem term_cmp_sound {names : List String} {op : ExtCmp} {va vb : FullVal} {r 
       simp [termCmpDecision, hl, he, ← hr] <;> cases o <;> rfl
 
 /-- **The BifCmp row discharges `BifCmpResult`**: a step satisfying `RowSem.termCmp` has operands
-representing two terms whose comparison word is the row's, for every name list agreeing with the
-linked atom table, the `exact` flag being argument 3 `≠ 0`. -/
+representing two terms whose comparison word is the row's, for every name list inside the linked
+atom table (`names.length ≤ prog.atomCount`) agreeing with it, the `exact` flag being argument 3
+`≠ 0`. -/
 theorem bifCmpResult_of_termCmp {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
     {prog : MachEv.Prog} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
     {w₁ : W} (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
-    (names : List String) (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
     ∃ va vb, FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 2) vb ∧
       BifCmpResult names (decide (arch.arg s.m 3 ≠ 0)) va vb (s'.m.regs arch.retReg) := by
   obtain ⟨-, -, -, va, vb, ra, rb, ord, ex⟩ := h
   refine ⟨va, vb, ra, rb, ⟨fun e o ho => ?_, fun e => ?_⟩⟩
   · have z : arch.arg s.m 3 = 0 := by simpa using e
-    exact ⟨(ord z names hn o ho).1, (ord z names hn o ho).2.1⟩
+    exact ⟨(ord z names hlen hn o ho).1, (ord z names hlen hn o ho).2.1⟩
   · have nz : arch.arg s.m 3 ≠ 0 := by simpa using e
     exact (ex nz).1
 

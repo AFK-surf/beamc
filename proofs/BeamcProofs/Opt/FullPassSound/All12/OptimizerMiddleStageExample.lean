@@ -69,13 +69,13 @@ private theorem cursor {start before : opt.OptRun} {round : U32} {fi : Usize}
     · change 1 < 1 at inBounds
       omega
 
-private theorem row_checks {source target : Program}
+private theorem row_checks {contract : ProgramPassContract} {source target : Program}
     (beforeCode : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (resultCode : CoreToFullSsa.program (funIndex := none) stable.p external = some target)
     {before after : opt.OptRun} {round : U32}
     (known : (before = prepared ∧ round = 0#u32) ∨ before = stable)
     (row : ScalarRounds.Row round before after 0#usize) :
-    Nonempty (ScalarRounds.RowChecks row external) := by
+    Nonempty (ScalarRounds.RowChecks contract row external) := by
   have sameAfter := row_after known row
   subst after
   rcases row with ⟨p, fx, stats, spec, pre, specRun, post, install⟩
@@ -101,10 +101,10 @@ private theorem row_checks {source target : Program}
     · exact ((show (0#u32 : U32) ≠ 1#u32 by scalar_tac) active).elim
     · exact ⟨stable.fx, specScanStable⟩
 
-theorem round_checks {source target : Program}
+theorem round_checks {contract : ProgramPassContract} {source target : Program}
     (before : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) stable.p external = some target) :
-    ScalarRounds.StaticInput prepared external := by
+    ScalarRounds.StaticInput contract prepared external := by
   intro round start current out fi history swept inside row
   have known := start_of_round history
   rcases cursor known swept with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -144,8 +144,8 @@ theorem scalar_rounds_change_loop (contract : ProgramPassContract) :
     ⟨Sroa.no_specializations_of_empty_hints rfl
         (atInline.symm ▸ (show converted.specs.val = [] from rfl)) execution.specializeRun,
       fun different => (different rfl).elim⟩
-  have checked : ScalarRounds.StaticInput execution.prepared external :=
-    atPrepare.symm ▸ round_checks midCode targetCode
+  have checked : ScalarRounds.StaticInput contract execution.prepared external :=
+    atPrepare.symm ▸ round_checks (contract := contract) midCode targetCode
   obtain ⟨last, code, reached, finished, lowered, stage⟩ :=
     ProductionOptStage.ofOptimizeProgramThroughRoundsStatic (contract := contract) execution
       sourceCode foldLow inlineLow prepareLow (InlineTco.CheckedKeys.of_empty noKeys) outside

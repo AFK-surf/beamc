@@ -214,7 +214,7 @@ theorem InstalledActivation.local_step
   have next := scopedStep_next.mp takes
   obtain ⟨writes, transfer, edge⟩ := active.history.run.local_transfer active.code handlers.1 takes
   have observed : ReferenceBuiltinTransition runtime program before after :=
-    fun _ _ => ⟨trace, next.1⟩
+    fun _ _ _ => ⟨trace, next.1⟩
   have history := active.history.take reached transfer observed edge
   have keepStack : before.stack = after.stack := next.2.2.1
   have noDirect : DirectCallCommit active.code facts.rets before.frame.point.pc after.frame.regs := by

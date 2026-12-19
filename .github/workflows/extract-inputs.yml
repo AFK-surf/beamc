@@ -22,6 +22,7 @@ on:
       - 'proofs/scripts/setup-aeneas.sh'
       - 'proofs/scripts/project-*.py'
       - 'scripts/check-verify-extractable.sh'
+      - 'scripts/ci-extract-inputs.py'
       - '.github/workflows/extract-inputs.yml'
   pull_request:
     paths:
@@ -35,6 +36,7 @@ on:
       - 'proofs/scripts/setup-aeneas.sh'
       - 'proofs/scripts/project-*.py'
       - 'scripts/check-verify-extractable.sh'
+      - 'scripts/ci-extract-inputs.py'
       - '.github/workflows/extract-inputs.yml'
   workflow_dispatch:
   schedule:
@@ -90,15 +92,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target
-          key: extract-cargo-${{ env.AENEAS_TAG }}-${{ github.sha }}
-          restore-keys: extract-cargo-${{ env.AENEAS_TAG }}-
+          # Seed incremental compilation once per pinned toolchain. Saving a
+          # fresh target for every commit would crowd out the other CI caches.
+          key: extract-cargo-v2-${{ env.AENEAS_TAG }}
       - name: Extraction inputs match proofs/BeamcCore/extract-inputs.json
         run: |
           if [ ! -f proofs/BeamcCore/extract-inputs.json ]; then
             echo "::notice::no proofs/BeamcCore/extract-inputs.json yet: nothing to compare (the first manifest lands in its own PR)"
             exit 0
           fi
-          bash proofs/scripts/extract.sh --check-inputs
+          python3 scripts/ci-extract-inputs.py
 
   # The models are extracted on Linux and on the tha machines (macOS) with the same release tag;
   # this regenerates the small slices on Linux and compares them byte for byte with the committed

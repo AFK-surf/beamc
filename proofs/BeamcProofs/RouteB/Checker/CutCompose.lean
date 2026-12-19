@@ -20,8 +20,9 @@ Two layers.
    docstring tagged `[open owner]` or `[proved Lemma]` (`scripts/cut-premises.sh` lists and counts
    them). `cutSound_of` (proved) assembles `CutSound` from them, so the list is the whole gap: the
    instance `C` (the walk interface's `Checked`, LV `CutWalk`), the obligations on it, the exits,
-   the boot, liveness and the guard. The step obligation is split into its sources (V2 `walk_coh`,
-   rule 6 barriers, rule 8 src walk, rule 9 decisions, E2 `segprod_sound`) and its glue.
+   the boot, liveness and the guard. For the cut instance the step obligation rests on exactly
+   `StepHop` and `StepSrc` (`CutStepGlue.cutPremises_cut`); its sources (V2 `walk_coh`, E2
+   `segprod_sound`, the callee contract; rules 6 / 8 / 9) are what close those two.
 
 Not in the closure: nothing in `Top` imports this file; the switch PR replaces `machSim_run`'s call.
 -/
@@ -188,49 +189,40 @@ theorem obligations_of {S : Sem} {C : Checked S} (rank : RankOb C) (start : Star
     (determined : DeterminedOb C) (step : StepOb C) (exitFinal : ExitFinalOb C) : Obligations C :=
   ⟨rank, start, determined, step, exitFinal⟩
 
-/-- **The named premises of the cut hop.** `C` is the walk interface's `Checked` instance and the
-five step sources are the statements their owners deliver; each field is one block, tagged with
-its status and owner. `scripts/cut-premises.sh` lists them. -/
+/-- **The named premises of the cut hop.** `C` is the walk interface's `Checked` instance; each
+field is one block, tagged with its status: `[open OWNER]`, or `[proved LEMMA | needs ROW, …]` for
+a field proved for the cut instance under the named rows (`CUT_COMPOSE_PREMISES.jsonl` ids).
+`scripts/cut-premises.sh` lists them. -/
 structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable World) (runtime : Runtime World) (code : FullSsa.Program)
-    (cert : MachRel.Cert) (C : Checked (machSem arch abi prog tbl runtime code))
-    (WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop) : Prop where
-  /-- [open LV] rule 2: `RankOk` for every path. Comparison proved (`CertCheck/PathRank.path_valid`,
-  main); shape lemmas `CutShape.moves_false_of_src` / `no_barrier_of_src`; assembly in `CutWalk`. -/
+    (cert : MachRel.Cert) (C : Checked (machSem arch abi prog tbl runtime code)) : Prop where
+  /-- [proved CutPathsOf.rank_of_pathsOf | needs CUT-SELHOP] rule 2: `RankOk` for every path. Its
+  inputs are the composition's (CUT-SELHOP): the listed paths are the certificate's (`PathsOf`),
+  each accepted by some run (`CheckMachAll.acc_of_checkMach`), `M` above every length. -/
   rank : accepted → RankOb C
-  /-- [open LV] rule 3: prefix-determined. Proved: `ArmsReach.ArmRun.det` (main),
-  `TgtCover` path uniqueness (#1637); `CutShape.shape_determined`; wiring in `CutWalk`. -/
+  /-- [proved CutPathsOf.determined_of_pathsOf | needs CUT-SELHOP] rule 3: prefix-determined. Its
+  inputs are the composition's (CUT-SELHOP): `PathsOf` and rule 4's per-cut uniqueness
+  (`CutGood`, from `tgt_cover_sound`, #1637). -/
   determined : accepted → DeterminedOb C
   /-- [open LV] rule 4 + rule 11 + walk start: a contract starts every index and some path leaves
   the cut. Coverage proved (`TgtCover.tgt_cover_sound`, #1637); contract (rule 11) open. -/
   start : accepted → StartOb C
-  /-- [open V2] rule 5: `walk_coh` / `cohAt_iter` (`RouteB/Checker/Walk.lean`). Proved, no sorry,
-  on `feat/v2-cc-samples` `65befb48` (lands with #1561); open here until it is on main. Its step
-  premises (`StepPrem`: `eff` from E2, `bar` from rule 6, `fa` / `sia` / `faMid` V2's own) are
-  consumed by `step_glue`. -/
-  walk_coh : accepted → WalkCoh
-  /-- [open P1] rule 6: barrier pairing (`pair_barrier`), the src barrier step. -/
-  barrier : accepted → Barrier
-  /-- [open P2] rule 8: `SsaSym/SrcWalk.lean` `src_rows_sound` / `src_edge_sound` /
-  `src_taken_sound` / `src_exit_rows` (`feat/p2-rule8-src-walk`). -/
-  src_walk : accepted → SrcWalk
-  /-- [open B3] rule 9: decisions (#1646 `RouteB/Checker/WordRule.lean` `RuleSound` / `word_rule_sound_of`). -/
-  decide : accepted → Decide
-  /-- [open V2] E2 `segprod_sound` (data class, P1 12-15 04:57; control class L1): the producer's segments are what the machine does. -/
-  segprod : accepted → Segprod
-  /-- [open P1] the callee contract `CalleeOk f` (P1 12-15 03:20): a run of a directly called
-  compiled function from its entry back to the return address keeps L1's `CallBack` machine clauses
-  (frame, SP / ctx / CSRs, the caller frame's non-root slots, ctx's frame rule); L1
-  `callFunc_back`'s premise. Function-level induction (call depth / fuel) at the composition. -/
-  callee : accepted → Callee
-  /-- [open LV] the step obligation from its sources (`CutWalk`). -/
-  step_glue : WalkCoh → Barrier → SrcWalk → Decide → Segprod → Callee → StepOb C
-  /-- [open LV] rule 10: an exit is final on the tgt side. -/
+  /-- [proved CutStepGlue.stepGlue_cut | needs CUT-P-STEP-HOP, CUT-P-STEP-SRC] the step obligation:
+  `CutChecked.stepOb_cut` from `StepHop` (the machine hop: V2 `walk_coh`, E2 `segprod_sound`, the
+  callee contract), `StepSrc` (the src side: rules 6 / 8 / 9) and `GcGrows`, which is proved
+  (`CutStepGlue.gcGrows`). -/
+  step : accepted → StepOb C
+  /-- [proved CutStepGlue.exitFinal_cut | needs CUT-P-EXIT-FINAL] rule 10: an exit is final on the
+  tgt side, for an `Exit` relating only stopped target states (`stopped`), which CUT-P-EXIT-FINAL's
+  exit relation (`ExitWords`) has to give. -/
   exit_final : accepted → ExitFinalOb C
   /-- [open LV] rule 10: exits matched up to stack traces (L1 `E2/Glue` `ret_word` /
   `tailJmpFunc_words`; P2 `src_exit_rows`). -/
   ends : accepted → EndsOb arch abi prog tbl runtime code C
-  /-- [open B3] rule 12: boot (`feat/lv-machsim-boot` `machBoot_wiring`, `start_sound`). -/
+  /-- [open G7] rule 12: boot. `machBoot_wiring` is on main (`Top/MachSimBoot.lean`); `start_sound`
+  (G7 since 12-16, was B3) remains. Close 12-20 12:00 UTC. `BootOb` quantifies over every function
+  of `cert`, so a per-function instance (`cutChecked X …`) meets it only with `cert` restricted to
+  `X`'s function (BOOT-FCLINK), not with the whole program's `cert`. -/
   boot : accepted → BootOb arch abi prog tbl runtime code cert C
   /-- [open LV] liveness `dead`: rule 4 coverage + `MachEv` per-step totality on checked
   instructions; a guard failure paired with the src failing at the same point. -/
@@ -240,20 +232,16 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
 
 /-- **The named premises give `CutSound`** (proved): nothing else is assumed. -/
 theorem cutSound_of {accepted : Prop} {cert : MachRel.Cert}
-    {C : Checked (machSem arch abi prog tbl runtime code)} {WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop}
-    (P : CutPremises accepted arch abi prog tbl runtime code cert C WalkCoh Barrier SrcWalk Decide
-      Segprod Callee) :
+    {C : Checked (machSem arch abi prog tbl runtime code)}
+    (P : CutPremises accepted arch abi prog tbl runtime code cert C) :
     CutSound accepted arch abi prog tbl runtime code cert :=
   ⟨fun acc => ⟨C, obligations_of (P.rank acc) (P.start acc) (P.determined acc)
-      (P.step_glue (P.walk_coh acc) (P.barrier acc) (P.src_walk acc) (P.decide acc) (P.segprod acc)
-        (P.callee acc))
-      (P.exit_final acc), P.ends acc, P.boot acc, P.dead acc, P.guard acc⟩⟩
+      (P.step acc) (P.exit_final acc), P.ends acc, P.boot acc, P.dead acc, P.guard acc⟩⟩
 
 /-- **The cut hop from the named premises**, in `machSim_run`'s shape. -/
 theorem machSim_cut_run_of {accepted : Prop} {cert : MachRel.Cert}
-    {C : Checked (machSem arch abi prog tbl runtime code)} {WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop}
-    (P : CutPremises accepted arch abi prog tbl runtime code cert C WalkCoh Barrier SrcWalk Decide
-      Segprod Callee) (acc : accepted)
+    {C : Checked (machSem arch abi prog tbl runtime code)}
+    (P : CutPremises accepted arch abi prog tbl runtime code cert C) (acc : accepted)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
     {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)

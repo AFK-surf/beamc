@@ -244,7 +244,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang llvm binutils
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm binutils
 
           SYSROOT="${RUNNER_TEMP}/openbsd-sysroot-${{ matrix.openbsd_arch }}"
           DL_DIR="${RUNNER_TEMP}/openbsd-sets-${{ matrix.openbsd_arch }}"

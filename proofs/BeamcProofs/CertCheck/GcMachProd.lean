@@ -84,6 +84,13 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
         Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val)
   /-- A `saved` register (`kept`, and the callee-saved registers) keeps its word. -/
   keptReg : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → R'.reg r.val = R.reg r.val
+  /-- **A carried CSR home slot keeps its word** (CSR-HOME-KEEP): the collection does not write a
+  home save slot that still holds its entry word `Csr(k)`. With no register roots (`P-RA-CSR`)
+  the collector scans no saved CSR slot, and a home slot is no machine root (supplier: the
+  collecting row's `RtWritable`, P3 `gcSite_collect`). A PR admitting register roots changes
+  this field (the word then moves with the caller's root). -/
+  homeKeep : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st'.mem.val, ∀ k,
+    (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val)
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
@@ -141,12 +148,13 @@ named premises:
 * `unbLane` (UNBOXED-LANE): a value node `MState.unboxed` marks is not of the `Term` lane;
 * `addrNoVal` (SLOT-ADDR-NOVAL): a carried address reaches no value node (root slots and CSR
   homes are `SpEntry`-relative);
-* `csrReg` / `csrHome` (CSR-KEEP / CSR-HOME, `gc_sound`): a register still holding an entry word
-  `Csr(k)`, and a carried CSR home slot, hold `E`'s entry word of `k` after the collection;
-* `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the path's prophecy
-  `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory after the collection.
-  `E0` keeps `E.memAt` (the prophecy), so a load of a later epoch another path left in the shared
-  arena keeps its word. -/
+A register or carried CSR home slot holding `Csr(k)` then holds `E`'s entry word of `k`
+(CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` (the register
+is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`.
+Named premise `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the path's
+prophecy `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory after the
+collection. `E0` keeps `E.memAt` (the prophecy), so a load of a later epoch another path left in the
+shared arena keeps its word. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
     {ar : Arena} {st : Coh.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32}
     {en : Bool} {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
@@ -165,10 +173,6 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
-    (csrReg : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st2.regs.val, ∀ k,
-      (wArena ar2)[e.2.val]? = some (.Csr k) → R'.reg e.1.val = (E.csr k.val).getD 0)
-    (csrHome : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st2.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = (E.csr k.val).getD 0)
     {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st2.epoch.val = some R'.mem)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
     GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 := by
@@ -458,9 +462,26 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       rw [dif_pos hex]
       obtain ⟨hm, heq⟩ := Classical.choose_spec hex
       rw [freshU e he _ hm hl (UScalar.eq_of_val_eq heq.symm)]
-  · -- a register holding an entry word holds `E`'s entry word
+  · -- a register holding an entry word holds `E`'s entry word: a saved register keeps its word
     intro e he k hk
-    exact csrReg E ρ φ hc e he k hk
+    obtain ⟨e0, he0, h1, ⟨h2, hkp⟩ | ⟨-, kf, hkf⟩⟩ := regBase e he
+    · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
+      have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
+      have hk1 : (wArena ar1)[e.2.val]? = some (.Csr k) := by rw [← old hb]; exact hk
+      have hsv : certcheck_mach.loc_in saved (.Reg e.1) = ok true := by
+        rcases hkp with ⟨k', -, -, -, hs⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc', -⟩ | ⟨-, hs⟩
+        · exact hs
+        · rw [hk] at hw; cases hw; simp [isValueNode] at hv
+        · rw [hk] at hc'; cases hc'
+        · exfalso
+          obtain ⟨w, hw, -, -, -, hc'⟩ := hs _ .refl
+          rw [hk] at hw; cases hw; simp [isCsr] at hc'
+      rw [site.keptReg e.1 hsv, hR]
+      show ρ e.2.val = (E.csr k.val).getD 0
+      rw [hc.pv.csr _ _ hk1]; rfl
+    · exfalso
+      rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hkf] at hk
+      cases hk
   · -- the value nodes the collected state names are live
     intro x hx w hw hv
     have hv2 : ((wArena ar2)[x]?.any isValueNode) = true := by rw [hw]; simpa using hv
@@ -511,7 +532,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     have hs := addrStable e he
     obtain ⟨w', hw', -⟩ := hs _ .refl
     rw [cvOld _ (lt1 hw') (.inl hs), relocW, if_neg (notTermS _ hs)]
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, hrd, r, -, -, hn⟩
     · have hv1 : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
@@ -521,7 +542,9 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       have hb := lt1 hcn
       show _ = ρx (wArena ar2) 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf2 (Nat.zero_le _), old hb, hcn]
-      exact csrHome E ρ φ hc e he _ hcn
+      rw [site.homeKeep E ρ φ hc e he _ hcn, hrd E ρ φ hc]
+      show ρ e.2.2.val = (E.csr _).getD 0
+      rw [hc.pv.csr _ _ hcn]; rfl
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
     refine ⟨fun k w hw hsw => ?_, fun k hk => ?_, fun b k w hw hH => ?_, fun b k w hw ht => ?_⟩
     · rw [site.stack]; exact hc.region.stack k w hw hsw

@@ -35,7 +35,7 @@ Compiler-produced facts never appear as conclusions of the contract: the StackMa
 `hdisj` of the `RowSat` proofs), discharged from `RunData` and proved lemmas.
 
 `Proc` field by field (README R-RT-OSBODY, R-RT-Yield, `collect_at_suspend`): `ctxAddr`,
-`excTrace` (unless written), `liveX`, `cursor` unchanged; `mailbox`, `dict`, `peers`, `xExtra`
+`excTrace` (unless written), `liveX`, `cursor` unchanged; `mailbox`, `dict`, `peers`, the overflow x registers
 by relocation (`Relocated`'s `WordsKeep`) and, for `mailbox`, appended by signals; `pendingExit`
 and `world` by `sem`; `youngLo`, `off`, `bins` free under a collection (the collector moves the
 young generation and frees dead binaries; values are kept through `Relocated`), `off` still in memory
@@ -68,6 +68,8 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   excTrace : row.ctxWrites .excTrace = false → s'.proc.excTrace = ms.proc.excTrace
   liveX : s'.proc.liveX = ms.proc.liveX
   reloc : Relocated arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
+  /-- The roots' words move by one function (`RelocFn`, beamrt's `evacuate` forwarding). -/
+  relocFn : RelocFn arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
   sem : ∃ w₁, RowSem.holds arch abi prog runtime row.sem ms tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
@@ -81,6 +83,15 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   sep : Separated arch abi ms → Separated arch abi s'
   off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem ms ∧ BinsSeparated abi ms → BinsInMem s' ∧ BinsSeparated abi s'
+  /-- The overflow x registers (nparams item 3): written by the row, relocated as roots, or kept. -/
+  buf : XExtraPlaced abi ms → ∀ j, j < xExtraCap abi → row.bufWrites j = false →
+    xExtraWord abi s' j = xExtraWord abi ms j ∨
+      (row.collects = true ∧ j < row.liveX ms.m - abi.xRegs)
+  /-- The overflow buffer stays where it is and apart. -/
+  xsep : XExtraSep abi prog ms ∧ BinsSeparated abi ms → XExtraSep abi prog s'
+  xplaced : XExtraPlaced abi ms → XExtraPlaced abi s'
+  /-- HEAP-ALIGN: the runtime keeps the heap register word-aligned (R-RT-SEPARATED). -/
+  align : HeapAlignKept arch ms s'
 
 /-- Where a collecting OSBODY thunk may write, seen from the call op's Mach state `ms`: the
 process stack below SP (`[stackLo, SP)`: x86-64's `call` pushes the return address there, and the
@@ -205,9 +216,10 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
           simp only [InWord, ctxAt] at hpin hst; omega
       · exact hout ⟨by omega, by omega⟩
   · rw [if_pos hcol]
-    refine ⟨sem.reloc, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
+    refine ⟨sem.reloc, sem.relocFn, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins⟩
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
+      sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim

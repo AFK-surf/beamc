@@ -29,6 +29,18 @@ SYMS = {
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
+# C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra, the word after the x registers (abi.rs
+# CTX_OFF_X_EXTRA = 0x68 + CTX_X_REG_COUNT * 8), and its buffer of CTX_X_EXTRA_COUNT words
+CTX_OFF_X_EXTRA = CTX_BYTES
+X_EXTRA_COUNT = 240
+
+def xextra_state(ctx):
+    """The x_extra pin and a digest of its 240-word buffer, with the Process's stack_lo (layout.py)."""
+    import hashlib
+    xe = rd64(ctx + CTX_OFF_X_EXTRA)
+    lo = rd64(ctx + LAYOUT["stack_lo"]) if LAYOUT is not None and "stack_lo" in LAYOUT else None
+    buf = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
+    return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
@@ -50,7 +62,14 @@ def snap():
     r = {k: int(fr.read_register(k)) & MASK for k in REGS}
     ctx = rd(r["r15"], CTX_BYTES)
     stk = rd(r["rsp"], STACK_BYTES)
-    return {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    out = {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    # the process's pending exit at every runtime entry and return (check.py's exit clause)
+    if LAYOUT is not None and "pending_exit" in LAYOUT:
+        pb = rd(r["r15"] + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
+        out["pe"] = pb.hex() if pb else None
+        if "id" in LAYOUT:
+            out["pid"] = rd64(r["r15"] + LAYOUT["id"])
+    return out
 
 def where(pc):
     if pc not in symcache:
@@ -81,6 +100,7 @@ def rd64(a):
 def decode(w):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
+    word = term_reader()
     kinds, work, n, trunc = set(), [(w, False)], 0, False
     while work:
         w, nested = work.pop()
@@ -97,18 +117,18 @@ def decode(w):
             kinds.add(("header-word", nested)); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 trunc = True; continue
             kinds.add(("cons", nested)); work += [(hd, True), (tl, True)]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             trunc = True; continue
         k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
         if k == "tuple":
             kinds.add(("tuple", nested))
             for i in range(hw >> 6):
-                e = rd64(p + 8 + 8 * i)
+                e = word(p + 8 + 8 * i)
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
@@ -158,6 +178,7 @@ def value(w):
     `Prim.eval .add` raises `badarith` on any non-number whatever it holds,
     `mixedArithmetic_none_of_nonNumber`), None when truncated or unreadable. Iterative (explicit
     work stack, DEC_LIMIT nodes)."""
+    word = term_reader()
     root = [None]
     work, n = [(w, root, 0)], 0
     while work:
@@ -181,14 +202,14 @@ def value(w):
             return None
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             node = ["cons", None, None]
             slot[i] = node
             work += [(tl, node, 2), (hd, node, 1)]
             continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         k = HDR.get(hw & 0x3F)
@@ -197,18 +218,22 @@ def value(w):
             es = [None] * ar
             slot[i] = ["tuple", es]
             for j in range(ar - 1, -1, -1):
-                e = rd64(p + 8 + 8 * j)
+                e = word(p + 8 + 8 * j)
                 if e is None:
                     return None
                 work.append((e, es, j))
         elif k == "bignum":
-            limbs = [rd64(p + 8 + 8 * j) for j in range(ar)]
-            if any(l is None for l in limbs):
-                return None
-            mag = sum(l << (64 * j) for j, l in enumerate(limbs))
+            raw = rd(p + 8, 8 * ar) if ar else b""
+            if raw is None:
+                # Preserve the word-wise result if the bulk read failed.
+                limbs = [word(p + 8 + 8 * j) for j in range(ar)]
+                if any(limb is None for limb in limbs):
+                    return None
+                raw = struct.pack("<%dQ" % ar, *limbs)
+            mag = int.from_bytes(raw, "little")
             slot[i] = ["int", -mag if hw & 0x3F == 0x0C else mag]
         elif k == "float":
-            b = rd64(p + 8)
+            b = word(p + 8)
             if b is None:
                 return None
             slot[i] = ["float", b]
@@ -228,7 +253,24 @@ COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAll
 # DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
 import hashlib
 
+def term_reader():
+    """Read nearby heap words together, only for one traversal while the inferior is stopped."""
+    pages = {}
+
+    def word(addr):
+        base = addr & ~4095
+        if base not in pages:
+            pages[base] = rd(base, 4096)
+        page = pages[base]
+        # A block may straddle an unreadable region even when the word is readable.
+        if page is None or addr - base > 4096 - 8:
+            return rd64(addr)
+        return struct.unpack_from("<Q", page, addr - base)[0]
+
+    return word
+
 def fingerprint(w):
+    word = term_reader()
     h, work, n, opaque = hashlib.sha256(), [w], 0, [False]
     while work:
         w = work.pop()
@@ -240,17 +282,17 @@ def fingerprint(w):
             h.update(b"I%x;" % w); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             h.update(b"C"); work += [tl, hd]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         sub, ar = hw & 0x3F, hw >> 6
         if sub == 0x00:
             h.update(b"T%d" % ar)
-            es = [rd64(p + 8 + 8 * i) for i in range(ar)]
+            es = [word(p + 8 + 8 * i) for i in range(ar)]
             if any(e is None for e in es):
                 return None
             work += reversed(es)
@@ -327,6 +369,57 @@ def csr_caller_roots(ra, stk_at, base, depth=64, info=None):
     return out
 
 
+FRAME_CAP = 4096  # frames C21 walks (the collector walks the whole chain); a longer chain is reported truncated (C10 walks 64)
+
+def stack_slot_roots(ra, stk_at, base):
+    """C21 (R-GC-1): every StackSlot root of every compiled frame at a call whose return address
+    is `ra`, the frames walked with the StackMap as the collector walks them (`walk_frame_views`:
+    the row at each frame's return address, then the frame's own return address): a list of
+    (frame depth, slot offset from the call's SP, root kind). `stk_at` and `base` as in
+    `csr_caller_roots`."""
+    if SM is None or CODE_START is None:
+        return []
+    out, pc, sp = [], ra - CODE_START, base
+    for depth in range(FRAME_CAP + 1):
+        r = SM.get(pc)
+        if r is None:
+            break
+        if depth == FRAME_CAP:
+            # the chain goes on past the cap: its roots are neither checked nor counted otherwise
+            out.append((depth, None, -1))
+            break
+        for (lk, rk, sl) in r[2]:
+            if lk == 1:
+                out.append((depth, sp + sl, rk))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    return out
+
+def csr_reg_roots(ra, stk_at, base):
+    """C21's register half (`frameLoc`'s `.reg` case): CSR indices that hold a root in the
+    register itself across the call: a PhysReg root of some frame that no younger frame saved
+    (the current frame's own PhysReg roots included)."""
+    if SM is None or CODE_START is None:
+        return []
+    frames, pc, sp = [], ra - CODE_START, base
+    for _ in range(FRAME_CAP):
+        r = SM.get(pc)
+        if r is None:
+            break
+        mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
+        frames.append((r, mask))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    out = set()
+    for j, (r, _) in enumerate(frames):
+        for (lk, rk, k) in r[2]:
+            if lk == 0 and not any(m >> k & 1 for (_, m) in frames[:j]):
+                out.add((k, rk))
+    return sorted(out)
 
 # C18 (RT-COLLECT-DIFF, RT-COLLECT-CONTRACT (I), `RtWritable`): a collecting thunk writes the
 # process stack only below the call's SP (its pushed return address, the suspend switch frame) or
@@ -609,6 +702,21 @@ class Ret(gdb.Breakpoint):
             # a process has at most one Spec call in flight, so its ctx alone pairs it
             if r15 == s["regs"]["r15"] and (rsp == s["regs"]["rsp"] or sym in SPEC_ROWS):
                 del lst[i]
+                if pre.get("c5") and s["ctx"]:
+                    ctx = bytes.fromhex(s["ctx"])
+                    s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                                   "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                               for f in pre["c5"]}
+                    s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
+                    s["c5_heap"] = heap_bounds(s["regs"]["r15"])
+                if pre.get("c21r"):
+                    s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]])} for c in pre["c21r"]]
+                if pre.get("c21") or pre.get("c21r"):
+                    s["c21_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c21_gc", 0)
+                    s["c21_heap"] = heap_bounds(s["regs"]["r15"])
+                    # the same slots after the call (SP is 8 higher after the return)
+                    s["c21"] = [{"word": rd64(s["regs"]["rsp"] - 8 + c["off"]),
+                                 "fp": fingerprint(rd64(s["regs"]["rsp"] - 8 + c["off"]))} for c in pre.get("c21") or []]
                 if pre.get("c10"):
                     s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
                     s["c10_heap"] = heap_bounds(s["regs"]["r15"])
@@ -647,6 +755,11 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
+                s["xextra"] = xextra_state(s["regs"]["r15"])
+                if sym == "rt.GcAlloc" and s["ctx"]:
+                    s["gc_room"] = {"words": pre["regs"]["rsi"], "heap_top": s["regs"]["r13"],
+                                    "heap_limit": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]}
                 # C20 (R-RT-SEPARATED, U-RT-SEPARATED): the process's allocations at every return
                 s["regions"] = fun_regions(s["regs"]["r15"])
                 if s["ctx"]:
@@ -756,8 +869,34 @@ class Entry(gdb.Breakpoint):
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
         purge_restores(rsp, s["regs"]["r15"])
+        s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:
+            # C5 relocated: the ctx exception fields a collection may move, compared as terms
+            if s["ctx"]:
+                ctx = bytes.fromhex(s["ctx"])
+                s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                               "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                           for f in ("excReason", "excTrace")}
+                s["c5_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
+            slots = stack_slot_roots(ra, lambda o: rd64(sp0 + o), 8)
+            if slots:
+                # tagged-term slots are compared as terms; raw heap pointers and match bases counted
+                s["c21_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c21_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                s["c21"] = [{"depth": d, "off": off, "word": rd64(sp0 + off), "fp": fingerprint(rd64(sp0 + off))}
+                            for (d, off, rk) in slots if rk == 0]
+                s["c21_other"] = sum(1 for (_, _, rk) in slots if rk > 0)
+                s["c21_truncated"] = any(rk == -1 for (_, _, rk) in slots)
+            regs_kr = csr_reg_roots(ra, lambda o: rd64(sp0 + o), 8)
+            regs_k = [k for (k, rk) in regs_kr if rk == 0]
+            if any(rk != 0 for (_, rk) in regs_kr):
+                s["c21_other"] = s.get("c21_other", 0) + sum(1 for (_, rk) in regs_kr if rk != 0)
+            if regs_k:
+                s.setdefault("c21_heap", heap_bounds(s["regs"]["r15"]))
+                s.setdefault("c21_gc", gc_hits.get(s["regs"]["r15"], 0))
+                s["c21r"] = [{"csr": k, "word": s["regs"][CSR_REGS[k]], "fp": fingerprint(s["regs"][CSR_REGS[k]])} for k in regs_k]
             roots = csr_caller_roots(ra, lambda o: rd64(sp0 + o), 8)
             if roots:
                 s["c10_heap"] = heap_bounds(s["regs"]["r15"])

@@ -1921,7 +1921,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
 
 /-- **`wexpand` is sound** (B3, rule 9): an accepted expansion's word represents the value of the
 expanded node over the path valuation, given the named premises (`LitC`, `Fresh`, the load rows,
-the `no_ovf` flag literal) and the arena size bound. -/
+the `no_ovf` flag literal) and the arena size bound. It also takes `AddLive`, which is **false as
+stated**, so this is not a proof of `WexpandSoundThm` (row WEXPAND-ADD-LIVE, F-A). -/
 theorem wexpand_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
     (hovT : T.overflow = false) {f' : BeamcCore.Opt.ssa.SsaFunction}
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
@@ -2221,8 +2222,8 @@ theorem wexpandFrameThm : BeamcProofs.RouteB.Cut.Word.WexpandFrameThm := by
 
 end Frame
 
-/-- **The named premises of `wexpand_sound`** (P1 12-14 / 12-15 rulings), for every run the rules
-take, with their owners:
+/-- **The named premises a word rule may use next to `WexpandSoundThm`** (P1 12-14 / 12-15
+rulings), for every run the rules take, with their owners:
 * `T.nodes.length ≤ 2^32-1`: from Rust `MAX_NODES = 2^20` (L1, #1628 arena basics);
 * `RowSem IsLitC`: OPEN LIT-VALUE-FROM-VERIFY (the object at the literal symbol represents the
   value);
@@ -2230,24 +2231,19 @@ take, with their owners:
   paired barrier results are `Val(dst)` since #1616);
 * `RowSem IsLoadOp` (`TUPLE_GET`, `CONS_HEAD`, `CONS_TAIL`): `ViewAgreesYoung` / `ViewAgreesOld`
   (V2 / L1);
-* `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it);
-* `AddLive`: **false as stated** (cancellation); to be **replaced** by F-A's `SumVal.reval`
-  (value-level cancellation of `Arena::add`, P1 12-15 01:29), never discharged, never in the
-  headline. -/
-def WexpandPremises : Prop :=
+* `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it).
+
+`AddLive` is **not** among them: it is false as stated (cancellation), so `wexpand_sound` /
+`row_sound`, which take it, give no proof of `WexpandSoundThm`. `WexpandSoundThm` is open (row
+WEXPAND-ADD-LIVE, owner F-A: replace `AddLive` by the value-level cancellation `SumVal.reval`),
+and every rule stated from it is proved modulo that row. No bridge from `AddLive` to
+`WexpandSoundThm` is kept (the former `wexpandSoundThm_of` was vacuous and is deleted). -/
+def WexpandSide : Prop :=
   ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
     (ρ : Nat → BitVec 64) (T : Arena) (lits : certcheck_word.Lits) (ep : U32),
     T.overflow = false → PathVal (wArena T) E ρ → E.epoch = ep.val →
     BeamcProofs.RouteB.Cut.Word.ValSem f V T E → BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits →
     T.nodes.val.length ≤ 4294967295 ∧ @RowSem T E V ρ lits ep IsLitC ∧
-      @RowSem T E V ρ lits ep IsFresh ∧ @RowSem T E V ρ lits ep IsLoadOp ∧ @NoOvfSem T E ρ lits ∧
-      @AddLive T E
-
-/-- `WexpandSoundThm` from the named premises. -/
-theorem wexpandSoundThm_of (hpre : WexpandPremises) :
-    BeamcProofs.RouteB.Cut.Word.WexpandSoundThm := by
-  intro f V E ρ T lits ep hov hp hep vs hl
-  obtain ⟨small, litc, fresh, load, novf, addlive⟩ := hpre f V E ρ T lits ep hov hp hep vs hl
-  exact wexpand_sound hp small hov vs hl litc fresh load novf addlive
+      @RowSem T E V ρ lits ep IsFresh ∧ @RowSem T E V ρ lits ep IsLoadOp ∧ @NoOvfSem T E ρ lits
 
 end BeamcProofs.RouteB.Cut.Wexpand

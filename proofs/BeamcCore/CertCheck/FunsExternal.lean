@@ -91,6 +91,10 @@ def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _}
     (cmpPartialEqInst : core.cmp.PartialEq T T) (self other : Option T) : Result Bool :=
   BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq cmpPartialEqInst self other
 
+/-- `str::as_bytes` (the Beam slice's model; `mach_verify::linear::table::f0_builtin`'s name
+comparison, the folded packed resolver, #1737). -/
+def core.str.Str.as_bytes := _root_.core.str.Str.as_bytes
+
 /-- `ssa::bifs::resolves_to_bif` (Lift slice; `certcheck_mach::path_check::bif_first`). -/
 def ssa.bifs.resolves_to_bif := BeamcCore.Lift.ssa.bifs.resolves_to_bif
 

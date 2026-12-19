@@ -134,8 +134,8 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, hsr', hpr', htr', hbf', hloop, hmem, hh1, hst0, hh2,
-    rfl⟩ := hs
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,
+    hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   rw [hpr] at hpr'
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
@@ -146,11 +146,11 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw2
   have g45 := walkRun_grow R gcG (barGrows gcG) hw2 (.inr (fun k hk => by cases hk))
   have pre : ar3.nodes.val <+: arS0.nodes.val :=
-    g.1.trans (g45.1.trans ((heapRead_prefix hh1).trans (heapRead2_prefix hh2)))
+    g.1.trans (g45.1.trans (heapRead_prefix hh1))
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine ⟨cutBlock X ci.val, 0, arS0,
-    { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 }, Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
+    { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }, Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     htyped, hlit, hnames, ?_, hreach, hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -160,7 +160,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   · simp only
     rw [knp]
     rfl
-  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 }
+  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
       (by simp only; exact kenv) (by simp only; exact krd)
     refine envDenote_unbound e0 ?_
     simp only

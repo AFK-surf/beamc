@@ -1653,11 +1653,39 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             } else {
                 (CallTarget::Fun(p.x(0)), p.x(1))
             };
-            let Some(n) = args.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
+            // As OTP 29.1.2 (`beam_common.c` `apply`, `apply_fun`): `M` / `F` first (`badarg`),
+            // then the list is walked into at most `MAX_REG - 1` x registers (`system_limit` at
+            // the 1024th cell, before the tail is seen), then an improper tail is `badarg`, and a
+            // list longer than any function's arity (`MAX_ARG`, 255) finds no function. An apply
+            // layer costs no reduction of its own, as in OTP: the call into it was charged
+            // (APPLY-OTP-DIVERGENCE D1, D2).
+            let mut n = 0usize;
+            let mut tail = args;
+            while tail.is_cons() && n < APPLY_MAX_REGS {
+                n += 1;
+                tail = tail.tail();
+            }
+            // `apply/3` checks `M` and `F` before it walks the list (OTP: `badarg` first).
+            let bad_mfa = match &call {
+                CallTarget::Mfa(m, f) => !m.is_atom() || !f.is_atom(),
+                CallTarget::Fun(_) => false,
+            };
+            if bad_mfa && (n >= abi::CTX_X_MAX_ARGS || !tail.is_nil()) {
                 fail(p, Exc::badarg());
                 return 0;
-            };
-            bif::charge(p, 1);
+            }
+            // The 1024th cell does not fit, whatever the tail (OTP stops walking there).
+            if n >= APPLY_MAX_REGS {
+                fail(p, Exc::system_limit());
+                return 0;
+            }
+            if !tail.is_nil() {
+                fail(p, Exc::badarg());
+                return 0;
+            }
+            if n >= abi::CTX_X_MAX_ARGS {
+                return apply_past_max_arity(p, call, args);
+            }
             for (i, arg) in args.list_iter().enumerate() {
                 p.set_x(i, arg);
             }
@@ -1782,6 +1810,37 @@ fn resolve_unloaded_export(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u
     p.set_x(1, f);
     p.set_x(2, args);
     handler as u64
+}
+
+/// OTP's `MAX_REG`: `apply` copies its argument list into at most `MAX_REG - 1` x registers and
+/// raises `system_limit` past that (`erts/emulator/beam/beam_common.c` `apply`, `apply_fun`).
+const APPLY_MAX_REGS: usize = 1024;
+
+/// `apply` of an argument list longer than any function's arity (`CTX_X_MAX_ARGS`, OTP's
+/// `MAX_ARG` + 1) but within `APPLY_MAX_REGS`: the arguments do not fit the x registers, so the
+/// call is answered here (`M` and `F` already checked to be atoms). `apply(M, F, Args)` finds no
+/// function: `undef`, the stacktrace starting with `{M, F, Args, []}` as OTP. A fun
+/// has no such arity: `{badarity, {Fun, Args}}`, `{badfun, Fun}` for a non-fun. (OTP 29.1.2
+/// compares a fun's arity in 8 bits there, D3, which is not copied: `docs/OTP29_CONFORMANCE.md`.)
+fn apply_past_max_arity(p: &mut Process, call: CallTarget, args: Eterm) -> u64 {
+    match call {
+        CallTarget::Mfa(m, f) => {
+            fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+            let frame = heap::make_tuple(p, &[m, f, args, Eterm::NIL]);
+            push_call_frame(p, frame)
+        }
+        CallTarget::Fun(fun) => {
+            if !fun.is_fun() {
+                let reason = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
+                fail(p, Exc::error(reason));
+                return 0;
+            }
+            let inner = heap::make_tuple(p, &[fun, args]);
+            let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADARITY), inner]);
+            fail(p, Exc::error(r));
+            0
+        }
+    }
 }
 
 pub(crate) fn is_apply(m: Eterm, f: Eterm, arity: u64) -> bool {

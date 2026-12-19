@@ -1,7 +1,7 @@
 /-
-# L2 representation rules on small integers (`mach_verify/check.rs`)
+# L2 representation rules on small integers (no Rust user on main yet; `RULES.md`'s `AX_SMALL_ORD` cites `rule_term_order`)
 
-The word facts the selection checker uses about the small-integer encoding
+The word facts (proof-side rule names `R_TERM_ADD`, ...) about the small-integer encoding
 `encodeSmall n = (n << 4) | 0xF` (`abi::encode_small`), stated on machine words (`BitVec 64`) and
 lifted to `FullRepr` where the result is a term:
 
@@ -16,7 +16,7 @@ lifted to `FullRepr` where the result is a term:
 * `R_BOOL_TERM`: `(b << 6) | 0x0B` is the atom `false` / `true` (`rule_bool_term`; atom ids 0 / 1,
   `abi::ATOM_FALSE` / `ATOM_TRUE`).
 
-Bridges for the checker (`certcheck_mach.rs`), on the tagged words `wa = smallWord a`,
+Bridges for a word checker, on the tagged words `wa = smallWord a`,
 `wb = smallWord b`:
 
 * the result word is `wa + (wb - 15)` / `wa - (wb - 15)`, and the no-overflow fact the checker reads

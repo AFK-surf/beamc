@@ -293,13 +293,13 @@ theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p
   rcases runtime.bifStep q.world cm m n args with ⟨o, w, t⟩
   simp
 
-theorem Related.invokeExport (runtime : Runtime World) (exports : Exports) {s t : State World}
+theorem Related.invokeResolved (runtime : Runtime World) (exports : Exports) {s t : State World}
     (related : Related rel live s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
     (fixed : ∀ pc, exports m n args.length = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
     (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
-    LockStep rel live (invokeExport runtime exports s m n args mode)
-      (invokeExport runtime exports t m n args mode) := by
-  unfold FullMachine.invokeExport
+    LockStep rel live (invokeResolved runtime exports s m n args mode)
+      (invokeResolved runtime exports t m n args mode) := by
+  unfold FullMachine.invokeResolved
   split
   · rename_i pc found
     exact related.enterCall (fixed pc found) args mode advanced
@@ -337,13 +337,60 @@ theorem Related.invokeExport (runtime : Runtime World) (exports : Exports) {s t 
     | raised exc => exact next.raise exc
   · exact related.raise _
 
-theorem Related.callExt (runtime : Runtime World) (exports : Exports) {s t : State World}
-    (related : Related rel live s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
-    (fixed : ∀ pc, exports m n args.length = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+theorem Related.enterLocalFun (funs : FunEntries) {s t : State World}
+    (related : Related rel live s t) {funVal : FullVal} {m i a : Nat} {captures args : List FullVal}
+    {mode : CallMode}
+    (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
     (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
-    LockStep rel live (callExt runtime exports s m n args mode) (callExt runtime exports t m n args mode) :=
-  ((related.charge (runtime := runtime) 1).invokeExport runtime exports fixed advanced).prepend
-    ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
+    LockStep rel live (enterLocalFun funs s funVal m i a captures args mode)
+      (enterLocalFun funs t funVal m i a captures args mode) := by
+  unfold FullMachine.enterLocalFun
+  split
+  · exact related.raise _
+  · split
+    · rename_i entry found
+      split
+      · exact related.enterCall (fixedFuns _ _ entry found) _ mode advanced
+      · exact LockStep.stuck _
+    · exact LockStep.stuck _
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike, so the
+fixed-entry facts are needed for every export and closure entry. -/
+theorem Related.invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (related : Related rel live s t) {m n : Nat} {args : List FullVal}
+    {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
+    (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
+    LockStep rel live (invokeExport runtime exports funs s m n args mode)
+      (invokeExport runtime exports funs t m n args mode) := by
+  unfold FullMachine.invokeExport
+  split
+  · cases unwrapApply runtime m n args with
+    | stuck => exact LockStep.stuck _
+    | call m' f' xs evs cost =>
+      exact (((related.charge (runtime := runtime) cost).invokeResolved runtime exports
+        (fixedExports _ _ _) advanced).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | localFun funVal m' i a captures xs evs cost =>
+      exact (((related.charge (runtime := runtime) cost).enterLocalFun funs fixedFuns
+        advanced).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | raise exc evs cost =>
+      exact (((related.charge (runtime := runtime) cost).raise exc).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+  · exact related.invokeResolved runtime exports (fixedExports _ _ _) advanced
+
+theorem Related.callExt (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (related : Related rel live s t) {m n : Nat} {args : List FullVal}
+    {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
+    (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
+    LockStep rel live (callExt runtime exports funs s m n args mode)
+      (callExt runtime exports funs t m n args mode) :=
+  ((related.charge (runtime := runtime) 1).invokeExport runtime exports funs fixedExports fixedFuns
+    advanced).prepend ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
 theorem Related.callLocal (runtime : Runtime World) {s t : State World} (related : Related rel live s t)
     {pc : Nat} (entry : rel ⟨s.currentModule, pc⟩ ⟨s.currentModule, pc⟩) (args : List FullVal) (mode : CallMode)
@@ -358,22 +405,24 @@ theorem Related.callLocal (runtime : Runtime World) {s t : State World} (related
   rw [sameModule]
   exact entered.prepend ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
-theorem Related.apply (runtime : Runtime World) (exports : Exports) {s t : State World}
-    (related : Related rel live s t) (modVal funVal : FullVal) {args : List FullVal} {mode : CallMode}
-    (fixed : ∀ m n pc, exports m n args.length = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+theorem Related.apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (related : Related rel live s t) (modVal funVal : FullVal) {args : List FullVal}
+    {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
     (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
-    LockStep rel live (apply runtime exports s modVal funVal args mode)
-      (apply runtime exports t modVal funVal args mode) := by
+    LockStep rel live (apply runtime exports funs s modVal funVal args mode)
+      (apply runtime exports funs t modVal funVal args mode) := by
   have charged := related.charge (runtime := runtime) 1
   show LockStep rel live (TracedStep.prepend (s.charge runtime 1).1 _) (TracedStep.prepend (t.charge runtime 1).1 _)
   apply LockStep.prepend _ ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
   split
-  · exact (charged.invokeExport runtime exports (fixed _ _) advanced).prepend rfl
+  · exact (charged.invokeExport runtime exports funs fixedExports fixedFuns advanced).prepend rfl
   · exact charged.raise _
 
 theorem Related.callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) {s t : State World}
     (related : Related rel live s t) (funVal : FullVal) {args : List FullVal} {mode : CallMode}
-    (fixedExports : ∀ m n pc, exports m n args.length = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → rel ⟨m, pc⟩ ⟨m, pc⟩)
     (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
     (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
     LockStep rel live (callFun runtime exports funs s funVal args mode)
@@ -393,7 +442,7 @@ theorem Related.callFun (runtime : Runtime World) (exports : Exports) (funs : Fu
           · exact LockStep.stuck _
         · exact LockStep.stuck _
     · split
-      · exact charged.invokeExport runtime exports (fixedExports _ _) advanced
+      · exact charged.invokeExport runtime exports funs fixedExports fixedFuns advanced
       · exact charged.raise _
     · exact LockStep.stuck _
   · exact charged.raise _

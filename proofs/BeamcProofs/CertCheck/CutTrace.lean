@@ -504,7 +504,12 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
   | Gc _ =>
     try simp only at h
     peel_bind h as l
-    ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    peel_bind h as b
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    · peel_bind h as v
+      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
 

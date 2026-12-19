@@ -138,7 +138,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (ar5 : BeamcCore.Opt.ssa_sym.sym.Arena) (w2 : Std.U64) (st3 : certcheck_mach.MState)
         (ps : certcheck_mach.path_check.P) (cur : certcheck_mach.Cursor)
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
-        (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
+        (heap heap0 : Std.U32) (room : Std.I64) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
@@ -148,8 +148,9 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr }
+            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
+            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
+            gc_epochs := alloc.vec.Vec.new Std.U32 }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -165,7 +166,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
       alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
-        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 } w2 =
+        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room } w2 =
         ok (fo, ar8, ps1, w3) ∧
       ((∃ t, fo = .Exit t) ∨ (∃ c r, fo = .Raise c r) ∨ fo = .Bad opt_verify.VALID ∨
        ∃ t a, fo = .Edge t a ∧ cert.cut.paths.val[pi.val].«end» = .Block t ∧
@@ -230,9 +231,10 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   subst hi5'
   pb h as v16 with hv16
   pb h as ⟨ar6, st4, i7⟩
-  pb h as ⟨ar7, st5, i8⟩
+  pb h as ⟨st5, i8⟩
+  pb h as ⟨st6, i9⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
-  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
+  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, i9, ar6,
     fo, ar8, ps1, work3, tr, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`

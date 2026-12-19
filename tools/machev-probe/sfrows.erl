@@ -1,5 +1,6 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
+         relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -26,8 +27,16 @@ main() ->
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
-    ok.
+    RF = relocfn_rows(),
+    EX = exit_rows(),
+    etf_tags(),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
+    %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
+    %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
+    %% the executable still succeeds)
+    %% (try without the stacktrace: a catch would build one, whose error_info map has no FullRepr)
+    erlang:display({halt_badarg, try erlang:halt(id(not_a_status), []) catch error:R -> R end}),
+    erlang:halt(id(0), []).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
@@ -46,6 +55,48 @@ csr_callee(X, K) ->
     P = {X, K}, Q = [P, P],
     S = length(mk(30000 + K, [])),
     {r, {P, Q}, S}.
+%% C21 RelocFn (U-RELOC-FN): one young term live in two frames, and in two roots of the inner
+%% frame, across calls that collect (allocation pressure in mk/2, then erlang:garbage_collect/0):
+%% every root holding its word before the call must hold the same new word after it.
+relocfn_rows() ->
+    T = {id(a), [id(b), id(c)], mk(id(40), [])},
+    {{S, U, V}, T2} = ?MODULE:relocfn_outer(T),
+    {S, U =:= T, V =:= T2, T2 =:= T}.
+relocfn_outer(T) ->
+    R = ?MODULE:relocfn_inner(T, id(T)),
+    {R, T}.
+relocfn_inner(T, U) ->
+    S = length(mk(30000, [])),
+    erlang:garbage_collect(),
+    case T =:= U of true -> {S, U, T}; false -> {relocfn_mismatch, T, U} end.
+%% The per-row exit clause (R-RT-FETCH, A1): an exit signal reaches a process that is not
+%% trapping exits while it loops through ApplyMfaPacked (erlang:apply/3 of a BIF) and, as its
+%% reductions run out, Yield; the call that fetches the exit ends the process inside it. The
+%% parent traps exits over a link (no monitor: a reference is not FullRepr, C9) and no receive in
+%% the loop (RecvPeek's fast path returns with an exit pending, A2, observed elsewhere).
+exit_rows() ->
+    Old = process_flag(trap_exit, true),
+    P = spawn_link(?MODULE, exit_victim, [self(), 0]),
+    receive {victim_started, P} -> ok end,
+    exit(P, sf_exit_signal),
+    R = receive {'EXIT', P, Why} -> Why end,
+    %% the exit fetched inside an ApplyMfaPacked call: erlang:exit/2 to itself through
+    %% erlang:apply/3 (a process not trapping exits takes its own signal and dies in the BIF)
+    Q = spawn_link(?MODULE, self_exit_victim, [3]),
+    R2 = receive {'EXIT', Q, Why2} -> Why2 end,
+    process_flag(trap_exit, Old),
+    {R, R2}.
+%% a loop, not a tail call: a cold function's apply takes the ApplyMfa thunk, not ApplyMfaPacked
+self_exit_victim(N) ->
+    {F, A} = case N of 0 -> {exit, [self(), sf_self_exit]}; _ -> {phash2, [N]} end,
+    _ = erlang:apply(id(erlang), id(F), A),
+    self_exit_victim(N - 1).
+exit_victim(Parent, 0) ->
+    Parent ! {victim_started, self()},
+    exit_victim(Parent, 1);
+exit_victim(Parent, N) ->
+    _ = erlang:apply(id(erlang), id(phash2), [{N, Parent}]),
+    exit_victim(Parent, N + 1).
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
 
@@ -81,3 +132,11 @@ fun_rows() ->
     EX = (catch (id(fun ?MODULE:id/1))(9)),
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX}.
+
+%% U-MODULE-INFO-ETF: run.sh rewrites this module's Attr chunk (etf_attr.py) to one attribute whose
+%% ETF uses every tag the certified build admits; module_info(attributes) decodes it through
+%% beamrt's module_info_etf (C9 on the call; the printed value is compared with OTP's).
+etf_tags() -> erlang:display(find_attr(sf_etf_tags, erlang:get_module_info(?MODULE, attributes))).
+find_attr(K, [{K, _} = A | _]) -> A;
+find_attr(K, [_ | T]) -> find_attr(K, T);
+find_attr(_, []) -> none.

@@ -17,7 +17,7 @@ def runtimeNames : List String := ClosureCall.atoms.val ++ ["EXIT"]
 def runtime : Runtime Unit :=
   { ClosureCall.runtime with exceptionExitAtom := ClosureCall.atoms.val.length }
 
-def linkage : Frontend.Linkage := ⟨runtimeNames, ClosureCall.linkage.builtin⟩
+def linkage : Frontend.Linkage := ⟨runtimeNames, ClosureCall.linkage.builtin, fun _ => none⟩
 
 theorem exit_name : runtimeNames[runtime.exceptionExitAtom]? = some "EXIT" := by
   with_unfolding_all rfl

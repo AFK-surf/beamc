@@ -41,6 +41,7 @@ structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxFie
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
+  align : HeapAlignKept arch s s'
 
 /-- A non-collecting OSBODY row of the concrete table: the row's semantics with world `w₁`, and
 the quiet facts with the world equal to `w₁`. -/
@@ -54,7 +55,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ ∧
         s'.proc.mailbox = s.proc.mailbox := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, -, take⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
   obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
   have mail : s'.proc.mailbox = s.proc.mailbox := by
@@ -63,7 +64,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
     rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
-    ?_, ?_, csrs, repr.1, ⟨_, rfl⟩, ?_, sep, off, bins⟩, w₁, holds, hw, mail⟩
+    ?_, ?_, csrs, repr.1, ⟨_, rfl⟩, ?_, sep, off, bins, align⟩, w₁, holds, hw, mail⟩
   · intro f notW notX h1 h2 h3 h4 h5
     have hw : (osBodyRow false false writes liveX sem).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
@@ -109,6 +110,7 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
+  align : HeapAlignKept arch s s'
 
 /-- A collecting OSBODY row of the concrete table. -/
 theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
@@ -120,11 +122,11 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
     CollectRow arch abi prog writes liveX s s' ∧
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨relocated, csrs⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
   obtain ⟨msgs, exit, sig, args, -, pend⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
-    ?_, ?_, relocated, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off, bins⟩, w₁, holds, hw⟩
+    ?_, ?_, relocated, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off, bins, align⟩, w₁, holds, hw⟩
   · intro f notW notX h1 h2 h3 h4 h5 h6 h7
     have hw : (osBodyRow true true writes liveX sem).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
@@ -166,6 +168,7 @@ structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
+  align : HeapAlignKept arch s s'
   limit : ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
     (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
       (ctxWord abi s .stackLimit).toNat ∧
@@ -180,7 +183,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
       ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow) s tr s') :
     GrowRow arch abi prog s s' ∧ tr = [] := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, -, take⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
+    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
   obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := sig
   obtain ⟨htr, hw₁, limit⟩ := holds
@@ -190,7 +193,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
-    ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, bins, limit⟩, htr⟩
+    ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, bins, align, limit⟩, htr⟩
   · intro a inStack aligned
     rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [abiTable, rowOf, entryOf] at hmem

@@ -99,6 +99,12 @@ theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
     ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
       PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q := by
   unfold certcheck_mach.path_check.check_mach_listed at h
+  -- CUTS-U32 (main): more than `u32::MAX` cuts is refused
+  peel_bind h as nU
+  peel_bind h as mU
+  by_cases hcu : nU > mU
+  · rw [if_pos hcu] at h; (ok_inj h; exact absurd h.1 (by first | (unfold certcheck.CC_FORMAT opt_verify.VALID; decide) | (unfold certcheck.CC_ENTRY opt_verify.VALID; decide) | (unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)))
+  rw [if_neg hcu] at h
   change (if (Slice.len vals != alloc.vec.Vec.len f.val_types) = true then _ else _) = _ at h
   by_cases hc : (Slice.len vals != alloc.vec.Vec.len f.val_types) = true
   · rw [if_pos hc] at h; (ok_inj h; exact absurd h.1 (by first | (unfold certcheck.CC_FORMAT opt_verify.VALID; decide) | (unfold certcheck.CC_ENTRY opt_verify.VALID; decide) | (unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)))

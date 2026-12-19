@@ -17,7 +17,7 @@ inductive InstalledInvocation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   | entered {after : State World} :
       InstalledActivation core facts runtime program after →
       after.stack = directCallStack before mode →
-      NoBuiltinImport program term →
+      NoBuiltinImport runtime program term →
       InstalledInvocation core facts runtime program before term mode after
   | write {dst : Nat} {value : FullVal} {process : Process World} :
       inlineReturnSlot mode = some dst →
@@ -28,14 +28,16 @@ inductive InstalledInvocation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
       returnValues { before with process } [value] = .next trace after →
       InstalledInvocation core facts runtime program before term mode after
 
-theorem installed_export_invocation {external : Exports} {before after : State World} {term : Term}
-    {mode : CallMode} {m n : Nat} {args : List FullVal}
+/-- `installed_export_invocation` from any re-charged pre-call state (`{ before with process := p }`:
+the call's own charge, and for `erlang:apply/2,3` the unwrapped levels' charge too). -/
+theorem installed_resolved_invocation {external : Exports} {before after : State World} {p : Process World}
+    {term : Term} {mode : CallMode} {m n : Nat} {args : List FullVal}
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
-    (noBuiltin : ∀ pc, program.exports m n args.length = .function pc → NoBuiltinImport program term)
-    (called : ExportInvocation runtime program.exports (before.charge runtime 1).2 m n args mode after) :
+    (noBuiltin : ∀ pc, program.exports m n args.length = .function pc → NoBuiltinImport runtime program term)
+    (called : ExportInvocation runtime program.exports { before with process := p } m n args mode after) :
     InstalledInvocation core facts runtime program before term mode after := by
   cases called with
   | enter resolved stepped =>
@@ -45,13 +47,42 @@ theorem installed_export_invocation {external : Exports} {before after : State W
   | write _ _ slotAt => exact .write slotAt
   | tail _ _ modeAt returned => exact .tailReturn modeAt returned
 
+/-- **An external invocation, `erlang:apply/2,3` unwrapping included** (`APPLY-VIA-CALLFUN`, Fold
+ruling B), resolves the active frame or the builtin continuation. A call site the runtime unwraps
+as `erlang:apply/2,3` imports no builtin (`NoBuiltinImport` is vacuous for apply keys). -/
+theorem installed_export_invocation {external : Exports} {before after : State World} {term : Term}
+    {mode : CallMode} {m n : Nat} {args : List FullVal}
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (closed : FoldExternalEntries core external)
+    (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
+    (installed : StableInstalledFacts core facts)
+    (noBuiltin : ∀ pc, program.exports m n args.length = .function pc → NoBuiltinImport runtime program term)
+    (noBuiltinApply : runtime.isApply m n args.length = true → NoBuiltinImport runtime program term)
+    (called : ExtExportInvocation runtime program.exports program.funs (before.charge runtime 1).2 m n args mode
+      after) :
+    InstalledInvocation core facts runtime program before term mode after := by
+  cases called with
+  | resolved called =>
+    exact installed_resolved_invocation (p := (before.charge runtime 1).2.process)
+      built closed indexed installed noBuiltin called
+  | unwrapped isApp _ called =>
+    exact installed_resolved_invocation
+      (p := ((before.charge runtime 1).2.charge runtime _).2.process)
+      built closed indexed installed (fun _ _ => noBuiltinApply isApp) called
+  | localFun isApp _ count found signature entered =>
+    obtain ⟨active, _, _, stack⟩ :=
+      installed_activation_closure_at (runtime := runtime)
+        (p := ((before.charge runtime 1).2.charge runtime _).2.process)
+        built indexed installed found count signature entered
+    exact .entered active (stack.trans (by cases mode <;> rfl)) (noBuiltinApply isApp)
+
 theorem installed_closure_invocation {external : Exports} {before after : State World} {term : Term}
     {mode : CallMode} {closure : FullVal} {args : List FullVal}
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
-    (noBuiltin : NoBuiltinImport program term)
+    (noBuiltin : NoBuiltinImport runtime program term)
     (called : ClosureInvocation runtime program.exports program.funs before closure args mode after) :
     InstalledInvocation core facts runtime program before term mode after := by
   cases called with
@@ -60,7 +91,8 @@ theorem installed_closure_invocation {external : Exports} {before after : State 
       installed_activation_closure (runtime := runtime) built indexed installed resolved count signature entered
     exact .entered active stack noBuiltin
   | exported _ imported =>
-    exact installed_export_invocation built closed indexed installed (fun _ _ => noBuiltin) imported
+    exact installed_export_invocation built closed indexed installed (fun _ _ => noBuiltin) (fun _ => noBuiltin)
+      imported
 
 theorem InstalledExecution.invoke {external : Exports} {before after : State World}
     {trace : Trace} {term : Term} {mode : CallMode}

@@ -31,7 +31,7 @@ The three steps of rule 8 on instructions:
 3. `instrSymR_sound`: `InstrSymR` ⇒ `InstrSound` against the `CoreToFullSsa` row.
 
 `CallBif` (no exception edge) and `Send` are effect rows of the rule 6 barrier: their soundness is
-P1's (`sound_effect_barrier`, stub).
+P1's (`sound_effect_barrier`, proved).
 -/
 
 namespace BeamcProofs.SsaSym.Ext
@@ -318,12 +318,13 @@ def extRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Rec
     | _, _, _ => .unsupported
   | _ => baseRecipe f ins args
 
-/-- `path_check::instr_sym`: `CallBif` without an exception edge and `Send` are effects (rule 6
-barriers), everything else `instr_sym_ext`. -/
+/-- `path_check::instr_sym`: `CallBif` without an exception edge, `Send` and `MakeFun` are
+effects (`MakeFun`'s `dst` gets no symbol), everything else `instr_sym_ext`. -/
 def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
   match ins with
   | .CallBif dst _ _ _ none => .effect [dst]
   | .Send dst _ _ _ => .effect [dst]
+  | .MakeFun dst _ _ => .effect [dst]
   | _ => extRecipe f ins args
 
 /-- The result `(ar', r)` realizes recipe `rc` from `ar`. On `.unsupported` the Rust may have
@@ -2001,7 +2002,8 @@ theorem effect_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {r : ssa_sym.ss
   simp [absInstrSym, absKind, hv, none_val]
 
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
-    (h1 : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none) (h2 : ∀ d a b c, ins ≠ .Send d a b c) :
+    (h1 : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
+    (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) :
     BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
       BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args := by
   cases ins
@@ -2013,6 +2015,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       simp only [Std.bind_ok]
       rfl
   case Send d a b c => exact absurd rfl (h2 d a b c)
+  case MakeFun d i fr => exact absurd rfl (h3 d i fr)
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
@@ -2032,12 +2035,16 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
       simp only [Std.bind_ok] at h
       exact effect_ok h
-    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
   case Send dst a b c =>
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
     simp only [Std.bind_ok] at h
     exact effect_ok h
-  all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+  case MakeFun dst i fr =>
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+    simp only [Std.bind_ok] at h
+    exact effect_ok h
+  all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
 
 /-! ### Constant rows (`const_node`) -/
 
@@ -2165,7 +2172,7 @@ theorem const_sym_pc {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : s
       baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
   cases ins
   all_goals first | (simp [IsConstInstr] at hc; done) | skip
-  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h)
+  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h)
 
 /-! ### Terminators -/
 
@@ -2874,22 +2881,25 @@ call edge. -/
 theorem mirror_shape {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
     (hm : (instrSym ar f ins A).2.kind ≠ .unsupported) :
     (∀ d o a e, ins ≠ .Prim d o a e) ∧ callEdge ins = none ∧ extOnly ins = false ∧
-      (∀ d m fn xs, ins ≠ .CallBif d m fn xs none) ∧ (∀ d a b c, ins ≠ .Send d a b c) := by
+      (∀ d m fn xs, ins ≠ .CallBif d m fn xs none) ∧ (∀ d a b c, ins ≠ .Send d a b c) ∧
+      (∀ d i fr, ins ≠ .MakeFun d i fr) := by
   cases ins
   case CallDirect dsts fn cargs exc =>
     cases exc with
-    | none => exact ⟨by simp, rfl, rfl, by simp, by simp⟩
+    | none => exact ⟨by simp, rfl, rfl, by simp, by simp, by simp⟩
     | some e => simp [instrSym, InstrSym.other] at hm
   all_goals first
     | (simp [instrSym, InstrSym.other] at hm; done)
-    | exact ⟨by simp, rfl, rfl, by simp, by simp⟩
+    | exact ⟨by simp, rfl, rfl, by simp, by simp, by simp⟩
 
 theorem recipe_base {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
     (np : ∀ d o a e, ins ≠ .Prim d o a e) (nb : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none)
-    (ns : ∀ d a b c, ins ≠ .Send d a b c) : recipe f ins A = baseRecipe f ins A := by
+    (ns : ∀ d a b c, ins ≠ .Send d a b c) (nm : ∀ d i fr, ins ≠ .MakeFun d i fr) :
+    recipe f ins A = baseRecipe f ins A := by
   cases ins
   case Prim d o a e => exact absurd rfl (np d o a e)
   case Send d a b c => exact absurd rfl (ns d a b c)
+  case MakeFun d i fr => exact absurd rfl (nm d i fr)
   case CallBif d m fn xs o =>
     cases o with
     | none => exact absurd rfl (nb d m fn xs)
@@ -2950,12 +2960,13 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar : Arena} {E : Env} {syms : List Nat}
     {dst : ssa.ValId}
-    (barrier : (∃ m fn xs, ins = .CallBif dst m fn xs none) ∨ ∃ a b c, ins = .Send dst a b c)
+    (barrier : (∃ m fn xs, ins = .CallBif dst m fn xs none) ∨ (∃ a b c, ins = .Send dst a b c) ∨
+      ∃ i fr, ins = .MakeFun dst i fr)
     (lowered : instrExt names f base entry ins link resume = some row)
     (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms) :
     InstrSound runtime p s f base entry ar E syms
       ⟨.effect, [(dst, NONE)], NONE, none⟩ row := by
-  rcases barrier with ⟨m, fn, xs, rfl⟩ | ⟨a, b, c, rfl⟩
+  rcases barrier with ⟨m, fn, xs, rfl⟩ | ⟨a, b, c, rfl⟩ | ⟨i, fr, rfl⟩
   · simp only [instrExt, callEdge, instr, Option.some.injEq] at lowered
     subst lowered
     exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
@@ -2964,6 +2975,22 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     rw [h, Option.some.injEq] at lowered
     subst lowered
     exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+  · -- `MakeFun`: a `makeFun` primitive with no failure exit reading `free` and writing `dst`
+    have h := instr_of_instrExt (ins := .MakeFun dst i fr) rfl rfl rfl lowered
+    simp only [instr, Bind.bind, Option.bind] at h
+    cases h1 : link.callee i with
+    | none => rw [h1] at h; cases h
+    | some q =>
+      rcases q with ⟨callee, _⟩
+      rw [h1] at h; dsimp only at h
+      cases h2 : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val i.val) with
+      | none => rw [h2] at h; cases h
+      | some fe =>
+        rw [h2] at h; dsimp only at h
+        split at h
+        · cases h
+          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+        · cases h
 
 /-! ### Rule 8: rows the mirror does not cover -/
 
@@ -3794,7 +3821,11 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
   case Send d a b c =>
     simp only [recipe] at rr
     obtain ⟨rfl, rfl⟩ := rr
-    exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
+    exact sound_effect_barrier runtime p s (Or.inr (Or.inl ⟨a, b, c, rfl⟩)) lowered operands
+  case MakeFun d i fr =>
+    simp only [recipe] at rr
+    obtain ⟨rfl, rfl⟩ := rr
+    exact sound_effect_barrier runtime p s (Or.inr (Or.inr ⟨i, fr, rfl⟩)) lowered operands
   case CallBif d m fn xs exc =>
     cases exc with
     | none =>
@@ -4033,18 +4064,21 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
   · unfold InstrSound
     rw [k]
     trivial
-  · by_cases hb : (∃ d m fn xs, ins = .CallBif d m fn xs none) ∨ ∃ d a b c, ins = .Send d a b c
-    · rcases hb with ⟨d, m, fn, xs, rfl⟩ | ⟨d, a, b, c, rfl⟩
+  · by_cases hb : (∃ d m fn xs, ins = .CallBif d m fn xs none) ∨ (∃ d a b c, ins = .Send d a b c) ∨
+        ∃ d i fr, ins = .MakeFun d i fr
+    · rcases hb with ⟨d, m, fn, xs, rfl⟩ | ⟨d, a, b, c, rfl⟩ | ⟨d, i, fr, rfl⟩
       · obtain ⟨rfl, rfl⟩ := rr
         exact sound_effect_barrier runtime p s (Or.inl ⟨m, fn, xs, rfl⟩) lowered operands
       · obtain ⟨rfl, rfl⟩ := rr
-        exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
+        exact sound_effect_barrier runtime p s (Or.inr (Or.inl ⟨a, b, c, rfl⟩)) lowered operands
+      · obtain ⟨rfl, rfl⟩ := rr
+        exact sound_effect_barrier runtime p s (Or.inr (Or.inr ⟨i, fr, rfl⟩)) lowered operands
     · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
         exact sound_new_rows runtime p s wf bound inArena nc hnames lowered operands hm rr
-      · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
+      · obtain ⟨np, hce, nx, nb, ns, nm⟩ := mirror_shape hm
         rw [mirror_operands hm] at operands
-        rw [recipe_base np nb ns] at rr
+        rw [recipe_base np nb ns nm] at rr
         have room' : ar.length < NONE := by omega
         have sound := instrSym_sound runtime p s wf room' inArena
           (instr_of_instrExt nc hce nx lowered) operands literals

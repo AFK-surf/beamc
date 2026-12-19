@@ -36,10 +36,10 @@ theorem ThunkReturnX86.of_prefix {code pad : List Std.U8} {relocs extra : List R
       costs mabi prog tbl sym scratch rows) :
     ThunkReturnX86 code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl sym scratch
       rows := by
-  intro c off hrel t ms1 hpc running hc csok sep ctx lo hi guard inm chain enter
+  intro c off hrel t ms1 hpc running hc csok pre sep ctx lo hi guard inm chain enter
   obtain ⟨r, hr, hr'⟩ := hrel
   obtain ⟨steps, noRet, ends, live⟩ :=
-    h c off ⟨r, List.mem_append_left _ hr, hr'⟩ t ms1 hpc running hc csok sep ctx lo hi guard inm
+    h c off ⟨r, List.mem_append_left _ hr, hr'⟩ t ms1 hpc running hc csok pre sep ctx lo hi guard inm
       chain enter
   have past : (code ++ pad).length ≤ t.pc := by rw [hpc]; unfold externPc; omega
   have site : PrefixX86.SiteNext code costs t.pc := fun _ _ bs i hb hd => by

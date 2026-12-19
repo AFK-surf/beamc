@@ -159,7 +159,7 @@ theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgram)
     rw [last]
     exact .done (.refl _) rfl ret rfl
 
-def echoLink : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
+def echoLink : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none⟩
 
 theorem echoRawProjection (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (module : plan.prog.modules.val = [fixture])

@@ -60,6 +60,7 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   plan:
@@ -104,30 +105,46 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # dtolnay/rust-toolchain sets CARGO_INCREMENTAL=0 when it is unset, so the restored
+      # target/ had no incremental state and every PR rebuilt the workspace crates from
+      # scratch (a beamc-core change: 103 s test build + 21 s clippy on 4 cores; 25 s + 7.5 s
+      # incremental, from a cache 10 commits behind). ci-prune-cargo-target.sh keeps the
+      # incremental directories this build opened and drops the rest.
+      CARGO_INCREMENTAL: 1
     outputs:
       skip: ${{ steps.check-paths.outputs.skip }}
     steps:
+      - &pr-state
+        name: Check live PR state
+        id: pr-state
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(curl -fsS --max-time 10 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER") || exit 0
+          if jq -e '.merged == true or .state == "closed"' <<< "$pr" >/dev/null; then
+            echo "PR #$PR_NUMBER is already merged/closed; skipping duplicate pull_request run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif jq -e '.state == "open" and .merged == false' <<< "$pr" >/dev/null; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      - name: Check whether PR checkout matches PR head tree on main
+      - &pr-tree
+        name: Check whether PR head landed or matches the checkout tree
         id: same-tree-check
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && steps.pr-state.outputs.skip != 'true'
         continue-on-error: true
         shell: bash
         env:
+          PR_OPEN: ${{ steps.pr-state.outputs.open }}
           GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          head_sha="${GITHUB_PR_HEAD_SHA}"
-          if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 --filter=blob:none origin "${head_sha}" >/dev/null 2>&1 || exit 0
-          fi
-          if [ "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "${head_sha}^{tree}")" ]; then
-            echo "matches=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "matches=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/ci-pr-tree.sh
       - name: Exact PR head tree on main
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
@@ -136,10 +153,15 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           changed=$(mktemp)
           trap 'rm -f -- "$changed"' EXIT
           if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
@@ -221,7 +243,7 @@ jobs:
         run: bash scripts/check-beamrt-ssot.sh
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
-        run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py
+        run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py
       - name: Install cargo-nextest
         if: steps.check-paths.outputs.skip != 'true'
         uses: taiki-e/install-action@nextest
@@ -300,28 +322,15 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # As in `check`: set here, or dtolnay/rust-toolchain turns incremental builds off.
+      CARGO_INCREMENTAL: 1
     steps:
+      - *pr-state
       - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      - name: Check whether PR checkout matches PR head tree on main
-        id: same-tree-check
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-        continue-on-error: true
-        shell: bash
-        env:
-          GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          head_sha="${GITHUB_PR_HEAD_SHA}"
-          if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 --filter=blob:none origin "${head_sha}" >/dev/null 2>&1 || exit 0
-          fi
-          if [ "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "${head_sha}^{tree}")" ]; then
-            echo "matches=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "matches=false" >> "$GITHUB_OUTPUT"
-          fi
+      - *pr-tree
       - name: Exact PR head tree on main
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
@@ -330,10 +339,15 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           changed=$(mktemp)
           trap 'rm -f -- "$changed"' EXIT
           if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
@@ -414,7 +428,7 @@ jobs:
       - name: Install x86-64 binutils, and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq binutils-x86-64-linux-gnu) \
+          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils-x86-64-linux-gnu) \
             > "$RUNNER_TEMP/apt.log" 2>&1 &
           apt=$!
           clippy=0
@@ -460,27 +474,12 @@ jobs:
       # The browsers and their system packages come in Playwright's image, not from apt.
       PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
     steps:
+      - *pr-state
       - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      - name: Check whether PR checkout matches PR head tree on main
-        id: same-tree-check
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-        continue-on-error: true
-        shell: bash
-        env:
-          GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          head_sha="${GITHUB_PR_HEAD_SHA}"
-          if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 --filter=blob:none origin "${head_sha}" >/dev/null 2>&1 || exit 0
-          fi
-          if [ "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "${head_sha}^{tree}")" ]; then
-            echo "matches=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "matches=false" >> "$GITHUB_OUTPUT"
-          fi
+      - *pr-tree
       - name: Exact PR head tree on main
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
@@ -489,10 +488,15 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           changed=$(mktemp)
           trap 'rm -f -- "$changed"' EXIT
           # Keep both sides of a rename so a move out of source still runs the tests.
@@ -577,8 +581,8 @@ jobs:
           # Install clang/llvm and fetch the JS host package's tools and browser image while the compiler builds.
           (
             if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo apt-get install -y clang llvm
+              sudo apt-get update -qq
+              sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm
             fi
           ) > "$RUNNER_TEMP/wasm-apt.log" 2>&1 &
           apt=$!

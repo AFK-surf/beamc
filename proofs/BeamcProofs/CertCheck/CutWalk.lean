@@ -232,6 +232,24 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     · bad h nb
   · -- Barrier
     rename_i op imm args hk
+    split at h
+    · -- `B_BIFCMP` (BIFCMP-FLOAT-NOT-BARRIER): BITMAP-PROVENANCE on its arguments, the writes,
+      -- then a new epoch; a `Gc` event
+      peel_bind h as ⟨a, ar0, st0⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      peel_bind h as hb
+      split at h
+      · bad h nb
+      peel_bind h as ⟨b, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h
+      · peel_bind h as carry
+        peel_bind h as st2
+        ok_inj h
+        obtain ⟨-, -, rfl, rfl, rfl⟩ := h
+        obtain ⟨tr', rfl, r⟩ := inv_plain run hs (by rw [hk]; trivial)
+        exact ⟨0, tr', rfl, .inr (.inl ⟨rfl, .inr (.inr ⟨_, rfl⟩), .inl r⟩)⟩
+      · bad h nb
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h as b

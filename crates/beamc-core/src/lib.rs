@@ -214,6 +214,14 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
             String::from("local fun table's FunT indices or free counts differ from the program's"),
         ));
     }
+    // No two linked rows share a closure identity `(mod_atom, new_index)` (CLOSURE-KEY-UNIQUE,
+    // fail closed): the runtime's row of a closure (by x-entry) is the row `programFuns` takes.
+    if !closure_rows::check_linked_keys_unique(&out) {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("local fun table repeats a closure identity (module, FunT index)"),
+        ));
+    }
     Ok(out)
 }
 
@@ -1026,6 +1034,38 @@ mod certified_build_tests {
         assert!(refused.message.contains("apply builtin"), "{refused:?}");
     }
 
+    /// The narrow certified build refuses, fail-closed, a non-tail builtin call of `erlang:apply/2`.
+    #[test]
+    fn certified_build_refuses_an_apply_builtin_call() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let erlang = core_ssa
+            .atom_table
+            .iter()
+            .position(|a| a == "erlang")
+            .expect("erlang atom") as u32;
+        core_ssa.atom_table.push(alloc::string::String::from("apply"));
+        let apply = (core_ssa.atom_table.len() - 1) as u32;
+        let block = core_ssa
+            .functions
+            .iter_mut()
+            .flat_map(|f| f.blocks.iter_mut())
+            .next()
+            .expect("a block");
+        block.instrs.push(ssa::SsaInstr::CallBif {
+            dst: ssa::ValId(0),
+            mod_atom: erlang,
+            fun_atom: apply,
+            args: alloc::vec![ssa::ValId(0), ssa::ValId(0)],
+            exc: None,
+        });
+        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("apply builtin"), "{refused:?}");
+    }
+
     /// The narrow certified build refuses, fail-closed, a `ConstSmall` whose value is not a `Term`.
     #[test]
     fn certified_build_refuses_a_non_term_constant() {
@@ -1189,6 +1229,27 @@ mod local_funs_tests {
         let none = alloc::vec![ssa::program::NO_FUN_INDEX; fun_index.len()];
         assert!(!closure_rows::check_linked_indices(&out, &none, &fun_free));
         assert!(!closure_rows::check_linked_indices(&out, &fun_index, &none));
+    }
+
+    #[test]
+    fn repeated_closure_identity_is_refused() {
+        let mut out = build(|_, _| {}).expect("proc_ring compiles");
+        assert!(closure_rows::check_linked_keys_unique(&out));
+        let row = linked_row(&out);
+        let off = encode::verify::export_table_offset(&out).expect("export table");
+        let fmt = u32::from_le_bytes(out.rodata[off + 4..off + 8].try_into().unwrap());
+        let tail = &out.rodata[off + (fmt & 0x7fff_fff8) as usize..];
+        assert!(closure_rows::table_rows(tail, true).expect("rows").1 >= 2, "two rows to repeat a key over");
+        // Row 1 takes row 0's (mod_atom, new_index); its x-entry and free count stay its own.
+        let (m0, i0) = (row + 8, row + 20);
+        for k in 0..4 {
+            out.rodata[row + 28 + 8 + k] = out.rodata[m0 + k];
+            out.rodata[row + 28 + 20 + k] = out.rodata[i0 + k];
+        }
+        assert!(!closure_rows::check_linked_keys_unique(&out));
+        // Another module atom with the same FunT index is another identity.
+        out.rodata[row + 28 + 8] ^= 1;
+        assert!(closure_rows::check_linked_keys_unique(&out));
     }
 
     fn ring_program() -> beam::BeamProgram {

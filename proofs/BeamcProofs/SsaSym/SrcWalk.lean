@@ -3391,6 +3391,30 @@ theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck
       have e' := Result.ok_injective h
       simp at e'
 
+/-- SELF-TAIL-ENTRY (`self_tail_entry`): the src walk's verdict on a `Return` / `TailCall`
+terminator is that terminator's exit, or the edge to block 0 (a direct self tail call whose
+arguments match block 0's parameters). It is never a raise or a bad verdict. -/
+theorem self_tail_entry_out {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    {so : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.self_tail_entry f ts = ok so) :
+    so = BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts ∨ ∃ vs, so = BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge 0#u32 vs := by
+  cases ts
+  case TailCall callee vs =>
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.self_tail_entry at h
+    dsimp only at h
+    split at h
+    · obtain ⟨bb, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h1
+      · exact Or.inl (Result.ok_injective h1).symm
+      · obtain ⟨sb, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+        split at h2
+        · exact Or.inr ⟨_, (Result.ok_injective h2).symm⟩
+        · exact Or.inl (Result.ok_injective h2).symm
+    · exact Or.inl (Result.ok_injective h).symm
+  all_goals
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.self_tail_entry at h
+    exact Or.inl (Result.ok_injective h).symm
+
 /-- `src_term` ending in `Exit ts`: the terminator's operands symbolised by `syms`, and `ts` is
 `term_sym` of them, a `Return` or a `TailCall`. -/
 theorem src_term_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -3428,6 +3452,18 @@ theorem src_term_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases ts0
     case Goto cond edges => exact (srcGoto_not_exit h7).elim
     all_goals first
+      | (cases ha : (arm != 0#u32)
+         · replace h7 := iteB_f ha h7
+           obtain ⟨so, hso, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+           have e := Result.ok_injective h8
+           simp only [Prod.mk.injEq] at e
+           obtain ⟨rfl, rfl, rfl, -⟩ := e
+           rcases self_tail_entry_out hso with e1 | ⟨vs, e1⟩
+           · simp only [BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit.injEq] at e1
+             subst e1
+             exact ⟨uses, ops, hu, hs, hov, by rw [hb1, hb1f], hts, rfl, by simp⟩
+           · simp at e1
+         · have e := Result.ok_injective (iteB_t ha h7); simp at e)
       | (cases ha : (arm != 0#u32)
          · have e := Result.ok_injective (iteB_f ha h7)
            simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit.injEq] at e
@@ -3572,6 +3608,14 @@ theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases ts0
     case Goto cond edges => exact (srcGoto_not_raise h7).elim
     all_goals first
+      | (cases ha : (arm != 0#u32)
+         · replace h7 := iteB_f ha h7
+           obtain ⟨so, hso, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+           have e := Result.ok_injective h8
+           simp only [Prod.mk.injEq] at e
+           obtain ⟨rfl, -⟩ := e
+           rcases self_tail_entry_out hso with e1 | ⟨vs, e1⟩ <;> simp at e1
+         · have e := Result.ok_injective (iteB_t ha h7); simp at e)
       | (have e := Result.ok_injective h7; simp at e; done)
       | (cases ha : (arm != 0#u32)
          · replace h7 := iteB_f ha h7
@@ -3713,7 +3757,8 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd (iteP_f c4 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
 
 /-- **Rule 8, the tail BIF exit** (`TailCallBif`): the BIF's semantics is rule 6's
-(`Rule6.barrier_result_agree`, P1), taken here as `bifp` for the `.returned` outcome; the row
+(`Rule6.barrier_result_agree`, P1), taken here as `bifp` for the `.returned` outcome, for a
+name that is not `erlang:apply/2,3` (`notApply`: the source unwraps those, `invokeExport`); the row
 charges one reduction, runs the BIF, and returns its value, which the paired result symbol
 denotes. -/
 theorem src_exit_bif (runtime : Runtime World) (code : Program)
@@ -3727,6 +3772,8 @@ theorem src_exit_bif (runtime : Runtime World) (code : Program)
     (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
     (hexp : ∀ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
       code.exports ma.val fa.val vs.length = .builtin)
+    (notApply : ∀ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
+      runtime.isApply ma.val fa.val vs.length = false)
     (bifp : ∀ ar1 imm (res : alloc.vec.Vec U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
         ok (some res, ar', ps', w') → (h1 : res.val.length = 1) →
       ∃ vs v process trace,
@@ -3744,7 +3791,8 @@ theorem src_exit_bif (runtime : Runtime World) (code : Program)
   obtain ⟨ar1, imm, res, r, hpb, hres, hts⟩ := src_term_bif term hb hbif
   obtain ⟨vs, v, process, trace, hrd, hcb, hd⟩ := bifp ar1 imm res hpb (by simp [hres])
   refine ⟨r.val, v, process, trace, hts, by simpa [hres] using hd, ?_⟩
-  simp only [execTerm, hrd, callExt, invokeExport, hexp vs hrd]
+  simp only [execTerm, hrd, callExt, invokeExport, notApply vs hrd, Bool.false_eq_true,
+    ↓reduceIte, invokeResolved, hexp vs hrd]
   rw [show s.charge runtime 1 = ((s.charge runtime 1).1, (s.charge runtime 1).2) from rfl]
   simp only [show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, hcb]
   rfl

@@ -58,6 +58,7 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (checked : AdoptsLinkedOutput p plan q stats external target)
       (representable : LiftVertical.Representable lifted)
       (region : ClosedCodeRegion (LiftVertical.project lifted) target)
+      (atoms : runtime.atomNames = (LiftVertical.project lifted).atomTable)
       (initial : region.Starts start)
       (entry : start = finish)
   | adoptedRelocated {stats : opt.OptStats}
@@ -65,6 +66,7 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (checked : AdoptsLinkedOutput p plan q stats external target)
       (representable : LiftVertical.Representable lifted)
       (region : RelocatedCodeRegion (LiftVertical.project lifted) target)
+      (atoms : runtime.atomNames = (LiftVertical.project lifted).atomTable)
       (initial : region.Starts start)
       (entry : region.layout.state start = finish)
   | adoptedRewritten {stats : opt.OptStats} {rewritten : FullSsa.Program}
@@ -73,6 +75,7 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (representable : LiftVertical.Representable lifted)
       (region : RelocatedCodeRegion rewritten target)
       (rewrite : ClosedRegionRewrite region.closed.inside (LiftVertical.project lifted) rewritten)
+      (atoms : runtime.atomNames = rewritten.atomTable)
       (initial : region.Starts start)
       (entry : region.layout.state start = finish)
 
@@ -99,6 +102,7 @@ theorem CheckedCompilerOptimization.adopted_relocated_export {World : Type} {run
     (projection : LiftVertical.project lifted = source)
     (region : RelocatedCodeRegion source target)
     (reference : region.reference = source)
+    (atoms : runtime.atomNames = source.atomTable)
     (call : Opt.FullPassSound.ExportedCall) (process : Process World) {entry : Point}
     (opened : call.entry source = some entry)
     (initial : region.Starts (State.initial entry process call.args)) :
@@ -109,7 +113,7 @@ theorem CheckedCompilerOptimization.adopted_relocated_export {World : Type} {run
   subst source
   have lookup := region.layout.exportedCall_entry call region.exports
   rw [reference, opened] at lookup
-  exact ⟨lookup, .adoptedRelocated run checked representable region initial
+  exact ⟨lookup, .adoptedRelocated run checked representable region atoms initial
     (region.layout.initial entry process call.args)⟩
 
 private theorem linked_output_of_adoption {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
@@ -159,15 +163,15 @@ theorem CheckedCompilerOptimization.linked_refines {World : Type} {runtime : Run
     subst finish
     exact ⟨plain, ⟨external, lifted, linked, representable, rfl⟩, representable,
       Pipeline.refines_refl runtime _ _⟩
-  | adopted run checked representable region initial entry =>
+  | adopted run checked representable region atoms initial entry =>
     obtain ⟨plain, output⟩ := linked_output_of_adoption run checked
-    exact ⟨plain, output, representable, entry ▸ region.refines initial⟩
-  | adoptedRelocated run checked representable region initial entry =>
+    exact ⟨plain, output, representable, entry ▸ region.refines atoms initial⟩
+  | adoptedRelocated run checked representable region atoms initial entry =>
     obtain ⟨plain, output⟩ := linked_output_of_adoption run checked
-    exact ⟨plain, output, representable, entry ▸ region.refines initial⟩
-  | adoptedRewritten run checked representable region rewrite initial entry =>
+    exact ⟨plain, output, representable, entry ▸ region.refines atoms initial⟩
+  | adoptedRewritten run checked representable region rewrite atoms initial entry =>
     obtain ⟨plain, output⟩ := linked_output_of_adoption run checked
-    exact ⟨plain, output, representable, entry ▸ rewrite.refines region initial⟩
+    exact ⟨plain, output, representable, entry ▸ rewrite.refines region atoms initial⟩
 
 theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime World}
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}

@@ -271,14 +271,16 @@ theorem prepared_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
 /-! ## The range conditions -/
 
 /-- The conditions `range_ok` checks of one function range: the leading label strictly before
-`func_info` and no other label up to it, the entry label right after `func_info` and strictly
-inside the range, no other `func_info` in the range, and `stop + 2` inside `u32`. -/
+`func_info` with only line annotations between them (`LineOp`) and no other label up to it, the
+entry label right after `func_info` and strictly inside the range, no other `func_info` in the
+range, and `stop + 2` inside `u32`. -/
 def RangeOk (m : beam.BeamModule) (start info stop : Nat) : Prop :=
   start < info ∧ info + 1 < stop ∧ stop < 2 ^ 32 - 2 ∧
   LiftF0Split.opAt m.code (info + 1) = some beam.opcodes.OP_LABEL ∧
   ∀ k (hk : k < m.code.val.length), start ≤ k → k < stop →
     (m.code.val[k].opcode = 2#u16 → k = info) ∧
-    (start < k → k ≤ info → m.code.val[k].opcode ≠ beam.opcodes.OP_LABEL)
+    (start < k → k ≤ info → m.code.val[k].opcode ≠ beam.opcodes.OP_LABEL) ∧
+    (start < k → k < info → LiftF0Rows.LineOp m.code.val[k].opcode)
 
 /-- What `function_ranges_ok` accepts of a module: every range cut from its scan, the way
 `build_module` cuts it, meets `RangeOk`. -/
@@ -324,7 +326,7 @@ theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftP
       rcases e : m'.code.val[p]? with _ | ins
       · simp
       · obtain ⟨hp, rfl⟩ := List.getElem?_eq_some_iff.mp e
-        have := (inside p hp (by omega) (by omega)).2 after upto
+        have := (inside p hp (by omega) (by omega)).2.1 after upto
         simpa using this
     entryLabel := entry
     order := ⟨lt1, lt2⟩
@@ -332,7 +334,11 @@ theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftP
     infoOnly := by
       intro i ins from' before atIns isInfo
       obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp atIns
-      exact (inside i hi from' before).1 isInfo }
+      exact (inside i hi from' before).1 isInfo
+    headLines := by
+      intro i ins after before atIns
+      obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp atIns
+      exact (inside i hi (by omega) (by have := lt2; omega)).2.2 after before }
 
 /-- **Every prepared function ends at a label or `int_code_end`** of the module its row names
 (`register_function`'s `check_function_end`), when the module count fits `u32` (a row names its
@@ -364,7 +370,29 @@ open LiftEmissionGrowth (Post post_loop flow)
 /-- What `range_ok`'s scan accepts at one index of the range. -/
 def InRange (m : beam.BeamModule) (start info k : Nat) (hk : k < m.code.val.length) : Prop :=
   (m.code.val[k].opcode = 2#u16 → k = info) ∧
-    (start < k → k ≤ info → m.code.val[k].opcode ≠ beam.opcodes.OP_LABEL)
+    (start < k → k ≤ info → m.code.val[k].opcode ≠ beam.opcodes.OP_LABEL) ∧
+    (start < k → k < info → LiftF0Rows.LineOp m.code.val[k].opcode)
+
+private theorem range_step_lines {start info k : Usize} {op : U16} {ok3 ok4 : Bool}
+    (h4 : (if start < k then
+        (if k < info then (do let b ← ssa.program.line_op op; if b then ok ok3 else ok false) else ok ok3)
+      else ok ok3 : Result Bool) = ok ok4)
+    (t : ok4 = true) :
+    ok3 = true ∧ (start.val < k.val → k.val < info.val → LiftF0Rows.LineOp op) := by
+  subst t
+  split at h4
+  · rename_i lt1
+    split at h4
+    · rename_i lt2
+      obtain ⟨b, hb, h4⟩ := (bind_eq_ok _ _ _).mp h4
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h4; cases Result.ok_injective h4
+      · simp only [↓reduceIte] at h4
+        exact ⟨Result.ok_injective h4, fun _ _ => LiftF0Rows.line_op_true hb⟩
+    · rename_i ge
+      exact ⟨Result.ok_injective h4, fun _ lt => absurd lt (by have : ¬ k.val < info.val := ge; omega)⟩
+  · rename_i ge
+    exact ⟨Result.ok_injective h4, fun lt => absurd lt (by have : ¬ start.val < k.val := ge; omega)⟩
 
 private theorem range_step {start info k : Usize} {op : U16} {ok2 ok3 : Bool}
     (h2 : (if op = beam.opcodes.OP_FUNC_INFO then (if k != info then ok false else ok true)
@@ -420,12 +448,15 @@ private theorem range_loop {m : beam.BeamModule} {start info stop : Usize} {r : 
       obtain ⟨kIn, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbi
       obtain ⟨ok2, h2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
       obtain ⟨ok3, h3, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨ok4, h4, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
       obtain ⟨k1, hk1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
       obtain rfl := Result.ok_injective stepped
       have kv := BeamcProofs.Ssa.add1_ok _ _ hk1
       dsimp only [flow]
       intro t
-      have here := range_step h2 h3 t
+      obtain ⟨t3, lines⟩ := range_step_lines h4 t
+      have here := range_step h2 h3 t3
+      have here : InRange m start.val info.val k.val kIn := ⟨here.1, here.2, lines⟩
       refine ⟨by omega, fun k' hk' a b => ?_⟩
       rcases Nat.lt_or_ge k' k.val with l | g
       · exact held k' hk' a l

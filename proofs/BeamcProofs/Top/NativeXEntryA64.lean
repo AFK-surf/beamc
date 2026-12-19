@@ -1,4 +1,5 @@
 import BeamcProofs.Top.NativeFrameA64
+import BeamcProofs.Sim.MachEvXShiftOps
 
 /-!
 # The x-entry stub on AArch64 (MACHEV-XENTRY-ARGS)
@@ -266,10 +267,12 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have ra : prog.retAddr ms.func (ms.m.pc + 1) = BitVec.ofNat 64 (x.pc + 4) := by
     rw [← next]; simp [opAddrOf]
   let m₁ := a64CallM ms.m (prog.consts f) (prog.retAddr ms.func (ms.m.pc + 1))
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => xWord mabi ms i
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have room' : ms.stackLo.toNat + Arch.a64.raPush ≤ (ms.m.regs Arch.a64.spReg).toNat := room
   have edge := MachEvStep.callInd (arch := Arch.a64) (abi := mabi) (tbl := tbl)
     (runtime := runtime) running hop hfun inb room' (a64CallM_post ms.m _ _) xpost
@@ -280,7 +283,8 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have r28 : m₁.regs 28 = ms.proc.ctxAddr := by
     simp only [m₁, a64CallM]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_laneA64 (reds := reds) (abi := abi) (relocs := relocs)
-    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW) (fun _ _ => rfl)
+    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW)
+    (fun i hi => by simp only [xW]; rw [xWord_lt (by have := stub.2.1; omega)]; rfl)
   have sp' : m'.regs 31 = ms.m.regs 31 := by
     rw [xentryState_keep (by simp [Arch.a64])]
     simp [m₁, a64CallM, Function.update]
@@ -360,17 +364,20 @@ theorem tailIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
     rw [codeAt_head hc] at hf; cases hf
     rw [hd] at hd'; cases hd')
   let m₁ := a64TailM ms.m (prog.consts f)
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => xWord mabi ms i
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms []
       { ms with m := m', func := f, entered := false } :=
     MachEvStep.tailInd running hop hfun inb (a64TailM_post ms.m _) xpost
   have regs1 : RegsRel m₁ x₁ := a64TailM_rel _ regs flagless
   have r28 : m₁.regs 28 = ms.proc.ctxAddr := rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_laneA64 (reds := reds) (abi := abi) (relocs := relocs)
-    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW) (fun _ _ => rfl)
+    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW)
+    (fun i hi => by simp only [xW]; rw [xWord_lt (by have := stub.2.1; omega)]; rfl)
   have sp' : m'.regs 31 = ms.m.regs 31 := by
     rw [xentryState_keep (by simp [Arch.a64])]; rfl
   have rel2 : A64Rel mabi prog { ms with m := m', func := f, entered := false } y := by
@@ -400,5 +407,89 @@ theorem tailIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
     rw [sp']; exact facts.2.2
   exact xentry_exitA64 quiet pcOf hc noSite det step₀ hlane edge
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
+
+/-- **Blocks laid end to end run within their words** (AArch64): each block's words implement its
+effect (`BlockInA64`, always enabled). -/
+theorem a64_blocks_run {code : List Std.U8} :
+    ∀ (blocks : List (List (BitVec 32) × (MState → MState))) (p : Nat) (s : A64St) (m : MState),
+      (∀ b ∈ blocks, BlockInA64 b.1 b.2) →
+      CodeAt code p (blocks.flatMap (·.1)) → s.pc = p → RegsRel m s →
+      ∃ s', RunWithin (a64LTS code) A64St.pc p (p + 4 * (blocks.flatMap (·.1)).length) s s' ∧
+        s'.pc = p + 4 * (blocks.flatMap (·.1)).length ∧
+        RegsRel (blocks.foldl (fun m b => b.2 m) m) s'
+  | [], p, s, m, _, _, hp, rel => ⟨s, by simpa [hp] using RunWithin.refl (L := a64LTS code) (pcOf := A64St.pc) (lo := s.pc) (hi := s.pc) s, by simp [hp], rel⟩
+  | b :: rest, p, s, m, hb, hc, hp, rel => by
+    simp only [List.flatMap_cons] at hc
+    obtain ⟨hc1, hc2⟩ := codeAt_append hc
+    obtain ⟨s1, run1, pc1, rel1⟩ := hb b (List.mem_cons_self ..) code p s m hc1 hp rel trivial
+    obtain ⟨s2, run2, pc2, rel2⟩ :=
+      a64_blocks_run rest (p + 4 * b.1.length) s1 (b.2 m) (fun b' h => hb b' (List.mem_cons_of_mem _ h))
+        hc2 pc1 rel1
+    refine ⟨s2, ?_, ?_, ?_⟩
+    · simp only [List.flatMap_cons, List.length_append]
+      have := (run1.mono (Nat.le_refl _) (show p + 4 * b.1.length ≤ p + 4 * (b.1.length + (rest.flatMap (·.1)).length) by omega)).trans
+        (run2.mono (show p ≤ p + 4 * b.1.length by omega) (by omega))
+      simpa [Nat.mul_add, Nat.add_assoc] using this
+    · simp only [List.flatMap_cons, List.length_append]; rw [pc2]; ring
+    · simpa [List.foldl_cons] using rel2
+
+/-- **The x-entry stub's run past the argument registers** (AArch64, `8 ≤ n`): the eight loads,
+then the shift loop's blocks (`sblocks`, each a `BlockInA64` of its op, the ops `shiftOps` with
+`x28` / `x17` / `x15`), then `b` to `target`; the state relates `shiftRun` of `xentryState`. -/
+theorem xentry_withinA64_shift {x₁ : A64St} {m₁ : MState} {ctx : BitVec 64}
+    {xWords : Nat → BitVec 64} {wOf : Nat → BitVec 32} {wb : BitVec 32} {d : BitVec 26}
+    {target : Nat} (sblocks : List (List (BitVec 32) × mach.MachOp)) (c : MachEv.ShiftCfg) (k : Nat)
+    (hw : XLoadWords mabi 8 wOf)
+    (hsb : ∀ e ∈ sblocks, BlockInA64 e.1 (effOp e.2))
+    (hops : sblocks.map (·.2) = MachEv.shiftOps c 28#u8 17#u8 15#u8 k)
+    (hc0 : c.b = 28 ∧ c.s0 = 17 ∧ c.s1 = 15)
+    (hc : CodeAt code x₁.pc ((List.range 8).map wOf ++ sblocks.flatMap (·.1) ++ [wb]))
+    (hdb : decodeA64 wb = some (.branch false d))
+    (tgt : brTarget (x₁.pc + 4 * 8 + 4 * (sblocks.flatMap (·.1)).length) d.toInt = some target)
+    (regs : RegsRel m₁ x₁) (r28 : m₁.regs 28 = ctx)
+    (xw : ∀ i < 8, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xWords i) :
+    ∃ y, RunWithin (a64LTS code) A64St.pc x₁.pc
+        (x₁.pc + 4 * 8 + 4 * (sblocks.flatMap (·.1)).length + 4) x₁ y ∧
+      y.pc = target ∧
+      RegsRel (MachEv.shiftRun c k (xentryState Arch.a64 xWords 8 m₁)) y := by
+  obtain ⟨hcLS, hcB⟩ := codeAt_append hc
+  obtain ⟨hcL, hcS⟩ := codeAt_append hcLS
+  simp only [List.length_map, List.length_range, List.length_append] at hcS hcB
+  have r0 : RegsRel (xentryState Arch.a64 xWords 0 m₁) x₁ := by
+    have : xentryState Arch.a64 xWords 0 m₁ = m₁ := by
+      simp only [xentryState, List.take_zero, List.not_mem_nil, if_false]
+    rw [this]; exact regs
+  obtain ⟨s, run1, pc1, rel1⟩ := a64_xloads hw (le_refl _) hcL r28 xw _ 0 x₁ rfl (by omega) (by simp) r0
+  let blocks := sblocks.map (fun e => (e.1, effOp e.2))
+  have hfm : blocks.flatMap (·.1) = sblocks.flatMap (·.1) := by simp [blocks, List.flatMap_map]
+  have hfold : ∀ m, blocks.foldl (fun m b => b.2 m) m = MachEv.shiftRun c k m := by
+    intro m
+    simp only [blocks, List.foldl_map]
+    rw [← MachEv.shiftOps_fold c (b := 28#u8) (s0 := 17#u8) (s1 := 15#u8) (by rw [hc0.1]; rfl)
+      (by rw [hc0.2.1]; rfl) (by rw [hc0.2.2]; rfl), ← hops, List.foldl_map]
+  have hb : ∀ b ∈ blocks, BlockInA64 b.1 b.2 := by
+    intro b hmem
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hmem
+    exact hsb e he
+  obtain ⟨s2, run2, pc2, rel2⟩ :=
+    a64_blocks_run blocks (x₁.pc + 4 * 8) s _ hb (by rw [hfm]; exact hcS) pc1 rel1
+  rw [hfm] at run2 pc2
+  rw [hfold] at rel2
+  let y : A64St := { s2 with pc := target }
+  have hfb : fetch32 code s2.pc = some wb := by
+    rw [pc2, show x₁.pc + 4 * 8 + 4 * (sblocks.flatMap (·.1)).length =
+      x₁.pc + 4 * (8 + (sblocks.flatMap (·.1)).length) by ring]; exact codeAt_head hcB
+  have hexb : ExecA64 s2 (.branch false d) y := ExecA64.branch (by rw [pc2]; exact tgt)
+  have stepb : (a64LTS code).step s2 none y := a64_step hfb hdb hexb
+  have run3 : RunWithin (a64LTS code) A64St.pc x₁.pc
+      (x₁.pc + 4 * 8 + 4 * (sblocks.flatMap (·.1)).length + 4) s2 y := by
+    refine .step (by rw [pc2]; omega) (by rw [pc2]; omega) stepb ?_
+      (RunWithin.refl (L := a64LTS code) (pcOf := A64St.pc) y)
+    rintro e u ⟨-, w', i', hf', hd', hex'⟩
+    rw [hfb] at hf'; cases hf'
+    rw [hdb] at hd'; cases hd'
+    exact a64_exec_det hex' hexb (by rintro ⟨_, _, h, _⟩; cases h)
+  refine ⟨y, ?_, rfl, rel2⟩
+  exact ((run1.mono (Nat.le_refl _) (by omega)).trans (run2.mono (by omega) (by omega))).trans run3
 
 end BeamcProofs.Top

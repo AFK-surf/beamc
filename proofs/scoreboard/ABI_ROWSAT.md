@@ -51,6 +51,7 @@ Scope clauses used below (not gaps of a row, recorded once):
 | | `erlang:load_nif/2`, library not built in / function not admitted | — | S2 | certified gate `nif::load_certified` / `gated_nif` + `check_gated` → `fatal::gated` `_exit(78)` (#1594 E3): a `Halts` end, not a `RowSat` successor | — |
 | `thunk applyMfaPacked` — osBody(collects, mayExit, writes exc*, liveX 0 [K2]), `.applyMfa` | builtin returned `v` (`x0 := v`, `retReg := xret`) | **no (P0#2)** while liveX = arity | yes | `exports.rs:1404-1453` (`run_bif_xregs`, `x_regs[0] = result` `:1427`); K2 `liveX := 0` and the fix (xReg ∈ `osBodyWrites`) both drop x0 from the roots | fixed (K2 + V2; kept both: K2's `liveX := 0` states the builtin arguments are no roots, V2's filter is the general rule) |
 | | builtin raised `e` (stale exception present) | **no (P0#3)** | yes | as bifDirect raised; `retReg := 0`, `ExcOf` | fixed |
+| | `erlang:nif_error/1` (NIF-ERROR batch): always the raised branch, `error:Reason` | — | yes | `b_nif_error` `bif.rs:2985-2987` (`Err(Exc::error(a[0]))`, `Reason` by reference); the failure branch `exports.rs:1238-1242` → `attach_bif_stacktrace` (`:1295-1375`) allocates the BIF frame (fixed size, none at `backtrace_depth` 0, `:1340`) and sets `exc_trace` to that frame's tuple (`:1373`), not NIL as `Raise` does: both reach the model only through `abi.traceRepr`; `retReg := 0`, `ExcOf` (`Sim/MachEv.lean:867-875`). Never the returned branch | — |
 | | export `entry` (`retReg := entry`, args kept) | yes | yes | `RowSem.applyMfa` export branch keeps `x_i`, `i < arity`; `collect_at_call(p, arity)` relocates them (`gc.rs:1352`, `exports.rs:1507`) | — |
 | | no export, not a builtin (`error:undef`) | **no** (`exportOf = none` ⇒ `False`) | **no** | `resolve_call` raises `undef` | out of the narrow build: the certified tail MFA targets are F0 builtins (`tailMfaRow` / `isF0Builtin`, `Sim/F0/CertCheck.lean:1400`). Widening: add a raised branch |
 | | `arity > xRegs` (args in `x_extra`) | **no** | **no** | `RowSem.applyMfa` `arity ≤ abi.xRegs` | out of scope (F0: arity ≤ X bank, CALL-ARITY-BELOW) |
@@ -99,7 +100,7 @@ stack bytes the runtime may write (looser: those save slots), and the non-root C
 object's row (`SavedCsrMask`, what the collector reads). On F0 / objF0 `s.frames = []` at every
 call (`machRoots_frames_nil`), so the table above is unchanged. SF's machev-probe verdicts on this
 head equal main's (#1586 changes no Rust; `RowExport` prints main's `rows.json`); its C3 / C8 CSR
-root set moves to the save-slot reading after merge (TCB_UNTESTED `U-RT-GC`, owner SF).
+root set moves to the save-slot reading after merge; the runtime side is decided on hello88's run by machev-probe C10 (save slots and restores) and C21 (every stack-slot and register-held root across a collection), which closed TCB_UNTESTED `U-RT-GC` (SF).
 
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).

@@ -422,7 +422,7 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callImport modAtom funAtom args mode =>
     match args.mapM (Operand.read s.frame.regs) with
-    | some values => callExt runtime p.exports s modAtom funAtom values mode
+    | some values => callExt runtime p.exports p.funs s modAtom funAtom values mode
     | none => .stuck
   | .callClosure funOperand args mode =>
     match funOperand.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with
@@ -431,7 +431,7 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
   | .callApply modOperand funOperand args mode =>
     match modOperand.read s.frame.regs, funOperand.read s.frame.regs,
           args.mapM (Operand.read s.frame.regs) with
-    | some modVal, some funVal, some values => apply runtime p.exports s modVal funVal values mode
+    | some modVal, some funVal, some values => apply runtime p.exports p.funs s modVal funVal values mode
     | _, _, _ => .stuck
   | .recvWait resume timeout =>
     match timeout.read s.frame.regs with
@@ -618,7 +618,7 @@ carry over to `nif_start` rows. -/
 theorem nifCall_eq_execTerm (runtime : Runtime World) (p : Program) (s : State World)
     (modAtom funAtom : Nat) (values : List FullVal) :
     nifCall runtime s modAtom funAtom values =
-      execTerm runtime { p with exports := nifExports } s
+      execTerm runtime { p with exports := nifExports, funs := nifFuns } s
         (.callApply (.constant (.atom modAtom)) (.constant (.atom funAtom))
           (values.map .constant) .tail) := by
   have reads : (values.map Operand.constant).mapM (Operand.read s.frame.regs) = some values := by

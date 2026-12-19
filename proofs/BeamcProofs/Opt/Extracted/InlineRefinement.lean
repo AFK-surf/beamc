@@ -93,6 +93,11 @@ structure EnterSite (runtime : Runtime World) (source target : Program)
   arguments : List FullVal
   sourceReads : (out.args.val.map (CoreToFullSsa.operand sourceEntry)).mapM (Operand.read s.frame.regs) =
     some arguments
+  /-- An inlined import call is not `erlang:apply/2,3` (which `invokeExport` unwraps instead of
+  entering the export; the inliner refuses it by name, `InlineGuard`). -/
+  notApply : ∀ m n dsts, CoreToFullSsa.codeAt source s =
+      some (.control (.callImport m n (out.args.val.map (CoreToFullSsa.operand sourceEntry)) (.keepMany dsts))) →
+    runtime.isApply m n arguments.length = false
   targetFn : ssa.SsaFunction
   targetRow : ssa.SsaBlock
   targetBase : Nat
@@ -121,7 +126,7 @@ theorem EnterSite.match {runtime : Runtime World} {source target : Program}
     {s t : State World} (site : EnterSite runtime source target out related s t) :
     MatchStep (step runtime source) related s (step runtime target t) := by
   obtain ⟨saved, entered, sourceStep, point, regs, stack, continuation⟩ :=
-    site.call.enter runtime site.sourceReads
+    site.call.enter runtime site.sourceReads site.notApply
   have targetStep := jump_step runtime target t site.targetCode site.targetReads
   have notBack := Nat.not_le_of_lt site.targetForward
   have noCharge : charge runtime.sliceReds t.process.reds 0 = ([], t.process.reds) := by

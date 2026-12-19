@@ -123,6 +123,9 @@ def Stmt.nativeMachEv : Prop :=
     -- with the compiler's BIF-first reading on them (`R-RT-BIFTABLE`, `LoadsImage.bifTable`)
     model.link.names = obj.atoms →
     Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names →
+    -- beamrt interns after the loader's table and reads names through it (`LoadsImage.interned`,
+    -- META-RT; the headline's `interned`): the source unwraps `erlang:apply/2,3` by these names
+    model.InternedAtomsAgree →
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)

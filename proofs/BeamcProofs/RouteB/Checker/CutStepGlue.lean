@@ -1,12 +1,16 @@
 import BeamcProofs.RouteB.Checker.CutCompose
 import BeamcProofs.CertCheck.CutChecked
+import BeamcProofs.CertCheck.WalkGcStep
+import BeamcProofs.CertCheck.ApplyGcSpec
 
 /-!
-# `CutPremises.step_glue` for the cut hop's `Checked` instance (LV)
+# `CutPremises.step` for the cut hop's `Checked` instance (LV)
 
-`CutCompose.StepOb` and `CutChecked.StepOb` are the same statement; `stepGlue_cut` gives
-`CutPremises.step_glue` for `cutChecked` from `stepOb_cut` (its named premises `GcGrows`,
-`StepHop`, `StepSrc`), whatever the five source propositions are.
+`CutCompose.StepOb` and `CutChecked.StepOb` are the same statement. `stepGlue_cut` gives
+`CutPremises.step` for `cutChecked` from `stepOb_cut`, whose named premises are `GcGrows`,
+`StepHop` and `StepSrc`. `GcGrows` is proved here (`gcGrows`, from V2's `applyGc_grow` and
+`gcBoundary_grow`); `StepHop` and `StepSrc` are the rows CUT-P-STEP-HOP / CUT-P-STEP-SRC
+(`proofs/scoreboard/CUT_COMPOSE_PREMISES.jsonl`), and nothing else is assumed for the step.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutStepGlue
@@ -17,16 +21,27 @@ open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
+/-- Some machine reads; `applyGc_grow` / `gcBoundary_grow` hold for any. -/
+private def reads0 : BeamcProofs.SsaSym.W.Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
+
+/-- **`GcGrows` holds** (closes BARRIER-GC-GROWS): a collection (`apply_gc`) and a collection
+boundary (`gc_boundary`) only grow the arena, by `WalkGcStep.applyGc_grow` and
+`ApplyGcSpec.gcBoundary_grow` (main). -/
+theorem gcGrows : GcGrows :=
+  ⟨fun _ _ _ _ _ _ _ _ h => BeamcProofs.CertCheck.WalkGcStep.applyGc_grow reads0 h,
+   fun _ _ _ _ _ _ _ _ h =>
+     have g := BeamcProofs.CertCheck.ApplyGcSpec.gcBoundary_grow reads0 h
+     ⟨g.1, g.2⟩⟩
+
+/-- **The step obligation of the cut hop** from `StepHop` and `StepSrc` (`stepOb_cut` with
+`gcGrows`). -/
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
     {M : Nat} {cutRank : Nat → Nat}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (gcG : GcGrows) (hop : StepHop X mabi paths)
-    (src : StepSrc X mabi paths Exit)
-    {WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop} :
-    WalkCoh → Barrier → SrcWalk → Decide → Segprod → Callee →
-      BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank Exit) :=
-  fun _ _ _ _ _ _ => stepOb_cut gcG hop src
+    (hop : StepHop X mabi paths) (src : StepSrc X mabi paths Exit) :
+    BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank Exit) :=
+  stepOb_cut gcGrows hop src
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
 
@@ -39,20 +54,17 @@ open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
-/-- **`CutPremises` for the cut hop** with `step_glue` discharged by `stepGlue_cut`: every other
-field is still an explicit argument (the open rows of the 12-17 premise table; none is assumed
-proved). -/
+/-- **`CutPremises` for the cut hop** with `step` discharged by `stepGlue_cut`: its only inputs
+for the step are `StepHop` and `StepSrc` (rows CUT-P-STEP-HOP / CUT-P-STEP-SRC); every other
+field is still an explicit argument (the open rows of the premise table; none is assumed proved). -/
 theorem cutPremises_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
-    {WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop}
-    (gcG : GcGrows) (hop : StepHop X mabi paths) (src : StepSrc X mabi paths Exit)
+    (hop : accepted → StepHop X mabi paths) (src : accepted → StepSrc X mabi paths Exit)
     (rank : accepted → RankOb (cutChecked X mabi paths M cutRank Exit))
     (determined : accepted → DeterminedOb (cutChecked X mabi paths M cutRank Exit))
     (start : accepted → StartOb (cutChecked X mabi paths M cutRank Exit))
-    (walk_coh : accepted → WalkCoh) (barrier : accepted → Barrier) (src_walk : accepted → SrcWalk)
-    (decide : accepted → Decide) (segprod : accepted → Segprod) (callee : accepted → Callee)
     (exit_final : accepted → ExitFinalOb (cutChecked X mabi paths M cutRank Exit))
     (ends : accepted → EndsOb X.arch mabi X.prog X.tbl X.runtime X.code
       (cutChecked X mabi paths M cutRank Exit))
@@ -63,18 +75,17 @@ theorem cutPremises_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (guard : accepted → GuardOb X.arch mabi X.prog X.tbl X.runtime X.code
       (cutChecked X mabi paths M cutRank Exit)) :
     CutPremises accepted X.arch mabi X.prog X.tbl X.runtime X.code cert
-      (cutChecked X mabi paths M cutRank Exit) WalkCoh Barrier SrcWalk Decide Segprod Callee :=
-  ⟨rank, determined, start, walk_coh, barrier, src_walk, decide, segprod, callee,
-    stepGlue_cut gcG hop src, exit_final, ends, boot, dead, guard⟩
+      (cutChecked X mabi paths M cutRank Exit) :=
+  ⟨rank, determined, start, fun acc => stepGlue_cut (hop acc) (src acc), exit_final, ends, boot,
+    dead, guard⟩
 
 /-- **`CutSound` for the cut hop** from `cutPremises_cut` (`cutSound_of`). -/
 theorem cutSound_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
-    {WalkCoh Barrier SrcWalk Decide Segprod Callee : Prop}
     (P : CutPremises accepted X.arch mabi X.prog X.tbl X.runtime X.code cert
-      (cutChecked X mabi paths M cutRank Exit) WalkCoh Barrier SrcWalk Decide Segprod Callee) :
+      (cutChecked X mabi paths M cutRank Exit)) :
     CutSound accepted X.arch mabi X.prog X.tbl X.runtime X.code cert :=
   cutSound_of P
 

@@ -15,8 +15,8 @@ The checker half of the walk's `Gc` step, from `apply_gc`'s acceptance (`ApplyGc
   word); tags / terms / sizes only of held nodes; no flags;
 * (heap register, `room > 0`) a read of the heap register (an `SStep`) and the new heap region.
 
-What the machine's collection did is `GcMach` (P3's production lemma from `MachEv.Relocated`
-and the safepoint's roots / saved locations); the new heap region is E2-ROOM (L1); every memory
+What the machine's collection did is `GcMach` (P3's production lemma from the runtime row's
+`MachEv.Relocated` and `RelocFn` (the word function `g`) and the safepoint's roots / saved locations); the new heap region is E2-ROOM (L1); every memory
 root is 8 bytes wide (the Gc producer, segprod T6); the CSR home slots are GC-stable
 (`HomesStable`: `csr_home_nodes` builds them as `SpEntry + off`).
 -/

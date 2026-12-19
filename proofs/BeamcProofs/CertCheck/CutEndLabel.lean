@@ -129,7 +129,12 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     refine ⟨(fun _ _ _ _ he => by cases he), fun _ => ?_⟩
     try simp only at h
     peel_bind h
-    ok_inj h; exact h.2.2.2.2.symm
+    peel_bind h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; exact h.2.2.2.2.symm
+    · peel_bind h
+      ok_inj h; exact h.2.2.2.2.symm
   | End _ e =>
     simp only at h; ok_inj h <;> simp at h
   | Bad x =>
@@ -249,6 +254,19 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Barrier
     rename_i op imm args hk
+    split at h
+    · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
+      peel_bind h as ⟨a0, ar0, st0⟩
+      peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
+      split at h
+      · peel_bind h
+        peel_bind h
+        (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h
@@ -354,6 +372,19 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
   · -- Barrier
     rename_i op imm args hk
+    split at h
+    · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
+      peel_bind h as ⟨a0, ar0, st0⟩
+      peel_bind h
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
+      split at h
+      · peel_bind h
+        peel_bind h
+        (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h
@@ -458,6 +489,19 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Barrier
     rename_i op imm args hk
+    split at h
+    · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
+      peel_bind h as ⟨a0, ar0, st0⟩
+      peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      peel_bind h as ⟨b0, ar0b, st0b⟩
+      change (if b0 = true then _ else _) = _ at h
+      split at h
+      · peel_bind h
+        peel_bind h
+        (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h

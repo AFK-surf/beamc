@@ -111,7 +111,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
           simp only [InWord, ctxAt] at hpin hst; omega
       · exact hout ⟨by omega, by omega⟩
   · rw [if_pos hcol]
-    refine ⟨sem.reloc, fun r hr hn => ?_⟩
+    refine ⟨sem.reloc, sem.relocFn, fun r hr hn => ?_⟩
     have h31 : r ≠ 31 := by
       have hr' : r ∈ [19, 20, 21, 22, 23, 24, 25] := hr
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr'; omega
@@ -119,6 +119,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_neg h31]
     exact keep r (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hr, by simpa using hn⟩))
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins⟩
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
+      sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim
