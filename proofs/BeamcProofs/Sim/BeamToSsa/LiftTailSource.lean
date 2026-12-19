@@ -616,24 +616,22 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
   | some duration =>
     dsimp only
     split
-    · exact related.jump runtime resume
-    · split
-      · exact .next ⟨related.advance.frame, rfl, related.stack⟩
-      · cases waited : runtime.wait folded.process.world folded.process.pid duration with
-        | mk outcome world =>
-          have outcomeEq := congrArg Prod.fst waited
-          have worldEq := congrArg Prod.snd waited
-          rw [outcomeEq, worldEq]
-          cases outcome with
-          | arrived messages => exact ((related.withProcess _).jump runtime resume).prepend [_]
-          | timedOut =>
-            dsimp only
-            by_cases valid : duration.isSome = true
-            · simp only [ite_eq_left valid]
-              exact .next (related.advance.withProcess _)
-            · simp only [ite_eq_right valid]
-              exact .blocked (related.withProcess _)
-          | blocked => exact .blocked (related.withProcess _)
+    · exact .next ⟨related.advance.frame, rfl, related.stack⟩
+    · cases waited : runtime.wait folded.process.world folded.process.pid duration with
+      | mk outcome world =>
+        have outcomeEq := congrArg Prod.fst waited
+        have worldEq := congrArg Prod.snd waited
+        rw [outcomeEq, worldEq]
+        cases outcome with
+        | arrived messages => exact ((related.withProcess _).jump runtime resume).prepend [_]
+        | timedOut =>
+          dsimp only
+          by_cases valid : duration.isSome = true
+          · simp only [ite_eq_left valid]
+            exact .next (related.advance.withProcess _)
+          · simp only [ite_eq_right valid]
+            exact .blocked (related.withProcess _)
+        | blocked => exact .blocked (related.withProcess _)
 
 private theorem match_closure_execution {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {raw folded : State World} {fn : FullBeam.Src} {args : List FullBeam.Src}

@@ -515,8 +515,7 @@ def finishCaughtCall (s : State World) (handler : Handler) :
 def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
   match timeoutValue runtime value with
   | some (some ticks) =>
-    if s.process.mailbox.peek.isSome then false
-    else if ticks = 0 then true
+    if ticks = 0 then true
     else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
       | .timedOut => true
       | _ => false

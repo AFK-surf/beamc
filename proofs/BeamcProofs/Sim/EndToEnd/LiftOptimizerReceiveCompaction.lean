@@ -135,47 +135,34 @@ private theorem compacted_exec_wait (runtime : Runtime World) (before after : Pr
         relocateReceiveStep edge.after.target newPc ((FullSsa.execEdge runtime next edge.before).prepend trace) := by
     exact compacted_receive_transfer runtime next (newPc + 1) newPc
       ⟨edge.before, edge.after, edge.bindings, by rw [atNext]; exact edge.direction⟩ trace
-  by_cases ready : state.process.mailbox.peek.isSome
-  · have expiry : waitExpires runtime state value = false := by
-      cases ticks <;> simp [waitExpires, valid, ready]
-    have left : waitTimeout runtime state state.advance.frame.point.pc value =
-        .next [] state.advance := by
-      simp [waitTimeout, valid, ready, jump, State.atPc, State.advance]
-    have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-        .next [] (state.atPc newPc).advance := by
-      simp [waitTimeout, valid, ready, jump, State.atPc, State.advance]
-    have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
-    simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
-      expiry, sameExpiry, beforeResume, afterResume]
-    exact transfer state.advance rfl []
-  · by_cases zero : ticks = some 0
-    · subst ticks
-      simp [execWait, waitTimeout, waitExpires, valid, ready, relocateReceiveStep, State.atPc, State.advance]
-    · rcases wait : runtime.wait state.process.world state.process.pid ticks with ⟨outcome, world⟩
-      cases outcome with
-      | blocked =>
-        simp [execWait, waitTimeout, valid, ready, zero, wait, relocateReceiveStep, State.atPc]
-      | timedOut =>
-        cases ticks <;>
-          simp [execWait, waitTimeout, valid, ready, zero, wait, waitExpires, relocateReceiveStep,
-            State.atPc, State.advance]
-      | arrived messages =>
-        have expiry : waitExpires runtime state value = false := by
-          cases ticks <;> simp_all [waitExpires]
-        have left : waitTimeout runtime state state.advance.frame.point.pc value =
-            .next [.evYield] (recvArrivedState state messages world) := by
-          simp [waitTimeout, valid, ready, zero, wait, jump, State.atPc, State.advance,
-            recvArrivedState, TracedStep.prepend]
-        have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-            .next [.evYield] (recvArrivedState (state.atPc newPc) messages world) := by
-          simp [waitTimeout, valid, ready, zero, wait, jump, State.atPc, State.advance,
-            recvArrivedState, TracedStep.prepend]
-        have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
-        change before.fetch (recvArrivedState state messages world).frame.point = _ at beforeResume
-        change after.fetch (recvArrivedState (state.atPc newPc) messages world).frame.point = _ at afterResume
-        simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
-          expiry, sameExpiry, beforeResume, afterResume]
-        exact transfer (recvArrivedState state messages world) rfl [.evYield]
+  by_cases zero : ticks = some 0
+  · subst ticks
+    simp [execWait, waitTimeout, waitExpires, valid, relocateReceiveStep, State.atPc, State.advance]
+  · rcases wait : runtime.wait state.process.world state.process.pid ticks with ⟨outcome, world⟩
+    cases outcome with
+    | blocked =>
+      simp [execWait, waitTimeout, valid, zero, wait, relocateReceiveStep, State.atPc]
+    | timedOut =>
+      cases ticks <;>
+        simp [execWait, waitTimeout, valid, zero, wait, waitExpires, relocateReceiveStep,
+          State.atPc, State.advance]
+    | arrived messages =>
+      have expiry : waitExpires runtime state value = false := by
+        cases ticks <;> simp_all [waitExpires]
+      have left : waitTimeout runtime state state.advance.frame.point.pc value =
+          .next [.evYield] (recvArrivedState state messages world) := by
+        simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
+          recvArrivedState, TracedStep.prepend]
+      have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
+          .next [.evYield] (recvArrivedState (state.atPc newPc) messages world) := by
+        simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
+          recvArrivedState, TracedStep.prepend]
+      have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
+      change before.fetch (recvArrivedState state messages world).frame.point = _ at beforeResume
+      change after.fetch (recvArrivedState (state.atPc newPc) messages world).frame.point = _ at afterResume
+      simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
+        expiry, sameExpiry, beforeResume, afterResume]
+      exact transfer (recvArrivedState state messages world) rfl [.evYield]
 
 /-- A linked production LOOP_REC still records the same message and flag,
 then takes the same presence arm with the same edge bindings and charge. -/
