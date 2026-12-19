@@ -1,6 +1,5 @@
 import BeamcProofs.CertCheck.CutStart
 import BeamcProofs.CertCheck.SrcTrace
-import BeamcProofs.CertCheck.CohAtFTmp
 import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
 
