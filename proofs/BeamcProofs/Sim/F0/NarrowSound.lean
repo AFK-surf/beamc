@@ -66,6 +66,8 @@ structure ProgChecked (arch : Arch) (prog : Prog) (cert : Cert) (p : ssa.SsaProg
     (code : FullSsa.Program) (atoms : List String) (fns : List ssa.SsaFunction)
     (thunkOf : Nat → Option ThunkKind) (unpack : BitVec 64 → Option (Nat × Nat × Nat)) : Prop where
   funcs : ∀ g fc, cert.funcs g = some fc → FuncChecked arch prog p atoms fns g fc
+  /-- No dense jump-table dispatch (MACHEV-JUMP-TABLE; the strict check refuses jump tables). -/
+  noDense : ∀ f pc, prog.denseAt f pc = none
   total : ∀ g, g < prog.funcs.length → ∃ fc, cert.funcs g = some fc
   /-- No frame past the program's functions (`InstanceOf.frameSize`: `getD 0`). -/
   frameBeyond : ∀ g, prog.funcs.length ≤ g → prog.frameSize g = 0
@@ -134,7 +136,7 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
     subst harch
     exact ⟨fx, rfl, fits, base, wf, ent, rows⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, pc.noDense⟩
   · show ∀ g fc, cert.funcs g = some fc → _
     intro g fc hfc
     obtain ⟨fx, -, fits, -, wf, -, -⟩ := sound g fc hfc

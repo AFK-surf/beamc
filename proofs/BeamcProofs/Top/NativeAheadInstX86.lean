@@ -52,7 +52,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 /-- `instX86` has the value fields of a run's instance, by definition. -/
 theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey} :
     InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) :=
-  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
 
 /-- A function an export resolves to is a selected function. -/
 theorem machFuncOfExport_lt {mach : mach.PhysMachProgram} {m f a g : Nat}

@@ -64,6 +64,10 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   `FuncCert.WellFormed`, so the pinned hand witnesses keep their certificates' fields (lead 12-17
   03:35, option (B)); consumer V5's `BifKeysF0.f0Builtin_of_hasKey`. -/
   certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome
+  /-- No dense jump-table dispatch (MACHEV-JUMP-TABLE): the strict check refuses a function with
+  jump tables (`certify`), and the program's tables are the selected program's
+  (`InstanceOf.denseTables`). -/
+  noDense : ∀ f pc, prog.denseAt f pc = none
 
 /-- **The hop's premises for a strictly checked program.** -/
 theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
@@ -80,7 +84,7 @@ theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   hv := f0_hv
   functional := f0_functional
   notNonValue := f0_notNonValue
-  pok := ⟨chk.labels, xretNotEntry⟩
+  pok := ⟨chk.labels, xretNotEntry, chk.noDense⟩
   fits := chk.fits
   certWf := chk.certWf
   entries := chk.entries
@@ -185,7 +189,7 @@ theorem machSim_no_xentry {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTabl
         prog.funcAt (m'.m.regs r.val) = none := by
   obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
   obtain ⟨-, -, -, -, noInd⟩ := hopGuard related'
-  obtain ⟨noCall, tail⟩ := noInd running
+  obtain ⟨noCall, tail, -⟩ := noInd running
   exact ⟨noCall, fun r h => by rw [tail r h]; exact xretNotEntry⟩
 
 /-- The edge form: from a reachable state no `MachEv` step is a `callInd` or a `tailInd` to a

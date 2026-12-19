@@ -273,5 +273,6 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
     have hb := F.trapAt _ _ hop
     rw [← rel.match_.1] at hb
     exact trap_planA64 quiet pcOf F.trapNoSite running hop hb
+  | jumpTable running hop hd => rw [(guard.2.2.2.2 running).2.2 _ hop] at hd; cases hd
 
 end BeamcProofs.Top

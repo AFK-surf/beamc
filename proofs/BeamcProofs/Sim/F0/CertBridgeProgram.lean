@@ -36,6 +36,11 @@ theorem certified_accepts_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
   obtain ⟨⟨v, cert⟩, hvc, hlv⟩ := bind_ok_iff.mp hlv
   try simp only at hlv
   unfold mach_verify.linear.certify at hlv
+  dsimp only at hlv
+  split at hlv
+  · have elv := Result.ok_injective hlv
+    subst elv
+    simp [mach_verify.linear.LinearVerdict.accepted] at h
   cases v with
   | Accepted a =>
     cases cert with
@@ -62,6 +67,35 @@ theorem certified_accepts_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
     have elv := Result.ok_injective hlv
     subst elv
     simp [mach_verify.linear.LinearVerdict.accepted] at h
+
+/-- `certify` refuses a function with jump tables (MACHEV-JUMP-TABLE), so an accepted function
+has none. -/
+theorem certified_accepts_noTables {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {target : BeamcCore.Opt.Target} {i : Usize} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ctx : Slice U64}
+    (h : mach_verify.linear.certified_accepts low i target mf ctx = .ok true) :
+    mf.jump_tables.val = [] := by
+  unfold mach_verify.linear.certified_accepts at h
+  obtain ⟨lv, hlv, h⟩ := bind_ok_iff.mp h
+  unfold mach_verify.linear.linear_check_certified at hlv
+  obtain ⟨⟨v, cert⟩, -, hlv⟩ := bind_ok_iff.mp hlv
+  try simp only at hlv
+  unfold mach_verify.linear.certify at hlv
+  dsimp only at hlv
+  by_contra hne
+  split at hlv
+  · have elv := Result.ok_injective hlv
+    subst elv
+    simp [mach_verify.linear.LinearVerdict.accepted] at h
+  · rename_i hc
+    apply hc
+    rw [bne_iff_ne]
+    intro e
+    have e' := congrArg UScalar.val e
+    apply hne
+    first
+      | simpa using e'
+      | exact List.eq_nil_of_length_eq_zero (by simpa using e')
 
 theorem strict_result_ok {i : Usize} {lv : mach_verify.linear.LinearVerdict}
     (h : mach_verify.linear.strict_result i lv = .ok (.Ok ())) :
@@ -166,8 +200,8 @@ theorem first_func_id_ok :
   simp [lift, Array.to_slice, Slice.len]
   simp only [c25, s1, bind_ok, s2]
 
-/-- **`check_program_strict` unfolded.** -/
-theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
+/-- **`check_program_strict` unfolded**, to the loop's accept test of every function. -/
+theorem check_program_strict_all {low : BeamcCore.Mach.lower_rt.LowProgram}
     {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
     {ctx : Slice U64}
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
@@ -175,7 +209,7 @@ theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
     mach.functions.val.length = low.functions.val.length ∧
     ctx.val.length = low.functions.val.length ∧
     ∀ (i : Usize) (hi : i.val < mach.functions.val.length),
-      FuncAccepted low target ctx i mach.functions.val[i.val] := by
+      mach_verify.linear.certified_accepts low i target mach.functions.val[i.val] ctx = .ok true := by
   unfold mach_verify.linear.check_program_strict at h
   obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
   rw [first_func_id_ok] at hi1
@@ -218,7 +252,7 @@ theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
     obtain ⟨pmf, hpmf, hca⟩ := c3 hb i (Nat.zero_le _) (by omega)
     obtain ⟨_, hpv⟩ := vec_index_ok hpmf
     subst hpv
-    exact certified_accepts_ok hca
+    exact hca
   · exfalso
     rw [if_neg hb] at h
     obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
@@ -234,5 +268,32 @@ theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
         .ok (mach_verify.linear.LinearVerdict.Accepted a) := hlv
     rw [hlv'] at hca
     simp [mach_verify.linear.LinearVerdict.accepted] at hca
+
+/-- **`check_program_strict` unfolded.** -/
+theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
+    {ctx : Slice U64}
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    low.functions.val.length ≤ 4294967271 ∧
+    mach.functions.val.length = low.functions.val.length ∧
+    ctx.val.length = low.functions.val.length ∧
+    ∀ (i : Usize) (hi : i.val < mach.functions.val.length),
+      FuncAccepted low target ctx i mach.functions.val[i.val] := by
+  obtain ⟨l0, l1, l2, acc⟩ := check_program_strict_all h
+  exact ⟨l0, l1, l2, fun i hi => certified_accepts_ok (acc i hi)⟩
+
+/-- **A strictly checked program has no jump tables** (MACHEV-JUMP-TABLE: `certify` refuses a
+function with jump tables). -/
+theorem check_program_strict_noTables {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
+    {ctx : Slice U64}
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    ∀ g (hg : g < mach.functions.val.length), mach.functions.val[g].jump_tables.val = [] := by
+  obtain ⟨-, -, -, acc⟩ := check_program_strict_all h
+  intro g hg
+  obtain ⟨i, hi⟩ : ∃ i : Usize, i.val = g :=
+    ⟨UScalar.ofNatCore g (by have := mach.functions.property; scalar_tac), rfl⟩
+  subst hi
+  exact certified_accepts_noTables (acc i hg)
 
 end BeamcProofs.Sim.F0.CertBridge
