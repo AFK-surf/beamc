@@ -243,7 +243,7 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   subst e9'
   dsimp only at blocks9
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  refine ⟨ids, mv, fv, av, loaded, _, _, _, nif, cont, is4, xRun, arityVal, mvEq, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨ids, mv, fv, av, loaded, _, y, y1, nif, cont, is4, xRun, arityVal, mvEq, ?_, ?_, ?_, ?_, ?_, ?_,
     nifVal, ?_, rfl, ?_, ?_⟩
   · rw [fvEq, types1]; simp
   · rw [avEq, types2, types1]; simp
