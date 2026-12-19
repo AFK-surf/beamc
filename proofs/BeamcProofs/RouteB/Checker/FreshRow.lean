@@ -20,9 +20,10 @@ register, a collection's rebuild, the flags / compare operands, and an **unpaire
 paired barrier results included, enter as `Val u` (`pair_results`, #1616), whose meaning is
 `V.val u`, never `V.fresh`. The source `Fresh` effect outputs (`opt_verify::sim`'s `Role::G`) belong
 to the SSA → SSA checker, not to this arena. So the global value layer `V` (the source denotation,
-P1) has no meaning at any key of this arena: **`SrcFreshNone`**, a named premise under P1's global
-`V` / EVENT-STEP row (lead 12-19 17:19), met by P1's definition of `V` (`V.fresh` defined only on
-source effect-output keys, none of which the cut route's arena holds). With it `FreshEffect` holds
+P1) needs no `Fresh` meanings: **`SrcFreshNone`** (`V.fresh = fun _ => none`, for every key, since
+the target's keys are counters a numeric source key could equal), a named premise under P1's global
+`V` / EVENT-STEP row (lead 12-19 17:19), met by P1 defining the cut route's `V` with `fresh`'s
+default. With it `FreshEffect` holds
 vacuously (`freshEffect_of_srcFreshNone`), whatever words `E.fresh` gives the target's keys
 (`Extend.Ex`'s `fv`: the register word, the call's returned word). BAR-RES-REPR (LV, #1986) carries
 the paired results through their `Val` nodes, so no `Fresh` key needs it.
@@ -64,21 +65,25 @@ theorem rowSem_fresh_of {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ 
       BeamcProofs.SsaSym.Ext.absNode] using hv
   exact h _ _ _ hT hd _ (hp.fresh _ _ hw)
 
-/-- **`SrcFreshNone`** (named premise, P1's global `V` / EVENT-STEP row): the value layer gives no
-`Fresh` key of the run's arena a meaning; every such key is the target walk's. -/
-def SrcFreshNone (T : Arena) (V : BeamcProofs.SsaSym.Env) : Prop :=
-  ∀ (i : Nat) (k : U32), T.nodes.val[i]? = some (.Fresh k) → V.fresh k.val = none
+/-- **`SrcFreshNone`** (named premise, P1's global `V` / EVENT-STEP row): the cut route's value layer
+has no `Fresh` meanings at all, `V.fresh = fun _ => none` (`SsaSym.Env.fresh`'s default). Stated for
+every key, not only the arena's: the target's `Fresh` keys are `ar.fresh()` counters, and a `V` that
+gave meanings to some numeric keys (the SSA → SSA checker's `Role::G` outputs) could collide with them
+(reviewer B P2 on #1997). The cut route needs none: its source values, paired barrier results
+included, are `Val u` (meaning `V.val u`). -/
+def SrcFreshNone (V : BeamcProofs.SsaSym.Env) : Prop :=
+  ∀ n, V.fresh n = none
 
 /-- **`FRESH-EFFECT` on a run of the cut route**: vacuous under `SrcFreshNone`. -/
 theorem freshEffect_of_srcFreshNone {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
-    (h : SrcFreshNone T V) : FreshEffect T E V := by
-  intro i k v hi hv
-  rw [h i k hi] at hv
+    (h : SrcFreshNone V) : FreshEffect T E V := by
+  intro i k v _ hv
+  rw [h k.val] at hv
   cases hv
 
 /-- **`WexpandSide`'s `Fresh` row on a run of the cut route.** -/
 theorem rowSem_fresh_of_run {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
-    {ρ : Nat → BitVec 64} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone T V)
+    {ρ : Nat → BitVec 64} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
     {lits : certcheck_word.Lits} {epoch : U32} : @RowSem T E V ρ lits epoch IsFresh :=
   rowSem_fresh_of hp (freshEffect_of_srcFreshNone h)
 
