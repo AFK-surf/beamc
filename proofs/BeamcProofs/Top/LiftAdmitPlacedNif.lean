@@ -1,10 +1,11 @@
 import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftNifStart
+import Batteries.Tactic.OpenPrivate
 
 /-! **The `placed` field of `nif_start` (179, NIFSTART-PLACED (b)).** A `-nifs` stub's `nif_start`
 lowers to one `nifStart` of the stub `M:F/A`. With no NIF loaded the source steps to the next
 instruction with no event and the placement continues as `LiftNifStart.placed_unloaded`'s local
-site; with one loaded the case is `PlacedInputs.nifStartLoaded` (NIFSTART-ADMIT, K2 #1773). An
+site; with one loaded the case is the premise `NifStartLoadedF0` (NIFSTART-ADMIT, K2 #1773). An
 unloaded `nif_start` never stops. -/
 
 namespace BeamcProofs.Top.LiftF0Sites
@@ -14,6 +15,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 /-- The source image of a `nifStart` is the `nifStart` itself: record resolution, closure-name
 canonicalization and the closure tail fold leave it unchanged. -/
@@ -25,14 +27,34 @@ theorem image_nifStart {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {real : R
   simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
     LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords]
 
-/-- **`nif_start` (179)**: unloaded, the local site of `LiftNifStart.placed_unloaded`; loaded,
-`PlacedInputs.nifStartLoaded`. -/
-theorem placed_nifStart : PlacedOk LiftAdmit.specNifStart := by
+/-- `nif_start` (179) is decoded by none of the extended decoders, so `lowerSource` succeeds only
+through the reference lowering. -/
+theorem nifStart_lowered_reference {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {l : List LiftGuard.SourceInstruction} (op : ins.opcode.val = 179)
+    (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
+    ∃ is, Frontend.lowerInstruction ctx pc ins = some is ∧ l = is.map .reference := by
+  have g : LiftGuard.decodeTypeGuard ctx ins = none := by
+    simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op]
+  have d : LiftGuard.decodeData ctx ins = none := by simp [LiftGuard.decodeData, op]
+  have sel : LiftGuard.decodeSelect ctx ins = none := by simp [LiftGuard.decodeSelect, op]
+  have r : LiftGuard.decodeRaise ctx ins = none := by simp [LiftGuard.decodeRaise, op]
+  have t : LiftGuard.decodeTrim ins = none := by simp [LiftGuard.decodeTrim, op]
+  cases hl : Frontend.lowerInstruction ctx pc ins with
+  | none => simp [LiftGuard.lowerSource, hl, g, d, sel, r, t] at lowered
+  | some is =>
+    simp only [LiftGuard.lowerSource, hl, Option.some.injEq] at lowered
+    exact ⟨is, rfl, lowered.symm⟩
+
+/-- **`nif_start` (179)**: unloaded, the local site of `LiftNifStart.placed_unloaded`; loaded, `loaded`.
+`loaded` and `site` are NIFSTART-ADMIT (K2, #1773): 179 is outside `admittedSpecs` in #1916, so they
+are premises here, and the PR that admits 179 makes them `PlacedInputs` fields and adds this case to
+`placed_all`. -/
+theorem placed_nifStart (loaded : NifStartLoadedF0) (siteFacts : NifStartSiteF0) :
+    PlacedOk LiftAdmit.specNifStart := by
   intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
     empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched
   simp only [LiftAdmit.specNifStart, LiftAdmit.nifStartShape] at op shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_nifStart, op.symm⟩)
-    (by simp [LiftAdmit.dataOpcodes, op]) lowered
+  obtain ⟨is, ref, pieces⟩ := nifStart_lowered_reference op lowered
   obtain ⟨m, f, args, rfl⟩ := lowered_nif_start op shape ref
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
   obtain ⟨rfl, rfl⟩ := pieces
@@ -40,7 +62,7 @@ theorem placed_nifStart : PlacedOk LiftAdmit.specNifStart := by
   subst isNif
   cases loadedSrc : nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) with
   | true =>
-    exact pi.nifStartLoaded runtime core real lifted folded entry setting allowed noApply tailBif noHandlers
+    exact loaded runtime core real lifted folded entry setting allowed noApply tailBif noHandlers
       uncaught empty safe s t reached agree site ins m f args found op shape ref fetched loadedSrc
   | false =>
     have step : LiftGuard.sourceStep runtime folded s = .next [] s.advance := by
@@ -48,7 +70,7 @@ theorem placed_nifStart : PlacedOk LiftAdmit.specNifStart := by
       simp [FullBeam.exec, loadedSrc]
     refine ⟨fun _ _ _ => ?_, fun noNext => (noNext _ _ step).elim⟩
     obtain ⟨mEq, fEq, lenEq, narrow, valsFit, rowsFit⟩ :=
-      pi.nifStartSite runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
+      siteFacts runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
         found op shape ref
     have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
     obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
