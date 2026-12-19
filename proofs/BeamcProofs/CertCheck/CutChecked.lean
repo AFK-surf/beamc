@@ -214,7 +214,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (gcG : GcGrows) (hCB : ∀ j, Cut j → B j) (hop : StepHop X mabi T B Cut cm ma pw paths)
+    (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ j, Cut j → B j) (hop : StepHop X mabi T B Cut cm ma pw paths)
     (src : StepSrc X mabi T B Cut cm ma pw paths Exit) :
     StepOb (cutChecked X mabi paths M cutRank T B Cut cm ma pw Exit) := by
   rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hI⟩ hex hstep
@@ -228,7 +228,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
       inv_congr hI (fun j hj => by unfold push; rw [if_neg (by omega)])
     have hm : T.macro B k ev k' := hstep
     refine ⟨k0, eC, pin, ⟨⟨k, ev, htv.1, hm⟩, htv.2.1, fun j h1 h2 => ?_⟩,
-      inv_step hI' gcG hhop sil evt⟩
+      inv_step hI' gcG pfI hhop sil evt⟩
     by_cases hjk : j ≤ k
     · exact htv.2.2 j h1 hjk
     · rcases Nat.lt_or_eq_of_le h2 with hj | rfl

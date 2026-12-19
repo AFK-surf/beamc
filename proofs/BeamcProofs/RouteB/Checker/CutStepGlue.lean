@@ -34,7 +34,9 @@ theorem gcGrows : GcGrows :=
      ⟨g.1, g.2⟩⟩
 
 /-- **The step obligation of the cut hop** from `StepHop` and `StepSrc` (`stepOb_cut` with
-`gcGrows`). -/
+`gcGrows`). `pfI` (`PendFreeIter`, a silent walk step keeps `PendFree`) is LV's `pendFree_iter`,
+a sub-item of CUT-P-STEP-HOP (12-20 12:00 UTC); it reads the checker's step only and becomes `pendFree_iter`
+here like `gcGrows`. -/
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
     {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop}
@@ -42,10 +44,10 @@ theorem stepGlue_cut {X : CutCtx World}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (hCB : ∀ j, Cut j → B j)
+    (pfI : BeamcProofs.CertCheck.CutWalk.PendFreeIter X) (hCB : ∀ j, Cut j → B j)
     (hop : StepHop X mabi T B Cut cm ma pw paths) (src : StepSrc X mabi T B Cut cm ma pw paths Exit) :
     BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B Cut cm ma pw Exit) :=
-  stepOb_cut gcGrows hCB hop src
+  stepOb_cut gcGrows pfI hCB hop src
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
 

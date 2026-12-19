@@ -178,7 +178,8 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
 P1's `CohAtF` (the full `CohAt` of #1806, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,
-BAR-RES-REPR, LV / P1), the src side reading the same `vn`, and the machine position (`TgtPc`,
+BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
+`PendOK` at a collection), the src side reading the same `vn`, and the machine position (`TgtPc`,
 last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
@@ -195,6 +196,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
       pin.sp pin.ctx (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
+    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧
     TgtPc X pin ci σt y
 

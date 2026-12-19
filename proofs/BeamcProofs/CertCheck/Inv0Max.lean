@@ -68,10 +68,13 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
         (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx a ∧
         BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
-      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y) :
+      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
+    (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
+      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
     Inv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma pw 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
   inv0 (boot_maxW runtime arch prog tbl process σt hf hpc) R gcG
-    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) lift tpc
+    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) lift tpc pf0
 
 /-- **Its conclusion is reached**: on path 0 of cut 0, an accepted run with an arm trace and a
 walk state at index 0, whose target valuation is coherent with `σt` and has the entry CSRs. -/
@@ -92,7 +95,10 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
         (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx a ∧
         BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
-      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y) :
+      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
+    (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
+      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
     ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 ∧
       PathTrace (XmaxW runtime arch prog tbl) 0#usize 0#usize tr ∧ 0 < tr.length ∧
       TgtAt (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧
@@ -118,8 +124,8 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   obtain ⟨tr, hT, hlen⟩ := Inv0Witness.pathTrace hX (pi := 0#usize) (.inl rfl)
   obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
   refine ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, fun fa => ?_⟩
-  obtain ⟨Zn, vn, npin, hc, -, hsrc, -⟩ :=
-    inv0_max runtime arch prog tbl process σt hf hpc (fun _ => 0) R gcG lift tpc 0#usize 0#usize ar0 0#u64
+  obtain ⟨Zn, vn, npin, hc, -, -, hsrc, -⟩ :=
+    inv0_max runtime arch prog tbl process σt hf hpc (fun _ => 0) R gcG lift tpc pf0 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa hy
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   obtain ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs

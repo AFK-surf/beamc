@@ -127,6 +127,18 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     ∃ ma fa : Std.U64, imm.val = [ma, fa] ∧
       X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
+/-- **A silent walk step keeps `PendFree`** (LV's `pendFree_iter`, from the step's `Iter` and the
+hop's `StepPrem`: the cover lemmas read the checker's step only). A named premise of `inv_step` until
+that lemma lands (owner LV, 12-20 12:00 UTC); it then proves this for every `X`. -/
+def PendFreeIter (X : CutCtx World) : Prop :=
+  ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (Zn : BeamcProofs.CertCheck.Region.Zones)
+    (lits : certcheck_word.Lits) (psT : certcheck_mach.path_check.P)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (s : opt_verify.seg.Segment) (choices : Slice Std.U32) (y y' : BeamcProofs.RouteB.Checker.Walk.WState),
+    Iter s choices y y' → Hop X σt σt' Zn lits psT cm ma s choices y y' →
+    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
+    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)
+
 /-- **A silent step keeps `Inv`'s conclusion** (the same `σs`, the tgt valuation moved by the step). -/
 theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
@@ -138,11 +150,14 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s)
     (hb : InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits)
-    (hop : ∀ Zn, Hop X σt σt' Zn lits psT (cm pi) (ma pi) s choices y y') :
+    (hop : ∀ Zn, Hop X σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
+    (pf : ∀ Zn, Hop X σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw σs σt' pi ci ar0 w0 y' psT lits := by
-  obtain ⟨Zn, vn, npin, hco, hpp, hsrc, htp⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, hsrc, (hop Zn).tgt pin ci hseg htp⟩
+  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hfr, hsrc, (hop Zn).tgt pin ci hseg htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 
@@ -155,7 +170,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Std.Usize → Nat → Option (BitVec 64)}
     {π : Nat → Nat} {i : Nat} {σs σs' : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World}
-    (hI : Inv X entryCsr pin cm ma pw c π i σs σt) (gcG : GcGrows)
+    (hI : Inv X entryCsr pin cm ma pw c π i σs σt) (gcG : GcGrows) (pfI : PendFreeIter X)
     (hop : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
@@ -207,6 +222,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
     exact invBody_silent (List.getElem?_eq_getElem hsg) hb
       (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
+      (fun Zn h => pfI _ _ Zn _ _ _ _ _ _ _ _ hi' h)
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htrs, hbf, hwy⟩
