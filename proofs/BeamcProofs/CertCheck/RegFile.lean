@@ -305,17 +305,28 @@ theorem sorted_set {l : List (U32 × U32)} {i : Nat} {r x : U32} (hs : Sorted l)
 
 /-- **`reg_get` reads the table**: either `r`'s stored node (state and arena unchanged), or a new
 fresh node recorded for `r` (the arena grows by that node only, see `fresh_spec`). The table stays
-sorted. -/
+sorted. **NO-PIN-BIND**: for SP / `ctx` it answers `NONE` and changes nothing. -/
 theorem reg_get_spec {ar ar' : Arena} {st st' : MState} {r x : U32}
     (hs : Sorted st.regs.val)
     (h : certcheck_mach.reg_get ar st r = ok (x, ar', st')) :
     Sorted st'.regs.val ∧
-      ((ar' = ar ∧ st' = st ∧ RegHolds st r.val x.val) ∨
+      ((ar' = ar ∧ st' = st ∧ (RegHolds st r.val x.val ∨ x = ssa_sym.sym.NONE)) ∨
        (ssa_sym.sym.Arena.impl.fresh ar = ok (x, ar') ∧
         (¬ ∃ y, RegHolds st r.val y) ∧ st' = { st with regs := st'.regs } ∧
         ∀ r' y, RegHolds st' r' y ↔ (r' = r.val ∧ y = x.val) ∨ RegHolds st r' y)) := by
   unfold certcheck_mach.reg_get at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hpin : b = true
+  · subst hpin
+    simp only [if_true] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨hs, Or.inl ⟨rfl, rfl, .inr rfl⟩⟩
+  have hb' : b = false := by simpa using hpin
+  subst hb'
+  simp only [Bool.false_eq_true, if_false] at h
   have lb := find_reg_spec (s := alloc.vec.Vec.deref st.regs)
     (by simpa using hs) hi
   simp only [BeamcProofs.Ssa.deref_val] at lb
@@ -326,7 +337,7 @@ theorem reg_get_spec {ar ar' : Arena} {st st' : MState} {r x : U32}
         let v ← certcheck_word.insert_pair st.regs i (r, x)
         ok (x, ar1, { st with regs := v })) = ok (x, ar', st') →
       Sorted st'.regs.val ∧
-      ((ar' = ar ∧ st' = st ∧ RegHolds st r.val x.val) ∨
+      ((ar' = ar ∧ st' = st ∧ (RegHolds st r.val x.val ∨ x = ssa_sym.sym.NONE)) ∨
        (ssa_sym.sym.Arena.impl.fresh ar = ok (x, ar') ∧
         (¬ ∃ y, RegHolds st r.val y) ∧ st' = { st with regs := st'.regs } ∧
         ∀ r' y, RegHolds st' r' y ↔ (r' = r.val ∧ y = x.val) ∨ RegHolds st r' y)) := by
@@ -379,13 +390,72 @@ theorem reg_get_spec {ar ar' : Arena} {st st' : MState} {r x : U32}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, rfl⟩ := e
-      refine ⟨hs, Or.inl ⟨rfl, rfl, (k, _), ?_, by rw [hk], rfl⟩⟩
+      refine ⟨hs, Or.inl ⟨rfl, rfl, .inl ⟨(k, _), ?_, by rw [hk], rfl⟩⟩⟩
       rw [hkv]; exact List.getElem_mem hl
     · rename_i hk
       exact ins (fun _ e => hk (by rw [← e, ← hkv])) h
   · rename_i hil
     exact ins (fun hil' => absurd (by scalar_tac : i.val < st.regs.val.length) (by
       simp [alloc.vec.Vec.len] at hil; omega)) h
+
+/-- **NO-PIN-BIND, `reg_get`**: a register `reg_get` binds is neither SP nor `ctx`, and the pinned
+register numbers never change. -/
+theorem reg_get_unpinned {ar ar' : Arena} {st st' : MState} {r x : U32}
+    (h : certcheck_mach.reg_get ar st r = ok (x, ar', st')) :
+    st'.sp_reg = st.sp_reg ∧ st'.ctx_reg = st.ctx_reg ∧
+      (st' = st ∨ (r ≠ st.sp_reg ∧ r ≠ st.ctx_reg ∧ st' = { st with regs := st'.regs } ∧
+        ∀ e ∈ st'.regs.val, e.1 = r ∨ e ∈ st.regs.val)) := by
+  unfold certcheck_mach.reg_get at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold certcheck_mach.pinned at hb
+  have npin : b = false → r ≠ st.sp_reg ∧ r ≠ st.ctx_reg := by
+    intro hf; subst hf
+    split at hb
+    · cases Result.ok_injective hb
+    · rename_i hsp
+      exact ⟨hsp, fun e => by have := Result.ok_injective hb; simp [e] at this⟩
+  have ins : r ≠ st.sp_reg ∧ r ≠ st.ctx_reg →
+      (do
+        let (x, ar1) ← ssa_sym.sym.Arena.impl.fresh ar
+        let v ← certcheck_word.insert_pair st.regs i (r, x)
+        ok (x, ar1, { st with regs := v })) = ok (x, ar', st') →
+      st'.sp_reg = st.sp_reg ∧ st'.ctx_reg = st.ctx_reg ∧
+        (st' = st ∨ (r ≠ st.sp_reg ∧ r ≠ st.ctx_reg ∧ st' = { st with regs := st'.regs } ∧
+          ∀ e ∈ st'.regs.val, e.1 = r ∨ e ∈ st.regs.val)) := by
+    intro hp h
+    obtain ⟨⟨x1, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    obtain ⟨-, hvv⟩ := insert_pair_eq hv
+    refine ⟨rfl, rfl, .inr ⟨hp.1, hp.2, rfl, fun e he => ?_⟩⟩
+    change e ∈ v.val at he
+    rw [hvv] at he
+    rcases List.mem_append.mp he with m | m
+    · exact .inr (List.mem_of_mem_take m)
+    · rcases List.mem_cons.mp m with m | m
+      · exact .inl (by rw [m])
+      · exact .inr (List.mem_of_mem_drop m)
+  cases b
+  · simp only [Bool.false_eq_true, if_false] at h
+    have hp := npin rfl
+    split at h
+    · obtain ⟨⟨k, v⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if k = r then ok (v, ar, st) else _) = _ at h
+      split at h
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact ⟨rfl, rfl, .inl rfl⟩
+      · exact ins hp h
+    · exact ins hp h
+  · simp only [if_true] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact ⟨rfl, rfl, .inl rfl⟩
 
 /-- **`reg_set r x`**: afterwards `r` holds only `x`, every other register what it held; the table
 stays sorted and nothing else in the state changes. -/

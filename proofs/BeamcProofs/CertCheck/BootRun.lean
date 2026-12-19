@@ -140,6 +140,8 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
     EntryReg ar ps al r x ∨ (r = hr.val ∧ ∃ k, ar.nodes.val[x]? = some (.Fresh k))
   terms : ar.overflow = false → ∀ t ∈ st.terms.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)
   memFacts : st.mem_facts.val ≤ st.mem.val.length
+  /-- NO-PIN-BIND: the entry binds neither SP nor `ctx` (`start_loc` and `reg_get` refuse them). -/
+  nopin : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st
 
 /-- **The entry preamble** (`StartRun` at the entry cut): its locations are `EntryLocR`
 (`entry_ok_spec` with `ArgsInRegs`), its invariant has no facts (#1694). Every start term is a
@@ -163,7 +165,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   have e0 := Result.ok_injective hnew
   subst e0
   have L := path_loop0_entry (f := f) (hk hkc) rfl rfl hl0
-  obtain ⟨g2, srt2, frm2, reg2, terms2⟩ := L
+  obtain ⟨g2, srt2, frm2, reg2, terms2, np1⟩ := L
   try dsimp only at g2
   try dsimp only at srt2
   try dsimp only at frm2
@@ -200,6 +202,14 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
         · exact Or.inl hy
     · ok_inj hhr; obtain ⟨rfl, rfl⟩ := hhr
       exact ⟨Grows.refl _, srt2, rfl, fun _ _ _ hx => Or.inl hx⟩
+  have np2 : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st2 := by
+    split at hhr
+    · obtain ⟨⟨x, a, s⟩, hg, hhr⟩ := (bind_eq_ok _ _ _).mp hhr
+      change ok _ = ok _ at hhr
+      ok_inj hhr; obtain ⟨rfl, rfl⟩ := hhr
+      exact BeamcProofs.CertCheck.SubstState.noPinBind_regGet hg np1
+    · ok_inj hhr; obtain ⟨rfl, rfl⟩ := hhr
+      exact np1
   obtain ⟨g3, srt3, frm3, reg3⟩ := heap
   have sticky : ∀ {a b : BeamcCore.Opt.ssa_sym.sym.Arena}, Grows a b → b.overflow = false →
       a.overflow = false := fun {a b} g ov => by
@@ -208,7 +218,8 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     · rw [g.2 e1] at ov; cases ov
   have g4 : Grows ar2 ar2 := Grows.refl _
   refine ⟨⟨g0.trans (g2.trans (g3.trans g4)), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+    rfl, srt3, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  all_goals try exact np2
   all_goals try (rw [frm3, frm2] <;> rfl)
   all_goals try (rw [frm3]; exact Nat.le_refl _)
   · intro ov r x hx

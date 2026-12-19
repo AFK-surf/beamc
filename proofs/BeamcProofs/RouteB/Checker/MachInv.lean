@@ -227,10 +227,16 @@ structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
     ∀ M, E.memAt st.epoch.val = some M → ∀ j (hj : j < st.mem.val.length),
     j < st.mem_facts.val → M.read64 (ρ st.mem.val[j].1.val) = ρ st.mem.val[j].2.2.val
 
+/-- **NO-PIN-BIND**: the checker's register table binds no node to SP or `ctx` (`reg_set` is
+never reached for them: `apply_writes` / `finish_barrier` refuse such a write, `start_loc` such
+an entry location). -/
+def NoPinBind (st : BeamcCore.CertCheck.certcheck_mach.MState) : Prop :=
+  ∀ e ∈ st.regs.val, e.1.val ≠ st.sp_reg.val ∧ e.1.val ≠ st.ctx_reg.val
+
 /-- **The pinned registers** at a path index (P1 12-14 01:27): SP is the entry SP plus the
 producer's offset `d` at this point (segment data), the context register is the entry `ctx`.
-Kept by every step that writes neither (`StepEffect.regK` does not cover them: T5's frame
-enter / exit lemmas rebuild it). With `HoldsM` it is the walk invariant's machine half. -/
+Kept by every step that writes neither (`StepEffect.regK` does not cover them, NO-PIN-BIND,
+主控 12-18 14:25: T5's frame enter / exit lemmas rebuild it). With `HoldsM` it is the walk invariant's machine half. -/
 def Pins (spR ctxR : Nat) (d : BitVec 64) (E : WEnv) (R' : Reads) : Prop :=
   R'.reg spR = E.spEntry + d ∧ R'.reg ctxR = E.ctx
 
@@ -267,7 +273,8 @@ def memW (ws : List SegWrite) : List (U32 × U32) :=
 /-- **The effect of one segment step on the machine** (`R`: the reads before the step, `R'`: the
 state after; every value is read before any write). Values are the functional words `evalW`
 (fuel `i + 1`) under any coherent ρ: on a machine tree they depend only on `E` and `R`
-(`denote_eval`). Delivered per `SymStep` pattern by L1 / E2 (LV), consumed by the walk. -/
+(`denote_eval`). Delivered per `SymStep` pattern by L1 / E2 (LV); the walk consumes its
+pin-free form `StepEffectP`. -/
 structure StepEffect (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite) : Prop where
   regW : ∀ r i, LastWrite ws (.Reg r) i → ∀ ρ, PathVal A E ρ → R'.reg r.val = evalW A E ρ R (i + 1) i
   regK : ∀ r, NoWrite ws (.Reg r) → R'.reg r.val = R.reg r.val
@@ -278,6 +285,28 @@ structure StepEffect (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite)
       vs[k] = evalW A E ρ R (((memW ws)[k]).2.val + 1) ((memW ws)[k]).2.val) ∧
     R'.mem = ((memW ws).zip vs).foldl
       (fun m p => m.write64 (evalW A E ρ R (p.1.1.val + 1) p.1.1.val) p.2) R.mem
+
+/-- **The step effect the walk consumes** (**NO-PIN-BIND**, 主控 12-18 14:25, superseding the
+P1 12-14 rule): `StepEffect` with `regK` for every register but the pinned `spR` / `ctxR` (the
+checker state's `sp_reg` / `ctx_reg`). The checker never binds a node to either (`NoPinBind`), so
+the walk needs no word for them; `Pins` tracks them. A frame enter / exit (SP moves, not a write)
+gives this form only; every other step gives the full `StepEffect` (`StepEffect.toP`). -/
+structure StepEffectP (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite)
+    (spR ctxR : Nat) : Prop where
+  regW : ∀ r i, LastWrite ws (.Reg r) i → ∀ ρ, PathVal A E ρ → R'.reg r.val = evalW A E ρ R (i + 1) i
+  regK : ∀ r, r.val ≠ spR → r.val ≠ ctxR → NoWrite ws (.Reg r) → R'.reg r.val = R.reg r.val
+  flagsW : ∀ i, LastWrite ws .Flags i → FlagsW A E R i R'
+  flagsK : NoWrite ws .Flags → R'.flagState = R.flagState
+  mem : ∀ ρ, PathVal A E ρ → ∃ vs : List (BitVec 64), vs.length = (memW ws).length ∧
+    (∀ k (hk : k < (memW ws).length) (hv : k < vs.length), ((memW ws)[k]).2.val ≠ noneIdx →
+      vs[k] = evalW A E ρ R (((memW ws)[k]).2.val + 1) ((memW ws)[k]).2.val) ∧
+    R'.mem = ((memW ws).zip vs).foldl
+      (fun m p => m.write64 (evalW A E ρ R (p.1.1.val + 1) p.1.1.val) p.2) R.mem
+
+/-- A full step effect is a pin-free one for any pins. -/
+theorem StepEffect.toP {A : WArena} {E : WEnv} {R R' : Reads} {ws : List SegWrite}
+    (h : StepEffect A E R R' ws) (spR ctxR : Nat) : StepEffectP A E R R' ws spR ctxR :=
+  ⟨h.regW, fun r _ _ hn => h.regK r hn, h.flagsW, h.flagsK, h.mem⟩
 
 /-! ### Path literals (`ps.lits`, P1 12-15 00:19; moved here from B3's `WordRule.lean`) -/
 

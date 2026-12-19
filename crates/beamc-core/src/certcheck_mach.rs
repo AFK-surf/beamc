@@ -198,6 +198,14 @@ pub struct MState {
     /// slot is r's home, at the stack-growth one `Reg r` is (`csr_home_slot`; aims to match
     /// `MachEv.frameLoc` / `youngerFrames`, no Lean soundness yet: `SEGPROD-GROW-UNENTERED`).
     pub csr_homes: Vec<(u32, u32)>,
+    /// **NO-PIN-BIND**: the pinned stack-pointer and context registers (`Abi.sp_reg` /
+    /// `Abi.ctx_reg`; `NONE`: none). The state never binds them: reading one (`reg_get`),
+    /// writing one (`apply_writes`, a barrier's results) or a contract location in one
+    /// (`start_loc`) is refused. The checker's words for SP and `ctx` are the `SpEntry` / `Ctx`
+    /// leaves; the machine's pinned registers are the producer's invariant (`PinInv`), so a step's
+    /// `StepEffect` says nothing of them.
+    pub sp_reg: u32,
+    pub ctx_reg: u32,
     /// The first `mem_facts` entries of `mem` are facts about the epoch's entry memory, not
     /// writes: the start contract's memory locations, or the frame slots a collection carried
     /// into this epoch. They already hold in `memAt epoch`, so applying them changes nothing,
@@ -223,6 +231,8 @@ impl MState {
             heap0: NONE,
             room: 0,
             csr_homes: Vec::new(),
+            sp_reg: NONE,
+            ctx_reg: NONE,
             mem_facts: 0,
         }
     }
@@ -242,11 +252,22 @@ fn find_reg(regs: &[(u32, u32)], r: u32) -> usize {
     lo
 }
 
+/// Is `r` a pinned register (SP or `ctx`, NO-PIN-BIND)?
+pub fn pinned(st: &MState, r: u32) -> bool {
+    if r == st.sp_reg {
+        true
+    } else {
+        r == st.ctx_reg
+    }
+}
+
 /// The node register `r` holds; a register the path never bound gets a fresh node (recorded,
-/// so two reads agree).
+/// so two reads agree). `NONE` for a pinned register (NO-PIN-BIND: never bound).
 pub fn reg_get(ar: &mut Arena, st: &mut MState, r: u32) -> u32 {
     let i = find_reg(&st.regs, r);
-    if i < st.regs.len() && st.regs[i].0 == r {
+    if pinned(st, r) {
+        NONE
+    } else if i < st.regs.len() && st.regs[i].0 == r {
         st.regs[i].1
     } else {
         let x = ar.fresh();
@@ -1188,6 +1209,28 @@ fn sums_over_sp_entry(ar: &Arena, b: u32) -> bool {
 /// The most sum nodes `sums_over_sp_entry` visits.
 const MAX_SUM_WALK: usize = 64;
 
+/// Does write `w` write a pinned register (NO-PIN-BIND)?
+fn writes_pin(st: &MState, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Reg(r) => pinned(st, *r),
+        _ => false,
+    }
+}
+
+/// Whether any of `ws` writes SP or `ctx` (NO-PIN-BIND). Checked before any state change, so
+/// the refusing branch borrows nothing mutably.
+fn any_writes_pin(st: &MState, ws: &[Write]) -> bool {
+    let mut bad = false;
+    let mut j = 0;
+    while j < ws.len() {
+        if writes_pin(st, &ws[j]) {
+            bad = true;
+        }
+        j += 1;
+    }
+    bad
+}
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
@@ -1213,6 +1256,9 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
             ok = false;
         } else if stores_map_header(ar, st, a, v, &ws[i]) {
             // SEG-NO-MAP-HDR: compiled code builds no map object.
+            ok = false;
+        } else if writes_pin(st, &ws[i]) {
+            // NO-PIN-BIND: SP and `ctx` are never written through the register file.
             ok = false;
         } else if writes_outside_frame(ar, a, &ws[i]) {
             // C2: compiled code writes the stack only below the entry stack pointer (its own
@@ -2183,6 +2229,10 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         i += 1;
     }
     if ok && k == results.len() {
+        if any_writes_pin(st, &ws) {
+            // NO-PIN-BIND: a call's result is never in SP or `ctx`.
+            return false;
+        }
         // A barrier that may collect: the registers it does not write keep their node only if
         // the collection cannot change their word (`gc_boundary`), before the epoch changes.
         let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
@@ -2228,6 +2278,33 @@ mod tests {
 
     fn step(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
+    }
+
+    /// NO-PIN-BIND: the state never binds SP or `ctx`. A read of either resolves to `NONE`
+    /// (so no value is built from it), a write of either is refused, and other registers are
+    /// unaffected.
+    #[test]
+    fn pinned_registers_are_never_bound() {
+        let ri = crate::mach::reg_info(crate::Target::LinuxX86_64);
+        let (sp, ctx) = (ri.sp as u32, ri.ctx as u32);
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.sp_reg = sp;
+        st.ctx_reg = ctx;
+        assert_eq!(reg_get(&mut ar, &mut st, sp), NONE);
+        assert_eq!(reg_get(&mut ar, &mut st, ctx), NONE);
+        assert!(st.regs.is_empty());
+        let r_sp = ar.intern(in_reg(sp));
+        assert_eq!(subst(&mut ar, &mut st, r_sp), NONE);
+        let v = ar.imm(7);
+        for r in [sp, ctx] {
+            let mut st1 = st.clone();
+            assert!(!apply_writes(&mut ar, &mut st1, &[Write { loc: Loc::Reg(r), val: v }]));
+        }
+        let mut st2 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Reg(0), val: v }]));
+        assert_eq!(reg_get(&mut ar, &mut st2, 0), v);
+        assert!(st2.regs.iter().all(|e| e.0 != sp && e.0 != ctx));
     }
 
     /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
@@ -3795,6 +3872,10 @@ mod path_check {
         /// The heap-top register (trusted ABI data, `mach::reg_info`), for `W_ALLOC`
         /// (`alloc_word`); `NONE`: no allocation is related.
         pub heap_reg: u32,
+        /// The pinned stack-pointer and context registers (trusted ABI data, `mach::reg_info`
+        /// `sp` / `ctx`): the state never binds them (`MState.sp_reg`, NO-PIN-BIND); `NONE`: none.
+        pub sp_reg: u32,
+        pub ctx_reg: u32,
         /// The function's stack region `[SpEntry - stack_lo, SpEntry + stack_hi)` (its frame
         /// and save area below the entry stack pointer, its return address and stack arguments
         /// above; trusted frame data), for `region_of`; both `0`: no stack region.
@@ -4278,6 +4359,8 @@ mod path_check {
             arg_locs,
             names: names.to_vec(),
             heap_reg: ri.heap as u32,
+            sp_reg: ri.sp as u32,
+            ctx_reg: ri.ctx as u32,
             stack_lo: frame_size as i64 + ri.stack_slack as i64,
             stack_hi: 8,
             csr_slots: csr_slots_of(saved_csr_mask),
@@ -4677,6 +4760,8 @@ mod path_check {
         st.unboxed = unboxed_lanes(f);
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
+        st.sp_reg = abi.sp_reg;
+        st.ctx_reg = abi.ctx_reg;
         st.stack_hi = abi.stack_hi;
         st.csr_homes = csr_home_nodes(ar, &abi.csr_slots);
         // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
@@ -4850,8 +4935,13 @@ mod path_check {
         start_term(ar, f, mng, st);
         match l {
             MachLoc::Reg(r) => {
-                reg_set(st, *r, w);
-                VALID
+                if pinned(st, *r) {
+                    // NO-PIN-BIND: no contract value lives in SP or `ctx`.
+                    CC_FORMAT
+                } else {
+                    reg_set(st, *r, w);
+                    VALID
+                }
             }
             _ => match loc_node(ar, l) {
                 Some((a, wd)) => {
@@ -7101,7 +7191,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
         }
 
         /// C1: a `Return` / `TailCall` exit needs every CSR to hold its entry word `Csr(r)`.
@@ -7325,7 +7415,7 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             };
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar = Arena::new();
             let plain = seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[plain], &cert, &one), VALID);
@@ -7548,7 +7638,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -7597,7 +7687,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -7637,7 +7727,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -7769,7 +7859,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -7803,7 +7893,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -7874,7 +7964,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -7958,7 +8048,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
@@ -8055,7 +8145,7 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             cert.paths = alloc::vec![px(Vec::new())];
-            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
@@ -8156,7 +8246,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_boxed_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8193,7 +8283,7 @@ mod path_check {
         /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
         #[test]
         fn cut_facts_are_refused() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8236,7 +8326,7 @@ mod path_check {
         /// at another block (or stutters at another block) is refused, not walked from there.
         #[test]
         fn src_walk_starts_at_the_start_cut() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8471,7 +8561,7 @@ mod path_check {
         #[test]
         fn header_word_decides_test_arity() {
             use crate::abi::{make_header, HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::TestArity(2));
             let check = |k: u64, shifted: bool| {
                 let mut ar = Arena::new();
@@ -8560,7 +8650,7 @@ mod path_check {
         #[test]
         fn header_and_field_decide_tagged_tuples() {
             use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::IsTaggedTuple { arity: 3, tag_atom: 7 });
             let check = |hdr: u64, atom: u64, premises: u32| {
                 let mut ar = Arena::new();
@@ -8633,7 +8723,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_lists_by_either_test() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::List);
             let mut ar = Arena::new();
             let seg = list_test_seg(&mut ar);
@@ -8651,7 +8741,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_immediate_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, sp_reg: NONE, ctx_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);

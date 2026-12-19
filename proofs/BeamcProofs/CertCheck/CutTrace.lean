@@ -417,7 +417,13 @@ theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_s
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as ⟨o, ar1, st1⟩ with hg
+    · -- NO-PIN-BIND: a barrier writing SP or `ctx` is refused, the arena unchanged
+      peel_bind h as bp
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
+      peel_bind h as ⟨o, ar1, st1⟩ with hg
       have g1 := barrierGcStep_grow bgc hg
       rcases o with _ | c
       · have e := Result.ok_injective h

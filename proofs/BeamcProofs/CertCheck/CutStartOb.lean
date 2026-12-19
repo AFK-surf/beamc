@@ -47,7 +47,8 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
     fun x hx => ((cov x hx).mono gs).monoL hlive,
     LitsTrue.extend lt lb hρ,
     fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr, hsp, hctx, hview⟩
-  rcases b.2.2 with h | h
+  refine ⟨?_, b.2.2.2⟩
+  rcases b.2.2.1 with h | h
   · exact .inl h
   · exact .inr (lt_of_lt_of_le h hlen)
 

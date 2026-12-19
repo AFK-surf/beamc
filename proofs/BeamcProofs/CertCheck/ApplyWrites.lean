@@ -128,7 +128,7 @@ theorem wOk_mono {R : Reads} {a0 c c' : Arena × MState} {w : SegWrite} {v addr 
 theorem sstep_fresh {ar ar' : Arena} {st : MState} {id : U32}
     (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) : SStep (ar, st) (ar', st) := by
   obtain ⟨pre, ovf, -⟩ := fresh_grow h
-  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
+  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
 
 /-- **`write_val`**: a clobber is a new `Fresh` node (state unchanged); otherwise `subst_flags`
 for a flags write, `subst` for the others. -/
@@ -224,9 +224,10 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
     dsimp only at hs hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · rename_i hlt hok
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
@@ -238,11 +239,12 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
-        rename_i hok
+      · rw [if_neg hok] at hb
+        okc hb
         exact ⟨hs, fun e => absurd e (by simpa using hok)⟩
-    · okc hb
-      rename_i hge
+    · rw [if_neg hlt] at hb
+      okc hb
+      have hge := hlt
       refine ⟨hs, fun hok => ?_⟩
       obtain ⟨hlv, hla, hle, hall, hinj⟩ := hinv hok
       have hi : i.val = ws.val.length := by
@@ -254,9 +256,10 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
     dsimp only at hs hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · rename_i hlt hok
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
         have hi : i.val < ws.val.length := by simpa [Slice.len] using hlt
         obtain ⟨hlv, hla, hle, hall, hinj⟩ := hinv hok
         obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
@@ -286,23 +289,29 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
         have hst : ar3 = ar2 ∧ st3 = st2 ∧
             (ok2 = true → v ≠ ssa_sym.sym.NONE ∧ a ≠ ssa_sym.sym.NONE ∧
               certcheck_mach.narrow_mem ws.val[i.val] = ok false) := by
-          split at hok2
-          · okc hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
-          · split at hok2
-            · okc hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
-            · rename_i hvn han
+          -- `by_cases` + `rw [if_pos]`, not `split`: `split`'s `simp` runs out of steps on the
+          -- refusal chain (NO-PIN-BIND made it one `if` deeper).
+          by_cases hvn : v = ssa_sym.sym.NONE
+          · rw [if_pos hvn] at hok2; okc hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
+          · rw [if_neg hvn] at hok2
+            by_cases han : a = ssa_sym.sym.NONE
+            · rw [if_pos han] at hok2; okc hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
+            · rw [if_neg han] at hok2
               obtain ⟨b, hbm, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               okc hok2
-              split at hb1
-              · okc hb1; exact ⟨rfl, rfl, fun e => by cases e⟩
-              · rename_i hbf
+              by_cases hbt : b = true
+              · rw [if_pos hbt] at hb1; okc hb1; exact ⟨rfl, rfl, fun e => by cases e⟩
+              · rw [if_neg hbt] at hb1
+                have hbf := hbt
                 -- C2 (#1754): `writes_outside_frame` may refuse; the state stays `st2`
                 obtain ⟨b2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                split at hb1
+                by_cases hb2 : b2 = true
                 · -- `writes_static` refuses
+                  rw [if_pos hb2] at hb1
                   okc hb1; exact ⟨rfl, rfl, fun e => by cases e⟩
-                · -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
+                · rw [if_neg hb2] at hb1
+                  -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
                   obtain ⟨b3, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   obtain ⟨b4, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   okc hb1
@@ -397,8 +406,10 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
             | Flags =>
               intro hn
               exact flagsRes_mono s1.1.1.1 s2.1 ((nc hn hvn).1 hloc)
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb
+        okc hb
+    · rw [if_neg hlt] at hb
+      okc hb
 
 open BeamcProofs.Ssa (vidx_ok)
 open BeamcProofs.CertCheck.RegFile (reg_set_spec)
@@ -464,9 +475,11 @@ theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
     dsimp only at hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -477,18 +490,22 @@ theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb
+        okc hb
         exact hs
-    · okc hb
+    · rw [if_neg hlt] at hb
+      okc hb
       exact hs
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' hs hb
     dsimp only at hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := sidx_ok _ _ _ hw
         rw [hwe] at hb1
@@ -506,25 +523,31 @@ theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
         have hst : ar3 = ar2 ∧ st3 = st2 := by
-          split at hok2
-          · okc hok2; exact ⟨rfl, rfl⟩
-          · split at hok2
-            · okc hok2; exact ⟨rfl, rfl⟩
-            · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+          by_cases hvn : v = ssa_sym.sym.NONE
+          · rw [if_pos hvn] at hok2; okc hok2; exact ⟨rfl, rfl⟩
+          · rw [if_neg hvn] at hok2
+            by_cases han : a = ssa_sym.sym.NONE
+            · rw [if_pos han] at hok2; okc hok2; exact ⟨rfl, rfl⟩
+            · rw [if_neg han] at hok2
+              obtain ⟨b, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               okc hok2
-              split at hb1
-              · okc hb1; exact ⟨rfl, rfl⟩
-              · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                split at hb1
-                · okc hb1; exact ⟨rfl, rfl⟩
-                · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+              by_cases hbt : b = true
+              · rw [if_pos hbt] at hb1; okc hb1; exact ⟨rfl, rfl⟩
+              · rw [if_neg hbt] at hb1
+                obtain ⟨b2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                by_cases hb2 : b2 = true
+                · rw [if_pos hb2] at hb1; okc hb1; exact ⟨rfl, rfl⟩
+                · rw [if_neg hb2] at hb1
+                  obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         exact s0
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb
+        okc hb
+    · rw [if_neg hlt] at hb
+      okc hb
 
 /-- **Loop 1** of `apply_writes`, all writes accepted. -/
 theorem loop1_spec {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}

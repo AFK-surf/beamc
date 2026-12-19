@@ -382,6 +382,8 @@ def f0EntryState : certcheck_mach.MState where
   heap0 := ssa_sym.sym.NONE
   room := 0#i64
   csr_homes := alloc.vec.Vec.new _
+  sp_reg := ssa_sym.sym.NONE
+  ctx_reg := ssa_sym.sym.NONE
   mem_facts := 0#usize
 
 /-- **A non-empty stack window** (hand-built state, not a `StartRun` output): with the `cut_abi`

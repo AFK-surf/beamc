@@ -324,13 +324,13 @@ theorem sstep_regGet {ar ar' : Arena} {st st' : MState} {rg r : U32}
     show ar'.nodes.val[r.val]? = _
     rw [hnodes, hid]; simp⟩⟩
   have hfl : st'.flags = st.flags := by rw [est]
-  refine ⟨⟨srt, fun r' y hy => ?_, ?_⟩, fun r' y hy => ?_, fun r1 r2 y h1 h2 hy => ?_,
-    fun hne => absurd hfl hne⟩
+  refine ⟨⟨srt, fun r' y hy => ?_, ?_, BeamcProofs.CertCheck.SubstState.noPinBind_regGet hg ba.2.2.2⟩,
+    fun r' y hy => ?_, fun r1 r2 y h1 h2 hy => ?_, fun hne => absurd hfl hne⟩
   · rcases (iff r' y).mp hy with ⟨-, rfl⟩ | hy
     · show r.val < ar'.nodes.val.length; omega
     · have := ba.2.1 r' y hy; dsimp only at this; show y < ar'.nodes.val.length; omega
   · show st'.flags = _ ∨ st'.flags.val < ar'.nodes.val.length
-    rw [hfl]; rcases ba.2.2 with h | h
+    rw [hfl]; rcases ba.2.2.1 with h | h
     · exact .inl h
     · dsimp only at h; exact .inr (by omega)
   · rcases (iff r' y).mp hy with ⟨-, rfl⟩ | hy
@@ -367,14 +367,14 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
     (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ BeamcProofs.CertCheck.ApplyGc.RootHeld ar2 roots v.val carry.val e) :
     InArena (ar2, gcState st1 v carry ep er T G Z) := by
-  obtain ⟨⟨srt, rb1, -⟩, -, rb⟩ := ia
+  obtain ⟨⟨srt, rb1, -, npb⟩, -, rb⟩ := ia
   have pre := g12.1
   have hl := pre.length_le
   have no1 := no_back g12.2.1 no
   have inA : ∀ {A : WArena} {ep x : Nat} {ub : Nat → Bool}, Stable A ep ub x → x < A.length := fun hs => by
     obtain ⟨w, hw, -, -, -, -⟩ := hs _ .refl
     exact (List.getElem?_eq_some_iff.mp hw).1
-  refine ⟨⟨?_, ?_, .inl rfl⟩, ?_, ⟨fun h => by simp [gcState] at h, ?_⟩⟩
+  refine ⟨⟨?_, ?_, .inl rfl, fun e he => ?_⟩, ?_, ⟨fun h => by simp [gcState] at h, ?_⟩⟩
   · show List.Pairwise (fun a b => a.1.val < b.1.val) v.val
     rw [List.pairwise_iff_getElem]
     intro a b ha hb hab
@@ -390,6 +390,12 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       exact lt_of_lt_of_le (rb1 _ _ ⟨_, List.getElem_mem (hlen ▸ hj), rfl, rfl⟩) hl
     · obtain ⟨-, k, hk⟩ := hf no
       exact (List.getElem?_eq_some_iff.mp hk).1
+  · -- NO-PIN-BIND: the collection keeps every register's id
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+    have k := (hreg j (hlen ▸ hj) hj).1
+    show (v.val[j]).1.val ≠ st1.sp_reg.val ∧ (v.val[j]).1.val ≠ st1.ctx_reg.val
+    rw [k]
+    exact npb _ (List.getElem_mem (hlen ▸ hj))
   · intro e he
     have inW : ∀ {x : Nat} {w : WNode}, (wArena ar1)[x]? = some w → x < ar2.nodes.val.length := by
       intro x w hw

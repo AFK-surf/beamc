@@ -392,6 +392,24 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
         obtain ⟨⟨ar4, st4⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
         try dsimp only at h
         obtain ⟨g4, frm4, terms4⟩ := start_term_spec hst
+        -- NO-PIN-BIND: a contract location in SP or `ctx` is refused, the state as `start_term` left it
+        change (Std.bind (certcheck_mach.pinned _ _) _) = _ at h
+        obtain ⟨bp, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
+          have e4 : st4.regs = st.regs := by rw [frm4]
+          refine ⟨g12.trans g4, by rw [e4]; exact hs, ?_, fun r' x hx => ?_, fun t ht => ?_⟩
+          · conv_lhs => rw [frm4]
+            rw [e4]
+          · left
+            obtain ⟨en, hen, h1, h2⟩ := hx
+            exact ⟨en, e4 ▸ hen, h1, h2⟩
+          · rcases terms4 t ht with ht | ht
+            · exact Or.inl ht
+            · right
+              obtain ⟨lane', u', he, hty, hn⟩ := ht
+              cases he
+              exact ⟨u, ⟨j, hj⟩, hty, hn⟩
         change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
         obtain ⟨st1, hset, h⟩ := (bind_eq_ok _ _ _).mp h
         ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
@@ -449,6 +467,12 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
         try dsimp only at h
         unfold certcheck_mach.path_check.start_term at hst
         ok_inj hst; obtain ⟨rfl, rfl⟩ := hst
+        -- NO-PIN-BIND: a contract location in SP or `ctx` is refused, the state unchanged
+        change (Std.bind (certcheck_mach.pinned _ _) _) = _ at h
+        obtain ⟨bp, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
+          exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx, fun t ht => Or.inl ht⟩
         change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
         obtain ⟨st1, hset, h⟩ := (bind_eq_ok _ _ _).mp h
         ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
@@ -463,12 +487,96 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
           · exact Or.inl hx
         · left; rw [frm] at ht; exact ht
 
+/-- **NO-PIN-BIND through `reg_set`** after a `pinned` check that came back `false`. -/
+theorem noPin_regSet {st st' : certcheck_mach.MState} {r x : U32} {b : Bool}
+    (hs : Sorted st.regs.val) (n : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st)
+    (hp : certcheck_mach.pinned st r = ok b) (hb : ¬ b = true)
+    (h : certcheck_mach.reg_set st r x = ok st') : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st' := by
+  obtain ⟨-, frm, holds⟩ := BeamcProofs.CertCheck.RegFile.reg_set_spec hs h
+  have hsp : st'.sp_reg = st.sp_reg := by rw [frm]
+  have hctx : st'.ctx_reg = st.ctx_reg := by rw [frm]
+  have hbf : b = false := by simpa using hb
+  subst hbf
+  unfold certcheck_mach.pinned at hp
+  have np : r ≠ st.sp_reg ∧ r ≠ st.ctx_reg := by
+    split at hp
+    · cases Result.ok_injective hp
+    · rename_i hsp'
+      exact ⟨hsp', fun e => by have := Result.ok_injective hp; simp [e] at this⟩
+  intro e he
+  rw [hsp, hctx]
+  rcases (holds e.1.val e.2.val).mp ⟨e, he, rfl, rfl⟩ with ⟨h1, -⟩ | ⟨-, e', he', h1, -⟩
+  · rw [h1]; exact ⟨fun q => np.1 (UScalar.eq_of_val_eq q), fun q => np.2 (UScalar.eq_of_val_eq q)⟩
+  · rw [← h1]; exact n e' he'
+
+set_option maxHeartbeats 1000000 in
+/-- **NO-PIN-BIND through one entry location** (`start_loc`): a location in SP or `ctx` is
+refused before anything is bound. -/
+theorem start_loc_nopin {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : certcheck_mach.MState}
+    {work work' : U64} {code : U8} (hs : Sorted st.regs.val) (n : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st)
+    (h : certcheck_mach.path_check.start_loc ar f e st work = ok (code, ar', st', work')) :
+    BeamcProofs.RouteB.Checker.MachInv.NoPinBind st' := by
+  obtain ⟨l, mng⟩ := e
+  unfold certcheck_mach.path_check.start_loc at h
+  try dsimp only at h
+  obtain ⟨⟨v, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if v = ssa_sym.sym.NONE then _ else _) = _ at h
+  split at h
+  · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n
+  obtain ⟨lits0, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar2, work1, w⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if _ = ssa_sym.sym.NONE then _ else _) = _ at h
+  split at h
+  · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n
+  obtain ⟨⟨ar4, st4⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨-, frm4, -⟩ := start_term_spec hst
+  have e4 : st4.regs = st.regs := by rw [frm4]
+  have n4 : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st4 := by rw [frm4]; exact n
+  have hs4 : Sorted st4.regs.val := by rw [e4]; exact hs
+  cases l with
+  | Reg r =>
+    try dsimp only at h
+    change (Std.bind (certcheck_mach.pinned _ _) _) = _ at h
+    obtain ⟨bp, hbp, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n4
+    · rename_i hb
+      change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
+      obtain ⟨st2, hset, h⟩ := (bind_eq_ok _ _ _).mp h
+      ok_inj h; obtain ⟨-, -, rfl, -⟩ := h
+      exact noPin_regSet hs4 n4 hbp hb hset
+  | Slot _ =>
+    change (Std.bind (certcheck_mach.path_check.loc_node _ _) _) = _ at h
+    obtain ⟨⟨o, ar5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o with
+    | none => change ok _ = ok _ at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n4
+    | some p =>
+      obtain ⟨a, wd⟩ := p
+      change (Std.bind (alloc.vec.Vec.push _ _) _) = _ at h
+      obtain ⟨v1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change ok _ = ok _ at h
+      ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n4
+  | CtxWord _ =>
+    change (Std.bind (certcheck_mach.path_check.loc_node _ _) _) = _ at h
+    obtain ⟨⟨o, ar5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o with
+    | none => change ok _ = ok _ at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n4
+    | some p =>
+      obtain ⟨a, wd⟩ := p
+      change (Std.bind (alloc.vec.Vec.push _ _) _) = _ at h
+      obtain ⟨v1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change ok _ = ok _ at h
+      ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact n4
+
 /-- The start-contract loop's invariant from start state `st0`. -/
 def LoopInv (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (al : List certfmt.MachLoc) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st0 : certcheck_mach.MState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) : Prop :=
   Grows ar0 ar ∧ Sorted st.regs.val ∧ st = { st0 with regs := st.regs, terms := st.terms } ∧
-    (∀ r x, RegHolds st r x → ar.overflow = false → EntryReg ar ps al r x) ∧ TermsP f ps ar st
+    (∀ r x, RegHolds st r x → ar.overflow = false → EntryReg ar ps al r x) ∧ TermsP f ps ar st ∧
+    BeamcProofs.RouteB.Checker.MachInv.NoPinBind st
 
 theorem LoopInv.step {f ps al ar0 st0 ar st ar' st'} (h : LoopInv f ps al ar0 st0 ar st)
     (g : Grows ar ar') (srt : Sorted st'.regs.val)
@@ -477,14 +585,15 @@ theorem LoopInv.step {f ps al ar0 st0 ar st ar' st'} (h : LoopInv f ps al ar0 st
       (ar'.overflow = false → EntryReg ar' ps al r x))
     (ht : ∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ ∃ u : U32, (∃ j : Nat, ps[j]? = some u) ∧
         f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
-        (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u))) :
+        (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u)))
+    (hnp : BeamcProofs.RouteB.Checker.MachInv.NoPinBind st') :
     LoopInv f ps al ar0 st0 ar' st' := by
-  obtain ⟨g0, -, frm0, inv, tinv⟩ := h
+  obtain ⟨g0, -, frm0, inv, tinv, -⟩ := h
   have ovm : ar'.overflow = false → ar.overflow = false := fun ov => by
     cases e1 : ar.overflow
     · rfl
     · rw [g.2 e1] at ov; cases ov
-  refine ⟨g0.trans g, srt, ?_, fun r x hx ov => ?_, fun t htm => ?_⟩
+  refine ⟨g0.trans g, srt, ?_, fun r x hx ov => ?_, fun t htm => ?_, hnp⟩
   · rw [frm]; conv_lhs => rw [frm0]
   · rcases hr r x hx with hx | e
     · exact (inv r x hx (ovm ov)).mono g.1
@@ -518,7 +627,7 @@ theorem path_loop0_entry {ps : List U32} {al : List certfmt.MachLoc}
         obtain ⟨hl, hp'⟩ := vidx_ok _ _ _ hp
         have hpm : p ∈ k.mach_locs.val := by rw [hp']; exact List.getElem_mem hl
         obtain ⟨g, srt, frm, hr, ht⟩ := start_loc_entry (hk p hpm) inv.2.1 hsl
-        exact inv.step g srt frm hr ht
+        exact inv.step g srt frm hr ht (start_loc_nopin inv.2.1 inv.2.2.2.2.2 hsl)
       · ok_inj step
     · ok_inj step
   · rintro ⟨ar1, w1, st1, c1, j⟩ y inv step
@@ -532,9 +641,11 @@ theorem path_loop0_entry {ps : List U32} {al : List certfmt.MachLoc}
         ok_inj step
       · ok_inj step; subst step; exact inv
     · ok_inj step; subst step; exact inv
-  · refine ⟨Grows.refl _, by simp [h0, Sorted], rfl, fun r x hx => ?_, fun t ht => ?_⟩
+  · refine ⟨Grows.refl _, by simp [h0, Sorted], rfl, fun r x hx => ?_, fun t ht => ?_,
+      fun e he => ?_⟩
     · obtain ⟨e, he, -⟩ := hx
       simp [h0] at he
     · simp [ht0] at ht
+    · simp [h0] at he
 
 end BeamcProofs.CertCheck.BootEntry

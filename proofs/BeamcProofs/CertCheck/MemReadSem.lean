@@ -349,7 +349,7 @@ theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar)
     {st : certcheck_mach.MState} (reg : RegionApart ρ ar st) {addr : Std.U32} {out : Std.U32}
     {dn : Bool}
     (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
-      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr 8#u8
+      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.sp_reg st.ctx_reg st.mem_facts addr 8#u8
       (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn))
     (all8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8) (M : Memory) (facts : FactsHold ρ st M) :
     (dn = true → out ≠ ssa_sym.sym.NONE →
@@ -407,7 +407,7 @@ theorem mem_read_sem_w {ar : Arena} (val : AddrVal ρ ar)
     {st : certcheck_mach.MState} (reg : RegionApart ρ ar st) {addr : Std.U32} {wd : Std.U8}
     {out : Std.U32} {dn : Bool}
     (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
-      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr wd
+      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.sp_reg st.ctx_reg st.mem_facts addr wd
       (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn))
     (all8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8)
     (hwd : wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8) (M : Memory) (facts : FactsHold ρ st M) :

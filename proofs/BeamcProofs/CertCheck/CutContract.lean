@@ -70,7 +70,8 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
     certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
     certcheck_mach.path_check.path_loop0 ar1 f work cert.contracts.val[c]
         { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
-                   heap_reg := abi.heap_reg, csr_homes := homes }
+                   heap_reg := abi.heap_reg, csr_homes := homes, sp_reg := abi.sp_reg,
+                   ctx_reg := abi.ctx_reg }
         opt_verify.VALID 0#usize =
       Result.ok (ar2, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
         cert.contracts.val[c].pending, cert.contracts.val[c].avail, cert.contracts.val[c].live,
