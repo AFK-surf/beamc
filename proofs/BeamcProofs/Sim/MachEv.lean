@@ -1516,6 +1516,21 @@ theorem abiTable_noBuffer (arch : Arch) (thunkOf : Nat → Option ThunkKind)
       ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;> exact ⟨rfl, rfl⟩
 
+/-- **No collecting row has a live x register** (tripwire for `OSBODY-XREG-WRITES`,
+`SPEC_MISMATCH.jsonl`): `osBodyWrites` counts every in-`ctx` `.xReg _` as written by every OSBODY
+row, wider than the runtime (`applyMfaPacked` writes `x0` only), so `machRoots` never asks a
+collecting row to keep a live x root. That is sound only while every collecting row has
+`liveX = 0`. Proved per row, independently of `abiTable_noBuffer`, so widening that tripwire's
+guards does not lift this one: a row that lets a live x register cross a collecting call breaks
+this theorem, and its PR must narrow `osBodyWrites` to the x fields the row really writes. -/
+theorem abiTable_collect_liveX0 (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState)
+    (hc : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = true) :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
+    first | rfl | (exfalso; revert hc; decide)
+
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
 def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
