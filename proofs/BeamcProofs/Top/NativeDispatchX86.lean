@@ -260,7 +260,7 @@ theorem machStep_not_frame {ops : List mach.MachOp} {m m' : MState} (st : MachSt
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (hreds : reds = x86RedsBackend code)
-    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86Cut prog) (allStart : ∀ f k, start f k = true)
     {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
@@ -272,13 +272,14 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
-      prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      HeapRegOk mabi prog ms → prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
+    (hb : HeapRegOk mabi prog ms)
     (ch : ChainHere Arch.x86 prog tbl rows ms) (inm : InMem prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
@@ -334,7 +335,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have nl' : ∀ l, op ≠ .Label l := fun l h => nl l (opAt fn (h ▸ hop))
     by_cases lea : ∃ d sym, op = .LeaSym d sym
     · obtain ⟨d, sym, rfl⟩ := lea
-      exact leaSym t ms d sym running pending hw rel top facts guard (opAt fn hop)
+      exact leaSym t ms d sym running pending hw rel top facts guard hb (opAt fn hop)
     have notLea : ∀ d sym, op ≠ .LeaSym d sym := fun d sym h => lea ⟨d, sym, h⟩
     by_cases site : ∃ c, costs (opAddrOf prog ms.func ms.m.pc) = some c
     · -- a reduction site: the check `sub r14, c; jle` is one group (`reds_plan`)
@@ -372,9 +373,9 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have moves := moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h))
     by_cases env : EnvEffectOp op
     · exact envOp_plan quiet pcOf running pending hw rel top facts guard fn (F.envLayout _ _ fn)
-        (F.envConsts _) P allStart hop env notLea nl' mstep (D.step fn mstep) zone moves
+        (F.envConsts _) P hb allStart hop env notLea nl' mstep (D.step fn mstep) zone moves
     · exact localOp_plan quiet pcOf running pending hw rel top facts guard fn
-        (F.layout _ _ fn) (by unfold NotEnvAt; rw [hop]; exact env) P allStart hop nl' mstep
+        (F.layout _ _ fn) (by unfold NotEnvAt; rw [hop]; exact env) P hb allStart hop nl' mstep
         (D.step fn mstep) zone moves
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop hth inb room _ =>

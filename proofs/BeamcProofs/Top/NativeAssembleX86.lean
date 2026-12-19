@@ -71,7 +71,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       Arch.x86)
     -- named: the engine's inputs at the instance
     (D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep)
-    (P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
+    (P : PinnedSafe pinnedX86Cut (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
     (F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
@@ -85,6 +85,8 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       Guard Arch.x86 Sim.F0.AbiWitness.abiReal
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
+      HeapRegOk Sim.F0.AbiWitness.abiReal
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms →
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt
         ms.func ms.m.pc = some (.LeaSym d sym) →
       ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi
@@ -116,6 +118,17 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        model.runtime s0)
+    (heapAhead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) (some st.funIndex) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+        process s0 →
+      X86HeapAhead Sim.F0.AbiWitness.abiReal
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
         model.runtime s0) :
@@ -150,7 +163,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
     rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
-    noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
+    noSite exports limit16 (fun _ core => x86BootState_bins core) ahead heapAhead
   rw [hpad] at inner
   have outer := PrefixX86.nativeMachEvConcl_prefix (relocs := (Image.ofProgram final).relocs)
     hextra inner
