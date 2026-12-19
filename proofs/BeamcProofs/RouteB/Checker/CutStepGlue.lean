@@ -38,8 +38,8 @@ theorem gcGrows : GcGrows :=
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
     {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hop : StepHop X mabi T B cm ma paths) (src : StepSrc X mabi T B cm ma paths Exit) :
     BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B cm ma Exit) :=
@@ -67,8 +67,8 @@ running state, so an exit relation that only relates stopped target states (retu
 exited) has no target step after it. -/
 theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
     ExitFinalOb (cutChecked X mabi paths M cutRank T B cm ma Exit) := by
