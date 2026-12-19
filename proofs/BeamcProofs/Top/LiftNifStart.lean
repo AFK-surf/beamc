@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftReadPrefix
 import BeamcProofs.Top.LiftHopF0Fallthrough
+import BeamcProofs.Top.LiftFreshRow
 import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Abi
 import Batteries.Tactic.OpenPrivate
@@ -563,6 +564,85 @@ theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site :
     obtain rfl := (Option.some.inj l3).symm
     refine ⟨by simpa using f0, f1, f2, ?_⟩
     simpa [dstsEq] using f3
+
+/-- **The linked `Branch` of a placed `nif_start`**: the row after the four query rows is the
+`condBr` on `loaded`, whose `no` edge enters the compacted `cont` row with no arguments. -/
+theorem placed_branch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {loaded : ssa.ValId} {nif cont : U32} {instrs : alloc.vec.Vec ssa.SsaInstr} {tail : List ssa.SsaInstr}
+    (tailLen : tail.length = 4) (instrsEq : instrs.val = site.prefixRow.instrs.val ++ tail)
+    (shape : site.original =
+        { site.prefixRow with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) })
+    {contRow : ssa.SsaBlock} (contAt : site.lifted.emitted.blocks.val[cont.val]? = some contRow) :
+    ∃ (yes : FullSsa.Edge) (newNo : U32),
+      newNo.val = LiftNumbering.reachableRank site.visited.val cont.val ∧
+      program.fetch { t.point with pc := t.point.pc + 4 } =
+        some (.reference (.control (.condBr (CoreToFullSsa.operand site.entry.params.val loaded) yes
+          ⟨CoreToFullSsa.blockPc site.fn site.base newNo.val, []⟩))) := by
+  have rawTerm : site.original.term =
+      .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) := by rw [shape]
+  have rawBody : site.original.instrs.val = site.prefixRow.instrs.val ++ tail := by
+    rw [shape]; exact instrsEq
+  have located := LiftSsaExt.module_function_at_of_callee unique site.linked
+  obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, mapped, final, header, _, rank, remap, finalAt, _, _, termAt, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have contReached := (site.branch_reached rawTerm).2
+  obtain ⟨contId, _, _, _, contIds, contRank, _⟩ := retained _ _ contAt contReached
+  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have contInside := (List.getElem?_eq_some_iff.mp contAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  rw [denseEq, site.rowAt] at finalAt
+  obtain rfl := Option.some.inj finalAt
+  have keepTerm := remap.2.2.2
+  rw [rawTerm] at keepTerm
+  obtain ⟨newYes, newNo, yesIds, noIds, remapped⟩ := LiftEdges.remap_branch keepTerm
+  have noNumber : newNo = contId := by
+    rw [BeamcProofs.Ssa.deref_val] at noIds
+    exact Option.some.inj (noIds.symm.trans contIds)
+  have termEq : site.row.term =
+      .Branch loaded newYes (alloc.vec.Vec.new ssa.ValId) newNo (alloc.vec.Vec.new ssa.ValId) :=
+    termAt.trans remapped
+  obtain ⟨entry, rest, entryAt, loweredTail, fetchedTail, _⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val site.row site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  rw [termEq] at loweredTail
+  simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at loweredTail
+  obtain ⟨yes, yesEdge, rest'⟩ := Option.bind_eq_some_iff.mp loweredTail
+  obtain ⟨no, noEdge, tailEq⟩ := Option.bind_eq_some_iff.mp rest'
+  obtain rfl := Option.some.inj tailEq
+  have noShape : no = ⟨CoreToFullSsa.blockPc site.fn site.base newNo.val, []⟩ := by
+    unfold CoreToFullSsa.edge at noEdge
+    obtain ⟨b, _, h⟩ := Option.bind_eq_some_iff.mp noEdge
+    split at h
+    · obtain rfl := Option.some.inj h
+      simp
+    · cases h
+  subst noShape
+  have offsetEq : site.offset + 4 = site.row.instrs.val.length := by
+    have := site.offsetEq
+    have lower := site.widthLower
+    have upper := site.widthUpper
+    rw [rawBody, List.length_append, tailLen] at lower upper
+    omega
+  refine ⟨yes, newNo, ?_, ?_⟩
+  · rw [noNumber, contRank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  · rw [site.targetPc]
+    simp only
+    rw [Nat.add_assoc, offsetEq]
+    exact fetchedTail
 
 end Fetch
 
