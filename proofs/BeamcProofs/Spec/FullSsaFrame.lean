@@ -407,8 +407,7 @@ def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (tim
   match timeoutValue runtime timeout with
   | none => unwindFrame s.process ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩ s.frame
   | some duration =>
-    if s.process.mailbox.peek.isSome then fJump runtime s resume
-    else if duration = some 0 then
+    if duration = some 0 then
       .ofState [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
     else
       let (outcome, world) := runtime.wait s.process.world s.process.pid duration
@@ -725,17 +724,15 @@ theorem fWaitTimeout_pushed {runtime : Runtime World} {s : State World} {resume 
     split at h <;> cases h
     rfl
   · split at h
-    · exact fJump_pushed h
+    · cases h; rfl
     · split at h
-      · cases h; rfl
+      split at h
+      · obtain ⟨_, hx⟩ := prepend_next h
+        exact fJump_pushed hx
       · split at h
-        split at h
-        · obtain ⟨_, hx⟩ := prepend_next h
-          exact fJump_pushed hx
-        · split at h
-          · cases h; rfl
-          · cases h
+        · cases h; rfl
         · cases h
+      · cases h
 
 /-- A wait that raises has a malformed timeout. -/
 theorem fWaitTimeout_raise {runtime : Runtime World} {s : State World} {resume : Nat}
@@ -747,17 +744,15 @@ theorem fWaitTimeout_raise {runtime : Runtime World} {s : State World} {resume :
   · assumption
   · exfalso
     split at h
-    · exact fJump_raise h
+    · cases h
     · split at h
-      · cases h
+      split at h
+      · obtain ⟨_, hx⟩ := prepend_raise h
+        exact fJump_raise hx
       · split at h
-        split at h
-        · obtain ⟨_, hx⟩ := prepend_raise h
-          exact fJump_raise hx
-        · split at h
-          · cases h
-          · cases h
         · cases h
+        · cases h
+      · cases h
 
 /-- A wait never returns from the frame. -/
 theorem fWaitTimeout_ret {runtime : Runtime World} {s : State World} {resume : Nat}
@@ -768,17 +763,15 @@ theorem fWaitTimeout_ret {runtime : Runtime World} {s : State World} {resume : N
   · unfold unwindFrame at h
     split at h <;> cases h
   · split at h
-    · exact fJump_ret h
+    · cases h
     · split at h
-      · cases h
+      split at h
+      · obtain ⟨_, hx⟩ := prepend_ret h
+        exact fJump_ret hx
       · split at h
-        split at h
-        · obtain ⟨_, hx⟩ := prepend_ret h
-          exact fJump_ret hx
-        · split at h
-          · cases h
-          · cases h
         · cases h
+        · cases h
+      · cases h
 
 def fExecWait (runtime : Runtime World) (s : State World)
     (value : FullVal) (timedOut : Option Nat) (resume : Edge) : FrameOut World :=

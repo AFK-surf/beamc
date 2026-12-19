@@ -414,23 +414,20 @@ theorem waitTimeout_local {runtime : Runtime World} {s t : State World} {resume 
   split at run
   · exact (raise_local run stack handlers).elim
   · split at run
-    · obtain ⟨pc, -, -, module⟩ := jump_next run
-      exact ⟨module, .inl pc⟩
+    · simp only [TracedStep.next.injEq] at run
+      obtain ⟨-, rfl⟩ := run
+      exact ⟨rfl, .inr rfl⟩
     · split at run
-      · simp only [TracedStep.next.injEq] at run
-        obtain ⟨-, rfl⟩ := run
-        exact ⟨rfl, .inr rfl⟩
+      split at run
+      · obtain ⟨_, run⟩ := prepend_next run
+        obtain ⟨pc, -, -, module⟩ := jump_next run
+        exact ⟨module, .inl pc⟩
       · split at run
-        split at run
-        · obtain ⟨_, run⟩ := prepend_next run
-          obtain ⟨pc, -, -, module⟩ := jump_next run
-          exact ⟨module, .inl pc⟩
-        · split at run
-          · simp only [TracedStep.next.injEq] at run
-            obtain ⟨-, rfl⟩ := run
-            exact ⟨rfl, .inr rfl⟩
-          · cases run
+        · simp only [TracedStep.next.injEq] at run
+          obtain ⟨-, rfl⟩ := run
+          exact ⟨rfl, .inr rfl⟩
         · cases run
+      · cases run
 
 /-- A wait with a well-formed timeout does not raise: it stays in its frame,
 keeps its registers and continues at the resume row or the next row. -/
@@ -445,25 +442,21 @@ theorem waitTimeout_frame {runtime : Runtime World} {s t : State World} {resume 
     rw [none] at valid
     cases valid
   · split at run
-    · unfold jump at run
-      split at run <;> (simp only [TracedStep.next.injEq] at run; obtain ⟨-, rfl⟩ := run)
-      all_goals exact ⟨rfl, rfl, .inl rfl⟩
+    · simp only [TracedStep.next.injEq] at run
+      obtain ⟨-, rfl⟩ := run
+      exact ⟨rfl, rfl, .inr rfl⟩
     · split at run
-      · simp only [TracedStep.next.injEq] at run
-        obtain ⟨-, rfl⟩ := run
-        exact ⟨rfl, rfl, .inr rfl⟩
+      split at run
+      · obtain ⟨_, run⟩ := prepend_next run
+        unfold jump at run
+        split at run <;> (simp only [TracedStep.next.injEq] at run; obtain ⟨-, rfl⟩ := run)
+        all_goals exact ⟨rfl, rfl, .inl rfl⟩
       · split at run
-        split at run
-        · obtain ⟨_, run⟩ := prepend_next run
-          unfold jump at run
-          split at run <;> (simp only [TracedStep.next.injEq] at run; obtain ⟨-, rfl⟩ := run)
-          all_goals exact ⟨rfl, rfl, .inl rfl⟩
-        · split at run
-          · simp only [TracedStep.next.injEq] at run
-            obtain ⟨-, rfl⟩ := run
-            exact ⟨rfl, rfl, .inr rfl⟩
-          · cases run
+        · simp only [TracedStep.next.injEq] at run
+          obtain ⟨-, rfl⟩ := run
+          exact ⟨rfl, rfl, .inr rfl⟩
         · cases run
+      · cases run
 
 theorem execWait_local {runtime : Runtime World} {s t : State World} {value : FullVal}
     {timedOut : Option Nat} {resume : Edge} {trace : Trace} {targets : List Nat}
