@@ -233,6 +233,53 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   rw [hpc']
   exact ha'
 
+/-- **The producer's link at a silent step**: the step's call `c` and its successor's call `c'`
+in `W`'s table, with `c'` following `c` (`LinkAt`: the same call, or reached from `c`'s exit over
+absorbed ops). -/
+theorem link_silent {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
+    {choices : Slice Std.U32} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE) :
+    ∃ c c', W.C ci y.2.2.1.step.val = some c ∧ W.C ci y'.2.2.1.step.val = some c' ∧
+      SegprodTrace.Follows c c' := by
+  obtain ⟨stp, hs, hn⟩ := iter_silent_next hi hr
+  obtain ⟨c, hc, -, hl, -⟩ := I.get _ _ hs
+  obtain ⟨c', hc', hf⟩ := hl (hn ▸ hnx)
+  exact ⟨c, c', hc, hn ▸ hc', hf⟩
+
+/-- **`StaySel` from the producer's link**: at a silent step whose successor has the same call
+(what `E` counts below `E k`). -/
+theorem staySel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
+    {choices : Slice Std.U32} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE)
+    (same : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' = c) :
+    StaySel W ci y y' := by
+  intro c hc
+  obtain ⟨c0, c', hc0, hc', -⟩ := link_silent I hi hr hnx
+  rw [hc] at hc0
+  obtain rfl := Option.some.inj hc0
+  rw [hc', same _ _ hc hc']
+
+/-- **`MoveSel` from the producer's link**: at a silent step whose successor has another call
+(what `E` counts at `E k`), `Follows` is on its `exit` side. -/
+theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
+    {choices : Slice Std.U32} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE)
+    (diff : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) :
+    MoveSel W ci y y' := by
+  intro c hc
+  obtain ⟨c0, c', hc0, hc', hf⟩ := link_silent I hi hr hnx
+  rw [hc] at hc0
+  obtain rfl := Option.some.inj hc0
+  rcases hf with e | ⟨e, hx, ha⟩
+  · exact absurd e.symm (diff _ _ hc hc')
+  · exact ⟨c', e, hc', hx, ha⟩
+
 /-- **P4's selection for `Hop.tgt`** (`HopSel`'s `tgt` part, with the prophecy `E` true to the walk
 over the producer's table `W`), for a silent step (`y'` running; `Hop.tgt`'s scope): an empty step
 (`e < E k`) meets a walk step whose successor the same call pushed, a macro step (`e = E k`) one
