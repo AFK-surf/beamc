@@ -52,6 +52,9 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
 def RefTerm (link : Link) (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
   | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Jump t args => ∃ b, f.blocks.val[t.val]? = some b ∧ b.params.val.length = args.val.length
+  | .Branch _ yes ys no ns =>
+    (∃ b, f.blocks.val[yes.val]? = some b ∧ b.params.val.length = ys.val.length) ∧
+      ∃ b, f.blocks.val[no.val]? = some b ∧ b.params.val.length = ns.val.length
   | .TailCallDirect c args => DirectTailOk link f c args.val
   | _ => False
 
@@ -113,6 +116,9 @@ theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   case Jump target args =>
     obtain ⟨b, at', arity⟩ := ok
     simp [term, edge, at', arity]
+  case Branch cond yes ys no ns =>
+    obtain ⟨⟨b, at', arity⟩, ⟨b', at'', arity'⟩⟩ := ok
+    simp [term, edge, at', arity, at'', arity']
   case TailCallDirect c args =>
     obtain ⟨g, pc, resolved, conv, arity, home⟩ := ok
     rcases home with same | exported

@@ -1004,6 +1004,14 @@ theorem kept_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : s
   subst e
   simp [Kept, ssa.program.refused_instr] at h
 
+/-- No primitive row is kept (`refused_instr`'s `Prim` arm; until NIFSTART-ADMIT admits the
+`nif_start` query row). -/
+theorem kept_not_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
+    (h : Kept core vt ins) : ∀ d op args exc, ins ≠ .Prim d op args exc := by
+  intro d op args exc e
+  subst e
+  simp [Kept, ssa.program.refused_instr] at h
+
 /-- A kept `ConstSmall` writes a `Term` value. -/
 theorem kept_const_term {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {n : Std.I64}
     (h : Kept core vt (.ConstSmall d n)) : vt.val[d.val]? = some .Term := by

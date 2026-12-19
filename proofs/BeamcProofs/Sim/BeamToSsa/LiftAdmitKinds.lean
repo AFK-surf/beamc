@@ -54,6 +54,10 @@ inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
   /-- A data instruction (`swap`): no reference-machine primitive, decoded by
   `LiftGuard.decodeData`; it reads its operands, then writes its destinations, and advances. -/
   | data (d : LiftGuard.SourceData) (h : AdmittedDataOp d.op) : AdmittedSource (.data d)
+  /-- `nif_start` (179) of a `-nifs` stub `M:F/A`: if a NIF is loaded for it, the stub's
+  tail call of `M:F(Args)`, else the next row (`FullBeam.exec`'s `nifStart`). -/
+  | nifStart (m f : Nat) (args : List FullBeam.Src) :
+      AdmittedSource (.reference (.nifStart m f args))
 
 /-- What the folded source fetches at an admitted instruction: an admitted kind, a folded closure
 tail call, or a closure the name table does not resolve (`missingClosure`, stuck). -/

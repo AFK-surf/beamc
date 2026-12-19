@@ -723,7 +723,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunctionExt_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
-    (NarrowLiterals.literalsLinked_of_narrow narrow f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.noPrim_of_narrow narrow f member)
 
 /-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
 at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/

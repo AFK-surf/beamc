@@ -1163,7 +1163,37 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     check_entry_tables(m, &entry_arity)?;
     check_conformance(m)?;
     check_all_record_defaults(m)?;
-    check_literals(m)
+    check_literals(m)?;
+    check_prologue(m)
+}
+
+/// The module prologue: before the first `func_info` only `label` and the line annotations
+/// (`line`, `executable_line`, `debug_line`, as a function head admits them: `preceded_by_label`)
+/// occur, so every other instruction lies inside a function. `nif_start` reads its `M:F/A`
+/// from the nearest earlier `func_info` (`lift_nif_start`, the reference `lowerNifStart`).
+fn check_prologue(m: &BeamModule) -> Result<(), CompileError> {
+    let mut i = 0;
+    let mut ok = true;
+    let mut done = false;
+    while i < m.code.len() && !done {
+        let op = m.code[i].opcode;
+        if op == OP_FUNC_INFO {
+            done = true;
+        } else if op != OP_LABEL
+            && op != OP_LINE
+            && op != opcodes::OP_EXECUTABLE_LINE
+            && op != opcodes::OP_DEBUG_LINE
+        {
+            ok = false;
+            done = true;
+        }
+        i += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(derr("instruction before the first func_info"))
+    }
 }
 
 /// Labels, instructions, call arities and function count; returns `entry_arity`
@@ -1817,6 +1847,22 @@ mod tests {
             args: Vec::new(),
         };
         assert!(rejected_with(&m, "not loadable by OTP 29"));
+    }
+
+    /// Module prologue: only `label` / `line` before the first `func_info`; a `nif_start` (or any
+    /// other instruction) there is outside every function.
+    #[test]
+    fn instruction_before_first_func_info_is_rejected() {
+        let mut m = lambdas();
+        m.code.insert(
+            1,
+            super::super::BeamInstr {
+                opcode: opcodes::OP_NIF_START,
+                args: Vec::new(),
+            },
+        );
+        assert!(check_prologue(&m).is_err());
+        assert!(check_prologue(&lambdas()).is_ok());
     }
 
     #[test]

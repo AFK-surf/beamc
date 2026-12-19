@@ -228,7 +228,7 @@ theorem liftHop_f0_closed
       (referenceF0 core real f0Functions (directTailsLinked_of_real real narrow)
         (directCallsLinked_of_real real narrow)
         (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
-        (NarrowLiterals.literalsLinked_of_narrow narrow))
+        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.noPrim_of_narrow narrow))
   subst projected
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed

@@ -81,6 +81,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
   | ret r => exact .source (.ret _)
   | callExtTail m f args => exact .source (.callExtTail _ _ _)
   | data d hd => exact .source (.data d hd)
+  | nifStart m f args => exact .source (.nifStart _ _ _)
 
 /-- `SourceImage` form of `image_fetched`. -/
 theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
@@ -89,7 +90,7 @@ theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core
   rw [image]
   exact h.image_fetched _ _ _ _ _
 
-/-- **`fetchShape`**: an admitted kind is one of seven reference shapes, or a data instruction. -/
+/-- **`fetchShape`**: an admitted kind is one of eight reference shapes, or a data instruction. -/
 theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ pc, si = .reference (.jump pc)) ∨
     (∃ cls reason trace, si = .reference (.raise cls reason trace)) ∨
@@ -98,6 +99,7 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ m f args, si = .reference (.callExt m f args .tail)) ∨
     (∃ target args mode, si = .reference (.callLocal target args mode)) ∨
     (∃ fn args, si = .reference (.callFun fn args (.keep 0))) ∨
+    (∃ m f args, si = .reference (.nifStart m f args)) ∨
     (∃ d, si = .data d ∧ AdmittedDataOp d.op) := by
   cases h with
   | jump pc => exact .inl ⟨_, rfl⟩
@@ -109,7 +111,8 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
   | callExtTail m f args => exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
   | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
   | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))
-  | data d hd => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, rfl, hd⟩))))))
+  | nifStart m f args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))))
+  | data d hd => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, rfl, hd⟩)))))))
 
 /-- An admitted kind is a reference instruction or an admitted data instruction. -/
 theorem reference_or_data {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :

@@ -14702,6 +14702,54 @@ def beam.validate.check_code
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError) residual
 
+/-- [beamc_core::beam::validate::check_prologue]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.check_prologue_loop
+  (m : beam.BeamModule) (i : Std.Usize) (ok1 : Bool) (done1 : Bool) :
+  Result Bool
+  := do
+  let i1 := alloc.vec.Vec.len m.code
+  if i < i1
+  then
+    if done1
+    then ok ok1
+    else
+      let bi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamInstr) m.code i
+      let (ok2, done2) ←
+        if bi.opcode = beam.opcodes.OP_FUNC_INFO
+        then ok (ok1, true)
+        else
+          if bi.opcode != beam.opcodes.OP_LABEL
+          then
+            if bi.opcode != beam.opcodes.OP_LINE
+            then
+              if bi.opcode != beam.opcodes.OP_EXECUTABLE_LINE
+              then
+                if bi.opcode != beam.opcodes.OP_DEBUG_LINE
+                then ok (false, true)
+                else ok (ok1, done1)
+              else ok (ok1, done1)
+            else ok (ok1, done1)
+          else ok (ok1, done1)
+      let i2 ← i + 1#usize
+      beam.validate.check_prologue_loop m i2 ok2 done2
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::check_prologue]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_prologue
+  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+  let ok1 ← beam.validate.check_prologue_loop m 0#usize true false
+  if ok1
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ← beam.derr (toStr "instruction before the first func_info")
+    ok (core.result.Result.Err ce)
+
 /-- [beamc_core::beam::validate::check_literals]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
@@ -14879,7 +14927,14 @@ def beam.validate.validate_module
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          beam.validate.check_literals m
+          let r4 ← beam.validate.check_literals m
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            beam.validate.check_prologue m
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
