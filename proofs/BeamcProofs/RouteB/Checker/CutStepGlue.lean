@@ -75,10 +75,10 @@ theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   intro σs σt ev σt' hx hs
   apply stopped _ _ hx
   obtain ⟨hlt, -, -, hlen, -⟩ := hs
-  have st := T.step σt (hlen σt hlt)
-  generalize T.st (σt + 1) = b at st
-  generalize T.ev σt = e at st
-  generalize T.st σt = a at st ⊢
-  cases st <;> assumption
+  have running : ∀ {a : BeamcProofs.Sim.MachEv.State World} {e b},
+      (semOf X mabi).tgtStep a e b → a.outcome = .running := by
+    intro a e b h
+    cases h <;> assumption
+  exact running (T.step σt (hlen σt hlt))
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
