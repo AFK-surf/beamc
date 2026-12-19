@@ -558,7 +558,7 @@ theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site :
   | reference p =>
     simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at l3
   | extended tables blocks =>
-    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr_nifStart_query argsEq
+    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr_nifStart_query (boxed := false) argsEq
       (by simp [CoreToFullSsa.boolRep, dstsEq, loadedBool])] at l3
     obtain rfl := (Option.some.inj l3).symm
     refine ⟨by simpa using f0, f1, f2, ?_⟩
