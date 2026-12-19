@@ -284,7 +284,7 @@ def sep_check(e, stats, add_fail):
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
-def xextra_check(e, stats, add_fail, buf_roots=0):
+def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
     stack_lo), and the 240 buffer words are unchanged across the call: every row but `ApplyFun`
@@ -294,8 +294,12 @@ def xextra_check(e, stats, add_fail, buf_roots=0):
     x_extra[0..arity-16) (`liveX` = the packed arity; `buf_roots` = arity - xRegs): at a packed
     arity past x15 a collection may relocate those words (Relocated), so the frame is not compared
     (counted `c22-buffer-rooted`); the probe reads only the buffer's digest, so the words past the roots
-    are not compared on their own either (TCB_UNTESTED U-APPLY-MFA-XEXTRA). Undecided without
-    the layout or an unreadable buffer."""
+    are compared word by word by C25 (`xx_check`). Undecided without
+    the layout or an unreadable buffer. An applyMfaPacked call whose packed key is
+    `erlang:apply/2,3` (`apply_unwrap`): the resolver unwraps it and writes the target's arguments,
+    x_extra included; the row has no successor there (MachEv.lean `resolveMfa`, APPLY-VIA-CALLFUN-MACH),
+    so only its pin is checked (`c22-apply-unwrap-row-not-covered`, as C17's
+    `c17-export-apply-row-not-covered`)."""
     a, b = (e.get("pre") or {}).get("xextra"), (e.get("post") or {}).get("xextra")
     if not a or not b or a.get("stack_lo") is None or a.get("buf") is None or b.get("buf") is None:
         stats[(e["callee"], "c22-undecided")] += 1
@@ -306,10 +310,71 @@ def xextra_check(e, stats, add_fail, buf_roots=0):
             add_fail("C22 XExtraSep pin", "at the %s ctx.x_extra %#x, Process.stack_lo %#x" % (when, x["x_extra"], x["stack_lo"] or 0))
     if e["callee"] == "rt.ApplyFun":
         stats[(e["callee"], "c22-buffer-written-row")] += 1
+    elif apply_unwrap:
+        stats[(e["callee"], "c22-apply-unwrap-row-not-covered")] += 1
     elif buf_roots > 0:
         stats[(e["callee"], "c22-buffer-rooted")] += 1
     elif a["buf"] != b["buf"]:
         add_fail("C22 x_extra buffer frame", "the 240-word buffer at %#x changed across the call" % a["x_extra"])
+
+def xx_check(e, stats, add_fail):
+    """C25 (U-APPLY-MFA-XEXTRA): an ApplyMfaPacked call of packed arity n > xRegs (the probe's `xx`).
+    RowSem.applyMfa reads argument j through `xWord` (x_extra[j - 16] from j = 16 on,
+    MachEv.lean `xWord` / `xExtraWord`) and roots x_extra[0..n-16) (liveX = n); bufWrites is false.
+    (i) the export arm (rax a compiled function's entry: MachEv.lean `applyMfa`, `exportOf ... =
+    some entry`): every x0..x(n-1) stands for the same term at the return as at the call (decoded
+    values; a word the decoder cannot read is undecided); (ii) buffer words n-16..239 are the same
+    words (no row write reaches them); (iii) each rooted word x_extra[k], k < n-16: an immediate is
+    the same word, a list or boxed word stands for the same term (fingerprint), a moved one counted
+    `c25-root-moved` (a collection relocated it). A builtin of arity past 16 does not exist (no
+    F0Builtin), so any other return is counted, not decided."""
+    a, b = (e.get("pre") or {}).get("xx"), (e.get("post") or {}).get("xx")
+    if not a:
+        return
+    c = e["callee"]
+    if not b or a.get("words") is None or b.get("words") is None:
+        stats[(c, "c25-undecided")] += 1
+        return
+    n = a["arity"]
+    nb = max(0, min(n, 256) - 16)
+    stats[(c, "c25")] += 1
+    stats[(c, "c25-arity-%d" % n)] += 1
+    rs = (e.get("post") or {}).get("rax_sym", "").split(" in section")[0]
+    if rs == "beamx.error_5fhandler.undefined_5ffunction":
+        # the target module is not loaded yet (an -on_load module, deferred under the OTP boot
+        # entry): the resolver enters error_handler:undefined_function/3 with x0..x2 = M, F, Args.
+        # No row arm: a certified image has no on_load hook (`certified::gate_on_load_hooks`)
+        stats[(c, "c25-undefined-function")] += 1
+    elif rs.startswith(("beam.", "beamx.")) and " + " not in rs:
+        stats[(c, "c25-export")] += 1
+        for i, (v0, v1) in enumerate(zip(a["x"], b["x"])):
+            if v0 is None or v1 is None:
+                stats[(c, "c25-x-undecided")] += 1
+            elif v0 != v1:
+                add_fail("C25 applyMfa export args", "x%d (%s) %r -> %r" % (i, "x_extra[%d]" % (i - 16) if i >= 16 else "ctx", v0, v1))
+            else:
+                stats[(c, "c25-x-equal")] += 1
+    else:
+        stats[(c, "c25-not-export")] += 1
+    if a["x_extra"] != b["x_extra"]:
+        add_fail("C25 x_extra pin", "%#x -> %#x" % (a["x_extra"] or 0, b["x_extra"] or 0))
+        return
+    for k in range(nb, len(a["words"])):
+        if a["words"][k] != b["words"][k]:
+            add_fail("C25 x_extra past the roots", "x_extra[%d] %#x -> %#x (arity %d)" % (k, a["words"][k], b["words"][k], n))
+    for k in range(nb):
+        w0, w1 = a["words"][k], b["words"][k]
+        if (w0 & 3) not in (1, 2):
+            if w0 != w1:
+                add_fail("C25 x_extra root (immediate)", "x_extra[%d] %#x -> %#x" % (k, w0, w1))
+            continue
+        f0, f1 = a["fp"][k], b["fp"][k]
+        if f0 is None or f1 is None:
+            stats[(c, "c25-root-undecided")] += 1
+        elif f0 != f1:
+            add_fail("C25 x_extra root (term)", "x_extra[%d] %#x -> %#x stands for another term" % (k, w0, w1))
+        else:
+            stats[(c, "c25-root-moved" if w0 != w1 else "c25-root-kept")] += 1
 
 def gcroom_check(e, stats, add_fail):
     """C23 (RowSem.gcAlloc.3): after beamrt_gc_alloc_thunk returns, heap_top + 8 * words <= heap_limit."""
@@ -847,7 +912,9 @@ def main():
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
-        xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]))
+        unwrap22 = row["sem"] == "applyMfa" and mfa_of(e, row, a)[0] in ("erlang:apply/2", "erlang:apply/3")
+        xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
+        xx_check(e, stats, fail)
         gcroom_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
@@ -1069,6 +1136,9 @@ def main():
     cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C22 x_extra pin and buffer frame checked at %d calls (undecided %d); C23 gcAlloc room checked at %d returns (undecided %d)" %
           (cs("c22"), cs("c22-undecided"), cs("c23"), cs("c23-undecided")))
+    print("- C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls %d (undecided %d; arity 17 %d, arity 20 %d), export arm %d (args equal %d, undecided %d), entered error_handler:undefined_function (module not loaded yet, outside the certified scope) %d, other arm %d; rooted buffer words kept %d, moved by a collection %d, undecided %d" %
+          (cs("c25"), cs("c25-undecided"), cs("c25-arity-17"), cs("c25-arity-20"), cs("c25-export"), cs("c25-x-equal"), cs("c25-x-undecided"),
+           cs("c25-undefined-function"), cs("c25-not-export"), cs("c25-root-kept"), cs("c25-root-moved"), cs("c25-root-undecided")))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))

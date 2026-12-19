@@ -41,6 +41,19 @@ def xextra_state(ctx):
     lo = rd64(ctx + LAYOUT["stack_lo"]) if LAYOUT is not None and "stack_lo" in LAYOUT else None
     buf = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
     return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
+# C25 (U-APPLY-MFA-XEXTRA): an ApplyMfaPacked call of packed arity past x15. RowSem.applyMfa
+# (MachEv.lean `applyMfa`) reads argument j through `xWord` (j >= xRegs: `x_extra[j - 16]`) and the
+# row roots `x_extra[0..arity-16)` (liveX = arity) and writes no buffer word (bufWrites false).
+# The probe keeps the 240 buffer words, the terms of x0..arity-1 and a fingerprint of each rooted
+# buffer word, at the call and at its return.
+def xx_state(ctx_addr, arity, ctx_hex):
+    xe = rd64(ctx_addr + CTX_OFF_X_EXTRA)
+    raw = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
+    words = list(struct.unpack("<%dQ" % X_EXTRA_COUNT, raw)) if raw is not None else None
+    n = max(0, min(arity, CTX_X_MAX_ARGS) - 16)
+    fps = None if words is None else [fingerprint(w) if (w & 3) in (1, 2) else None for w in words[:n]]
+    return {"arity": arity, "x_extra": xe, "words": words, "fp": fps,
+            "x": x_values(ctx_hex, min(arity, CTX_X_MAX_ARGS), ctx_addr)}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
@@ -567,7 +580,12 @@ def arm_restore(eid, sp0, c, ctx, post_word):
 # is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
 # `[ptr, heap_top)` and its old block, by field name from the runtime's debug info (the probe
 # build carries it; without it nothing here is decided and C10 counts the roots undecided).
-# Whether a collection ran during a call: `beamrt::gc::collect` hits counted around it.
+# Whether a collection ran during a call: `beamrt::gc::collect_inner` hits counted around it. Every
+# collection of a process runs `collect_inner` (gc.rs: `collect`'s two calls and its own retry are
+# its only callers) and it always evacuates the young block (a minor or a major pass); the entries
+# around it (`collect_at_call`, `collect_wanted_at_call`, `collect_at_suspend`, `collect`) may
+# return without collecting (`mapped_stack` false, `gc_wanted` false, a trap / dirty / NIF call
+# deferring it with `defer_gc`), so a hit there is no collection.
 gc_hits = {}
 
 class GcCount(gdb.Breakpoint):
@@ -774,7 +792,7 @@ class Ret(gdb.Breakpoint):
                                     "x": x_values(s["ctx"], min(nx, CTX_X_MAX_ARGS), s["regs"]["r15"]),
                                     "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
-                                    "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
+                                    "heap_top": s["regs"]["r13"],
                                     "gc": gc_hits.get(s["regs"]["r15"], 0),
                                     "regions": fun_regions(s["regs"]["r15"])}
                     if sym == "rt.MakeFun":
@@ -786,6 +804,8 @@ class Ret(gdb.Breakpoint):
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
                 # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
                 s["xextra"] = xextra_state(s["regs"]["r15"])
+                if pre.get("xx") and s["ctx"]:
+                    s["xx"] = xx_state(s["regs"]["r15"], pre["xx"]["arity"], s["ctx"])
                 if sym == "rt.GcAlloc" and s["ctx"]:
                     s["gc_room"] = {"words": pre["regs"]["rsi"], "heap_top": s["regs"]["r13"],
                                     "heap_limit": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]}
@@ -888,11 +908,19 @@ class Entry(gdb.Breakpoint):
                 s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
             elif s["ctx"]:
                 s["args"] = args_of(s["ctx"])
+            if self.callee == "thunk.applyMfaPacked" and s["ctx"]:
+                ar = (s["regs"]["rsi"] >> 32) & 0xFFFF
+                if ar > 16:
+                    s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"])
         if self.callee in FUN_ROWS and s["ctx"]:
             a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
             n = a3 if self.callee == "rt.MakeFun" else a2
             s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS), s["regs"]["r15"]),
-                           "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
+                           # the heap top is the heap register (r13, `arch.heapReg`) at the call and at
+                           # the return, as the row reads it: ctx.heapTop is only what the last runtime
+                           # call stored back, so compiled-code allocations since then would read as the
+                           # row's own
+                           "n": n, "heap_top": s["regs"]["r13"],
                            "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
@@ -1055,14 +1083,14 @@ _entries = [Entry(name) for name in SYMS]
 _missing = [b.location for b in _entries if b.pending or not b.locations]
 if _missing:
     ERR.write("probe: entry symbols not found: %s\n" % ", ".join(_missing)); ERR.flush()
-# `beamrt::gc::collect` must be found: without it no collection is ever seen and C10's stale-root
-# rule never fires (a probe error, run.sh exits 2); the other entries only add hits
+# `beamrt::gc::collect_inner` must be found: without it no collection is ever seen and C10's
+# stale-root rule never fires (a probe error, run.sh exits 2)
 try:
-    _bp = GcCount("beamrt::gc::collect", internal=True)
+    _bp = GcCount("beamrt::gc::collect_inner", internal=True)
     if _bp.pending or not _bp.locations:
-        ERR.write("C10: beamrt::gc::collect not found (breakpoint pending)\n"); ERR.flush()
+        ERR.write("C10: beamrt::gc::collect_inner not found (breakpoint pending)\n"); ERR.flush()
 except Exception as e:
-    ERR.write("C10: no breakpoint on beamrt::gc::collect (%s)\n" % e); ERR.flush()
+    ERR.write("C10: no breakpoint on beamrt::gc::collect_inner (%s)\n" % e); ERR.flush()
 SIGNAL_FUNS = []
 try:
     # by linkage name from the symbol table (the probed program has no debug info)
@@ -1104,11 +1132,6 @@ for _sb in ("beamrt_t2_suspend", "beamrt_ctx_switch_out"):
         SpecBlock(_sb, internal=True)
     except Exception as e:
         ERR.write("C15: no breakpoint on %s (%s)\n" % (_sb, e)); ERR.flush()
-for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
-    try:
-        GcCount(_gc, internal=True)
-    except Exception:
-        pass
 while True:
     try:
         gdb.execute("continue")

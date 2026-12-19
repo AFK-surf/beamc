@@ -1,0 +1,51 @@
+#!/bin/bash
+# U-APPLY-MFA-XEXTRA (C25, report mode; machev-probe.yml runs it beside xrun.sh): the MachEv row check (probe.py,
+# check.py) on an OTP boot of erts, kernel, stdlib and sfxx.erl / sfxx_t.erl (entry init:boot/1
+# with OTP's start.boot, as xrun.sh), where sfxx calls the on_load module sfxx_t with 17 and 20
+# arguments: ApplyMfaPacked calls of packed arity past x15, which only the OTP boot entry
+# produces (`defer_on_load`; a single-module program such as sfrows calls them directly).
+# usage: tools/machev-probe/xxrun.sh [--no-build]   (from the repository root; needs gdb, erl, nm)
+# Exit: check.py's (0, 3 failed clauses, 4 gate), 2 when the probe did not run or no C25 call was
+# decided.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+target=${CARGO_TARGET_DIR:-$root/target}
+out=${MACHEV_PROBE_OUT:-$target/machev-probe}/xx
+rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}   # as run.sh
+mkdir -p "$out"
+if [ "${1:-}" != "--no-build" ]; then
+  "$here/run.sh" --build-only
+fi
+otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().' 2>/dev/null | tail -1)
+erlc -o "$out" "$here/sfxx.erl" "$here/sfxx_t.erl"
+ins=("$out/sfxx.beam" "$out/sfxx_t.beam")
+for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
+build() {  # runtime archive, output
+  "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
+    --runtime "$1" -o "$2" --keep-boot "$otp/bin/start.boot" --keep-module sfxx --keep-module sfxx_t \
+    --boot-arg -noshell --boot-arg -s --boot-arg sfxx --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
+    "${ins[@]}" > /dev/null
+}
+build "$rt_target/runtime/libbeamrt.a" "$out/sfxx.exe"
+build "$target/machev-dw/runtime/libbeamrt.a" "$out/sfxx-dw.exe"
+(cd "$out" && timeout 300 ./sfxx.exe) | tee "$out/sfxx.out"
+grep -q '^{sfxx,40,' "$out/sfxx.out" || { echo "xxrun.sh: sfxx did not finish its 40 rounds"; exit 2; }
+LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/sfxx-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
+python3 "$here/globals.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin"
+python3 "$here/sm-extract.py" "$out/sfxx.exe" "$out/sm.bin" > /dev/null
+python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"
+"$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
+(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
+  timeout 7200 gdb -q -batch -x "$here/probe.py" --args "$out/sfxx.exe" > "$out/gdb.log" 2>&1)
+if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
+status=0
+python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
+  --atoms "$out/atoms.bin" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
+cat "$out/check.txt"
+# C25 must have decided calls of both arities: none is the probe not reaching the row, never green
+c25=$(grep -o 'C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls [0-9]*' "$out/check.txt" | awk '{print $NF}')
+if [ "${c25:-0}" -eq 0 ] || grep -q 'arity 17 0,\|arity 20 0)' "$out/check.txt"; then
+  echo "xxrun.sh: C25 decided no call of packed arity 17 or 20"; exit 2
+fi
+exit "$status"
