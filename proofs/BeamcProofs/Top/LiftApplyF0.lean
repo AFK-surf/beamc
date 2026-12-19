@@ -14,9 +14,9 @@ call goes). This file fills the cursor at an F0 placement:
   values fit `u32` (`LinkedLift.emitsIn_kept`, `EntryTypesF0`);
 * the call reads its arguments inside the X bank (given by the call family, `CALL-ARITY-BELOW`).
 
-The site takes `APPLY-CALLEE-AGREE` at the program's agreeing pairs (`LiftF0Sites.ApplyCallees`).
+The site takes `APPLY-CALLEE-AGREE` at the program's reachable states (`LiftF0Sites.ApplyCallees`).
 The narrow build gives it vacuously (no `callApply` row, `F0NoApply`); the switch that admits `apply`
-gives it from the named input `ApplyCalleeF0` (owner V5) and adds that input to the closure. The
+gives it from `ApplyCalleeF0` (owner V5, proved by `LiftApplyCalleeF0.applyCalleeF0`). The
 observation does not see the target's `evApply` (`eraseInternalEvents`), so a fallback needs none
 of the former `FallbackFree` premise, now replaced by `eraseInternalEvents`. -/
 
@@ -30,13 +30,20 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open private new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
-/-- **Named input `APPLY-CALLEE-AGREE` on F0 (owner V5; `LiftMixed.ApplyCalleeAgree`)**, for the switch
-that admits `apply`: every agreeing pair of an F0 program satisfies `LiftF0Sites.ApplyCallees`. The
-narrow build does not need it (`LiftF0Sites.applyCallees_of_noApply`). -/
+/-- **`APPLY-CALLEE-AGREE` on F0 (owner V5; `LiftMixed.ApplyCallee`)**, for the switch that admits
+`apply`: every reachable state of an F0 program satisfies `LiftF0Sites.ApplyCallees`. Proved by
+`LiftApplyCalleeF0.applyCalleeF0` from the placed inputs (`ClosureTablesF0`: the closure tables and
+the export classes; `ExportEntryF0`), as the closure calls' `closure_callee`. The narrow build does
+not need it (`LiftF0Sites.applyCallees_of_noApply`). Its premise `F0TailBif` includes `noTailApply`
+and `check_narrow`'s refusal of `Apply`, so today no program meets both it and a `callApply` row: the
+switch PR that admits `apply` restates `F0TailBif` without them and gives `ClosureTablesF0`,
+`ExportEntryF0` and `localEntry_of_tables` under the restated premise (`LIFTHOP_OPEN`'s
+APPLY-CALLEE-AGREE note). -/
 def ApplyCalleeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
-    Setting runtime core real lifted folded → F0Only real → LiftF0Sites.ApplyCallees runtime core lifted folded entry
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real →
+    LiftF0Sites.ApplyCallees runtime core lifted folded entry
 
 /-- The `apply` call target allocates the two atom values: the dispatch's state has two more value
 types than the placement's. -/
@@ -77,11 +84,11 @@ theorem apply_tail_values {state after : FnLift} {input : LiftInput} {index bloc
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
   rw [types, t4, l3, t2, l1]
 
-/-- **`APPLY-TAIL-F0`, proved** from the narrow rows' fit, with `APPLY-CALLEE-AGREE` at the agreeing pairs (`ApplyCallees`) as the site's input. -/
+/-- **`APPLY-TAIL-F0`, proved** from the narrow rows' fit, with `APPLY-CALLEE-AGREE` at the reachable states (`ApplyCallees`) as the site's input. -/
 theorem applyTailF0 (unique : UniqueIds) (fits : PlacementFits) (types : EntryTypesF0) :
     LiftF0Sites.ApplyTailSiteF0 := by
   intro World runtime core _ real lifted folded entry s t s' events site ins n i ma fa stop setting allowed
-    callees reached agree found opcode a0 a1 byte xBank stopAt within imported fetched step
+    callees reached agree clear stackClear found opcode a0 a1 byte xBank stopAt within imported fetched step
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have grown := apply_tail_values found opcode a0 a1 imported dispatch site.active site.prefixAt
   have valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32 := by
@@ -114,10 +121,12 @@ theorem applyTailF0 (unique : UniqueIds) (fits : PlacementFits) (types : EntryTy
       stopAt := stopAt
       within := within
       xBank := xBank }
-  obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead⟩ :=
+  obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead, module⟩ :=
     cursor.placed step
-  exact ⟨none, .placed site (.applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agree
-    (callees s t ready ma.val fa.val _ _ values modOp funOp operands .tail reached agree pre fetched sourceRead
-      targetAt targetRead mRead fRead))⟩
+  have sameModule : s.currentModule = t.currentModule :=
+    site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
+  exact ⟨none, .placed site (.applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agree .tail
+    (callees s ready s' events ma.val fa.val _ _ values modOp funOp operands .tail reached clear stackClear
+      (sameModule.trans module.symm) fetched sourceRead step targetAt targetRead mRead fRead))⟩
 
 end BeamcProofs.Top.LiftHopGeneric
