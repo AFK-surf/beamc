@@ -1717,7 +1717,7 @@ theorem new_block_id_le (s : FnLift) : Post (FnLift.new_block s) (fun out => out
 
 /-- `FnLift.terminate` with an allowed terminator: the rows stay good, the frame is kept, the cursor
 is closed and the block count is unchanged. -/
-theorem terminate_good {avoid rows : Nat} (s : FnLift) (t : ssa.SsaTerm) (good : Good direct made avoid rows s)
+theorem terminate_good_emit {avoid rows : Nat} (s : FnLift) (t : ssa.SsaTerm) (good : Good direct made avoid rows s)
     (allowed : ∀ c, s.cur = some c → F0TermOk direct avoid c.val t) :
     Post (FnLift.terminate s t) (fun out => Good direct made avoid rows out ∧ Frame s out ∧ out.cur = none ∧
       out.blocks.val.length = s.blocks.val.length) := by
@@ -1800,9 +1800,9 @@ theorem lift_nif_start_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (i
     have steps : Steps direct made avoid rows s s7 :=
       st1.trans (st2.trans (st3.trans (st4.trans (st5.trans (st6.trans st7.1)))))
     obtain ⟨s8, t1Run, run⟩ := (bind_eq_ok _ _ _).mp run
-    have t1 := terminate_good s7 _ steps.1 (fun _ _ => by trivial) _ t1Run
+    have t1 := terminate_good_emit s7 _ steps.1 (fun _ _ => by trivial) _ t1Run
     obtain ⟨s9, t2Run, run⟩ := (bind_eq_ok _ _ _).mp run
-    have t2 := terminate_good { s8 with cur := some nif } _ t1.1 (fun _ _ => by trivial) _ t2Run
+    have t2 := terminate_good_emit { s8 with cur := some nif } _ t1.1 (fun _ _ => by trivial) _ t2Run
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     have f8 : Frame s7 s8 := t1.2.1
     have f9 : Frame s8 s9 := t2.2.1
