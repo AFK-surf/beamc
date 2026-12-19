@@ -121,10 +121,10 @@ theorem sstep_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
     have c12 := sstep_trans _ _ _ (substS R hs1).1 (substS R hs2).1
     split at h
     · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
-    · dsimp only at h
-      split at h
-      · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
-      · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+    · by_cases hr : r = ssa_sym.sym.NONE <;>
+      · simp [hr] at h
+        obtain ⟨-, rfl, rfl⟩ := h
+        exact c12
   case Unreachable =>
     dsimp only at h
     exact sstep_of_eq h
