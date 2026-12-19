@@ -11,7 +11,7 @@ for prog in ${PROGS:-sfcut sfcutf}; do for mode in strict cut; do
   if [ -f $d/$prog.exe ]; then
     objcopy -O binary --only-section=.text $d/$prog.exe $d/text.bin && sha256sum $d/text.bin | cut -d' ' -f1 > $d/text.sha256; rm -f $d/text.bin
     echo "text_sha256 $(cat $d/text.sha256)"; sha256sum $d/program.o | cut -d' ' -f1 > $d/program.o.sha256
-    (cd $d && timeout 60 ./$prog.exe > run.out 2>&1; echo "run rc=$?" >> run.out); tail -2 $d/run.out
+    (cd $d && timeout ${RUN_SECS:-60} ./$prog.exe > run.out 2>&1; echo "run rc=$?" >> run.out); tail -2 $d/run.out
     cat $d/link-cmd.txt | head -c 600; echo
   fi
 done; done
