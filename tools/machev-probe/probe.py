@@ -1020,11 +1020,26 @@ inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
 CODE_START = code_start
 OUT.write(json.dumps({"meta": {"code_start": code_start}}) + "\n")
-_entries = [Entry(name) for name in SYMS]
+# PROBE_ALLOW_ABSENT=1 (cutrt.sh, a certified image): the image is linked with --gc-sections, so a
+# runtime entry the program never calls is not in it at all. Such an entry is recorded as absent
+# (`meta_absent`, cutrt.sh lists it as not reached) instead of failing the probe; the rows of an
+# absent entry are untested, never passed.
+ALLOW_ABSENT = os.environ.get("PROBE_ALLOW_ABSENT") == "1"
+_entries, _absent = [], []
+for _name in SYMS:
+    try:
+        _entries.append(Entry(_name))
+    except gdb.error:
+        if not ALLOW_ABSENT:
+            raise
+        _absent.append(_name)
 # every row's entry symbol must resolve (after `starti` the static executable's symbols are loaded:
 # a pending breakpoint means the symbol is gone; a row silently unprobed would read as clean)
 _missing = [b.location for b in _entries if b.pending or not b.locations]
-if _missing:
+if ALLOW_ABSENT:
+    _absent += [b.location for b in _entries if b.pending or not b.locations]
+    OUT.write(json.dumps({"meta_absent": sorted(set(_absent))}) + "\n")
+elif _missing:
     ERR.write("probe: entry symbols not found: %s\n" % ", ".join(_missing)); ERR.flush()
 # `beamrt::gc::collect` must be found: without it no collection is ever seen and C10's stale-root
 # rule never fires (a probe error, run.sh exits 2); the other entries only add hits
