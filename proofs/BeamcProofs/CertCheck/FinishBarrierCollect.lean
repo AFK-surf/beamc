@@ -24,7 +24,7 @@ A collection keeps no pin (`cohAt_collect`), as at a `Gc` step: the composer re-
 
 Named premises: `BarGcPrem` (the machine's half at the boundary's states: 8-byte root slots,
 `CSR-HOME-STABLE`, `GcMach` at the state after the barrier: not `gcMach_of_site`'s, which stops at
-`reg_keeps`' registers; a barrier variant adds the result registers, **BAR-GCMACH**),
+`reg_keeps`' registers; a barrier variant adds the result registers, **BAR-GC-MACH**),
 `nnv` (the arena gains no value node; as `cohAt_applyGc`) and `sorted` (`FINISH-BARRIER-SORTED`,
 `finish_barrier_spec`'s premise).
 -/
@@ -97,7 +97,7 @@ theorem gcBoundary_some (R : Reads) {ar ar2 : Arena} {st st2 : MState}
 /-- **The machine's half of a collecting barrier**, at the boundary's states (`BoundaryOut`) and
 the state after the barrier `(ar', st')`: the barrier's memory roots are 8 bytes wide, the CSR
 home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMach`, with the registers as
-the call returns them (**BAR-GCMACH**, open). `gcMach_of_site` does not produce it: it concludes
+the call returns them (**BAR-GC-MACH**, open). `gcMach_of_site` does not produce it: it concludes
 `GcMach` at `apply_gc`'s collected state, whose registers come only from `reg_keeps`, and `GcSite`
 speaks only of roots. A barrier variant adds, per result register, that the returned word is `fv` of
 its node (for a `Fresh` result: its pin, the word `cohAt_grow_pin` gave it) and, for a paired `Val`,
