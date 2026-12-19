@@ -221,6 +221,16 @@ theorem SrcGrowW.of_abs (pre : absArena a <+: absArena a')
   pre := BeamcProofs.SsaSym.Ext.ext_prefix pre
   vals j n hj hn := srcNode_value (ns j _ (by simpa [absArena] using hj) (by simp [absArena, hn]))
 
+/-- `KidsIn ∧ ArenaWF` of every prefix of `e` (DECIDE, 12-19): what `justOk` needs of the arena
+after a `justifies` call, which `justifies` does not keep step by step; it comes from the final
+arena's `arena_facts_ok` (LV's composition, `OkStep`'s `Fin` / `src_rows_sound`'s `finPre`). -/
+def FinUnder (e : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  ∀ a : BeamcCore.Opt.ssa_sym.sym.Arena, a.nodes.val <+: e.nodes.val → KidsIn a ∧ ArenaWF a
+
+theorem FinUnder.of_prefix {e e' : BeamcCore.Opt.ssa_sym.sym.Arena} (pre : e.nodes.val <+: e'.nodes.val)
+    (h : FinUnder e') : FinUnder e :=
+  fun a ha => h a (ha.trans pre)
+
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`OkStep` for B3's `Ok`** (rule 8's half): the src side of a `Next` row keeps `Ok`. The
 `justifies` half is B3's (`justOk`, with its frame `jframe`: the clauses of `JustifiesFails`). -/
@@ -233,9 +243,9 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps) :
-    OkStep (Ok f V) f px b := by
-  intro a1 q1 kk w1 a2 q2 w2 row noPair wf lanes nov bound ok1
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps) :
+    OkStep (Ok f V) (fun a => KidsIn a ∧ ArenaWF a) f px b := by
+  intro a1 q1 kk w1 a2 q2 w2 row noPair wf lanes nov bound fin ok1
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tn⟩ :=
     src_row_next row noPair
   have huses : uses.val = symOperands ins := cc_uses_eq hu
@@ -277,7 +287,7 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   · exact ⟨ok2, ok2⟩
   · exact ⟨ok2, Ok.lits hl.1 hl.2 ok2⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' (Ok.lits rfl rfl ok2)
+    have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' fin (Ok.lits rfl rfl ok2)
     exact ⟨Ok.lits rfl rfl okj, Ok.lits hl.1 hl.2 okj⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
@@ -298,8 +308,8 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
+    (fin : FinUnder ar') (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
   obtain ⟨pre1, wfup⟩ : absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) := by
@@ -316,7 +326,7 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩
   · exact ⟨ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    have okj := justOk _ _ _ _ _ _ _ _ _ hjs nov' (Ok.lits rfl rfl ok1)
+    have okj := justOk _ _ _ _ _ _ _ _ _ hjs nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1)
     exact ⟨Ok.lits rfl rfl okj, wfup (w01 wf).1⟩
 
 set_option maxHeartbeats 1000000 in
@@ -337,8 +347,8 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
+    (fin : FinUnder ar') (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
@@ -367,7 +377,7 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have ok2 : Ok f V ar2 ps := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) ok
     (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
-  have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' (Ok.lits rfl rfl ok2)
+  have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok2)
   exact ⟨Ok.lits rfl rfl okj, wfup wf2⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
@@ -452,8 +462,8 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (just : JustifiesFails V (Ok f V))
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
+    (just : JustifiesFails V (Ok f V)) (fin : FinUnder ⟨n1, t1, i1, false⟩)
     (ok : Ok f V ⟨v1, v2, i, false⟩ ps) :
     j.val + 1 = j1.val ∧ j < last ∧ absArena ⟨v1, v2, i, false⟩ <+: absArena ⟨n1, t1, i1, false⟩ ∧
       Ok f V ⟨n1, t1, i1, false⟩ ps1 ∧ (∃ n dv, ps1 = {ps with next_dec := n, decided := dv}) ∧
@@ -534,7 +544,7 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       · simp only [LaneFits]; rw [laneOf_prefix r1.pre vlt]; exact vlane
       · simp only [LaneFits]; rw [laneOf_get r1.get, klane]; rfl) envT okk
   obtain ⟨nn, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-  have okj := justOk _ _ _ _ _ _ _ _ _ hjust nov3 (Ok.lits rfl rfl ok1')
+  have okj := justOk _ _ _ _ _ _ _ _ _ hjust nov3 (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1')
   refine ⟨?_, hjl, (r1.pre.trans r2.pre).trans pre13, Ok.lits rfl rfl okj, ⟨nn, _, rfl⟩, fun vval dv => ?_⟩
   · have := UScalar.add_equiv j 1#usize; rw [hj2] at this; simp at this; omega
   obtain ⟨hjc, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsc
@@ -643,11 +653,12 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
     (just : JustifiesFails V (Ok f V)) :
     ∀ (v1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node) (v2 : alloc.vec.Vec Std.U32) (i : Std.U32) (b : Bool)
       (ps : certcheck_mach.path_check.P) (work : Std.U64) (j : Std.Usize) (ok1 : Bool) r,
       (ok1 = true → b = false → (absArena ⟨v1, v2, i, false⟩).length < NONE →
+        FinUnder ⟨v1, v2, i, false⟩ →
         absArena A0 <+: absArena ⟨v1, v2, i, false⟩ ∧ Ok f V ⟨v1, v2, i, false⟩ ps ∧
         (∃ n dv, ps = {ps0 with next_dec := n, decided := dv}) ∧ j.val ≤ last.val ∧
         ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < j.val) (hc : j' < cases.val.length),
@@ -656,6 +667,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       certcheck_mach.path_check.src_switch_loop v1 v2 i b px ps cases work a vsym last j ok1 = ok r →
       (r.2.2.2.2.2.2 = true → r.2.2.2.1 = false →
         (absArena ⟨r.1, r.2.1, r.2.2.1, false⟩).length < NONE →
+        FinUnder ⟨r.1, r.2.1, r.2.2.1, false⟩ →
         absArena A0 <+: absArena ⟨r.1, r.2.1, r.2.2.1, false⟩ ∧ Ok f V ⟨r.1, r.2.1, r.2.2.1, false⟩ r.2.2.2.2.1 ∧
         (∃ n dv, r.2.2.2.2.1 = {ps0 with next_dec := n, decided := dv}) ∧
         ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < last.val) (hc : j' < cases.val.length),
@@ -667,6 +679,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (fun (st : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
         certcheck_mach.path_check.P × Std.U64 × Std.Usize × Bool) =>
       st.2.2.2.2.2.2.2 = true → st.2.2.2.1 = false → (absArena ⟨st.1, st.2.1, st.2.2.1, false⟩).length < NONE →
+        FinUnder ⟨st.1, st.2.1, st.2.2.1, false⟩ →
         absArena A0 <+: absArena ⟨st.1, st.2.1, st.2.2.1, false⟩ ∧ Ok f V ⟨st.1, st.2.1, st.2.2.1, false⟩ st.2.2.2.2.1 ∧
         (∃ n dv, st.2.2.2.2.1 = {ps0 with next_dec := n, decided := dv}) ∧ st.2.2.2.2.2.2.1.val ≤ last.val ∧
         ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < st.2.2.2.2.2.2.1.val) (hc : j' < cases.val.length),
@@ -676,14 +689,15 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
         certcheck_mach.path_check.P × Std.U64 × Bool) =>
       r.2.2.2.2.2.2 = true → r.2.2.2.1 = false →
         (absArena ⟨r.1, r.2.1, r.2.2.1, false⟩).length < NONE →
+        FinUnder ⟨r.1, r.2.1, r.2.2.1, false⟩ →
         absArena A0 <+: absArena ⟨r.1, r.2.1, r.2.2.1, false⟩ ∧ Ok f V ⟨r.1, r.2.1, r.2.2.1, false⟩ r.2.2.2.2.1 ∧
         (∃ n dv, r.2.2.2.2.1 = {ps0 with next_dec := n, decided := dv}) ∧
         ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < last.val) (hc : j' < cases.val.length),
           vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
             decide (j' = a.val))
     ?_ ?_ _ _ inv h
-  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨n1, t1, ni, nb, nps, nw, nj, nok⟩ inv1 step nok1 nb1 nbd
-    simp only at inv1 nok1 nb1 nbd ⊢
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨n1, t1, ni, nb, nps, nw, nj, nok⟩ inv1 step nok1 nb1 nbd nfin
+    simp only at inv1 nok1 nb1 nbd nfin ⊢
     subst nok1 nb1
     cases wok
     · unfold certcheck_mach.path_check.src_switch_loop.body at step
@@ -691,12 +705,13 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     obtain ⟨wbf, pre⟩ := switch_body_nov step nbd jframe
     subst wbf
     obtain ⟨p0, ok0, ⟨n0, d0, e0⟩, jl, facts⟩ := inv1 rfl rfl (Nat.lt_of_le_of_lt pre.length_le nbd)
+      (nfin.of_prefix (BeamcProofs.SsaSym.Ext.ext_prefix pre))
     have bd0 : (absArena A0).length < NONE :=
       Nat.lt_of_le_of_lt p0.length_le (Nat.lt_of_le_of_lt pre.length_le nbd)
     have vlt := vlt bd0
     have vlane := vlane bd0
     obtain ⟨hj1, hjl, pre', okn, ⟨n1, d1, e1⟩, dec⟩ := switch_step step nbd (Nat.lt_of_lt_of_le vlt p0.length_le)
-      (by rw [laneOf_prefix p0 vlt]; exact vlane) envT jframe justOk just ok0
+      (by rw [laneOf_prefix p0 vlt]; exact vlane) envT jframe justOk just nfin ok0
     refine ⟨p0.trans pre', okn, ⟨n1, d1, by rw [e1, e0]⟩, ?_, fun vval hv j' hj hc => ?_⟩
     · have : wj.val < last.val := by simpa using hjl
       omega
@@ -710,8 +725,8 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
         constructor
         · rintro rfl; rfl
         · intro e; exact UScalar.eq_of_val_eq e
-  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨r1, r2, ri, rb, rps, rw', rok⟩ inv1 step rok1 rb1 rbd
-    simp only at inv1 rok1 rb1 rbd ⊢
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨r1, r2, ri, rb, rps, rw', rok⟩ inv1 step rok1 rb1 rbd rfin
+    simp only at inv1 rok1 rb1 rbd rfin ⊢
     unfold certcheck_mach.path_check.src_switch_loop.body at step
     cases wok
     · have := Result.ok_injective step
@@ -732,7 +747,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     · have e := Result.ok_injective (iteP_f hjl step)
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-      obtain ⟨p0, ok0, l0, jl, facts⟩ := inv1 rfl rb1 rbd
+      obtain ⟨p0, ok0, l0, jl, facts⟩ := inv1 rfl rb1 rbd rfin
       have : wj.val = last.val := by
         have : ¬ wj.val < last.val := fun h => hjl (by simpa using h)
         omega
@@ -895,8 +910,9 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (just : JustifiesFails V (Ok f V)) (okIn : (absArena ar).length < NONE → Ok f V ar ps) :
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
+    (just : JustifiesFails V (Ok f V)) (fin : FinUnder ar')
+    (okIn : (absArena ar).length < NONE → Ok f V ar ps) :
     Ok f V ar' ps ∧ (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ (∃ n dv, ps' = {ps with next_dec := n, decided := dv}) ∧
       ∃ (a : Std.Usize) (vsym : Std.U32) (arv : BeamcCore.Opt.ssa_sym.sym.Arena),
         a.val = arm.val ∧ a.val ≤ cases.val.length ∧
@@ -949,8 +965,8 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
         (fun v j hv hn => (lanes (bdA bd) v j hv hn).2) dchk vne').2]
       exact hty')
     envT jframe justOk just _ _ _ _ _ _ _ _ _
-    (fun _ _ bd => ⟨List.prefix_refl _, okv bd, ⟨ps.next_dec, ps.decided, rfl⟩, by simp,
-      fun vval hv j' hj => by simp at hj⟩) hlp' rfl rfl bL
+    (fun _ _ bd _ => ⟨List.prefix_refl _, okv bd, ⟨ps.next_dec, ps.decided, rfl⟩, by simp,
+      fun vval hv j' hj => by simp at hj⟩) hlp' rfl rfl bL (fin.of_prefix (ext_prefix pS))
   have okL' : Ok f V ⟨v1, v2, i1, false⟩ ps := Ok.lits (by rw [en]) (by rw [en]) okL
   have wL : (absArena ⟨v1, v2, i1, false⟩).WF := okL.2.1.1
   have okE : Ok f V ar' ps := Ok.grow (SrcGrowW.of_abs pS nsS) (wS wL).1
