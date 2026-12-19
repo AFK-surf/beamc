@@ -74,6 +74,7 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   atomName := fun _ => rfl
   atomCount := rfl
   stackRoots := fun _ _ => rfl
+  denseTables := fun _ _ => rfl
   consts := fun _ => ⟨rfl, rfl, rfl, rfl⟩
   xretNotEntry := L.xretNotEntry
   xretNe := L.xretNe

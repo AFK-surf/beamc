@@ -123,6 +123,25 @@ def targetConsts : Target → MachConsts → Prop
   | .LinuxAArch64, c | .MacOSAArch64, c => c.div = some ⟨17, 15, false⟩ ∧ c.fneg = some ⟨none⟩ ∧
       c.logicFlags = false ∧ c.shiftFlags = false
 
+/-- **The selected program's dense jump tables** (MACHEV-JUMP-TABLE): function `g`'s `Dense`
+`JumpTable` with dispatch label `d` (`mach.rs` `SwitchTableKind::Dense`), its target labels. -/
+def machDenseTables (fns : List mach.PhysMachFunction) (g : Nat) (d : Std.U32) :
+    Option (List Std.U32) :=
+  (fns[g]?).bind fun mf =>
+    (mf.jump_tables.val.find? fun jt =>
+      jt.dispatch == d && match jt.kind with | .Dense => true | _ => false).map (·.targets.val)
+
+/-- A program whose functions have no jump tables has no dense table. -/
+theorem machDenseTables_none {fns : List mach.PhysMachFunction}
+    (h : ∀ g (hg : g < fns.length), fns[g].jump_tables.val = []) (g : Nat) (d : Std.U32) :
+    machDenseTables fns g d = none := by
+  unfold machDenseTables
+  cases e : fns[g]? with
+  | none => rfl
+  | some mf =>
+    obtain ⟨hg, rfl⟩ := List.getElem?_eq_some_iff.mp e
+    simp [h g hg]
+
 /-- **The instance of a certified run.** -/
 structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvInst) : Prop where
   arch : i.arch = archOf target
@@ -139,6 +158,8 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
   atomCount : i.prog.atomCount = st.mach.atom_table.val.length
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
+  /-- The dense jump tables are the selected program's (MACHEV-JUMP-TABLE). -/
+  denseTables : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
   -- No layout property of the return points: `MachEv` returns through its `frames` (function,

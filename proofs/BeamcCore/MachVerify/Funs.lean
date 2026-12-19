@@ -31498,21 +31498,25 @@ def mach_verify.linear.certify
   (cert : Option mach_verify.cert.FuncCert) :
   Result mach_verify.linear.LinearVerdict
   := do
-  match v with
-  | mach_verify.linear.LinearVerdict.Accepted _ =>
-    match cert with
-    | none =>
-      ok (mach_verify.linear.LinearVerdict.Mismatch (toStr "no certificate")
-        0#u32 0#u32 0#u32)
-    | some c =>
-      let r ← mach_verify.cert.check_func_cert prog fi target mf c
-      match r with
-      | core.result.Result.Ok _ => ok v
-      | core.result.Result.Err e =>
-        let s ← mach_verify.cert.why_text e.why
-        ok (mach_verify.linear.LinearVerdict.Mismatch s 0#u32 0#u32 e.row)
-  | mach_verify.linear.LinearVerdict.Uncovered _ => ok v
-  | mach_verify.linear.LinearVerdict.Mismatch _ _ _ _ => ok v
+  let i := alloc.vec.Vec.len mf.jump_tables
+  if i != 0#usize
+  then ok (mach_verify.linear.LinearVerdict.Uncovered (toStr "jump tables"))
+  else
+    match v with
+    | mach_verify.linear.LinearVerdict.Accepted _ =>
+      match cert with
+      | none =>
+        ok (mach_verify.linear.LinearVerdict.Mismatch (toStr "no certificate")
+          0#u32 0#u32 0#u32)
+      | some c =>
+        let r ← mach_verify.cert.check_func_cert prog fi target mf c
+        match r with
+        | core.result.Result.Ok _ => ok v
+        | core.result.Result.Err e =>
+          let s ← mach_verify.cert.why_text e.why
+          ok (mach_verify.linear.LinearVerdict.Mismatch s 0#u32 0#u32 e.row)
+    | mach_verify.linear.LinearVerdict.Uncovered _ => ok v
+    | mach_verify.linear.LinearVerdict.Mismatch _ _ _ _ => ok v
 
 /-- [beamc_core::mach_verify::linear::linear_check_certified]:
     Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
