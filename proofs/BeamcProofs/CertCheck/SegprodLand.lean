@@ -351,4 +351,49 @@ theorem land_frameExit {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl :
   have hfv : f.val = mf.frame_size.val := by rw [hfr]
   rw [← hadd, hfv]
 
+/-- **A `FrameExit 0` call lands at its exit**: the machine takes `frameNop` (every register kept, pc
+to the next op), the producer keeps the offset (`c.sp' = c.sp`, the frame size being `0`). -/
+theorem land_frameExit0 {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) (hf0 : f.val = 0)
+    {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hf : prog.funcs[s.func]? = some mf.ops.val) (hpc : s.m.pc = c.pos.val) :
+    tr = [] ∧ s'.func = s.func ∧ s'.m.pc = c.pos.val + 1 ∧ c.sp'.bv = c.sp.bv ∧
+      ∀ r, s'.m.regs r = s.m.regs r := by
+  have e := c.eq
+  rw [hr, hc] at e
+  obtain ⟨hfr, -, -, -, -⟩ := BeamcProofs.RouteB.E2.one_op_frameExit_paired e
+  obtain ⟨-, hadd⟩ := (SegprodTrace.call_offset c hr).2.1 f hc
+  have hop : prog.opAt s.func s.m.pc = some (.FrameExit f) := by
+    rw [← hc]; exact SegprodTrace.call_opAt c hf hpc
+  have hfs : (mf.frame_size.val : Int) = 0 := by rw [← hfr]; exact_mod_cast hf0
+  have hbv : c.sp'.bv = c.sp.bv := by
+    apply BitVec.eq_of_toInt_eq
+    have h1 : c.sp'.val = c.sp'.bv.toInt := rfl
+    have h2 : c.sp.val = c.sp.bv.toInt := rfl
+    rw [← h1, ← h2, ← hadd, hfs]; omega
+  cases h with
+  | localOp _ hfun st _ =>
+    exfalso
+    refine BeamcProofs.RouteB.E2.machStep_not_frame st (frame := f) (.inr ?_)
+    rw [Prog.opAt, hfun] at hop
+    exact hop
+  | rtCall _ hc' _ _ =>
+    unfold AbiTable.calleeAt at hc'; rw [hop] at hc'; simp at hc'
+  | callFunc _ h2 => rw [hop] at h2; cases h2
+  | callInd _ h2 => rw [hop] at h2; cases h2
+  | ret _ h2 => rw [hop] at h2; cases h2
+  | retTop _ h2 => rw [hop] at h2; cases h2
+  | tailFunc _ h2 => rw [hop] at h2; cases h2
+  | tailInd _ h2 => rw [hop] at h2; cases h2
+  | xret _ h2 => rw [hop] at h2; cases h2
+  | xretTop _ h2 => rw [hop] at h2; cases h2
+  | frameNop _ _ _ => exact ⟨rfl, rfl, by rw [← hpc]; rfl, hbv, fun _ => rfl⟩
+  | frameEnter _ h2 _ _ _ => rw [hop] at h2; cases h2
+  | frameExit _ h2 hne _ => rw [hop] at h2; cases h2; exact absurd hf0 hne
+  | trap _ h2 => rw [hop] at h2; cases h2
+
 end BeamcProofs.CertCheck.SegprodLand
