@@ -245,12 +245,13 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
     (∃ target args mode, instruction = .reference (.callLocal target args mode)) ∨
     (∃ fn args, instruction = .reference (.callFun fn args (.keep 0))) ∨
+    (∃ m f args, instruction = .reference (.nifStart m f args)) ∨
     (∃ d, instruction = .data d ∧ LiftAdmitKinds.AdmittedDataOp d.op) ∨
     (∃ fn args, instruction = .tailClosure fn args) ∨
     instruction = .missingClosure := by
   cases f0_fetch_admitted setting allowed fetched with
   | source h =>
-    rcases h.fetchShape with h | h | h | h | h | h | h | h
+    rcases h.fetchShape with h | h | h | h | h | h | h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inl h))
@@ -259,8 +260,10 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
-  | tailClosure fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))))
-  | missingClosure => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl))))))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))))
+  | tailClosure fn args =>
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))))))
+  | missingClosure => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))))
 
 /-! ### No F0 shape suspends -/
 
@@ -409,8 +412,22 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSusp
     Suspends (FullBeam.exec runtime p s ins) = false := by
   rcases h.fetchShape with ⟨pc, hi⟩ | ⟨cls, reason, trace, hi⟩ | ⟨arg, hi⟩ |
       ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ | ⟨fn, args, hi⟩ |
-      ⟨d, hi, -⟩ <;>
+      ⟨m, f, args, hi⟩ | ⟨d, hi, -⟩ <;>
     cases hi
+  rotate_left 7
+  · -- `nif_start`: the stub's tail call of the loaded NIF, a stuck state, or the next row
+    simp only [FullBeam.exec]
+    split
+    · split
+      · split
+        · unfold FullMachine.nifCall FullMachine.apply
+          generalize s.charge runtime 1 = c
+          obtain ⟨tr, next⟩ := c
+          simp only [suspends_prepend]
+          exact invokeExport_suspends _ _ _ _ _ _ _ _
+        · rfl
+      · rfl
+    · rfl
   · exact jump_suspends _ _ _
   · simp only [FullBeam.exec]
     split
@@ -820,6 +837,23 @@ theorem callExt_unhandled {World : Type} {runtime : Runtime World} {exports : Fu
   obtain ⟨tr1, h⟩ := prepend_next h
   exact invokeExport_unhandled nextClear h
 
+/-- A `-nifs` stub's call of its loaded NIF (`apply` of `M:F` in tail position) keeps the state
+unhandled. -/
+theorem nifCall_unhandled {World : Type} {runtime : Runtime World}
+    {s t : State World} {m f : Nat} {values : List FullVal} {tr : Trace} (clear : Unhandled s)
+    (h : FullMachine.nifCall runtime s m f values = .next tr t) : Unhandled t := by
+  unfold FullMachine.nifCall FullMachine.apply at h
+  generalize hc : s.charge runtime 1 = charged at h
+  obtain ⟨tr0, next⟩ := charged
+  dsimp only at h
+  have nextClear : Unhandled next := by
+    simp only [State.charge, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact clear.of_same rfl rfl
+  obtain ⟨_, h⟩ := prepend_next h
+  obtain ⟨_, h⟩ := prepend_next h
+  exact invokeExport_unhandled nextClear h
+
 /-- A closure call keeps the state unhandled (a local closure enters like a local call, an exported
 one like `invokeExport`). -/
 theorem callFun_unhandled {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
@@ -905,8 +939,8 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
         ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
-        ⟨fn, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
-    rotate_left 7
+        ⟨fn, args, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
+    rotate_left 8
     · rw [LiftGuard.source_fetch_data runtime folded s fetched] at stepped
       simp only [LiftGuard.SourceData.step] at stepped
       split at stepped
@@ -959,6 +993,15 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
       split at stepped
       · exact callFun_unhandled clear stepped
       · cases stepped
+    · simp only [FullBeam.exec] at stepped
+      split at stepped
+      · split at stepped
+        · split at stepped
+          · exact nifCall_unhandled clear stepped
+          · cases stepped
+        · cases stepped
+      · cases stepped
+        exact clear.of_same (by simp [State.advance, State.atPc]) (by simp [State.advance, State.atPc])
 
 /-- **F0-UNHANDLED (Front C).** From an entry with no handler and an empty stack, every state an F0
 source reaches has no handler, and no saved caller is protected or carries a handler. -/
