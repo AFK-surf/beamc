@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftHop.BsMatchTry
 import BeamcProofs.Top.ExcEdgeLanding
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Sim.BeamToSsa.LiftCaughtAtHead
 
 /-!
@@ -1231,6 +1232,72 @@ theorem MatchPiecePlacement.uncaught_of_inv (piecesDecode : PlacementPieces)
   obtain ⟨notJump, notLanding⟩ := image_exec_not_head image
   exact LiftCaughtAtHead.uncaught_of_fetch caughtInv fetched notJump notLanding
 
+open BeamcProofs.Top.LiftHopGeneric in
+open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
+/-- **A literal flag list at a `bs_match` piece** (`BSM-LITERAL-FLAGS`): an `integer` command whose
+flags are a literal list (`LiteralRef`) gets the source decoder's byte order and signedness. The
+lifter's `bs_flags` reads the list from its pool, which holds the plan's prepared literals and is a
+prefix of the program's pool (`LinkedLift.pool`), with the atom names the linkage names, so
+`LiftBinaryFlags.bs_flags_literal` applies; the size flag leaves both bits (`size_flag_none`). -/
+theorem MatchPiecePlacement.literal_flags
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded)
+    {s t : Frame} (piece : MatchPiecePlacement core s t)
+    (literals : ∀ (i : Nat) (id : U32) (v : FullVal), piece.site.lifted.input.mc.lit_map.val[i]? = some id →
+      piece.site.context.literals[i]? = some (some v) →
+      (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v) :
+    ∀ (flagsArg sizeArg : beam.BeamArg) (endian : Endian) (signed : Bool) (flags sizeFlag : U32),
+      (∃ i, flagsArg = .LiteralRef i) →
+      bitsFlags piece.site.context flagsArg = some (endian, signed) →
+      FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode =
+        ok (.Ok sizeFlag) →
+      CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed := by
+  rintro flagsArg sizeArg endian signed flags sizeFlag ⟨i, rfl⟩ decoded flagsRun sizeRun
+  obtain ⟨plan, prepared, atoms, begun, inCore⟩ := piece.site.lifted.pool _ setting.prog
+  have samePlan : plan = real.plan := by
+    have h := prepared.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan
+  obtain ⟨plan', info, prepared', -, -, atCtx, -⟩ := piece.site.lifted.origin _ setting.prog
+  have samePlan' : plan' = real.plan := by
+    have h := prepared'.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan'
+  obtain ⟨j, -, ctxOf⟩ := piece.site.contextOrigin _ setting.prog
+  obtain ⟨contextLink, -⟩ := BeamcProofs.Top.LiftAtomSite.moduleContext_fields ctxOf
+  obtain ⟨planT, preparedT, _, _, atomTable, _⟩ := LiftProgram.lift_program_tables real.lifts
+  have samePlanT : planT = real.plan := by
+    rw [real.prepares] at preparedT
+    have e := Result.ok_injective preparedT
+    injection e with e
+    exact e.symm
+  subst samePlanT
+  have names : piece.site.context.link.names = piece.site.lifted.input.atoms.val := by
+    rw [contextLink, atoms, BeamcProofs.Ssa.deref_val]
+    show real.link.names = _
+    rw [real.linkNames, atomTable]
+  have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load real.beam false =
+      ok (.Ok real.plan) := by
+    have h := real.prepares
+    unfold BeamcCore.Lift.ssa.program.lift_prepare at h
+    exact h
+  have rootInside : ∀ root, FnLift.lit_root piece.state piece.site.lifted.input i = ok root →
+      root.val < piece.site.lifted.input.lits.val.length := fun root run =>
+    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) run)
+      begun.length_le
+  obtain ⟨endianW, signedW⟩ := LiftBinaryFlags.bs_flags_literal names
+    (fun _ _ found => LiftLiteralArena.prefix_getElem? inCore found) rootInside
+    (fun id v mapped resolved => literals i.val id v mapped resolved) decoded flagsRun
+  have size : sizeFlag.val = 0 ∨ sizeFlag.val = 256 := .inl (by rw [size_flag_none sizeRun]; rfl)
+  rw [LiftBinaryEvalAgree.flagEndian_eq] at endianW ⊢
+  rw [or_size_low size (by omega : 1 < 8), or_size_low size (by omega : 4 < 8),
+    or_size_low size (by omega : 2 < 8)]
+  exact ⟨endianW, signedW⟩
+
 open BeamcProofs.Top.LiftHopGeneric BeamcProofs.Top.LiftReadPrefix in
 open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
   MatchCommand.equal from BeamcProofs.Frontend.DecodeInstructions in
@@ -1242,7 +1309,8 @@ the placed module (`registersNarrow`, from the certified build's `check_narrow` 
 `NarrowRegisters.placedRegisters_of_narrow`) gives the plain destination registers
 (`NarrowRegisters.bsMatchUntyped_of_registers`, `BSM-DST-PLAIN`). The premise is the register clause
 only, not `check_narrow` itself, whose opcode allow list refuses 182 today and would make this theorem
-vacuous. The remaining premises are `M1-X-NARROW`, literal flag lists, the state invariant
+vacuous. A literal flag list is read through the program's literal link (`literal_flags`,
+`BSM-LITERAL-FLAGS`). The remaining premises are `M1-X-NARROW`, the state invariant
 `CAUGHT-AT-HEAD` (`caughtInv`, which every state of a source run keeps,
 `LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`), and the
 projection being the extended one under a nonempty handler stack (row `BSM-EDGE-LANDS`, F-B #1632
@@ -1258,12 +1326,6 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     {s t : State World} (agree : StatesAgree core program s t) (piece : MatchPiecePlacement core s.frame t.frame)
     (xNarrow : piece.site.state.lay.nx.val ≤ 1024)
     (registersNarrow : ∀ ins ∈ piece.site.lifted.input.m.code.val, BeamcProofs.Top.NarrowRegisters.RegistersNarrow ins)
-    (literalFlags : ∀ (flagsArg sizeArg : beam.BeamArg) (endian : Endian) (signed : Bool) (flags sizeFlag : U32),
-      (∃ i, flagsArg = .LiteralRef i) →
-      bitsFlags piece.site.context flagsArg = some (endian, signed) →
-      FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
-      CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
     (caughtInv : LiftCaughtAtHead.CaughtInv folded s)
     (projectionExtended : piece.state.hstack.val ≠ [] → ∀ old, program ≠ .reference old)
     :
@@ -1288,6 +1350,7 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
         ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).1,
       (immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
         ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).2, piece.site.lifted.pushed⟩
+  have literalFlags := piece.literal_flags setting linked.literals
   exact .piece (.matchPiece piece) (piece.command_step piecesDecode setting (uniqueIds core real)
     (placementFits runtime core real program folded _ _ setting piece.site) stopAt within
     (piece.fail_lands setting codeFits enteredAll stopAt within) (piece.last_pc inBlock setting) linked

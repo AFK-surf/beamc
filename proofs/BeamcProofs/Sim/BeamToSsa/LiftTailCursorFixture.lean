@@ -71,7 +71,8 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩,
       by first | rfl | with_unfolding_all decide | with_unfolding_all rfl,
       by intro k node pushedAt; exfalso; have inside := (List.getElem?_eq_some_iff.mp pushedAt).1
-         exact absurd (Nat.lt_of_lt_of_le inside (Nat.le_of_eq (by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | rfl | (simp; done)))) (Nat.not_lt_zero k)⟩
+         exact absurd (Nat.lt_of_lt_of_le inside (Nat.le_of_eq (by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | rfl | (simp; done)))) (Nat.not_lt_zero k),
+      fun _ named => nomatch named⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

@@ -77,7 +77,8 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     (installed : f ∈ core.functions.val)
     -- the lift ran against the pool before this function and appended its literals unchanged
     -- (`LiftProgram.lift_program_functions_pooled`)
-    (pooled : lits.val ++ locals.val <+: core.literals.val) :
+    (pooled : lits.val ++ locals.val <+: core.literals.val)
+    (begun : plan.literals.val <+: lits.val) :
     ∃ lifted : LiftMixed.LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
       (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
       LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
@@ -138,7 +139,10 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
     ⟨values, by omega⟩, rows, rfl, startFresh, startEntered,
     LiftPushed.pushed_of_pool prepared' all (by show lits.val.length < 2 ^ 32; omega)
-      (by show lits.val ++ emitted.new_lits.val <+: core.literals.val; rw [← pushed]; exact pooled)⟩,
+      (by show lits.val ++ emitted.new_lits.val <+: core.literals.val; rw [← pushed]; exact pooled),
+    fun prog' named' => by
+      obtain rfl := Option.some.inj (named'.symm.trans progNamed)
+      exact ⟨plan, prepared, rfl, begun, List.IsPrefix.trans (List.prefix_append _ _) pooled⟩⟩,
     entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
     rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
 
@@ -172,7 +176,7 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_pooled functionsRun
   have idxRow : core.functions.val[(UScalar.cast .Usize id).val]? = some f := by
     rw [BeamcProofs.Ssa.cast_usize]; exact row
-  obtain ⟨pool, newLits, run, -, inside⟩ := rows _ f idxRow
+  obtain ⟨pool, newLits, run, begun, inside⟩ := rows _ f idxRow
   have castBack : UScalar.cast .U32 (UScalar.cast .Usize id) = id := by
     apply UScalar.eq_of_val_eq
     rw [UScalar.cast_val_eq, BeamcProofs.Ssa.cast_usize]
@@ -180,6 +184,7 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
   rw [castBack] at run
   exact linked_lift_entry setting.prog prepared rfl run (List.mem_of_getElem? row)
     (by simpa only [BeamcProofs.Ssa.deref_val] using inside)
+    (by simpa only [BeamcProofs.Ssa.deref_val] using begun)
 
 /-- **A row no block is numbered to survives the schedule unchanged** (while the rows fit a block
 number): every block start opens its own numbered row, and a block's emission leaves the other rows
@@ -454,9 +459,10 @@ theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime 
     exact e.symm
   subst planEq
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_pooled functionsRun
-  obtain ⟨pool, newLits, run, -, inside⟩ := rows (UScalar.ofNatCore i bound) f
+  obtain ⟨pool, newLits, run, begun, inside⟩ := rows (UScalar.ofNatCore i bound) f
     (by rw [UScalar.ofNatCore_val_eq]; exact atIndex)
   exact linked_lift_entry setting.prog prepared rfl run member
     (by simpa only [BeamcProofs.Ssa.deref_val] using inside)
+    (by simpa only [BeamcProofs.Ssa.deref_val] using begun)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
