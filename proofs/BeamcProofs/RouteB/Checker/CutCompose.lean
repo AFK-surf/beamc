@@ -21,7 +21,7 @@ Two layers.
    them). `cutSound_of` (proved) assembles `CutSound` from them, so the list is the whole gap: the
    instance `C` (the walk interface's `Checked`, LV `CutWalk`), the obligations on it, the exits,
    the boot, liveness and the guard. For the cut instance the step obligation rests on exactly
-   `StepHop` and `StepSrc` (`CutStepGlue.cutPremises_cut`); its sources (V2 `walk_coh`, E2
+   `StepHop` and `StepSrc` (`CutStepGlue.stepGlue_cut`, on the fixed-trace instance); its sources (V2 `walk_coh`, E2
    `segprod_sound`, the callee contract; rules 6 / 8 / 9) are what close those two.
 
 Not in the closure: nothing in `Top` imports this file; the switch PR replaces `machSim_run`'s call.
