@@ -2,6 +2,7 @@ import BeamcProofs.Top.LiftReadPrefix
 import BeamcProofs.Top.LiftHopF0Fallthrough
 import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Abi
+import Batteries.Tactic.OpenPrivate
 
 /-! # `nif_start` at a placement (NIFSTART-PLACED (b))
 
@@ -480,9 +481,83 @@ theorem placed_rows {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachin
   obtain ⟨_, _, emissionAfter⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   obtain ⟨contRow, contAt, _, _⟩ := (site.lifted.emitsIn_retained emissionAfter).1 _ _ contAfter
   exact ⟨ids, mv, fv, av, loaded, arity, dsts, args, nif, cont, instrs, xRun, arityVal, mvEq, fvEq, avEq,
-    loadedEq, dstsEq, argsEq, instrsEq, nifVal, contVal, afterEq, typesEq, (Option.some.inj currentFinal).symm,
+    loadedEq, dstsEq, argsEq, instrsEq, nifVal, contVal, afterEq, typesEq, Option.some.inj currentFinal,
     nifFinal, contAfter, contRow, contAt⟩
 
 end Placed
+
+/-! ## The linked query rows at a placed `nif_start` -/
+
+section Fetch
+
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open private operation smallValue valueType from BeamcProofs.Opt.Extracted.CoreToFullSsa
+open Spec FullMachine BeamcProofs.Opt.Extracted
+
+variable {funIndex : Option CoreToFullSsa.FunIndexTable}
+
+/-- **The four query rows the target fetches at a placed `nif_start`**: the three constant moves and
+the `nifStart` row on the entry parameters, at the placement and the next three PCs. -/
+theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external funIndex = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {mv fv av loaded : ssa.ValId} {arity : I64} {dsts args : alloc.vec.Vec ssa.ValId} {nif cont : U32}
+    {instrs : alloc.vec.Vec ssa.SsaInstr}
+    (dstsEq : dsts.val = [loaded]) (argsEq : args.val = [mv, fv, av])
+    (instrsEq : instrs.val = site.prefixRow.instrs.val ++ [.ConstAtom mv site.lifted.input.mc.mod_atom,
+        .ConstAtom fv site.state.fi.fun_atom, .ConstSmall av arity, .Prim dsts .NifStart args none])
+    (shape : site.original =
+        { site.prefixRow with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) })
+    (avTerm : site.fn.val_types.val[av.val]? = some .Term)
+    (loadedBool : site.fn.val_types.val[loaded.val]? = some .Bool) :
+    program.fetch t.point = some (.reference (.prim ⟨.move,
+        [.constant (.atom site.lifted.input.mc.mod_atom.val)], [CoreToFullSsa.slot site.entry.params.val mv], none⟩)) ∧
+    program.fetch { t.point with pc := t.point.pc + 1 } = some (.reference (.prim ⟨.move,
+        [.constant (.atom site.state.fi.fun_atom.val)], [CoreToFullSsa.slot site.entry.params.val fv], none⟩)) ∧
+    program.fetch { t.point with pc := t.point.pc + 2 } = some (.reference (.prim ⟨.move,
+        [.constant (.int arity.val)], [CoreToFullSsa.slot site.entry.params.val av], none⟩)) ∧
+    program.fetch { t.point with pc := t.point.pc + 3 } = some (.reference (.ext (.nifStart
+        (CoreToFullSsa.operand site.entry.params.val mv) (CoreToFullSsa.operand site.entry.params.val fv)
+        (CoreToFullSsa.operand site.entry.params.val av)
+        (site.entry.params.val.map (CoreToFullSsa.operand site.entry.params.val))
+        [CoreToFullSsa.slot site.entry.params.val loaded] false))) := by
+  have located := LiftSsaExt.module_function_at_of_callee unique site.linked
+  have emitted : ∀ (i : Nat) (instruction : ssa.SsaInstr),
+      [ssa.SsaInstr.ConstAtom mv site.lifted.input.mc.mod_atom, .ConstAtom fv site.state.fi.fun_atom,
+        .ConstSmall av arity, .Prim dsts .NifStart args none][i]? = some instruction →
+      site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction := by
+    intro i instruction listed
+    rw [shape]
+    simpa [instrsEq] using listed
+  obtain ⟨b0, l0, f0⟩ := site.fetch_data_instruction projected located fits (emitted 0 _ rfl)
+    (by simp [ssa.verify.instr_edge])
+  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation])
+    (by simp [ssa.verify.instr_edge])] at l0
+  obtain ⟨b1, l1, f1⟩ := site.fetch_data_instruction projected located fits (emitted 1 _ rfl)
+    (by simp [ssa.verify.instr_edge])
+  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation])
+    (by simp [ssa.verify.instr_edge])] at l1
+  obtain ⟨b2, l2, f2⟩ := site.fetch_data_instruction projected located fits (emitted 2 _ rfl)
+    (by simp [ssa.verify.instr_edge])
+  rw [LiftSsaExt.Program.lower_reference (by simp [CoreToFullSsa.instr, operation, smallValue, valueType, avTerm])
+    (by simp [ssa.verify.instr_edge])] at l2
+  obtain ⟨b3, l3, f3⟩ := site.fetch_data_instruction projected located fits (emitted 3 _ rfl)
+    (by simp [ssa.verify.instr_edge])
+  obtain rfl := (Option.some.inj l0).symm
+  obtain rfl := (Option.some.inj l1).symm
+  obtain rfl := (Option.some.inj l2).symm
+  cases program with
+  | reference p =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at l3
+  | extended tables blocks =>
+    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr_nifStart_query argsEq
+      (by simp [CoreToFullSsa.boolRep, dstsEq, loadedBool])] at l3
+    obtain rfl := (Option.some.inj l3).symm
+    refine ⟨by simpa using f0, f1, f2, ?_⟩
+    simpa [dstsEq] using f3
+
+end Fetch
 
 end BeamcProofs.Top.LiftNifStart
