@@ -243,11 +243,11 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   subst e9'
   dsimp only at blocks9
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  refine ⟨ids, mv, fv, av, loaded, _, y, y1, nif, cont, is4, xRun, arityVal, mvEq, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨ids, mv, fv, av, loaded, _, alloc.slice.Slice.into_vec y, alloc.slice.Slice.into_vec y1, nif, cont, is4, xRun, arityVal, mvEq, ?_, ?_, ?_, ?_, ?_, ?_,
     nifVal, ?_, rfl, ?_, ?_⟩
-  · rw [fvEq, types1]; simp
-  · rw [avEq, types2, types1]; simp
-  · rw [loadedEq, types3, types2, types1]; simp
+  · rw [fvEq, types1]; simp; omega
+  · rw [avEq, types2, types1]; simp; omega
+  · rw [loadedEq, types3, types2, types1]; simp; omega
   · simp only [lift] at yRun; obtain rfl := (Result.ok_injective yRun).symm; rfl
   · simp only [lift] at y1Run; obtain rfl := (Result.ok_injective y1Run).symm; rfl
   · rw [instrs4, instrs3, instrs2, instrs1]; simp
