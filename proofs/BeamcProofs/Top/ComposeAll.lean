@@ -25,7 +25,7 @@ theorem compose_all : Stmt.compose := by
   have rt : model.runtime.atomNames = model.link.names :=
     BeamcProofs.Spec.RuntimeAtomsAgree.names env.interned
   have names : model.link.names = st.core.atom_table.val :=
-    env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_all prod raw .LinuxX86_64 witness st img run))
+    env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_all prod raw .LinuxX86_64 witness st img certifiedMode run))
   have spec := run
   obtain ⟨_, _, _, compiled, -, -⟩ := spec
   have low := lowOf_atoms_of_compileSpec compiled certified_certifiedMode

@@ -34,7 +34,7 @@ theorem groupLowers_of_f0 {link : Frontend.Linkage} {m : beamc_core.beam.BeamMod
 /-- **`InFragmentRest` on every module of a certified compilation** (narrow build). -/
 theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) (link : Frontend.Linkage) :
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) (link : Frontend.Linkage) :
     ∀ i m, st.beam.modules.val[i]? = some m →
       InFragmentRest link m (moduleLiterals link st.beam.modules.val i) := by
   intro i m hm
@@ -51,7 +51,7 @@ namespace General
 
 /-- **`FRAGMENT-DECIDE` for every certified run** (narrow build). -/
 theorem inFragment_all : Stmt.inFragment := by
-  intro World isa model prod raw target witness st img run linked i m hm
+  intro World isa model prod raw target witness st img bm _ run linked i m hm
   obtain ⟨_, _, _, cs, -, -⟩ := run
   exact cs.inFragment_of_rest linked (Narrow.CompileSpec.literalsTotal cs model.link linked)
     (Narrow.CompileSpec.inFragmentRest cs model.link) i m hm

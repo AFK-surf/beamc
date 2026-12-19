@@ -12,9 +12,10 @@ and proves it from two stage interfaces, `CutObligations`:
 * `front` (`Stmt.openCut`, `CUT-FRONT`, V5): every stage obligation of a CUT run but the backend composition,
   i.e. what `openObligations_general` gives a certified run, at `cutMode`. Every one of those stages
   except the selection is the same extracted code in both modes (`CompileSpec`'s fields but
-  `strictChecked` / `cutChecked` do not read `CUT_SWITCH`); where a certified-run proof reads the
-  strict checker's acceptance (`sel_header`, `exportArity_of_compileSpec`, `selId_of_compileSpec`:
-  the export rows' arity and the selected functions' ids), the CUT run reads `cutChecked` instead.
+  `strictChecked` / `cutChecked` do not read `CUT_SWITCH`). The one front-end fact a certified-run
+  proof reads from the strict checker's acceptance, the selected function's header
+  (`ImageFuns.sel_header`), the CUT run reads from `cutChecked`'s header check (`CutHeader`).
+  Proved: `openCut_all` (`Top/CutFront.lean`).
 * `compose` (`Stmt.composeCut`): `Stmt.compose` at a CUT run, the whole `BackendSim`. On the
   certified build `compose_all` composes two hops, and **neither is reusable as is**:
   - **`CUT-NATIVE`** (the native hop, `Stmt.nativeMachEv` at a CUT run): `Stmt.nativeMachEv`
@@ -29,7 +30,7 @@ and proves it from two stage interfaces, `CutObligations`:
   `front` does not widen the front end: `check_narrow` reads only `certified mode`, so a CUT build is
   restricted as a certified one.
 
-Neither field is proved yet, and `Stmt.endToEnd` (the pinned headline) does not mention this file.
+`front` is proved (`openCut_all`, `Top/CutFront.lean`); `compose` is not yet, and `Stmt.endToEnd` (the pinned headline) does not mention this file.
 `SCOPE-CUTSWITCH` closes when `CutObligations` is proved (`endToEndCut_all`), V1b's `CUT-STRUCT-UNCHECKED`
 is closed (`check_function_cut` refuses on failure, no structural premise left), `Stmt.endToEnd` takes
 `Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image

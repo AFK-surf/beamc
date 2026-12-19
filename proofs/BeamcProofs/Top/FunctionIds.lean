@@ -57,18 +57,18 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
 does not optimize, and the lift numbers every function by its row. -/
 theorem CompileSpec.optimizedIds {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds st.optimized := by
   have opt := compiled.optimized
-  simp only [OptimizeStep, certified_certifiedMode, ↓reduceIte] at opt
+  simp only [OptimizeStep, (CertMode.certified (mode := bm)), ↓reduceIte] at opt
   rw [opt.2]; exact lift_functionIds compiled.lifted
 
 /-- **`FunctionIds` of the lowered program for every certified compilation** (ENTRY-LINK's `ids`
 input, `Top/EntryLink.lean`). -/
 theorem CompileSpec.functionIds {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (loweredProgram st.optimized st.low) := by
-  exact lowered_functionIds certifiedMode_lowerRt compiled.lowered compiled.optimizedIds
+  exact lowered_functionIds (CertMode.lowerRt (mode := bm)) compiled.lowered compiled.optimizedIds
 
 end BeamcProofs.Top
