@@ -101,18 +101,15 @@ fn area_symbols(view: &CompiledProgram) -> Result<(), CompileError> {
     let mut ok = true;
     let mut i = 0;
     while i < view.symbols.len() && ok {
-        let s = &view.symbols[i];
-        if s.name == PURE {
+        let k = area_symbol_kind(&view.symbols[i], view.literal_bss_size);
+        if k == 1 {
             pure += 1;
-            ok = s.section == SymSection::Rodata;
-        } else if s.name == abi::SYM_LITERALS {
+        } else if k == 2 {
             hdr += 1;
-            ok = s.section == SymSection::Relro;
-        } else if s.name == STORAGE {
+        } else if k == 3 {
             storage += 1;
-            ok = s.section == SymSection::Bss && s.offset == 0 && s.size == view.literal_bss_size;
-        } else if literal_index(&s.name).is_some() {
-            ok = s.section == SymSection::Rodata || s.section == SymSection::Bss;
+        } else if k == 4 {
+            ok = false;
         }
         i += 1;
     }
@@ -124,16 +121,32 @@ fn area_symbols(view: &CompiledProgram) -> Result<(), CompileError> {
     }
 }
 
+/// What `s` is to `area_symbols`: 1 `beamc_pure_literals` in `.rodata`, 2 the area header in
+/// `.relro`, 3 `beamc_literal_storage` at the start of `.bss` spanning `bss_size`, 4 one of these
+/// names (or a literal symbol) misplaced, 0 any other symbol or a literal symbol in its area.
+fn area_symbol_kind(s: &super::super::DefinedSymbol, bss_size: u32) -> u8 {
+    if s.name == PURE {
+        if s.section == SymSection::Rodata { 1 } else { 4 }
+    } else if s.name == abi::SYM_LITERALS {
+        if s.section == SymSection::Relro { 2 } else { 4 }
+    } else if s.name == STORAGE {
+        if s.section == SymSection::Bss && s.offset == 0 && s.size == bss_size { 3 } else { 4 }
+    } else if literal_index(&s.name).is_some() {
+        if s.section == SymSection::Rodata || s.section == SymSection::Bss { 0 } else { 4 }
+    } else {
+        0
+    }
+}
+
 /// The relocations of `.relro` inside the area header `[hb, hb + size)` are exactly the
 /// header's own (`ro_base`, and for a packed area `storage_base`, each `Abs64` addend 0 to
 /// its area symbol, in that order, over words written 0). Relocations outside the header
 /// (the startup glue's descriptors) are not the literal areas'.
 fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
-    let r = &view.relro_relocs;
     let mut inside: Vec<usize> = Vec::new();
     let mut i = 0;
-    while i < r.len() {
-        let at = r[i].offset as usize;
+    while i < view.relro_relocs.len() {
+        let at = view.relro_relocs[i].offset as usize;
         if at >= hb && at < hb + size {
             inside.push(i);
         }
@@ -143,10 +156,10 @@ fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
     let want = if packed { 2 } else { 1 };
     let mut ok = inside.len() == want && lits::rd64(&view.relro, hb) == Some(0);
     if ok {
-        ok = reloc_is(&r[inside[0]], hb, PURE);
+        ok = reloc_is(&view.relro_relocs[inside[0]], hb, PURE);
     }
     if ok && packed {
-        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&r[inside[1]], hb + STORAGE_BASE, STORAGE);
+        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[inside[1]], hb + STORAGE_BASE, STORAGE);
     }
     ok
 }
