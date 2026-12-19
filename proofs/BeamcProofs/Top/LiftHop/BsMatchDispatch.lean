@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftHop.BsMatchTry
 import BeamcProofs.Top.ExcEdgeLanding
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Sim.BeamToSsa.LiftCaughtAtHead
 
 /-!
 G4-bsmatch: the pieces of the reference lowering of one `bs_match` command, read back
@@ -1169,6 +1170,67 @@ theorem MatchPiecePlacement.inside (piecesDecode : PlacementPieces) (insideAll :
     ⟨piece.targetStart, t.stack, t.process⟩ instruction setting piece.site fetched
     (by rw [moveEq]; simp [instrFamily, primFamily])
 
+open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
+  MatchCommand.equal lowerMatchCommand from BeamcProofs.Frontend.DecodeInstructions in
+/-- Every `bs_match` command lowers to a primitive (`FullBeam.Instr.exec`). -/
+theorem bsMatchPiece_exec {ctx : Frontend.Context} {fail : Option Nat} {c : Frontend.BsMatchCommand}
+    {lowered : FullBeam.Instr} (run : Frontend.bsMatchPiece ctx fail c = some lowered) :
+    ∃ op args dsts fail', lowered = .exec op args dsts fail' := by
+  unfold Frontend.bsMatchPiece at run
+  cases c <;> simp only [lowerMatchCommand, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at run
+  all_goals first
+    | (obtain rfl := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of a primitive is a primitive or a missing closure: neither a lowered label
+(`jump`) nor a handler landing (`try_case` / `catch_end`). -/
+theorem image_exec_not_head {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point} {op : Prim}
+    {args : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.exec op args dsts fail)) instruction) :
+    (∀ pc, instruction ≠ .reference (.jump pc)) ∧
+      ∀ slot, instruction ≠ .reference (.tryCase slot) ∧ instruction ≠ .reference (.catchEnd slot) := by
+  have resolved : ∃ op', LiftSourceNames.resolveRecords real.records (.reference (.exec op args dsts fail)) =
+      .reference (.exec op' args dsts fail) := by
+    unfold LiftSourceNames.resolveRecords
+    split
+    · rename_i same
+      simp only [LiftGuard.SourceInstruction.reference.injEq, FullBeam.Instr.exec.injEq] at same
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+      exact ⟨_, rfl⟩
+    · exact ⟨op, rfl⟩
+  obtain ⟨op', resolvedEq⟩ := resolved
+  have shape : (∃ op'', instruction = .reference (.exec op'' args dsts fail)) ∨
+      instruction = .missingClosure := by
+    rw [image, resolvedEq]
+    simp only [LiftSourceNames.canonicalInstruction]
+    cases canonicalEq : LiftSourceNames.canonicalPrimitive real.names op' with
+    | none => exact .inr (by simp [LiftIndirect.foldInstruction])
+    | some mapped => exact .inl ⟨mapped, by simp [LiftIndirect.foldInstruction]⟩
+  refine ⟨fun pc same => ?_, fun slot => ⟨fun same => ?_, fun same => ?_⟩⟩ <;>
+    rcases shape with ⟨_, rfl⟩ | rfl <;> cases same
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **Nothing is caught at a `bs_match` piece** of a state that keeps `CAUGHT-AT-HEAD`
+(`LiftCaughtAtHead.CaughtInv`): the folded source there is the image of a lowered command, a
+primitive (`LiftCaughtAtHead.uncaught_of_fetch`). Closes the `uncaught` premise of `command_step`
+(row `BSM-EDGE-LANDS` (2)). -/
+theorem MatchPiecePlacement.uncaught_of_inv (piecesDecode : PlacementPieces)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded)
+    {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
+    (caughtInv : LiftCaughtAtHead.CaughtInv folded s) : s.frame.caught = none := by
+  obtain ⟨_, _, _, lowered, instruction, _, _, lowerRun, fetched, image⟩ :=
+    piece.source_command piecesDecode setting
+  obtain ⟨op, args, dsts, fail', rfl⟩ := bsMatchPiece_exec lowerRun
+  obtain ⟨notJump, notLanding⟩ := image_exec_not_head image
+  exact LiftCaughtAtHead.uncaught_of_fetch caughtInv fetched notJump notLanding
+
 open BeamcProofs.Top.LiftHopGeneric BeamcProofs.Top.LiftReadPrefix in
 open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
   MatchCommand.equal from BeamcProofs.Frontend.DecodeInstructions in
@@ -1180,9 +1242,11 @@ the placed module (`registersNarrow`, from the certified build's `check_narrow` 
 `NarrowRegisters.placedRegisters_of_narrow`) gives the plain destination registers
 (`NarrowRegisters.bsMatchUntyped_of_registers`, `BSM-DST-PLAIN`). The premise is the register clause
 only, not `check_narrow` itself, whose opcode allow list refuses 182 today and would make this theorem
-vacuous. The remaining premises are `M1-X-NARROW`, literal flag lists, and the handler facts of a value
-command's edge in a `try` (handler stack nonempty): nothing caught at the piece (row `BSM-EDGE-LANDS`),
-and the projection being the extended one there (F-B #1632 `reference_no_handler`). -/
+vacuous. The remaining premises are `M1-X-NARROW`, literal flag lists, the state invariant
+`CAUGHT-AT-HEAD` (`caughtInv`, which every state of a source run keeps,
+`LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`), and the
+projection being the extended one under a nonempty handler stack (row `BSM-EDGE-LANDS`, F-B #1632
+`reference_no_handler`). -/
 theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
     (immediates : BeamcProofs.Top.LiftHopGeneric.PlacementImmediates)
@@ -1200,10 +1264,12 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
       FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
       FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
-    (uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none)
+    (caughtInv : LiftCaughtAtHead.CaughtInv folded s)
     (projectionExtended : piece.state.hstack.val ≠ [] → ∀ old, program ≠ .reference old)
     :
     ContinuingSite runtime folded program core s t none := by
+  have uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none :=
+    fun _ => piece.uncaught_of_inv piecesDecode setting caughtInv
   obtain ⟨stop, stopAt, within⟩ := piece.inside piecesDecode insideAll setting
   have dstPlain : ∀ (dstArg : beam.BeamArg) (r : U32) (isY : Bool) (ty : U32),
       (piece.commands.val[piece.cursor.val + 3]? = some dstArg ∨
