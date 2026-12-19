@@ -796,7 +796,8 @@ theorem call_frameEnter_ne {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
   apply hne
   rw [efr]
   apply UScalar.eq_of_val_eq
-  simp only [UScalar.ofNat_val_eq]
-  omega
+  first
+    | (simp only [UScalar.ofNatCore_val_eq]; omega)
+    | scalar_tac
 
 end BeamcProofs.CertCheck.SegprodTrace
