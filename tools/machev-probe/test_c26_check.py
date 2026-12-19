@@ -12,7 +12,7 @@ import check  # noqa: E402
 
 PRE = {"young_lo": 0x1000, "hp": 0x1100, "mso_other": 0,
        "ranges": [["young", 0x1000, 0x100, "y"], ["old", 0x9000, 0x80, "o"], ["frags", 0x5018, 0x40, "f"]],
-       "bins": [[0x7000, 0x8000, 100, "b"]]}
+       "bins": [[0x7000, 0x8000, 100, "b"]], "cells": [[0x1010, 0x7000, 64]]}
 
 def ev(post_edit=None, rehash_edit=None, gc=0):
     post = copy.deepcopy(PRE)
@@ -32,6 +32,8 @@ CASES = [  # (name, event, red?, undecided?)
     ("kept", ev(), False, False),
     ("heap register rose (young words appended)", ev(post_edit=lambda p: (p.__setitem__("hp", 0x1180), p["ranges"].__setitem__(0, ["young", 0x1000, 0x180, "y2"]))), False, False),
     ("binary payload appended past its published size", ev(post_edit=lambda p: p["bins"].__setitem__(0, [0x7000, 0x8000, 140, "b2"])), False, False),
+    ("a message arrived (new chunk) and a queued one was attached (chunk moved chains)",
+     ev(post_edit=lambda p: (p["ranges"].__setitem__(2, ["frags", 0x5018, 0x40, "f"]), p["ranges"].append(["message", 0x6018, 0x20, "m"]))), False, False),
     ("young word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(0, "y!")), True, False),
     ("old word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(1, "o!")), True, False),
     ("fragment word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(2, "f!")), True, False),
@@ -42,8 +44,13 @@ CASES = [  # (name, event, red?, undecided?)
     ("fragment chunk freed", ev(post_edit=lambda p: p["ranges"].pop(2)), True, False),
     ("binary left the MSO list", ev(post_edit=setk("bins", [])), True, False),
     ("collection inside the call", ev(gc=1), True, False),
+    ("binary used lowered", ev(post_edit=lambda p: p["bins"].__setitem__(0, [0x7000, 0x8000, 60, "b"])), True, False),
+    ("refc cell past its binary's used", ev(post_edit=None), True, False),
+    ("re-read range unreadable", ev(rehash_edit=lambda r: r["ranges"].__setitem__(1, None)), False, True),
+    ("re-read binary unreadable", ev(rehash_edit=lambda r: r["bins"].__setitem__(0, None)), False, True),
     ("unreadable range", ev(post_edit=None), False, True),
 ]
+CASES[-4][1]["pre"]["c26"]["cells"] = [[0x1010, 0x7000, 120]]
 CASES[-1][1]["pre"]["c26"]["ranges"][0][3] = None
 errors = []
 for name, e, red, und in CASES:
@@ -58,4 +65,4 @@ for name, e, red, und in CASES:
 if errors:
     print("C26 negative control FAILED:\n  " + "\n  ".join(errors))
     sys.exit(1)
-print("C26 negative control: %d cases ok (3 kept views pass, 10 shrunk views red, 1 unreadable undecided)" % len(CASES))
+print("C26 negative control: %d cases ok (4 kept views pass, 12 shrunk views red, 3 unreadable undecided)" % len(CASES))

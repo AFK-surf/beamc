@@ -93,15 +93,29 @@ try:
     for k in ("frags", "overflow"):
         o, T = path(H, [k])
         extra[k] = heap + o + field(T, "tail").bitpos // 8
-    for k in ("survivors", "mso"):
+    for k in ("survivors", "mso", "old_mso"):
         o, T = path(H, [k])
         T = T.strip_typedefs()
         extra[k + "_ptr"] = heap + o + vec_ptr_off(T)
         extra[k + "_len"] = heap + o + vec_len_off(T)
+    # a Vec<*mut u64> on its own (a fragment chunk's `CompactFragMso` "many" Vec)
+    _, VT = path(H, ["mso"])
+    extra["vec_ptr"], extra["vec_len"] = vec_ptr_off(VT.strip_typedefs()), vec_len_off(VT.strip_typedefs())
     mb = gdb.lookup_type("beamrt::heap::MbufHeader")
     extra["mbuf_next"] = field(mb, "next").bitpos // 8
     extra["mbuf_used"] = field(mb, "used_words").bitpos // 8
+    extra["mbuf_mso"] = field(mb, "mso").bitpos // 8
     extra["mbuf_hdr_bytes"] = mb.sizeof
+    # the mailbox (`Process.mbox`, `MsgQueue`): `nodes` (ScanNode: term +0, next u32 +8) and the
+    # `frags` HeapFrag of each node, walked as `MsgQueue::visit_messages` does
+    mq, MQ = path(P, ["mbox"])
+    for k in ("nodes", "frags"):
+        f = field(MQ, k)
+        extra["mbox_" + k + "_ptr"] = mq + f.bitpos // 8 + vec_ptr_off(f.type.strip_typedefs())
+        extra["mbox_" + k + "_len"] = mq + f.bitpos // 8 + vec_len_off(f.type.strip_typedefs())
+    sn = gdb.lookup_type("beamrt::mailbox::ScanNode")
+    extra["scan_node_bytes"] = sn.sizeof
+    extra["scan_node_next"] = field(sn, "next").bitpos // 8
 except Exception as e:
     extra["c26_error"] = str(e)
 out.update(extra)

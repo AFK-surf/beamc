@@ -32,6 +32,8 @@ python3 "$here/test_c18_check.py"
 python3 "$here/test_c5_check.py"
 python3 "$here/test_c24_check.py"
 python3 "$here/test_c26_check.py"
+# C26: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
+python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"

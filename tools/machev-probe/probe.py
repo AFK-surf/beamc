@@ -15,9 +15,6 @@ SYMS = {
     "beamrt_call_bif_direct": "thunk.bifDirect",
     "beamrt_apply_mfa_packed_thunk": "thunk.applyMfaPacked",
     "beamrt_grow_stack_thunk": "grow",
-    # C26 (R-RT-NC-VIEW, U-RT-NC-VIEW): the checker's non-collecting barrier `B_BIFCMP`
-    # (certcheck_mach.rs), a row rows.json does not carry: C26 / C20 / C22 / C24 only
-    "beamrt_bif_cmp_thunk": "rt.BifCmp",
     # C15: the Spec rows (`RtKind.specValue`, `MachEv.specFnOf`), the slow paths of Term + - *
     "beamrt_bif_add": "rt.BifAdd",
     "beamrt_bif_sub": "rt.BifSub",
@@ -29,6 +26,12 @@ SYMS = {
     "beamrt_make_fun_thunk": "rt.MakeFun",
     "beamrt_apply_fun_thunk": "rt.ApplyFun",
 }
+# C26 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, certcheck_mach.rs), rows
+# rows.json does not carry: C26 / C20 / C22 / C24 only (nc_rows.py, one list with check.py)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nc_rows import NC_BARRIERS as _NCB  # noqa: E402
+SYMS.update({sym: callee for callee, sym in _NCB.values()})
+NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
@@ -590,15 +593,20 @@ def heap_bounds(ctx):
 
 # C26 (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`): across a call of a row that
 # does not collect, every word the heap view reads before the call reads the same after it, and
-# every published binary payload keeps its bytes. The view (`MachEv.heapView`) is the young words
-# `[young start, heap register)`, else `proc.off` (the old block up to `old_top`, the fragment
-# chains `frags`, `overflow` and `survivors`), else the constant area (read-only `.rodata`, not
-# read here); its binaries are the refc binaries of the MSO list, each published up to the byte
-# size its heap cell carries. The probe records every such range with a SHA-1 at the call and, at
-# the return, the ranges again plus the same pre ranges re-hashed (check.py compares).
-NC_ROWS = {k for k, v in _ROWS["rows"].items() if not v["collects"]} | {"rt.BifCmp"}
-C26_ON = LAYOUT is not None and "mso_ptr" in LAYOUT
-C26_MAX = 1 << 20  # chunks / MSO entries walked per call: more is undecided, not passed
+# every binary payload keeps its published bytes. The view (`MachEv.heapView`) is the young words
+# `[young start, heap register)`, else `proc.off`, else the constant area (read-only `.rodata`,
+# not read here). `proc.off` is the runtime's own list of the process heap outside the young
+# generation, as `gc.rs`'s apart assertion walks it: the old block up to `old_top`, the chunks of
+# `frags`, `overflow`, every `survivors` fragment and every queued message's fragment
+# (`MsgQueue::visit_messages`). The binaries are the refc binaries of the same walk's MSO lists
+# (`heap.mso`, `heap.old_mso`, each fragment chunk's `CompactFragMso`), each up to its published
+# length `RcBinary.used` (rc + 40, without the APPENDING bit). The probe records every range with
+# a SHA-1 at the call and, at the return, the ranges again plus the pre ranges re-hashed.
+NC_ROWS = {k for k, v in _ROWS["rows"].items() if not v["collects"]} | NC_STAR
+C26_ON = LAYOUT is not None and "mbox_nodes_ptr" in LAYOUT
+C26_MAX = 1 << 20  # chunks / MSO entries / messages walked per call: more is undecided
+THE_NON_VALUE = int(_ROWS["consts"]["theNonValue"], 0)
+APPENDING = 1 << 63
 
 def c26_sha(lo, nbytes):
     if nbytes == 0:
@@ -606,63 +614,121 @@ def c26_sha(lo, nbytes):
     b = rd(lo, nbytes)
     return hashlib.sha1(b).hexdigest() if b is not None else None
 
+def c26_vec(ptr_at, len_at):
+    """The words of a Vec<*mut u64> whose pointer / length words are at these addresses."""
+    p, n = rd64(ptr_at), rd64(len_at)
+    if p is None or n is None or n > C26_MAX:
+        return None
+    b = rd(p, 8 * n) if n else b""
+    return None if b is None else [w for (w,) in struct.iter_unpack("<Q", b)]
+
 def c26_chain(tail_addr):
-    """(data, bytes) of every chunk of the HeapFrag whose `tail` word is at `tail_addr`."""
+    """([data, bytes] of every chunk, MSO entries of every chunk) of the HeapFrag whose `tail`
+    word is at `tail_addr` (`HeapFrag::ranges`, `mso_objects`); None when unreadable."""
     tail = rd64(tail_addr)
     if tail is None:
         return None
-    out, cur = [], (rd64(tail + LAYOUT["mbuf_next"]) if tail else None)
-    while tail and len(out) < C26_MAX:
+    chunks, mso = [], []
+    if not tail:
+        return chunks, mso
+    cur = rd64(tail + LAYOUT["mbuf_next"])
+    while len(chunks) < C26_MAX:
         if cur is None:
             return None
-        ub = rd(cur + LAYOUT["mbuf_used"], 4)
-        if ub is None:
+        ub, m = rd(cur + LAYOUT["mbuf_used"], 4), rd64(cur + LAYOUT["mbuf_mso"])
+        if ub is None or m is None:
             return None
-        out.append([cur + LAYOUT["mbuf_hdr_bytes"], 8 * struct.unpack("<I", ub)[0]])
+        chunks.append([cur + LAYOUT["mbuf_hdr_bytes"], 8 * struct.unpack("<I", ub)[0]])
+        if m & 1:  # CompactFragMso "many": a boxed Vec<*mut u64>
+            ents = c26_vec(m - 1 + LAYOUT["vec_ptr"], m - 1 + LAYOUT["vec_len"])
+            if ents is None:
+                return None
+            mso += ents
+        elif m:
+            mso.append(m)
         if cur == tail:
-            return out
+            return chunks, mso
         cur = rd64(cur + LAYOUT["mbuf_next"])
-    return out if not tail else None
+    return None
+
+def mbox_frag_tails(ctx):
+    """The `frags` slot address of every queued message (`MsgQueue::visit_messages`: both lanes
+    from their head nodes, skipping THE_NON_VALUE markers); None when unreadable."""
+    nodes, nn = rd64(ctx + LAYOUT["mbox_nodes_ptr"]), rd64(ctx + LAYOUT["mbox_nodes_len"])
+    frags, fn_ = rd64(ctx + LAYOUT["mbox_frags_ptr"]), rd64(ctx + LAYOUT["mbox_frags_len"])
+    if None in (nodes, nn, frags, fn_) or nn > C26_MAX or fn_ != nn:
+        return None
+    sz, out = LAYOUT["scan_node_bytes"], []
+    for head in (0, 1):
+        if head >= nn:
+            return None
+        nb = rd(nodes + head * sz + LAYOUT["scan_node_next"], 4)
+        if nb is None:
+            return None
+        idx, steps = struct.unpack("<I", nb)[0], 0
+        while idx != 0xFFFFFFFF:
+            steps += 1
+            if idx >= nn or steps > nn:
+                return None
+            term, nb = rd64(nodes + idx * sz), rd(nodes + idx * sz + LAYOUT["scan_node_next"], 4)
+            if term is None or nb is None:
+                return None
+            if term != THE_NON_VALUE:
+                out.append(frags + 8 * idx)
+            idx = struct.unpack("<I", nb)[0]
+    return out
 
 def nc_view(ctx, hp):
-    """The heap view's ranges and binaries at this stop, each with its SHA-1 (None: unreadable)."""
-    v = {"young_lo": rd64(ctx + LAYOUT["young_ptr"]), "hp": hp, "ranges": [], "bins": [], "mso_other": 0}
-    if v["young_lo"] is None:
+    """The heap view's ranges and binaries at this stop, each with its SHA-1; None when any part
+    of it could not be read (C26 undecided)."""
+    yl = rd64(ctx + LAYOUT["young_ptr"])
+    if yl is None:
         return None
-    if v["young_lo"] <= hp:
-        v["ranges"].append(["young", v["young_lo"], hp - v["young_lo"]])
+    v = {"young_lo": yl, "hp": hp, "ranges": [], "bins": [], "cells": [], "mso_other": 0}
+    if yl <= hp:
+        v["ranges"].append(["young", yl, hp - yl])
     hb = heap_bounds(ctx)
-    if hb is not None and hb[1] is not None:
+    if hb is None:
+        return None
+    if hb[1] is not None:
         olo, ohi = hb[1]
         otop = rd64(ctx + LAYOUT["old_top"])
-        top = otop if otop is not None and olo <= otop <= ohi else ohi
-        v["ranges"].append(["old", olo, top - olo])
+        if otop is None or not olo <= otop <= ohi:
+            return None
+        v["ranges"].append(["old", olo, otop - olo])
     tails = [("frags", ctx + LAYOUT["frags"]), ("overflow", ctx + LAYOUT["overflow"])]
-    sp, sn = rd64(ctx + LAYOUT["survivors_ptr"]), rd64(ctx + LAYOUT["survivors_len"])
-    if sp is None or sn is None or sn > C26_MAX:
+    sv = c26_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
+    mt = mbox_frag_tails(ctx)
+    heap_mso = c26_vec(ctx + LAYOUT["mso_ptr"], ctx + LAYOUT["mso_len"])
+    old_mso = c26_vec(ctx + LAYOUT["old_mso_ptr"], ctx + LAYOUT["old_mso_len"])
+    if sv is None or mt is None or heap_mso is None or old_mso is None:
         return None
-    tails += [("survivor", sp + 8 * i) for i in range(sn)]
+    # survivors is a Vec<HeapFrag>: each element is one fragment's `tail` word
+    sp = rd64(ctx + LAYOUT["survivors_ptr"])
+    tails += [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt]
+    mso = heap_mso + old_mso
     for kind, t in tails:
         ch = c26_chain(t)
         if ch is None:
             return None
-        v["ranges"] += [[kind, a, n] for a, n in ch]
-    mp, mn = rd64(ctx + LAYOUT["mso_ptr"]), rd64(ctx + LAYOUT["mso_len"])
-    if mp is None or mn is None or mn > C26_MAX:
-        return None
-    ents = rd(mp, 8 * mn) if mn else b""
-    if ents is None:
-        return None
-    for (e,) in struct.iter_unpack("<Q", ents):
+        v["ranges"] += [[kind, a, n] for a, n in ch[0]]
+        mso += ch[1]
+    rcs = {}
+    for e in mso:
         hw = rd64(e) if e else None
         if hw is None or hw & 0x3F != 0x20:
             v["mso_other"] += 1  # a resource, or an entry no longer a refc binary cell
             continue
         size, rc = rd64(e + 8), rd64(e + 16)
-        data = rd64(rc + 32) if rc else None
-        if size is None or data is None:
+        if size is None or not rc:
             return None
-        v["bins"].append([rc, data, size])
+        v["cells"].append([e, rc, size])
+        if rc not in rcs:
+            data, used = rd64(rc + 32), rd64(rc + 40)
+            if data is None or used is None:
+                return None
+            rcs[rc] = [rc, data, used & ~APPENDING]
+    v["bins"] = list(rcs.values())
     for r in v["ranges"]:
         r.append(c26_sha(r[1], r[2]))
     for b in v["bins"]:
@@ -670,9 +736,11 @@ def nc_view(ctx, hp):
     return v
 
 def nc_rehash(pre):
-    """The pre call's ranges and binary prefixes, read again now."""
-    return {"ranges": [c26_sha(r[1], r[2]) for r in pre["ranges"]],
-            "bins": [c26_sha(rd64(b[0] + 32) or 0, b[2]) if rd64(b[0] + 32) is not None else None for b in pre["bins"]]}
+    """The pre call's ranges and binary prefixes (to their pre `used`), read again now."""
+    def bin_again(b):
+        d = rd64(b[0] + 32)
+        return None if d is None else c26_sha(d, b[2])
+    return {"ranges": [c26_sha(r[1], r[2]) for r in pre["ranges"]], "bins": [bin_again(b) for b in pre["bins"]]}
 
 # C11 / rt-rows (rt-row family §6): Process words and global counters at a result-row call's entry
 # and return (offsets from layout.py; global addresses from run.sh's PROBE_GLOBALS, nm of the
@@ -899,7 +967,7 @@ class Entry(gdb.Breakpoint):
         # The Spec rows' helpers are `os_thunk!`s, which start with `push rbp; mov rbp, rsp`: a
         # breakpoint by name lands after that prologue (gdb's prologue skip on a symbol without
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] == "rt.BifCmp" else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
