@@ -33,6 +33,9 @@ if mode == '--check':
     for l in open(os.path.join(proofs, 'scoreboard', 'CUT_COMPOSE_PREMISES.jsonl'), encoding='utf-8'):
         if l.startswith('['):
             ids.add(json.loads(l)[0])
+    # uncounted sub-items: `- **ID** (...; sub-item of **ROW**...` in RouteB/Checker/RULES.md, ROW a row above
+    rules = open(os.path.join(proofs, 'BeamcProofs', 'RouteB', 'Checker', 'RULES.md'), encoding='utf-8').read()
+    ids |= {a for a, b in re.findall(r'^- \*\*([A-Z0-9-]+)\*\* \([^\n]*?sub-item of \*\*([A-Z0-9-]+)\*\*', rules, re.M) if b in ids}
     missing = [(name, n) for name, _, _, needs in rows for n in needs if n not in ids]
     if missing:
         sys.exit("needs rows not in CUT_COMPOSE_PREMISES.jsonl: " + ", ".join(f"{a}: {b}" for a, b in missing))
