@@ -20,6 +20,7 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.CertCheck.SegprodTrace
 
+open BeamcCore.CertCheck
 open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
