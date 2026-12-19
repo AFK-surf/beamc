@@ -28,10 +28,11 @@ means nothing; the checker rejects an overflowed arena).
 Status (Draft): the vocabulary, `RuleSound`, the dispatch `word_rule_sound_of` (every code; codes
 `word_rule` does not handle are vacuous), the literal lemma `lit_says_true`, and `W_I64_CMP`.
 `WexpandSoundThm` / `WexpandFrameThm` state `wexpand`'s soundness and frame. `WexpandRows` proves
-`WexpandFrameThm` outright; `WexpandSoundThm` is **open** (WEXPAND-ADD-LIVE, F-A: `wexpand_sound`
-takes `AddLive`, false as stated), and the rules take it as a hypothesis next to `WexpandSide`
-(the `LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules`
-proves `W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top, modulo it. `WexpandSound` asks `ar1.overflow = false` of
+`WexpandFrameThm` outright and `WexpandSoundThm Wexpand.WexpandSideAt` (`Wexpand.wexpandSoundThm`;
+liveness is `LiveVals`, from `vlkLive`, not the false `AddLive`). Every premise is per run:
+`RuleSound Side` takes the run's `ArenaWF` (which gives the arena size bound) and the run's side facts
+`Side` for `ps.lits` and `pre` (instantiated by `WexpandSideAt`: the `LitC` / `Fresh` / load rows, the
+`no_ovf` flag literal); `WordRules` proves `W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top. `WexpandSound` asks `ar1.overflow = false` of
 the run it reads (a prefix alone does not carry overflow). Liveness (P1 12-15 01:30, V2's
 `WEnv.live`): `PathVal.value` speaks only about live value nodes, so `RuleSound` takes the literal
 subgraphs it reads as live (`LiveSub … lit`, `LitsLive … pre`, `LitsLive … ps.lits`; V2 supplies it
@@ -93,6 +94,57 @@ def LiveSub (E : WEnv) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (r : Std.U32) : Pro
   ∀ z, BeamcProofs.CertCheck.Live.Reaches (wArena T) r.val z →
     ((wArena T)[z]?.any BeamcProofs.SsaSym.W.isValueNode) = true → E.live z
 
+/-- `c` is a value operand of the value node `x` (an operand of `Op` / `Fails`): the edges of
+`push_value_operands`, which `value_leaves_kept` walks. -/
+def VKid (T : BeamcCore.Opt.ssa_sym.sym.Arena) (x c : Nat) : Prop :=
+  ∃ o a b, (T.nodes.val[x]? = some (.Op o a b) ∨ T.nodes.val[x]? = some (.Fails o a b)) ∧
+    (c = a.val ∨ c = b.val)
+
+/-- **The value leaves of `x` are live** (P1 12-15 04:27, replaces the false `AddLive`): every
+`Val` leaf reachable from `x` through value operands is live. `wexpand`'s soundness takes it for
+the expanded node, so word-level cancellation in `Arena::add` (`x - x` is `Imm 0`) does not matter;
+a rule obtains it from its literals' `LiveSub` and `value_leaves_kept` (`VlkLive`). -/
+def LiveVals (E : WEnv) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Prop :=
+  ∀ z, Relation.ReflTransGen (VKid T) x.val z → ∀ k, T.nodes.val[z]? = some (.Val k) → E.live z
+
+theorem LiveVals.op2 {E : WEnv} {T : BeamcCore.Opt.ssa_sym.sym.Arena} {x a b : Std.U32}
+    {o : Std.U16} (h : LiveVals E T x) (hx : T.nodes.val[x.val]? = some (.Op o a b)) :
+    LiveVals E T a ∧ LiveVals E T b :=
+  ⟨fun z hz k hk => h z (.head ⟨o, a, b, .inl hx, .inl rfl⟩ hz) k hk,
+   fun z hz k hk => h z (.head ⟨o, a, b, .inl hx, .inr rfl⟩ hz) k hk⟩
+
+/-- The arena's value operands are earlier nodes (`absArena` is `WF`, rule 8's invariant:
+`instr_sym` interns operands first) and the arena names no node `NONE`. A run invariant (`Ok`). -/
+def ArenaWF (T : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  BeamcProofs.SsaSym.Arena.WF (BeamcProofs.SsaSym.Ext.absArena T) ∧
+    T.nodes.val.length ≤ 4294967295
+
+/-- **`value_leaves_kept`'s liveness** (P1 12-15 04:27; proved as `vlkLive` in `VlkLive.lean`, on the
+extracted `certcheck_word.value_leaves_kept`): an accepted check of the operands `a` / `b` of a
+value node `x` of `ar2` passes the operand words' `LiveSub` (in an `ArenaWF` extension `T`) to the
+value operands' `LiveVals`. -/
+def VlkLive : Prop :=
+  ∀ (E : WEnv) (T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (a b wa wb : Std.U32) (x : Nat),
+    certcheck_word.value_leaves_kept ar2 a b wa wb = ok true →
+    ar2.nodes.val <+: T.nodes.val → ArenaWF T → VKid ar2 x a.val → VKid ar2 x b.val →
+    LiveSub E T wa → (wb ≠ ssa_sym.sym.NONE → LiveSub E T wb) → LiveVals E T a ∧ LiveVals E T b
+
+/-- The operands of an `Op` node of a prefix are its value operands in `ar2`. -/
+theorem vkid_op {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {c : Std.U32} {o : Std.U16} {a b : Std.U32}
+    (h : ar.nodes.val[c.val]? = some (.Op o a b)) (pre : ar.nodes.val <+: ar2.nodes.val) :
+    VKid ar2 c.val a.val ∧ VKid ar2 c.val b.val := by
+  have h2 : ar2.nodes.val[c.val]? = some (.Op o a b) :=
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? pre h
+  exact ⟨⟨o, a, b, .inl h2, .inl rfl⟩, ⟨o, a, b, .inl h2, .inr rfl⟩⟩
+
+/-- The operands of a `Fails` node of a prefix are its value operands in `ar2`. -/
+theorem vkid_fails {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {c : Std.U32} {o : Std.U16} {a b : Std.U32}
+    (h : ar.nodes.val[c.val]? = some (.Fails o a b)) (pre : ar.nodes.val <+: ar2.nodes.val) :
+    VKid ar2 c.val a.val ∧ VKid ar2 c.val b.val := by
+  have h2 : ar2.nodes.val[c.val]? = some (.Fails o a b) :=
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? pre h
+  exact ⟨⟨o, a, b, .inr h2, .inl rfl⟩, ⟨o, a, b, .inr h2, .inr rfl⟩⟩
+
 /-- The literals a rule reads have live subgraphs (P1 12-15 01:30; V2 supplies it with
 `walk_coh`'s `LitsTrue`). -/
 def LitsLive (E : WEnv) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) : Prop :=
@@ -115,8 +167,16 @@ theorem LiveSub.leaf {E : WEnv} {T : BeamcCore.Opt.ssa_sym.sym.Arena} {x : Std.U
   · subst e; rw [hw] at hzv; simp [hv] at hzv
   · rw [hw] at hw'; cases hw'; rw [hk] at hk'; cases hk'
 
-/-- **What `word_rule … r … = true` gives** (one rule code, all inputs). -/
-def RuleSound (r : Std.U16) : Prop :=
+/-- The per-run side facts a word rule's `wexpand` calls rest on, for the run's arena `T`, literals
+`lits` and epoch `ep` (instantiated by `Wexpand.WexpandSideAt`, `WexpandRows.lean`). A parameter
+here because their definitions live downstream of this file. -/
+abbrev SideT : Type :=
+  BeamcCore.Opt.ssa.SsaFunction → BeamcProofs.SsaSym.Env → WEnv → (Nat → BitVec 64) →
+    BeamcCore.Opt.ssa_sym.sym.Arena → certcheck_word.Lits → Std.U32 → Prop
+
+/-- **What `word_rule … r … = true` gives** (one rule code, all inputs, under the run's side facts
+`Side`). -/
+def RuleSound (Side : SideT) (r : Std.U16) : Prop :=
   ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
     (pre : certcheck_word.Lits) (cond lit : Std.U32) (holds pol : Bool) (ep : Std.U32)
     (work : Std.U64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (work' : Std.U64)
@@ -133,6 +193,8 @@ def RuleSound (r : Std.U16) : Prop :=
     LitTrue ρ lit.val pol →
     (E.valNode cond.val).isSome →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
+    ArenaWF ar' →
+    Side f V E ρ ar' ps.lits ep → Side f V E ρ ar' pre ep →
     CondIs E cond.val holds
 
 /-- What `wexpand`'s soundness states for one run of it: the word of the node it returns represents
@@ -143,18 +205,19 @@ def WexpandSound (V : BeamcProofs.SsaSym.Env) (E : WEnv) (ρ : Nat → BitVec 64
     (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
     certcheck_word.wexpand ar0 lits n ep work = ok (wn, ar1, work1) →
     wn ≠ ssa_sym.sym.NONE →
-    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false → LiveSub E ar' wn →
+    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false → LiveVals E ar' n →
     ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar') V n.val = some v →
       LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ wn.val) v
 
-/-- The statement of `wexpand`'s soundness (B3, next PR; its premises may still grow by the
-memory-agreement premise of the load rows, `ViewAgreesYoung` / `ViewAgreesOld`). -/
-def WexpandSoundThm : Prop :=
+/-- The statement of `wexpand`'s soundness for one run: under the run's `ArenaWF` and side facts
+`Side` (`Wexpand.WexpandSideAt`; the load rows' memory agreement is in its `RowSem IsLoadOp`).
+Proved: `Wexpand.wexpandSoundThm`. -/
+def WexpandSoundThm (Side : SideT) : Prop :=
   ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
     (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
     (lits : certcheck_word.Lits) (ep : Std.U32),
     ar'.overflow = false → PathVal (wArena ar') E ρ → E.epoch = ep.val → ValSem f V ar' E →
-    LitsTrue ρ lits → WexpandSound V E ρ ar' lits ep
+    LitsTrue ρ lits → ArenaWF ar' → Side f V E ρ ar' lits ep → WexpandSound V E ρ ar' lits ep
 
 
 /-! ## Facts the rules share -/
@@ -452,8 +515,8 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {a b wa wb cond lit ep : Std.U32} {work work1 : Std.U64}
     {holds pol : Bool} {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {E : WEnv}
     {ρ : Nat → BitVec 64} {op : Std.U16}
-    {i : Std.U8} {c : beamc_core.mach.Cond}
-    (hfr : WexpandFrameThm) (hwx : WexpandSoundThm)
+    {i : Std.U8} {c : beamc_core.mach.Cond} {Side : SideT}
+    (hfr : WexpandFrameThm) (hwx : WexpandSoundThm Side) (hvl : VlkLive)
     (h14 : op.val ≠ 14) (hik : i.val ≤ 11) (hci : condOfCode i.val = some c)
     (hnone : ∀ va, BeamcProofs.SsaSym.evalOpX V.names op.val va none = none)
     (hop : ∀ va vb v, BeamcProofs.SsaSym.evalOpX V.names op.val va (some vb) = some v →
@@ -469,7 +532,9 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hov : ar'.overflow = false) (hp : PathVal (wArena ar') E ρ) (hep : E.epoch = ep.val)
     (vs : ValSem f V ar' E) (hlits : LitsTrue ρ ps.lits)
     (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome)
-    (hll : LiveSub E ar' lit) :
+    (hll : LiveSub E ar' lit)
+    (hvk : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true)
+    (hawf : ArenaWF ar') (hsP : Side f V E ρ ar' ps.lits ep) :
     CondIs E cond.val holds := by
   have p01 := (hfr _ _ _ _ _ _ _ _ hwa).1
   have p2' := (lit_says_spec hls hov).1
@@ -478,7 +543,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
   have hden := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
   obtain ⟨va, hva, hcase⟩ := denote_op_some (absArena_op hget' h14) hden
-  have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
+  have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits hawf hsP
   rcases hcase with ⟨hbn, he⟩ | ⟨hbn, vb, hvb, he⟩
   · rw [hnone] at he; cases he
   · have hbne : b ≠ ssa_sym.sym.NONE := by
@@ -499,8 +564,10 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rw [wArena_get, hlitn]; rfl
     have la : LiveSub E ar' wa := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     have lb : LiveSub E ar' wb := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 la _ hva
-    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 lb _ hvb
+    have lv := hvl E ar' ar2 a b wa wb cond.val hvk p2' hawf (vkid_op hget (p01.trans h12)).1
+      (vkid_op hget (p01.trans h12)).2 la (fun _ => lb)
+    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 lv.1 _ hva
+    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 lv.2 _ hvb
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, BeamcProofs.Spec.FullVal.i64.injEq] at ra rb
     have hvv := hsem _ _ holds ra rb hcmp
     subst hvv
@@ -551,9 +618,9 @@ theorem evalOp_ltI64 (names : List String) (va vb v : BeamcProofs.Spec.FullVal)
 
 /-- **`W_I64_CMP`**: `EQ_I64` / `LT_I64` of two `I64` values is the word compare the literal
 states. -/
-theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
-    RuleSound certcheck_word.W_I64_CMP := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _
+theorem rule_sound_W_I64_CMP {Side : SideT} (hfr : WexpandFrameThm) (hwx : WexpandSoundThm Side)
+    (hvl : VlkLive) : RuleSound Side certcheck_word.W_I64_CMP := by
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _ hawf hsP _
   unfold certcheck_mach.path_check.word_rule at h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -593,22 +660,23 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         (op.val = 5 ∧ cc = .Eq ∨ op.val = 6 ∧ cc = .Lt) →
         certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar') →
         (b = ssa_sym.sym.NONE ∨ wb ≠ ssa_sym.sym.NONE) →
+        certcheck_word.value_leaves_kept ar2 a b wa wb = ok true →
         CondIs E cond.val holds := by
-      intro i cc hik hci hop hls hb
+      intro i cc hik hci hop hls hb hvk
       have hwb' : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧
           ∃ w3, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, w3)) := by
         rcases hwbS with ⟨hb0, -, -⟩ | ⟨hb0, w3, he⟩
         · exact .inl hb0
         · exact .inr ⟨hb0, hb.resolve_left hb0, w3, he⟩
       rcases hop with ⟨ho, rfl⟩ | ⟨ho, rfl⟩
-      · exact i64cmp_core hfr hwx (by omega) hik hci
+      · exact i64cmp_core (hawf := hawf) (hsP := hsP) hfr hwx hvl (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_eqI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll
-      · exact i64cmp_core hfr hwx (by omega) hik hci
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll hvk
+      · exact i64cmp_core (hawf := hawf) (hsP := hsP) hfr hwx hvl (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_ltI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll hvk
     -- the two copies of the rule body (`b` present / absent)
     by_cases hbn : (b != ssa_sym.sym.NONE) = true
     · rw [if_pos hbn] at h
@@ -627,7 +695,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         ok_inj h; obtain ⟨rfl, rfl, -⟩ := h
         have hi0 : i = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hi; ok_inj hi; exact hi.symm
         subst hi0
-        exact go 0#u8 .Eq (by decide) rfl (.inl ⟨by rw [ho, c5]; rfl, rfl⟩) hls (.inr hwbn)
+        exact go 0#u8 .Eq (by decide) rfl (.inl ⟨by rw [ho, c5]; rfl, rfl⟩) hls (.inr hwbn) hvk
       rw [if_neg ho] at h
       by_cases ho6 : op = ssa_sym.ssa.OP_LT_I64
       · rw [if_pos ho6] at h
@@ -637,7 +705,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         ok_inj h; obtain ⟨rfl, rfl, -⟩ := h
         have hi2 : i = 2#u8 := by simp only [ssa_sym.sym.cond_code] at hi; ok_inj hi; exact hi.symm
         subst hi2
-        exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inr hwbn)
+        exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inr hwbn) hvk
       rw [if_neg ho6] at h; simp at h
     · rw [if_neg hbn] at h
       peel_bind h as vk with hvk
@@ -652,7 +720,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         ok_inj h; obtain ⟨rfl, rfl, -⟩ := h
         have hi0 : i = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hi; ok_inj hi; exact hi.symm
         subst hi0
-        exact go 0#u8 .Eq (by decide) rfl (.inl ⟨by rw [ho, c5]; rfl, rfl⟩) hls (.inl (by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hbn; exact hbn))
+        exact go 0#u8 .Eq (by decide) rfl (.inl ⟨by rw [ho, c5]; rfl, rfl⟩) hls (.inl (by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hbn; exact hbn)) hvk
       rw [if_neg ho] at h
       by_cases ho6 : op = ssa_sym.ssa.OP_LT_I64
       · rw [if_pos ho6] at h
@@ -662,7 +730,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         ok_inj h; obtain ⟨rfl, rfl, -⟩ := h
         have hi2 : i = 2#u8 := by simp only [ssa_sym.sym.cond_code] at hi; ok_inj hi; exact hi.symm
         subst hi2
-        exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inl (by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hbn; exact hbn))
+        exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inl (by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hbn; exact hbn)) hvk
       rw [if_neg ho6] at h; simp at h
   | Fails op a b =>
     simp only at h
@@ -774,12 +842,12 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   | _ => simp at h
 
 /-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas. -/
-theorem word_rule_sound_of
-    (s1 : RuleSound certcheck_word.W_TERM_ADD) (s6 : RuleSound certcheck_word.W_I64_CMP)
-    (s11 : RuleSound certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound certcheck_word.W_UNBOX)
-    (s20 : RuleSound certcheck_word.W_TERM_ORDER) (s23 : RuleSound certcheck_word.W_I64_ARITH)
-    (s26 : RuleSound certcheck_word.W_HDR_ARITY) (s27 : RuleSound certcheck_word.W_TYPE_SET)
-    (s28 : RuleSound certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSound r := by
+theorem word_rule_sound_of {Side : SideT}
+    (s1 : RuleSound Side certcheck_word.W_TERM_ADD) (s6 : RuleSound Side certcheck_word.W_I64_CMP)
+    (s11 : RuleSound Side certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound Side certcheck_word.W_UNBOX)
+    (s20 : RuleSound Side certcheck_word.W_TERM_ORDER) (s23 : RuleSound Side certcheck_word.W_I64_ARITH)
+    (s26 : RuleSound Side certcheck_word.W_HDR_ARITY) (s27 : RuleSound Side certcheck_word.W_TYPE_SET)
+    (s28 : RuleSound Side certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSound Side r := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
