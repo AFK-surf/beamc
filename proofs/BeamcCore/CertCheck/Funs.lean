@@ -56951,13 +56951,13 @@ def certcheck_mach.path_check.CUT_LITERAL_LEA : Std.U8 := 73#u8
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def certcheck_mach.path_check.CUT_HEADER : Std.U8 := 74#u8
+def certcheck_mach.path_check.CUT_HEADER : Std.U8 := 75#u8
 
 /-- [beamc_core::certcheck_mach::path_check::CUT_EXPORT_ARITY]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def certcheck_mach.path_check.CUT_EXPORT_ARITY : Std.U8 := 75#u8
+def certcheck_mach.path_check.CUT_EXPORT_ARITY : Std.U8 := 76#u8
 
 /-- [beamc_core::certcheck_mach::path_check::CUT_MAX_FUNCS]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
