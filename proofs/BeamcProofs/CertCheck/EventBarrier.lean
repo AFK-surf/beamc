@@ -240,7 +240,7 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
     obtain ⟨-, -, -, rfl, -⟩ := h
     obtain ⟨hb3, hr6⟩ := loop0_ps h0
     dsimp only at hb3 hr6
-    have hv11 := BeamcCore.Opt.InterfProofs.push_ok _ _ _ hpush
+    have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
     refine ⟨hr6, fun b hb => ?_⟩
     show b ∈ v11.val
     rw [hv11, hb3]
