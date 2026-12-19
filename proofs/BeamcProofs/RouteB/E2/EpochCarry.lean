@@ -47,7 +47,7 @@ theorem epochCarry_sound {H : Nat → HeapView} {i j : Nat} (hij : i ≤ j)
 checker's floor: `ps.gc_epochs` records every collection), an operand word represents at the
 decision the value it represented at the call. -/
 theorem epochCarry_walk {Zn : Nat → BeamcProofs.CertCheck.Region.Zones}
-    {R : Nat → BeamcProofs.RouteB.Checker.MachInv.Reads} {H : Nat → HeapView}
+    {R : Nat → BeamcProofs.SsaSym.W.Reads} {H : Nat → HeapView}
     {ma : Nat → Option Memory} {P : Nat → Nat → Option (BitVec 64)}
     {lits : BeamcCore.CertCheck.certcheck_word.Lits} {s : BeamcCore.CertCheck.opt_verify.seg.Segment}
     {xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState}
