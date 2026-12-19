@@ -84,8 +84,7 @@ certified build does not decide): on the F0 module, projected from `f0_inFragmen
 theorem f0_inFragmentRest (link : Frontend.Linkage) (literals : List (Option FullVal)) :
     BeamcProofs.Top.InFragmentRest link f0Module literals :=
   have h := f0_inFragment link literals
-  { metadata := h.metadata, createBin := h.createBin,
-    bsMatch := h.bsMatch, putRecord := h.putRecord, fieldLists := h.fieldLists,
+  { metadata := h.metadata, putRecord := h.putRecord, fieldLists := h.fieldLists,
     atomsUnique := h.atomsUnique }
 
 end BeamcProofs.Sim.F0.FragmentWitness
