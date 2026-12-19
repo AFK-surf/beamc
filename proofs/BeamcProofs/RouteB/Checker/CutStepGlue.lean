@@ -37,10 +37,12 @@ theorem gcGrows : GcGrows :=
 `gcGrows`). -/
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
-    {M : Nat} {cutRank : Nat → Nat}
+    {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (hop : StepHop X mabi paths) (src : StepSrc X mabi paths Exit) :
-    BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank Exit) :=
+    (hop : StepHop X mabi T B cm ma paths) (src : StepSrc X mabi T B cm ma paths Exit) :
+    BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B cm ma Exit) :=
   stepOb_cut gcGrows hop src
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
@@ -58,34 +60,38 @@ variable {World : Type}
 for the step are `StepHop` and `StepSrc` (rows CUT-P-STEP-HOP / CUT-P-STEP-SRC); every other
 field is still an explicit argument (the open rows of the premise table; none is assumed proved). -/
 theorem cutPremises_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
-    (hop : accepted → StepHop X mabi paths) (src : accepted → StepSrc X mabi paths Exit)
-    (rank : accepted → RankOb (cutChecked X mabi paths M cutRank Exit))
-    (determined : accepted → DeterminedOb (cutChecked X mabi paths M cutRank Exit))
-    (start : accepted → StartOb (cutChecked X mabi paths M cutRank Exit))
-    (exit_final : accepted → ExitFinalOb (cutChecked X mabi paths M cutRank Exit))
+    (hop : accepted → StepHop X mabi T B cm ma paths) (src : accepted → StepSrc X mabi T B cm ma paths Exit)
+    (rank : accepted → RankOb (cutChecked X mabi paths M cutRank T B cm ma Exit))
+    (determined : accepted → DeterminedOb (cutChecked X mabi paths M cutRank T B cm ma Exit))
+    (start : accepted → StartOb (cutChecked X mabi paths M cutRank T B cm ma Exit))
+    (exit_final : accepted → ExitFinalOb (cutChecked X mabi paths M cutRank T B cm ma Exit))
     (ends : accepted → EndsOb X.arch mabi X.prog X.tbl X.runtime X.code
-      (cutChecked X mabi paths M cutRank Exit))
+      (cutChecked X mabi paths M cutRank T B cm ma Exit))
     (boot : accepted → BootOb X.arch mabi X.prog X.tbl X.runtime X.code cert
-      (cutChecked X mabi paths M cutRank Exit))
+      (cutChecked X mabi paths M cutRank T B cm ma Exit))
     (dead : accepted → DeadOb X.arch mabi X.prog X.tbl X.runtime X.code
-      (cutChecked X mabi paths M cutRank Exit))
+      (cutChecked X mabi paths M cutRank T B cm ma Exit))
     (guard : accepted → GuardOb X.arch mabi X.prog X.tbl X.runtime X.code
-      (cutChecked X mabi paths M cutRank Exit)) :
+      (cutChecked X mabi paths M cutRank T B cm ma Exit)) :
     CutPremises accepted X.arch mabi X.prog X.tbl X.runtime X.code cert
-      (cutChecked X mabi paths M cutRank Exit) :=
+      (cutChecked X mabi paths M cutRank T B cm ma Exit) :=
   ⟨rank, determined, start, fun acc => stepGlue_cut (hop acc) (src acc), exit_final, ends, boot,
     dead, guard⟩
 
 /-- **`CutSound` for the cut hop** from `cutPremises_cut` (`cutSound_of`). -/
 theorem cutSound_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
     (P : CutPremises accepted X.arch mabi X.prog X.tbl X.runtime X.code cert
-      (cutChecked X mabi paths M cutRank Exit)) :
+      (cutChecked X mabi paths M cutRank T B cm ma Exit)) :
     CutSound accepted X.arch mabi X.prog X.tbl X.runtime X.code cert :=
   cutSound_of P
 
@@ -93,10 +99,12 @@ theorem cutSound_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
 running state, so an exit relation that only relates stopped target states (returned, raised,
 exited) has no target step after it. -/
 theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
-    ExitFinalOb (cutChecked X mabi paths M cutRank Exit) := by
+    ExitFinalOb (cutChecked X mabi paths M cutRank T B cm ma Exit) := by
   intro σs σt ev σt' hx hs
   apply stopped _ _ hx
   cases hs <;> assumption

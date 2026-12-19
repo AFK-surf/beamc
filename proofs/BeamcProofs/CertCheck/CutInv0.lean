@@ -110,13 +110,28 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 
 /-- **`Inv` at index 0** (`StartOb`). -/
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
       ci.val = c → Accepted X pi ci ar0 w0 → ∀ b,
-      X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c) :
-    Inv X entryCsr pin c π 0 σs σt := by
+      X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c)
+    -- the start's full `CohAt` (#1806: `CmpInv`, the run's prophecies, the node pins) from the
+    -- contract's `CohAtE` (START-COHF, owners P1 / LV, with the (b) ruling's quantification)
+    (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : WEnv) ρ φ,
+      CohAtE Zn (Reads.ofState σt.m) lits a E ρ φ → E.csr = (fun r => some (entryCsr r)) →
+      E.spEntry = pin.sp → E.ctx = pin.ctx →
+      E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
+      ∃ npin, BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) E.valNode npin lits
+        entryCsr pin.sp pin.ctx a)
+    -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
+    (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X pin ci σt y) :
+    Inv X entryCsr pin cm ma c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
+  have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
@@ -129,9 +144,12 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
   obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
-  refine ⟨Zn, E', ρ', φ', hco', ?_, hsp'.trans hsp, hctx'.trans hctx, by rw [hvw', hvw]; exact hview, ?_⟩
-  · funext r
+  have hcsrE : E'.csr = fun r => some (entryCsr r) := by
+    funext r
     exact hcsr' r (entryCsr r) (by rw [hcsr])
+  obtain ⟨npin, hcoF⟩ := lift pi Zn lits _ E' ρ' φ' hco' hcsrE (hsp'.trans hsp) (hctx'.trans hctx)
+    (by rw [hvw', hvw]; exact hview)
+  refine ⟨Zn, E'.valNode, npin, hcoF, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,
