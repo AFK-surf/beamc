@@ -19,6 +19,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.LiveWalk
@@ -110,7 +111,26 @@ theorem sstep_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+    · split at h
+      · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+  case Raise cl rs =>
+    obtain ⟨⟨c, ar1, st1⟩, hs1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r, ar2, st2⟩, hs2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c12 := sstep_trans _ _ _ (substS R hs1).1 (substS R hs2).1
+    split at h
     · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+    · split at h
+      · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+      · exact sstep_trans _ _ _ c12 (sstep_of_eq h)
+  case Unreachable =>
+    dsimp only at h
+    exact sstep_of_eq h
+
+theorem ovf_back {a b : Arena} (ov : a.overflow = true → b.overflow = true) (no : b.overflow = false) :
+    a.overflow = false := by
+  cases hh : a.overflow <;> simp_all
 
 /-- `Below` after an `SStep` from a `Below` state, the later arena without overflow. -/
 theorem below_of_sstep {a b : Arena × MState} (ss : SStep a b) (ba : Below a)
@@ -187,8 +207,8 @@ theorem cov_step (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) 
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, -, -⟩ := e
           obtain rfl : b = true := by assumption
-          have pre := wArena_prefix ss.1.1
-          exact cov_applyWrites R (fun no1 => below_of_sstep ss (ba (no_back ss.1.2 no1)) no1) hw c1
+          have pre := wArena_prefix ss.1.1.1
+          exact cov_applyWrites R (fun no1 => below_of_sstep ss (ba (ovf_back ss.1.1.2 no1)) no1) hw c1
             (fun k hk hn => MachTree.mono pre (m1 k hk hn))
             (fun k hk an wd he => MachTree.mono pre (mta k hk an wd he))
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
