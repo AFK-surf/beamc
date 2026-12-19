@@ -490,8 +490,8 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
           rw [(all i hi hi').1] at hc
           rw [(all j hj hj').1]
           exact (wok i hi').2 c hc j hj' hji
-        have held := loop2_held (st0 := { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v,
-          mem_facts := alloc.vec.Vec.len c }) hs0 uniq h2 rfl
+        have held := loop2_held (st0 := { st2 with
+          flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) hs0 uniq h2 rfl
         intro t ht
         obtain ⟨m, hm, rfl⟩ := List.getElem_of_mem ht
         have hkv : k.val = results.val.length := by rw [hk]; simp [Slice.len]
