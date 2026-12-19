@@ -1788,7 +1788,18 @@ pub fn verify_encoded_layout_certified(
         return Err(verr("certified build: an export key twice, or an export of another arity or function"));
     }
     if !runtime_relocs_modeled(out) {
-        return Err(verr("certified build: a runtime relocation outside the machine model's rows"));
+        // MEASUREMENT ONLY: name the unmodelled symbols.
+        let mut names: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
+        for r in out.relocs.iter().chain(out.relro_relocs.iter()) {
+            let n = r.symbol.as_str();
+            if !defined_symbol(out, n) && !certified_rt_symbol(n) && !names.iter().any(|x| x == n) {
+                names.push(alloc::string::String::from(n));
+            }
+        }
+        return Err(CompileError::new(
+            "verify",
+            alloc::format!("certified build: a runtime relocation outside the machine model's rows: {:?} (thunk-name clash: {})", names, defines_thunk_name(out)),
+        ));
     }
     verify_encoded_layout(prog, out, w)
 }
