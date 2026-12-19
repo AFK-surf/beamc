@@ -13,8 +13,9 @@ open Spec FullMachine FullSsa Gvn Extracted
 program's atom table. Then a call of an MFA the extracted builtin table identifies as an inline BIF
 is a value of `inlineBifOutcome` (`Runtime.callBif`, `inline_bif_of_pureBif`), success and error
 alike, and never reaches the oracle. Agreement of `inlineBifOutcome` with OTP 29.1.2 and with
-`beamrt` is the fixed model clause `U-INLINE-BIF-OUTCOME` (`TCB-ORACLE`), program-independent;
-`scripts/specfuzz/inlinebif.sh` checks the OTP half. -/
+`beamrt` is a fixed model clause (`TCB-ORACLE`), program-independent;
+`scripts/specfuzz/inlinebif.sh` checks it against OTP and, with `--beamrt`, against beamrt
+(`scripts/refsem-check.sh bif`). -/
 def BuiltinReturns (atoms : Slice String) : ProgramPassContract :=
   fun runtime => runtime.atomNames = atoms.val
 

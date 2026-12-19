@@ -423,7 +423,7 @@ def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (tim
         if duration.isSome then
           .ofState [.evYield] { next.advance with process := { next.process with
             mailbox := next.process.mailbox.reset } }
-        else .stuck
+        else .blocked [.evYield] next.frame [] next.process
       | .blocked => .blocked [.evYield] next.frame [] next.process
 
 theorem waitTimeout_eq (runtime : Runtime World) (s : State World) (resume : Nat)

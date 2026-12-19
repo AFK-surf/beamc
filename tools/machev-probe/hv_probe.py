@@ -74,7 +74,7 @@ VERDICTS = {
     "RowSem.bifDirect.3": ("F0Builtin", "probe:C11", "the gate / ADMITTED check (b3 --gate log: 122 MFAs refused)"),
     "RowSem.bifDirect.4": ("ArgsRepr", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments (rdx, rcx, r8)"),
     "RowSem.bifDirect.5": ("runtime.bifStep", "untested:U-ORACLE-BEAMRT",
-        "the A1 boundary differential covers 13 MFAs, not hello88's calls"),
+        "refsem-check.sh bif covers the oracle's 70 pure MFAs; hello88's direct calls are the ADMITTED world builtins, not among them"),
     "RowSem.bifDirect.6": ("match outcome with", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 result"),
     "RowSem.applyMfa.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
     "RowSem.applyMfa.2": ("arity ≤ abi.xRegs", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured)"),

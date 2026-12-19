@@ -1,0 +1,37 @@
+{
+ "nif_error_returns": 0,
+ "nif_block_returns": 0,
+ "nif_returns": 0,
+ "nif_by_mfa": {},
+ "builtin_returns": 34,
+ "messages": 1,
+ "r23": {
+  "floats": 9
+ },
+ "r23_by_mfa": {
+  "erlang:abs/1": {
+   "floats": 1
+  },
+  "erlang:float/1": {
+   "floats": 1
+  },
+  "erlang:get/1": {
+   "floats": 2
+  },
+  "erlang:list_to_float/1": {
+   "floats": 1
+  },
+  "erlang:binary_to_float/1": {
+   "floats": 1
+  },
+  "<message>": {
+   "floats": 1
+  },
+  "erlang:binary_to_term/1": {
+   "floats": 2
+  }
+ },
+ "waits": {},
+ "export_funs": {},
+ "probe_errors": 0
+}

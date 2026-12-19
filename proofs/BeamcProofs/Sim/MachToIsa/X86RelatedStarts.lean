@@ -21,6 +21,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 open BeamcProofs.Top (BlockCover RelSeg)
 
@@ -32,22 +34,24 @@ theorem x86Edge_from {code : List Std.U8} {relocs : List Reloc} {abi : EventABI 
     {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat}
     {quiet : List Std.U8} (pcOf : ∀ s, reds.pc s = s.pc) (hq : CodeQuietX86 quiet abi)
     {t t' : EventState X86St W} {out : Trace}
-    (e : X86Edge code relocs abi runtime reds costs t out t') :
+    (e : X86Edge code relocs dataAddr abi runtime reds costs t out t') :
     quiet.length ≤ t.cpu.pc ∨
       (costs t.cpu.pc = none ∧ ∃ bs i, X86BytesAt code t.cpu.pc bs ∧ decodeX86 (bs.map (·.bv)) = some i) ∨
       (costs t.cpu.pc = none ∧ X86ExternAt code relocs t.cpu.pc) ∨
       (∃ c taken t', costs t.cpu.pc = some c ∧ reds.check t.cpu c taken t') := by
   obtain ⟨cpu, world⟩ := t
-  have e : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out t' := e
+  have e : EventEdge (x86LTSR code relocs dataAddr) abi runtime reds costs ⟨cpu, world⟩ out t' := e
   show quiet.length ≤ cpu.pc ∨
     (costs cpu.pc = none ∧ ∃ bs i, X86BytesAt code cpu.pc bs ∧ decodeX86 (bs.map (·.bv)) = some i) ∨
     (costs cpu.pc = none ∧ X86ExternAt code relocs cpu.pc) ∨ (∃ c taken t', costs cpu.pc = some c ∧ reds.check cpu c taken t')
   cases e with
   | instruction hc step =>
     rw [pcOf] at hc
-    obtain ⟨-, ⟨ext, -⟩ | ⟨-, bs, i, hb, hd, -⟩⟩ := step
+    obtain ⟨-, ⟨ext, -⟩ | ⟨-, bs, i, hb, hd, -⟩ | ⟨r, a, hl, -⟩⟩ := step
     · exact .inr (.inr (.inl ⟨hc, ext⟩))
     · exact .inr (.inl ⟨hc, bs, i, hb, hd⟩)
+    · obtain ⟨bs, i, hb, hd, -⟩ := dataLea_decodes hl
+      exact .inr (.inl ⟨hc, bs, i, hb, hd⟩)
   | reduction hc hr => rw [pcOf] at hc; exact .inr (.inr (.inr ⟨_, _, _, hc, hr⟩))
   | «bif» hb _ _ =>
     refine .inl (Nat.le_of_not_lt fun lt => ?_)
@@ -64,7 +68,7 @@ theorem x86_related_starts {code : List Std.U8} {relocs : List Reloc} {abi : Eve
     {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat}
     {midEdge : State W → Trace → State W → Prop} {midEnds : State W → Trace → Final → Prop}
     {guard : State W → Prop}
-    (cover : BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    (cover : BlockCover (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) midEdge midEnds (X86Stuck code costs) guard)
     {quiet : List Std.U8} (pcOf : ∀ s, reds.pc s = s.pc) (hq : CodeQuietX86 quiet abi)
     {t : EventState X86St W} {m : State W} {owed : Trace}

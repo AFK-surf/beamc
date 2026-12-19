@@ -904,13 +904,15 @@ theorem FramePlacement.jump_target_reached {core : ssa.SsaProgram} [ProgOf core]
 
 /-- **A placed row's edges fit its verifier successor list** (any terminator). The compactor ran
 `block_succs` on the row's remapped copy, which has the same edged instructions and as many
-terminator edges. -/
-theorem FramePlacement.term_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (site : FramePlacement core s t) :
-    ∃ ts, ssa.verify.term_succs site.original.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
-      (site.original.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max := by
+terminator edges. Stated for any reached row of a linked lift (a placement's, a `bs_match` piece's). -/
+theorem term_cap_of {core : ssa.SsaProgram} [ProgOf core] {fn : ssa.SsaFunction} {lifted : LinkedLift core fn}
+    {i : Nat} {original : ssa.SsaBlock}
+    (originalAt : lifted.emitted.blocks.val[i]? = some original)
+    (reachable : LiftReachability.Reachable lifted.emitted.blocks i) :
+    ∃ ts, ssa.verify.term_succs original.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
+      (original.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max := by
   obtain ⟨ids, newId, moved, edges, remapped, succRun⟩ :=
-    LiftLayout.compacted_moved_succs site.lifted.rows site.lifted.compaction _ _ site.originalAt site.reachable
+    LiftLayout.compacted_moved_succs lifted.rows lifted.compaction _ _ originalAt reachable
   obtain ⟨_, _, instrRun, termRun⟩ := remapped
   have movedTs : ∃ ts', ssa.verify.term_succs moved.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts' := by
     have run := succRun
@@ -931,10 +933,10 @@ theorem FramePlacement.term_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Fra
   have bound := succs_bound tsRun' succRun
   have e2 := term_succs_eq _ _ tsRun'
   have same := (remap_term_edges termRun).1
-  have counts : ts'.val.length = (termEdges site.original.term).length := by
+  have counts : ts'.val.length = (termEdges original.term).length := by
     rw [e2]; simp [edgeCounts, same, alloc.vec.Vec.new]
   obtain ⟨width, rows⟩ := LiftEdges.remap_instructions instrRun
-  have sameF : (site.original.instrs.val.filter hasEdge).length = (moved.instrs.val.filter hasEdge).length :=
+  have sameF : (original.instrs.val.filter hasEdge).length = (moved.instrs.val.filter hasEdge).length :=
     filter_length_congr width.symm (fun k a b ha hb => by
       obtain ⟨updated, atK, step⟩ := rows k a ha
       rw [hb] at atK
@@ -942,16 +944,22 @@ theorem FramePlacement.term_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Fra
       rcases step.1 with ⟨noEdge, same⟩ | ⟨_, _, oldEdge, newEdge, _⟩
       · subst same; rfl
       · rw [hasEdge_some oldEdge, hasEdge_some newEdge])
-  have fitsOrig : (alloc.vec.Vec.new (ssa.BlockId × Usize)).val.length + (termEdges site.original.term).length ≤
+  have fitsOrig : (alloc.vec.Vec.new (ssa.BlockId × Usize)).val.length + (termEdges original.term).length ≤
       Usize.max := by
     simp only [show (alloc.vec.Vec.new (ssa.BlockId × Usize)).val = [] from rfl, List.length_nil, Nat.zero_add]
     omega
-  obtain ⟨ts, tsRun⟩ := term_succs_ok site.original.term _ fitsOrig
+  obtain ⟨ts, tsRun⟩ := term_succs_ok original.term _ fitsOrig
   have e1 := term_succs_eq _ _ tsRun
   refine ⟨ts, tsRun, ?_⟩
-  have : ts.val.length = (termEdges site.original.term).length := by
+  have : ts.val.length = (termEdges original.term).length := by
     rw [e1]; simp [edgeCounts, alloc.vec.Vec.new]
   omega
+
+theorem FramePlacement.term_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) :
+    ∃ ts, ssa.verify.term_succs site.original.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
+      (site.original.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max :=
+  term_cap_of site.originalAt site.reachable
 
 /-- **Every edge target of a placed row is reached.** -/
 theorem FramePlacement.term_edge_reached {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
