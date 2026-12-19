@@ -30339,8 +30339,11 @@ def certcheck_mach.kids_needed (n : BeamcCore.Opt.ssa_sym.sym.Node) : Result Std
   | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok 0#u32
   | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok 0#u32
   | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok 0#u32
-  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok 0#u32
-  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op o _ _ =>
+    if o = ssa_sym.ssa.OP_MAKE_TUPLE
+    then ok 2#u32
+    else ok 1#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok 1#u32
   | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok 0#u32
   | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok 0#u32
   | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok 0#u32
