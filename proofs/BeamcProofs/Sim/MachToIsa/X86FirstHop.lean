@@ -25,6 +25,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 open BeamcProofs.Top (Lane BlockExit BlockCover RelSeg RankedSimulationRel)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
@@ -105,9 +107,11 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi :
 
 /-- No `x86LTSR` step from outside the text (and outside the thunk addresses' extern sites). -/
 theorem x86LTSR_no_step_outside {code : List Std.U8} {relocs : List Reloc} {s s' : X86St}
-    {e : Option Obs} (outside : code.length ≤ s.pc) : ¬ (x86LTSR code relocs).step s e s' := by
-  rintro ⟨-, ⟨⟨-, fits, -⟩, -⟩ | ⟨-, bs, i, at_, decoded, -, -⟩⟩
+    {e : Option Obs} (outside : code.length ≤ s.pc) : ¬ (x86LTSR code relocs dataAddr).step s e s' := by
+  rintro ⟨-, ⟨⟨-, fits, -⟩, -⟩ | ⟨-, bs, i, at_, decoded, -, -⟩ | ⟨r, a, hl, -⟩⟩
   · omega
+  rotate_left
+  · obtain ⟨-, -, -, -, hlen, -⟩ := dataLea_decodes hl; omega
   · obtain ⟨pre, post, rfl, hpre⟩ := at_
     cases bs with
     | nil => simp [decodeX86] at decoded
@@ -116,11 +120,16 @@ theorem x86LTSR_no_step_outside {code : List Std.U8} {relocs : List Reloc} {s s'
 /-- No `x86LTSR` step at a `ud2`. -/
 theorem x86LTSR_no_step_ud2 {code : List Std.U8} {relocs : List Reloc} {s s' : X86St}
     {e : Option Obs} (hb : X86BytesAt code s.pc [15#u8, 11#u8]) :
-    ¬ (x86LTSR code relocs).step s e s' := by
-  rintro ⟨-, ⟨⟨-, -, h0⟩, -⟩ | ⟨-, bs, i, hb', hd, -, hx⟩⟩
+    ¬ (x86LTSR code relocs dataAddr).step s e s' := by
+  rintro ⟨-, ⟨⟨-, -, h0⟩, -⟩ | ⟨-, bs, i, hb', hd, -, hx⟩ | ⟨r, a, hl, -⟩⟩
   · obtain ⟨pre, post, rfl, hpre⟩ := hb
     have : (pre ++ [15#u8, 11#u8] ++ post)[s.pc]? = some 15#u8 := by rw [← hpre]; simp
     rcases h0 with h0 | h0 <;> rw [this] at h0 <;> cases h0
+  rotate_left
+  · obtain ⟨-, -, -, -, -, b, hb0, hhi⟩ := dataLea_decodes hl
+    obtain ⟨pre, post, rfl, hpre⟩ := hb
+    have : (pre ++ [15#u8, 11#u8] ++ post)[s.pc]? = some 15#u8 := by rw [← hpre]; simp
+    rw [this, Option.some.injEq] at hb0; subst hb0; revert hhi; decide
   · exact x86_trap_stuck code s hb none s' ⟨rfl, bs, i, hb', hd, hx⟩
 
 theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : List Std.U8}
@@ -291,13 +300,14 @@ def X86PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Opt
 
 section Blocks
 
-variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
+variable (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64))
+  (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
   (prog : Prog) (tbl : AbiTable W) (ret : Nat) (dep : Nat → Nat → Bool)
   (start : Nat → Nat → Bool)
 
 /-- The native edges of the code on the relocation-aware machine. -/
-abbrev X86Edge := EventEdge (x86LTSR code relocs) abi runtime reds costs
+abbrev X86Edge := EventEdge (x86LTSR code relocs dataAddr) abi runtime reds costs
 
 /-- The block starts of the first hop (nothing is ever owed: every native event is matched by the
 `MachEv` edge that emits it). A running block starts only at an op `start` marks: the first op of
@@ -332,12 +342,12 @@ def x86Halt (abi : EventABI X86St W) (u : EventState X86St W) : Prop :=
 
 /-- The exit of a block of the first hop; its stops are the model's (`x86Halt`). -/
 abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
-  BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+  BlockExit (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
     (x86Halt abi)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (X86Stuck code costs) (X86Block code relocs costs mabi prog ret dep start) ms [] u
 
-variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
+variable {code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start}
 
 /-- **The return landing is a terminal block**: no native edge leaves it; its end is the entry
 function's return, with the value `rax` represents. -/
@@ -347,12 +357,12 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
     (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem)
     (ctx : t.cpu.r 15 = ms.proc.ctxAddr) :
-    X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
+    X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at atRet rax mem ctx
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
   · exfalso
-    have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
+    have stepped : EventEdge (x86LTSR code relocs dataAddr) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
     cases stepped with
     | instruction _ step => exact x86LTSR_no_step_outside (by rw [atRet]; exact land.outside) step
@@ -389,14 +399,14 @@ theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
     {t : EventState X86St W} {ms : State W} (faulted : ms.outcome = .fault)
     (ud2 : X86BytesAt code t.cpu.pc [15#u8, 11#u8]) :
-    X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
+    X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at ud2
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet cpu ud2.lt_length
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_,
     .inr ⟨0, [], ms, .nil ms, faulted, trapNoSite _ ud2, [15#u8, 11#u8], ud2Inst, ud2, ud2_decode⟩⟩
   · exfalso
-    have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
+    have stepped : EventEdge (x86LTSR code relocs dataAddr) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
     cases stepped with
     | instruction _ step => exact x86LTSR_no_step_ud2 ud2 step
@@ -414,7 +424,7 @@ deterministically. -/
 theorem x86LTSR_det_at {s : X86St} {bs : List Std.U8} {i : Inst}
     (at_ : X86BytesAt code s.pc bs) (decoded : decodeX86 (bs.map (·.bv)) = some i)
     (notNan : ¬ X86NanSelf s i) :
-    ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step s e₁ u₁ → (x86LTSR code relocs).step s e₂ u₂ →
+    ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs dataAddr).step s e₁ u₁ → (x86LTSR code relocs dataAddr).step s e₂ u₂ →
       u₁ = u₂ := by
   intro e₁ e₂ u₁ u₂ h₁ h₂
   refine x86LTSR_step_det h₁ h₂ ?_
@@ -427,16 +437,16 @@ start `y` of `ms'`, `k ≥ 1` quiet middle steps after `ms`. -/
 theorem single_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {x y : X86St} {ms ms' : State W} {k : Nat} {world : W} (inText : x.pc < code.length)
     (noSite : costs x.pc = none)
-    (det : ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step x e₁ u₁ →
-      (x86LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
-    (step : (x86LTSR code relocs).step x none y) (pos : 0 < k)
+    (det : ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs dataAddr).step x e₁ u₁ →
+      (x86LTSR code relocs dataAddr).step x e₂ u₂ → u₁ = u₂)
+    (step : (x86LTSR code relocs dataAddr).step x none y) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
     (block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ ms' []) :
-    X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
+    X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
-  have here : QuietPoint (x86LTSR code relocs) abi reds costs x :=
+  have here : QuietPoint (x86LTSR code relocs dataAddr) abi reds costs x :=
     ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn, det⟩
-  exact (exit_of_quiet (I := x86LTSR code relocs) (abi := abi) (reds := reds) (costs := costs)
+  exact (exit_of_quiet (I := x86LTSR code relocs dataAddr) (abi := abi) (reds := reds) (costs := costs)
     (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code relocs costs mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
 
@@ -450,14 +460,14 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     (hra : ms.m.mem.read64 (ms.m.regs Arch.x86.spReg) = prog.entryRet)
     (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
     (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
-    X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
+    X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨x, world⟩ := t
   simp only at rel hb notExtern noReloc noSite
   have decoded : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by
     decide
-  have step : (x86LTSR code relocs).step x none x.ret :=
+  have step : (x86LTSR code relocs dataAddr).step x none x.ret :=
     x86LTSR_step_of notExtern noReloc (x86_step hb decoded ExecX86.ret)
-  have det := x86LTSR_det_at (relocs := relocs) hb decoded (by
+  have det := x86LTSR_det_at (dataAddr := dataAddr) (relocs := relocs) hb decoded (by
     rintro ⟨d, r, heq, -⟩
     simp only [Inst.mk.injEq] at heq
     exact absurd heq.1 (by decide))
@@ -544,8 +554,8 @@ gives no event; prefix-free decoding makes each step the only `x86LTSR` step. -/
 theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {lo hi : Nat} (zone : X86PlainBody code relocs costs lo hi) {x y : (x86LTS (code.take hi)).St}
     (run : RunWithin (x86LTS (code.take hi)) X86St.pc lo hi x y) :
-    x = y ∨ ∃ n u, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
-      QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y := by
+    x = y ∨ ∃ n u, QuietN (x86LTSR code relocs dataAddr) abi reds costs n x u ∧
+      QuietPoint (x86LTSR code relocs dataAddr) abi reds costs u ∧ (x86LTSR code relocs dataAddr).step u none y := by
   induction run with
   | refl s => exact Or.inl rfl
   | @step s s1 s' hlo hhi hstep hdet _ ih =>
@@ -562,18 +572,19 @@ theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     have noRelocAt : X86NoRelocAt code relocs s.pc := fun bs' i' hb' hd' => by
       obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
       exact noReloc bs i hb hd hend
-    have stepR : (x86LTSR code relocs).step s none s1 :=
+    have stepR : (x86LTSR code relocs dataAddr).step s none s1 :=
       x86LTSR_step_of notExt noRelocAt ⟨rfl, bs, i, hb, hd, hx⟩
-    have back : ∀ e u, (x86LTSR code relocs).step s e u → u = s1 := by
-      rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs', i', hb', hd', -, hx'⟩⟩
+    have back : ∀ e u, (x86LTSR code relocs dataAddr).step s e u → u = s1 := by
+      rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs', i', hb', hd', -, hx'⟩ | ⟨r, a, hl, -⟩⟩
       · exact absurd ext notExt
       · obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
         exact hdet none u ⟨rfl, bs, i, hbT, hd, hx'⟩
-    have here : QuietPoint (x86LTSR code relocs) abi reds costs s :=
+      · exact absurd (noRelocAt bs i hb hd) (reloc_of_dataLea hl bs i hb hd)
+    have here : QuietPoint (x86LTSR code relocs dataAddr) abi reds costs s :=
       ⟨by rw [pcOf s]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
         fun _ _ _ _ h₁ h₂ => by rw [back _ _ h₁, back _ _ h₂]⟩
     rcases ih with rfl | ⟨n, u, qrun, qu, last⟩
-    · exact Or.inr ⟨0, s, QuietN.zero (I := x86LTSR code relocs) (abi := abi) (reds := reds)
+    · exact Or.inr ⟨0, s, QuietN.zero (I := x86LTSR code relocs dataAddr) (abi := abi) (reds := reds)
         (costs := costs) s, here, stepR⟩
     · exact Or.inr ⟨n + 1, u, .succ here stepR qrun, qu, last⟩
 
@@ -594,8 +605,8 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
-    (∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) ∨
+    (∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u) ∨
       X86Match (opAddrOf prog ms.func) m' x := by
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
@@ -611,10 +622,10 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
 `ms'` is one for `ms` when a silent `MachEv` edge leads from `ms` to `ms'` (an op with no bytes). -/
 theorem plan_prefix {t : EventState X86St W} {ms ms' : State W}
     (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
-    (next : ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms' u) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    (next : ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms' u) :
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨n, u, lane, exit⟩ := next
   exact ⟨n, u, lane, BeamcProofs.Top.BlockExit.prefix (RelSeg.cons edge (.nil _)) rfl exit⟩
 
@@ -629,13 +640,13 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
     (det₁ : ∀ e u, (x86LTS code).step x₁ e u → u = x₂) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
     (block : X86Block code relocs costs mabi prog ret dep start ⟨x₂, world⟩ ms' []) :
-    X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms
+    X86Exit code relocs dataAddr abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms
       ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
-  have red : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs ⟨x, world⟩
+  have red : EventEdge (x86LTSR code relocs dataAddr) abi runtime (x86RedsBackend code) costs ⟨x, world⟩
       (yieldTrace taken) ⟨x₂, world⟩ := EventEdge.reduction site check
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inl ⟨_, _, red⟩)⟩
-  · have stepped : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs
+  · have stepped : EventEdge (x86LTSR code relocs dataAddr) abi runtime (x86RedsBackend code) costs
         ⟨x, world⟩ out v := stepped
     clear red check
     cases stepped with
@@ -706,9 +717,9 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
       dep ms.func p = dep ms.func ms.m.pc)
     (startAt : ∀ p, (p = ms.m.pc + 1 + 1 ∨ ∃ k, LabelAt ops l k ∧ p = k) → start ms.func p = true)
     (facts : TopFacts dep prog ms) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime (x86RedsBackend code) costs) (EventFinal abi) n
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime (x86RedsBackend code) costs) (EventFinal abi) n
         ⟨x, world⟩ u ∧
-      X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms u := by
+      X86Exit code relocs dataAddr abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms u := by
   obtain ⟨mid, first, second, hfirst, ⟨i₁, hdec₁⟩, hmid, hsecond, ⟨i₂, hdec₂⟩, st₁, st₂, hpc⟩ :=
     x86_reduction_pcs check
   have gpr : IsGpr (14#u8) := by unfold IsGpr; decide
@@ -821,7 +832,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
   exact ⟨0, ⟨x, world⟩, .zero _,
     reds_exit quiet inText site check st₁ st₂ det₀ det₁ (by omega) path block⟩
 
-variable (code relocs abi runtime reds costs mabi prog tbl ret dep start) in
+variable (code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
 def RunningPlan (inv C : State W → Prop) : Prop :=
@@ -829,12 +840,12 @@ def RunningPlan (inv C : State W → Prop) : Prop :=
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
     TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
     t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u
 
 theorem RunningPlan.mono {inv inv' C : State W → Prop} (h : ∀ {ms}, inv' ms → inv ms)
-    (p : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv' C :=
+    (p : RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv C) :
+    RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv' C :=
   fun _ _ running pending rel top facts starts hw hinv guarded ch =>
     p running pending rel top facts starts hw (h hinv) guarded ch
 
@@ -845,12 +856,12 @@ facts the plans read off the program, such as a `TailJmpInd` target being an ent
 def x86Cover (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     {C : State W → Prop}
-    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
+    (running : RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (landOk : ∀ {ms : State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
-    BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    BlockCover (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (x86Halt abi) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
       (X86Stuck code costs) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
@@ -879,12 +890,12 @@ def x86Cover (inv : State W → Prop)
 noncomputable def x86FirstHop (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     {C : State W → Prop}
-    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
+    (running : RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (landOk : ∀ {ms : State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
-    RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    RankedSimulationRel (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
       (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) :=
   (x86Cover inv closed running quiet land landOk

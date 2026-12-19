@@ -43,6 +43,8 @@ Not exercised: the Raise and grow rows (objF0 has no such call site).
 
 namespace BeamcProofs.Top.ThunkReturnLive
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open beamc_core
 open BeamcCore.Mach BeamcCore.Verify
@@ -961,14 +963,14 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
     (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
     (enter : X86RtEnter prog (x86Scratch c) ms1 t) :
-    (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v →
       X86RtReturn abiReal prog runtimeLive tbl c ms1 out v) ∧
     (∀ value, ¬ abiLive.returnAt t value) ∧
     (∀ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final →
       ∃ last, MachEv.Ends Arch.x86 abiReal prog tbl ms1 last final ∧
         eraseInternalEvents last = eraseInternalEvents out) ∧
-    ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v) ∨
       (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t ∨
         ∃ e, abiLive.envEndAt t ms1.proc.world e) := by
@@ -1466,7 +1468,7 @@ next op), the return overwrites `x_regs[0]` with a word other than the argument'
 instance does not fail-stop there. With `thunkReturn_live`, every MachEv call state that state
 enters from has a `RowSat` successor that edge represents. -/
 theorem live_returns :
-    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
         ⟨popRet liveState (.returned (.atom 2)), ()⟩ ∧
       (popRet liveState (.returned (.atom 2))).mem.read64 (x0Addr (liveState.r 15)) ≠
@@ -1484,7 +1486,7 @@ theorem live_returns :
     unfold liveCall; rw [dif_pos hl]
   obtain ⟨hm, hf⟩ := gmi_names hl.2.1
   have hout : gmiOut hl.2.2.choose = .returned (.atom 2) := by rw [choose_nil hl hw]; rfl
-  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
   rw [hout] at edge
@@ -1539,7 +1541,7 @@ at the same thunk entry with the argument `0` and an earlier `error:badarith` in
 word represents) to `badarg`. With `thunkReturn_live`, that return too is a `RowSat` successor
 of the call: `Relocated` skips the exception roots the row writes. -/
 theorem live_raises :
-    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
         ⟨popRet raiseState (.raised badargExc), ()⟩ ∧
       FullRepr emptyView (raiseState.mem.read64
@@ -1560,7 +1562,7 @@ theorem live_raises :
     functional_of_eq hl.2.2.choose_spec hw0
       (fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num))
   have hout : gmiOut hl.2.2.choose = .raised badargExc := by rw [hv]; rfl
-  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
   rw [hout] at edge
@@ -1600,11 +1602,11 @@ objF0's `beamrt_yield_thunk` call, `modelLive` suspends the process (the safepoi
 and the instance does not fail-stop there. With `thunkReturn_live` (`live_yield`), that resume is
 a `RowSat` successor of every MachEv call state the entry represents, under `CallRt Yield`'s row. -/
 theorem live_yields :
-    EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
         ⟨yieldRet yieldState, ()⟩ ∧
       (yieldRet yieldState).pc = 64 ∧ ¬ abiLive.failStopAt yieldState := by
-  refine ⟨EventEdge.gc (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  refine ⟨EventEdge.gc (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) (words := 0) (t := yieldRet yieldState)
     (show abiLive.gcAt yieldState 0 (yieldRet yieldState) from ⟨yieldState_at, rfl, rfl⟩), ?_,
@@ -1747,7 +1749,8 @@ theorem loadsImage_live :
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
-    arrivals := ⟨fetchLocal_live⟩ }
+    arrivals := ⟨fetchLocal_live⟩
+    linkData := NativeModel.LinkData.of_eq fun _ => rfl }
 
 /-- **`NO-EXIT-SIGNAL`'s joint witness (x86-64; lead 12-18 14:20).** In `modelLive` every field
 of the loader premise holds at once (`loadsImage_live`), a killing exit signal reaches the process
@@ -1761,7 +1764,8 @@ theorem loadsImage_live_killed :
     General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
       ¬ runtimeLive.NoExitSignal ∧ (runtimeLive.fetch () ⟨0, 0, 0, 0⟩).1.exit = some .nil ∧
       abiLive.envEndAt yieldState () .killed ∧ ¬ abiLive.failStopAt yieldState := by
-  refine ⟨loadsImage_live, fun no => ?_, rfl, ⟨rfl, yieldState_at⟩, (live_yields).2.2⟩
+  refine ⟨loadsImage_live, fun no => ?_, rfl, ⟨rfl, yieldState_at⟩,
+    (live_yields (dataAddr := fun _ => none)).2.2⟩
   have := no.2 ()
   simp [runtimeLive] at this
 
@@ -1784,8 +1788,9 @@ theorem live_pre (prog : Prog) (tbl : AbiTable Unit)
     (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
     (enter : X86RtEnter prog (x86Scratch c) ms1 liveState) :
     (tbl.row c).sem.pre Arch.x86 abiReal prog ms1 := by
-  obtain ⟨out, edge, -, -⟩ := live_returns
-  obtain ⟨tr, s', sat, -⟩ := (live_thunk prog tbl hp c off hrel liveState ms1 hpc running hc csok sep
+  -- `pre` does not mention the linked data addresses: any choice of `dataAddr` gives the witness.
+  obtain ⟨out, edge, -, -⟩ := live_returns (dataAddr := fun _ => none)
+  obtain ⟨tr, s', sat, -⟩ := (live_thunk (dataAddr := fun _ => none) prog tbl hp c off hrel liveState ms1 hpc running hc csok sep
     hctx hlo hhi chain curIn enter).1 out _ edge
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, holds, -⟩ := sat
   exact RowSem.pre_of_holds holds
@@ -1793,20 +1798,20 @@ theorem live_pre (prog : Prog) (tbl : AbiTable Unit)
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :
     General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
-      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
         ⟨popRet liveState (.returned (.atom 2)), ()⟩) ∧
-      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
         ⟨popRet raiseState (.raised badargExc), ()⟩) ∧
-      EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
         ⟨yieldRet yieldState, ()⟩ ∧
       ¬ abiLive.failStopAt liveState ∧ ¬ abiLive.failStopAt raiseState ∧
       ¬ abiLive.failStopAt yieldState := by
-  obtain ⟨o1, e1, -, f1⟩ := live_returns
-  obtain ⟨o2, e2, -, -, -, f2⟩ := live_raises
-  obtain ⟨e3, -, f3⟩ := live_yields
+  obtain ⟨o1, e1, -, f1⟩ := live_returns (dataAddr := dataAddr)
+  obtain ⟨o2, e2, -, -, -, f2⟩ := live_raises (dataAddr := dataAddr)
+  obtain ⟨e3, -, f3⟩ := live_yields (dataAddr := dataAddr)
   exact ⟨loadsImage_live, ⟨o1, e1⟩, ⟨o2, e2⟩, e3, f1, f2, f3⟩
 
 end BeamcProofs.Top.ThunkReturnLive

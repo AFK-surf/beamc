@@ -15,6 +15,8 @@ constants satisfy `envOk` (`X86OpFacts.envConsts`).
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -74,8 +76,8 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : HeapLimitKept mabi ms m')
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨y, run, matched⟩ := sim
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' } :=
     .localOp running fn mstep heapLimit
@@ -109,8 +111,8 @@ theorem envOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
   have keepAll : ∀ r ∈ pinnedX86, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
   have keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r := by

@@ -556,7 +556,7 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (X86StOf obj.text obj.relocs) World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
@@ -602,7 +602,7 @@ E2E_SPLITS = {
             "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
             "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
-            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
+            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
             # BootStart is BootEntry.bootStart_of_native of its native side (F0-BOOT's lowered side is proved)
             "bootNative": "bootNative : BootEntry.BootNative entryRet firstHop",
             "firstLocal": "firstLocal : FirstHopLocal firstHop",
@@ -697,8 +697,8 @@ E2E_IMPORT_BASIS = {
 E2E_NONEMPTY = {"redsSites": "have redsSitesNonempty : ∃ pc c, obj.redsSites pc = some c :="}
 # The conclusion of f0_end_to_end (whitespace normalized) and the head of its proof.
 E2E_CONCLUSION = ("∃ source, SourceProgramOf model.link stF0.beam source ∧ "
-                  "EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source")
-E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace"
+                  "EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source")
+E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block trace"
 # Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
 # runtime: each counts as one open item of the headline until it is replaced.
 E2E_OPEN_PREMISES = {

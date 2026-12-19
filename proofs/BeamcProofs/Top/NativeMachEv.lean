@@ -59,6 +59,8 @@ Satisfiability (R16–R18):
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -109,7 +111,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
 /-- **`Stmt.nativeMachEv`.** x86-64 (the AArch64 half of the headline is `certifiedX86Only_all`'s);
 premises program-independent only. -/
 def Stmt.nativeMachEv : Prop :=
-  ∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+  ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
@@ -129,13 +131,13 @@ def Stmt.nativeMachEv : Prop :=
     model.InternedAtomsAgree →
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
-    -- SIGNAL-FETCH-COMMUTE, message half (named premise): no exit signal ever arrives
-    -- (`NO-EXIT-SIGNAL`, FALSE for hello until the exit half: 12 exits) and the admitted BIFs
-    -- commute with early fetches (`FETCH-LOCAL`, per admitted row). Messages may arrive.
+    -- SIGNAL-FETCH-COMMUTE, message half (named premise): the admitted BIFs commute with early
+    -- fetches (`FETCH-LOCAL`, per admitted row). Messages and exits may arrive; a fetched exit
+    -- ends the process inside the call (the per-row exit clause; `NO-EXIT-SIGNAL` lifted, #1947).
     model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names) →
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals
 
 end BeamcProofs.Top.General

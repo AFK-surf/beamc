@@ -181,8 +181,8 @@ def EnvEndScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
     | .killed => ∃ sym, reloc off sym ∧ OpFactsX86Cert.mayExitSym sym ∧
         (runtime.pendingExit w).isSome
 
-/-- **ENV-END equivalence** (v4 §2): with no exit signal (`NO-EXIT-SIGNAL`, a conjunct of the
-headline's `ArrivalsOk`), a scoped model never marks a kill: the conclusion's `envEndAt` branch is
+/-- **ENV-END equivalence** (v4 §2): with no exit signal (`Runtime.NoExitSignal`; no longer a
+premise of the headline since #1947 lifted `NO-EXIT-SIGNAL` on x86-64), a scoped model never marks a kill: the conclusion's `envEndAt` branch is
 exactly #1630's stack exhaustion. -/
 theorem envEndScope_not_killed {St World : Type} {V : IsaView St} {abi : EventABI St World}
     {runtime : Runtime World} {reloc : Nat → String → Prop}

@@ -13,6 +13,8 @@ of states outside the text (a thunk entry `externPc off`, past every text below 
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -32,9 +34,9 @@ theorem ThunkReturnX86.of_prefix {code pad : List Std.U8} {relocs extra : List R
     {abi : EventABI X86St W} {runtime : Runtime W} {costs : Nat → Option Nat} {mabi : Abi}
     {prog : Prog} {tbl : AbiTable W} {sym : Callee → String} {scratch : Callee → List Nat}
     {rows : Nat → Option (Nat × List FLoc)}
-    (h : ThunkReturnX86 (code ++ pad) (relocs ++ extra) abi runtime (x86RedsBackend (code ++ pad))
+    (h : ThunkReturnX86 (code ++ pad) (relocs ++ extra) dataAddr abi runtime (x86RedsBackend (code ++ pad))
       costs mabi prog tbl sym scratch rows) :
-    ThunkReturnX86 code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl sym scratch
+    ThunkReturnX86 code relocs dataAddr abi runtime (x86RedsBackend code) costs mabi prog tbl sym scratch
       rows := by
   intro c off hrel t ms1 hpc running hc csok pre sep ctx lo hi guard inm chain enter
   obtain ⟨r, hr, hr'⟩ := hrel
@@ -44,9 +46,9 @@ theorem ThunkReturnX86.of_prefix {code pad : List Std.U8} {relocs extra : List R
   have past : (code ++ pad).length ≤ t.pc := by rw [hpc]; unfold externPc; omega
   have site : PrefixX86.SiteNext code costs t.pc := fun _ _ bs i hb hd => by
     have := hb.end_le; have := PrefixX86.decode_nonempty hd; simp at past; omega
-  have same : ∀ {o v}, X86Edge (code ++ pad) (relocs ++ extra) abi runtime
+  have same : ∀ {o v}, X86Edge (code ++ pad) (relocs ++ extra) dataAddr abi runtime
       (x86RedsBackend (code ++ pad)) costs ⟨t, ms1.proc.world⟩ o v ↔
-      X86Edge code relocs abi runtime (x86RedsBackend code) costs ⟨t, ms1.proc.world⟩ o v :=
+      X86Edge code relocs dataAddr abi runtime (x86RedsBackend code) costs ⟨t, ms1.proc.world⟩ o v :=
     PrefixX86.eventEdge_prefix_iff hextra (Or.inr past) site
   refine ⟨fun out v e => steps out v (same.mpr e), noRet, ends, ?_⟩
   rcases live with ⟨out, v, e⟩ | fin | stop

@@ -16,6 +16,8 @@ object text (`StartsIn`), and that each reduction site's two instructions lie in
 
 namespace BeamcProofs.Top.PrefixX86
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -43,9 +45,11 @@ theorem decode_nonempty {bs : List Std.U8} {i : X86.Inst}
 /-- Past the text, the machine has no step. -/
 theorem x86LTSR_no_step_past {code : List Std.U8} {relocs : List Reloc} {s : X86St}
     (hpc : code.length ≤ s.pc) {e : Option BeamcProofs.Spec.Mach.Obs} {s' : X86St} :
-    ¬ (x86LTSR code relocs).step s e s' := by
-  rintro ⟨-, ⟨⟨-, h5, -⟩, -⟩ | ⟨-, bs, i, hb, hd, -, -⟩⟩
+    ¬ (x86LTSR code relocs dataAddr).step s e s' := by
+  rintro ⟨-, ⟨⟨-, h5, -⟩, -⟩ | ⟨-, bs, i, hb, hd, -, -⟩ | ⟨r, a, hl, -⟩⟩
   · omega
+  rotate_left
+  · obtain ⟨-, -, -, -, hlen, -⟩ := dataLea_decodes hl; omega
   · have := hb.end_le; have := decode_nonempty hd; omega
 
 theorem reduction_no_past {code : List Std.U8} {s : X86St} (hpc : code.length ≤ s.pc)
@@ -88,9 +92,9 @@ theorem eventEdge_prefix_iff {World : Type} {code pad : List Std.U8} {relocs ext
     {t : EventState X86St World} (inv : StartsIn code (code ++ pad).length t.cpu.pc)
     (sites : SiteNext code costs t.cpu.pc)
     {o : Trace} {t' : EventState X86St World} :
-    EventEdge (x86LTSR (code ++ pad) (relocs ++ extra)) abi runtime (x86RedsBackend (code ++ pad))
+    EventEdge (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) abi runtime (x86RedsBackend (code ++ pad))
         costs t o t' ↔
-      EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs t o t' := by
+      EventEdge (x86LTSR code relocs dataAddr) abi runtime (x86RedsBackend code) costs t o t' := by
   have hlen : code.length ≤ (code ++ pad).length := by simp
   constructor
   · intro h
@@ -192,12 +196,12 @@ theorem good_of_related_starts {World : Type} {code : List Std.U8} {relocs : Lis
 
 /-- `NativeMachEvConcl` on the image's text (`code`, `relocs`) with the engine's invariant: every
 related state under the guard is `Good`. -/
-def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Reloc) (lim : Nat)
+def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64)) (lim : Nat)
     (model : NativeModel X86St World) (target : BeamcCore.Opt.Target) (st : Stages)
     (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧ ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
-  ∃ outer : NativeHop (x86LTSR code relocs) (x86RedsBackend code) model obj i,
+  ∃ outer : NativeHop (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj i,
     (∀ call process native, model.boot obj call process native →
       ∀ (lowered : FullSsa.Program) point,
         Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
@@ -213,7 +217,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
         Halts i.arch i.abi i.prog (i.tbl World) m ∨
         (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
-      (∃ events t', NativeEdge (x86LTSR code relocs) (x86RedsBackend code) model obj t events t') ∨
+      (∃ events t', NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
     (∀ {t m owed}, outer.related t m owed → GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
@@ -226,16 +230,16 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
     {relocs extra : List Reloc} (hextra : ∀ r ∈ extra, code.length ≤ r.offset.val)
     {model : NativeModel X86St World} {target : BeamcCore.Opt.Target} {st : Stages}
     {img obj : Image} {bootRet : BitVec 64} {literals : Mem}
-    (h : NativeMachEvConclX86In code relocs (code ++ pad).length model target st img obj bootRet
+    (h : NativeMachEvConclX86In code relocs dataAddr (code ++ pad).length model target st img obj bootRet
       literals) :
-    NativeMachEvConcl (x86LTSR (code ++ pad) (relocs ++ extra)) (x86RedsBackend (code ++ pad))
+    NativeMachEvConcl (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
       model target st img obj bootRet literals := by
   obtain ⟨i, hinst, hret, hlit, hpo, outer, hboot, hprog, good⟩ := h
   have edges : ∀ {t : EventState X86St World}, Good code (code ++ pad).length obj.redsSites t →
-      ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra)) (x86RedsBackend (code ++ pad))
-        model obj t o t' ↔ NativeEdge (x86LTSR code relocs) (x86RedsBackend code) model obj t o t' :=
+      ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
+        model obj t o t' ↔ NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t o t' :=
     fun g => eventEdge_prefix_iff hextra g.1 g.2
-  let outer' : NativeHop (x86LTSR (code ++ pad) (relocs ++ extra)) (x86RedsBackend (code ++ pad))
+  let outer' : NativeHop (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
       model obj i :=
     { outer with
       continuing := fun {_ _ _} r g {_ _} e => outer.continuing r g ((edges (good r g)).mp e) }

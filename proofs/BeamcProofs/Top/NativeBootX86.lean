@@ -17,6 +17,8 @@ the `MachEv` boot state off it:
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
@@ -185,13 +187,13 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
     (noSite : costs ret = none)
     {native : EventState X86St W} {g : Nat} {a : BitVec 64} {literals : Mem}

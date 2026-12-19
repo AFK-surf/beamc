@@ -14,6 +14,8 @@ scratch `r10` holding the frame: the lane `x86Other` takes for a `GrowStack`.
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -42,17 +44,17 @@ theorem growLane_x86 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (zone : X86PlainZone code relocs costs x.pc (x.pc + bs.length))
     (hr : RelocAtX86 relocs (x.pc + bs.length + 1) S) (noSite : costs (x.pc + bs.length) = none)
     (next : opAddrOf prog ms.func (ms.m.pc + 1) = x.pc + bs.length + 5) :
-    ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧ RelocAtX86 relocs off S ∧
+    ∃ n u off, QuietN (x86LTSR code relocs dataAddr) abi reds costs n x u ∧ RelocAtX86 relocs off S ∧
       u.pc = externPc off ∧ X86RtEnter prog [10] ms u := by
   have regs := rel.match_.2
   obtain ⟨y, run, ypc, yrel⟩ := hmov (code.take (x.pc + bs.length)) x ms.m
     (X86BytesAt.take (X86BytesAt.left hb) (Nat.le_refl _)) regs trivial
   have hc : X86BytesAt code y.pc (call32Bytes d) := by rw [ypc]; exact X86BytesAt.right hb
   have hr' : RelocAtX86 relocs (y.pc + 1) S := by rw [ypc]; exact hr
-  have qp := quietPoint_pfx0 (relocs := relocs) (reds := reds) quiet pcOf
+  have qp := quietPoint_pfx0 (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf
     (by have := hc.lt_length; simp [call32Bytes] at this ⊢; omega) (by rw [ypc]; exact noSite) hc
     (decode_call32 d) rfl
-  have st := x86R_externCall_step hc hr'
+  have st := x86R_externCall_step (dataAddr := dataAddr) hc hr'
   have y4 : y.r 4 = ms.m.regs 4 := by
     rw [yrel.tracked 4 (Or.inl (by decide))]; simp [effOp, MState.set, Function.update]
   have ymem : y.mem = ms.m.mem := by rw [yrel.mem]; rfl

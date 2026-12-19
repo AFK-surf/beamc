@@ -138,7 +138,7 @@ theorem arm_at {choices : Slice Std.U32} {cur : certcheck_mach.Cursor} {i7 : Std
 /-- A branch returning a `Bad` event: `ok_inj` splits the `cont (ar, st, cur, ev, running)` tuple
 equation and `.2.2.2.1` is its event component (`ev'`), which `nb` excludes. -/
 local macro "bad" h:ident nb:ident : tactic =>
-  `(tactic| (ok_inj $h:ident; exact absurd $h:ident.2.2.2.1.symm ($nb:ident _)))
+  `(tactic| (ok_inj $h:ident; exact absurd $h:ident.2.2.2.1.symm ($nb:ident $h:ident.2.2.2.2.symm _)))
 
 /-- **The cursor follows the run.** -/
 theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -147,7 +147,7 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {cur' : certcheck_mach.Cursor} {ev' : certcheck_mach.Ev} {running' : Bool}
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (cont (ar', st', cur', ev', running')))
-    (nb : ∀ k, ev' ≠ .Bad k) {tr : List (Nat × Nat)} (run : CurRun s choices cur tr) :
+    (nb : running' = false → ∀ k, ev' ≠ .Bad k) {tr : List (Nat × Nat)} (run : CurRun s choices cur tr) :
     ∃ c tr', tr = (cur.step.val, c) :: tr' ∧
       ((running' = true ∧ CurRun s choices cur' tr') ∨
        (running' = false ∧ Moved ev' ∧

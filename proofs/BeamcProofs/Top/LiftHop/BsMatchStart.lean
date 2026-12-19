@@ -7,7 +7,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftBsMatchSource
 import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
 
 /-!
-**`bs_match` entry (G4-bsmatch, `PIECES-MATCH`).** At a frame placement on a `bs_match` (opcode 182)
+**`bs_match` entry (G4-bsmatch; the former `PIECES-MATCH` row).** At a frame placement on a `bs_match` (opcode 182)
 the reference source runs the context snapshot `move Context → 2048`; the lifter only reads the
 context (`FnLift.read`, at most one silent linked move, `read_prefix`). `matchPiece_start` gives the
 last premise of `LocalStepSite.movePiece`: after the read prefix the pair stands on the first command

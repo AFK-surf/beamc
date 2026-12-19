@@ -36,6 +36,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
 
 theorem x86_star_trans0 {L : LTS} {s1 s2 s3 : L.St} (h1 : Star L s1 [] s2) (h2 : Star L s2 [] s3) :
@@ -55,15 +57,15 @@ theorem x86R_run_one {code : List Std.U8} {relocs : List Reloc} {s s' : X86St} {
     {i : Inst} (hn : NoRelocIn relocs s.pc bs.length) (hl : 2 ≤ bs.length)
     (hf : X86BytesAt code s.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some i) (hx : ExecX86 bs.length s i s') :
-    Star (x86LTSR code relocs) s [] s' :=
-  star_one ⟨rfl, Or.inr ⟨not_x86ExternAt_of_noReloc hn hl, bs, i, hf, hd, hn, hx⟩⟩
+    Star (x86LTSR code relocs dataAddr) s [] s' :=
+  star_one ⟨rfl, Or.inr (Or.inl ⟨not_x86ExternAt_of_noReloc hn hl, bs, i, hf, hd, hn, hx⟩)⟩
 
 /-- A `call rel32` the encoder resolved (to `t`, no relocation in its bytes), on `x86LTSR`. -/
 theorem x86R_callFunc_run {code : List Std.U8} {relocs : List Reloc} (s : X86St) (d : BitVec 32)
     (t : Nat) (hn : NoRelocIn relocs s.pc 5)
     (hb : X86BytesAt code s.pc (call32Bytes d))
     (ht : x86Target s.pc 5 d = some t) :
-    ∃ u, Star (x86LTSR code relocs) s [] u ∧ u.pc = t ∧
+    ∃ u, Star (x86LTSR code relocs dataAddr) s [] u ∧ u.pc = t ∧
       u.r = Function.update s.r 4 (s.r 4 - 8) ∧
       u.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ u.flags = s.flags := by
   refine ⟨s.call 5 t, x86R_run_one (by rw [call32Bytes_length]; exact hn)
@@ -76,7 +78,7 @@ nothing else changes. -/
 theorem x86R_externJmp_run {code : List Std.U8} {relocs : List Reloc} (s : X86St) (d : BitVec 32)
     {S : String} (hb : X86BytesAt code s.pc (jmp32Bytes d))
     (hr : RelocAtX86 relocs (s.pc + 1) S) :
-    Star (x86LTSR code relocs) s [] { s with pc := externPc (s.pc + 1) } :=
+    Star (x86LTSR code relocs dataAddr) s [] { s with pc := externPc (s.pc + 1) } :=
   x86_extern_jmp_run hb ⟨S, hr⟩
 
 /-- The 8 bytes of the word at `p`, by address value (the word does not wrap). -/
@@ -131,13 +133,13 @@ structure X86GrowBytes (code : List Std.U8) (relocs : List Reloc) (site frame st
 /-- From the site to the thunk entry: `externPc off`, `off` the relocated `jmp` field. -/
 theorem x86_grow_site_run {code : List Std.U8} {relocs : List Reloc} {s : X86St} {frame stub : Nat}
     (b : X86GrowBytes code relocs s.pc frame stub) :
-    ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+    ∃ t off, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 10 (BitVec.ofNat 64 frame) ∧
       t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) := by
-  obtain ⟨u, hu, upc, ur, umem, -⟩ := x86R_callFunc_run s b.d stub b.hlocal b.hcall b.hstub
+  obtain ⟨u, hu, upc, ur, umem, -⟩ := x86R_callFunc_run (dataAddr := dataAddr) s b.d stub b.hlocal b.hcall b.hstub
   have hb1 : X86BytesAt code u.pc b.bs := by rw [upc]; exact bytesAt_left b.hbytes
-  have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; exact b.hmovLocal) b.hmovLen hb1 b.hdec
+  have h2 := x86R_run_one (relocs := relocs) (dataAddr := dataAddr) (by rw [upc]; exact b.hmovLocal) b.hmovLen hb1 b.hdec
     (ExecX86.movRI (n := b.bs.length) b.hpfx b.hmov)
   set u2 := (u.write 10 (BitVec.ofNat 64 frame)).adv b.bs.length with hu2
   have hb2 : X86BytesAt code u2.pc (jmp32Bytes b.d2) := by
@@ -146,7 +148,7 @@ theorem x86_grow_site_run {code : List Std.U8} {relocs : List Reloc} {s : X86St}
   have u2pc : u2.pc = stub + b.bs.length := by simp [hu2, X86St.adv, X86St.write, upc]
   have hr : RelocAtX86 relocs (u2.pc + 1) "beamrt_grow_stack_thunk" := by
     rw [u2pc]; exact b.hthunk
-  have h3 := x86R_externJmp_run u2 b.d2 hb2 hr
+  have h3 := x86R_externJmp_run (dataAddr := dataAddr) u2 b.d2 hb2 hr
   refine ⟨{ u2 with pc := externPc (u2.pc + 1) }, u2.pc + 1,
     x86_star_trans0 hu (x86_star_trans0 h2 h3), rfl, hr, ?_, ?_⟩
   · simp only [hu2, X86St.adv, X86St.write, ur]
@@ -160,7 +162,7 @@ before, and memory changed only in the return-address slot `[RSP − 8, RSP)`, t
 theorem x86_grow_resume {code : List Std.U8} {relocs : List Reloc} {s : X86St} {frame stub : Nat}
     {ctx : BitVec 64} {offLimit offSaved lo : Nat} {owned : BitVec 64 → Prop}
     (b : X86GrowBytes code relocs s.pc frame stub) (hpc : s.pc + 5 < 2 ^ 64) :
-    ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+    ∃ t off, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧
       ∀ t', X86GrowThunk ctx offLimit offSaved frame lo owned t t' →
@@ -172,7 +174,7 @@ theorem x86_grow_resume {code : List Std.U8} {relocs : List Reloc} {s : X86St} {
         (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat + (frame + 15) / 16 * 16 ≤
           (t.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat ∧
         lo ≤ (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat := by
-  obtain ⟨t, off, ht, tpc, hrel, tr, tmem⟩ := x86_grow_site_run b
+  obtain ⟨t, off, ht, tpc, hrel, tr, tmem⟩ := x86_grow_site_run (dataAddr := dataAddr) b
   refine ⟨t, off, ht, tpc, hrel, tmem, fun t' c => ⟨?_, ?_, fun r hr => ?_, fun a ha => ?_, c.lower, c.guard⟩⟩
   · rw [c.ret, tmem, tr]
     simp only [Function.update_of_ne (show (4 : Nat) ≠ 10 by decide), Function.update_self,

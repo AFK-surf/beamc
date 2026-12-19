@@ -38,6 +38,8 @@ Named premises of `compose_x86_narrow`, each a stage still on its way:
 
 namespace BeamcProofs.Top.ComposeX86
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -197,9 +199,9 @@ i.arch obj)` (`GuardL ∧ ChainHere ∧ InMem`, `Sim/MachEvFrameChain.lean`; `Ch
 `RootsInStack` / `CurRootsInStack` at the call op). -/
 theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {img : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (_run : CertifiedRun prod raw .LinuxX86_64 witness st img)
-    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       st img obj (linkExternal model.link))
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (guardOf : MachEvInst → MachEv.State World → Prop)
@@ -213,7 +215,7 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
         literals obj.text.length bootRet.toNat →
       ∃ i : MachEvInst, InstanceOf .LinuxX86_64 st img i ∧ i.prog.entryRet = bootRet ∧
         ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
-      ∃ outer : FirstHopI (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj i
+      ∃ outer : FirstHopI (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj i
         (guardOf i),
         (∀ call process native, model.boot obj call process native →
           ∀ (lowered : FullSsa.Program) point,
@@ -229,7 +231,7 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     -- SIGNAL-FETCH-COMMUTE, message half (named premise; `LoadsImage.arrivals`)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
     (loads : model.link.names = obj.atoms) :
-    BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered := by
+    BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered := by
   obtain ⟨i, inst, ret, progOf, outer, boot, local_⟩ := native env.booting env.marks
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>

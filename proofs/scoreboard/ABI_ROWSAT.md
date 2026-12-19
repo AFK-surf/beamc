@@ -27,7 +27,7 @@ Scope clauses used below (not gaps of a row, recorded once):
   rows fetch inside their `holds`, and RowSat's `mbox.ctl` clause moves the mailbox's bookkeeping
   only by those arrivals. Until F2 step 5 every cell was checked under `F0-ONE-PROCESS` (nothing
   arrives), which left three `RowSat` clauses vacuous. Step 5 replaced that premise by
-  `LoadsImage.arrivals` (`NO-EXIT-SIGNAL`, FALSE for hello until the exit half, + `FETCH-LOCAL`), so
+  `LoadsImage.arrivals` (then `NO-EXIT-SIGNAL` + `FETCH-LOCAL`; since #1947 only `FETCH-LOCAL`, exits handled by the per-row exit clause), so
   messages may arrive in a row and the three clauses carry the proof. **Re-audit with messages
   arriving (Front C, 12-15, beamrt @ `ecfa93b0`'s tree):**
   * **Where beamrt fetches on the five F0 rows.** Only at Yield's resume: `prepare_slice`
