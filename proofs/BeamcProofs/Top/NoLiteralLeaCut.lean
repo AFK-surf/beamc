@@ -238,9 +238,8 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_NO_SEGMENTS
         BeamcCore.CertCheck.opt_verify.VALID
       decide)
-  · obtain ⟨sb, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨sigs, bad⟩ := sb
-    dsimp only at h
+  · obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if bad < mach.functions.len then _ else _) = _ at h
     split at h
     -- `CUT_ABI`: a machine parameter count other than the source's
     · cases Result.ok_injective h
@@ -248,9 +247,8 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_ABI
           BeamcCore.CertCheck.opt_verify.VALID
         decide)
-    · obtain ⟨hd, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i1, i2⟩ := hd
-      dsimp only at h
+    · obtain ⟨⟨i1, i2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if (i2 != BeamcCore.CertCheck.opt_verify.VALID) = true then _ else _) = _ at h
       split at h
       -- the program header checks (`cut_header`: `CUT_HEADER` / `CUT_EXPORT_ARITY`) refused
       · rename_i hne
