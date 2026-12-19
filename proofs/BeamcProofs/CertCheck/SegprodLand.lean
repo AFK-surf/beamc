@@ -48,10 +48,8 @@ theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTab
     tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 := by
   cases h with
   | localOp _ hf st _ =>
-    have hop' : _ := hop
-    unfold Prog.opAt at hop'
-    rw [hf] at hop'
-    simp only [Option.bind_eq_bind, Option.some_bind] at hop'
+    have hop' := hop
+    simp only [Prog.opAt, hf] at hop'
     refine ⟨rfl, rfl, rfl, machStep_pc_succ st (fun l e => ?_) (fun c l e => ?_)⟩
     · rw [hop'] at e; cases e; simp [AdvOp] at ha
     · rw [hop'] at e; cases e; simp [AdvOp] at ha
@@ -68,8 +66,12 @@ theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTab
   | xret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
   | xretTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
   | frameNop _ _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
-  | frameEnter _ _ _ _ post => exact ⟨rfl, rfl, rfl, post.2.2.2.2.2.1⟩
-  | frameExit _ _ _ post => exact ⟨rfl, rfl, rfl, post.2.2.2.2.2.1⟩
+  | frameEnter _ _ _ _ post =>
+    obtain ⟨-, -, -, -, -, hpc, -⟩ := post
+    exact ⟨rfl, rfl, rfl, hpc⟩
+  | frameExit _ _ _ post =>
+    obtain ⟨-, -, -, -, -, hpc, -⟩ := post
+    exact ⟨rfl, rfl, rfl, hpc⟩
   | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
 
 end BeamcProofs.CertCheck.SegprodLand
