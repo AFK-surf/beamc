@@ -159,4 +159,36 @@ theorem mev_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiT
     rw [hop] at h2; cases h2; exact absurd (nX _ rfl) hne
   | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
 
+/-- **A macro step through a stepped non-frame call keeps the pinned registers**: `macro_land`
+with the registers of `P` unchanged (the absorbed prefix only moves the pc, the call's op is a
+local step or `FrameEnter 0` / `FrameExit 0`, `mev_keeps`). -/
+theorem macro_land_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64} {P : List Nat}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (ha : AdvOp c.op = true)
+    (nE : ∀ f, c.op = .FrameEnter f → f.val = 0) (nX : ∀ f, c.op = .FrameExit f → f.val = 0)
+    (ok : ∀ (k : Nat) op, mf.ops.val[k]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ d = c.sp ∧
+      (st (k + n + 1)).func = (st k).func ∧ (st (k + n + 1)).m.pc = c.pos.val + 1 ∧
+      ∀ r ∈ P, (st (k + n + 1)).m.regs r = (st k).m.regs r := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  obtain ⟨-, h1, h2, -, h4⟩ := land_step c hr (step (k + n)) hfunN hpcN ha
+  have hk := mev_keeps (step (k + n)) hfunN (SegprodTrace.call_opAt c hfunN hpcN) ha nE nX ok
+  refine ⟨n, fun j hj => ?_, hd, by rw [h2, hst], h4, fun r hr' => ?_⟩
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+    · exact hn j hj
+    · exact h1
+  · rw [hk r hr', hst]
+
 end BeamcProofs.CertCheck.SegprodLand
