@@ -105,7 +105,7 @@ theorem opAt_caller (pc : Nat) : wprog.opAt 0 pc = callerOps[pc]? := by
 
 /-- No op of the callee is a call site. -/
 theorem not_callSite {t : State W} (hf : t.func = 1) : ¬ CallSite wprog wtbl t := by
-  rintro (⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩) <;> rw [hf, opAt_callee] at hop <;>
+  rintro (⟨f, sp, hop, -⟩ | ⟨r, sp, hop, -⟩) <;> rw [hf, opAt_callee] at hop <;>
     (rcases h : t.m.pc with _ | _ | _ | n <;> simp [h, calleeOps] at hop)
 
 /-- A word of the stack apart from a `ctx` word or another stack word. -/

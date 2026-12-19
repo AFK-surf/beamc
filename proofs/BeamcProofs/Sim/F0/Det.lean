@@ -250,6 +250,7 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     | rtCall _ hc => rw [none] at hc; cases hc
     | callFunc _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | callInd _ hop => exact (opAt_nonLocal hops h hop trivial).elim
+    | callXret _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | ret _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | retTop _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | tailFunc _ hop => exact (opAt_nonLocal hops h hop trivial).elim
