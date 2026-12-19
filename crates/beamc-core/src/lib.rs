@@ -634,6 +634,50 @@ mod certified_build_tests {
         }
     }
 
+    /// The production ends, keeping the selected machine program and stopping before encoding.
+    struct SelEnds {
+        inner: ProductionEnds,
+        mach: Option<mach::PhysMachProgram>,
+    }
+
+    impl PipelineEnds for SelEnds {
+        fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
+            self.inner.record(module, attributes, compile, raw)
+        }
+        fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+            self.inner.extra_external(low)
+        }
+        fn encode(
+            &mut self,
+            mach: &mach::PhysMachProgram,
+            _: Target,
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.mach = Some(mach.clone());
+            Err(CompileError::new("test", String::from("stop after selection")))
+        }
+        fn reflection(
+            &mut self,
+            _: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            unreachable!("encode stops the pipeline")
+        }
+    }
+
+    /// `certified_selection` (the selection the oracle makes Route B certificates for) is the
+    /// selection `compile_program_with` makes in mode `CERTIFIED_BUILD` with the production ends,
+    /// so the two cannot drift apart unnoticed (V1b, #1977 P2-2).
+    #[test]
+    fn certified_selection_is_the_pipelines() {
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let w = witness::ProgramWitness::default();
+        let (_, selected) = certified_selection(&raws, Target::LinuxX86_64, &w).expect("certified selection");
+        let mut ends = SelEnds { inner: ProductionEnds { reflection: Vec::new(), plain: true }, mach: None };
+        let stopped =
+            compile_program_with(&SliceModules(&raws), Target::LinuxX86_64, &w, build_mode::CERTIFIED_BUILD, &mut ends);
+        assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
+        assert_eq!(ends.mach.expect("certified build selects"), selected);
+    }
+
     /// CUT-SWITCH (#1651c-(a)): the production certified mode never has the bit; only the
     /// test-only `with_cut_switch` sets it, and then the selection must be accepted by Route B:
     /// with no certificates (the default witness) it is refused at `cut_check`, fail closed,

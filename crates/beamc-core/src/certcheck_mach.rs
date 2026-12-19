@@ -4241,13 +4241,17 @@ mod path_check {
     /// Refusal code of `check_program_cut` when the program header is not the lowered program's:
     /// a selected function's id or arity is not its source function's (the strict route's reason
     /// 52), or the program has `CUT_MAX_FUNCS` functions or more.
-    pub const CUT_HEADER: u8 = 74;
+    pub const CUT_HEADER: u8 = 75;
     /// Refusal code of `check_program_cut` when an export names a function out of range or calls
     /// it with an arity other than its entry block's parameter count (the strict route's reason 68,
     /// ENTRY-LINK).
-    pub const CUT_EXPORT_ARITY: u8 = 75;
-    /// `check_program_cut` refuses programs of this many functions or more (`CUT_HEADER`).
+    pub const CUT_EXPORT_ARITY: u8 = 76;
+    /// `check_program_cut` refuses programs of this many functions or more (`CUT_HEADER`): the
+    /// first function id reserved for the native runtime thunks
+    /// (`abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID`), so no program function id is a
+    /// thunk's (the asserted equality below keeps the two together).
     pub const CUT_MAX_FUNCS: usize = 4294967271;
+    const _: () = assert!(CUT_MAX_FUNCS == crate::abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID as usize);
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
