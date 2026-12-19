@@ -238,12 +238,30 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_NO_SEGMENTS
         BeamcCore.CertCheck.opt_verify.VALID
       decide)
-  · obtain ⟨sigs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
-    obtain ⟨jj, hjj, hc⟩ := loop1_valid (low := low) (target := target) (mach := mach)
-      (certs := certs) (r := (fi, code)) h hv g (by simpa [alloc.vec.Vec.len] using hg)
-    subst hjj
-    exact check_function_cut_noLit hc f hf
+  · obtain ⟨sb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨sigs, bad⟩ := sb
+    dsimp only at h
+    split at h
+    -- `CUT_ABI`: a machine parameter count other than the source's
+    · cases Result.ok_injective h
+      exact absurd hv (by
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_ABI
+          BeamcCore.CertCheck.opt_verify.VALID
+        decide)
+    · obtain ⟨hd, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i1, i2⟩ := hd
+      dsimp only at h
+      split at h
+      -- the program header checks (`cut_header`: `CUT_HEADER` / `CUT_EXPORT_ARITY`) refused
+      · rename_i hne
+        cases Result.ok_injective h
+        rw [hv] at hne
+        simp at hne
+      · have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+        obtain ⟨jj, hjj, hc⟩ := loop1_valid (low := low) (target := target) (mach := mach)
+          (certs := certs) (r := (fi, code)) h hv g (by simpa [alloc.vec.Vec.len] using hg)
+        subst hjj
+        exact check_function_cut_noLit hc f hf
 
 /-- **No literal address in a certified build** (`hnolit` of `Top/NativeLeaSymInstX86.lean`): the
 strict route's reason 69 (`noLiteralLea_of_strict`) or, CUT-SWITCH on, Route B's
