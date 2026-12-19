@@ -85,7 +85,7 @@ but its view, which lies below `σt'`'s (**GC-KEEPS**, carried by `coh`). `prem`
 `pin'` are chosen per hop. `cm` / `ma` are this traversal's prophecies of the path (`cm k0 pi` /
 `ma k0 pi`, from `Inv`; reviewer B on #1994: a collection or a `B_BIFCMP` boundary opens an epoch
 whose memory `ma` must predict, `memOpen`, which no arbitrary `ma` does). -/
-structure Hop (X : CutCtx World) (W : SegCalls) (σt σt' : BeamcProofs.Sim.MachEv.State World)
+structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (psT : certcheck_mach.path_check.P)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
@@ -118,8 +118,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (σt σt' : BeamcProofs.Sim.Mach
   a **silent step only** (`y'` running): at an event (a barrier, an end) the cursor stays while the
   machine may have run the call, and the position after it is the restart's, which `StepSrc`'s
   `event` gives with the whole `InvBody` (reviewer B 12-19 18:00). -/
-  tgt : ∀ pin ci, X.segs.val[ci.val]? = some s → y'.2.2.2.2 = true →
-    TgtPc X W pin ci σt y → TgtPc X W pin ci σt' y'
+  tgt : ∀ pin, y'.2.2.2.2 = true → TgtPc X W pin ci σt y → TgtPc X W pin ci σt' y'
   /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
   direct-BIF call (by the image's table `X.tbl`) passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
   consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
@@ -146,7 +145,7 @@ def PendFreeIter (X : CutCtx World) : Prop :=
     Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
     ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (W : SegCalls) (Zn : BeamcProofs.CertCheck.Region.Zones)
       (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory),
-    Hop X W σt σt' Zn lits psT cm ma X.segs.val[ci.val]
+    Hop X W ci σt σt' Zn lits psT cm ma X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)
@@ -162,14 +161,14 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
-    (hop : ∀ Zn, Hop X W σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
-    (pf : ∀ Zn, Hop X W σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
+    (hop : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
+    (pf : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hfr, hsrc, (hop Zn).tgt pin ci hseg hr' htp⟩
+  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 
@@ -187,7 +186,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-      Facts y'.1 → ∀ Zn, Hop X W σt σt' Zn lits psT (cm pi) (ma pi) X.segs.val[ci.val]
+      Facts y'.1 → ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y')
     (silent : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
