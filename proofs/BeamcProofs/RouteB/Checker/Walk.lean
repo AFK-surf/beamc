@@ -92,7 +92,7 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   /-- The `B_BIFCMP` epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the writes, then a new epoch with
   no memory facts (`E2-T13`; open, with the barrier walk). -/
   bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
-    ∀ cm, CohAt Zn R hv cm ma vn pin lits (pair x) → CohAt Zn R' hv cm ma vn pin lits (pair x')
+    ∀ cm vn, CohAt Zn R hv cm ma vn pin lits (pair x) → CohAt Zn R' hv cm ma vn pin lits (pair x')
   /-- The zones stay outside a collection (a collection's are the machine's after it, `GcMach`). -/
   zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn
   /-- **VIEW-PIN** outside a collection: the machine's heap view only grows (no write meets it:
@@ -142,7 +142,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
         rcases p.pins y w hy with ⟨ngc, -⟩ | hf
         · exact absurd hk (ngc k ro ke rm)
         · exact .inr hf))
-    (fun imm args ro hk => p.bifcmp imm args ro hk cm c) p.zn p.vle
+    (fun imm args ro hk => p.bifcmp imm args ro hk cm vn c) p.zn p.vle
     (fun ngc y w hy => by
       rcases p.pins y w hy with ⟨-, ho⟩ | hf
       · exact .inl ho
