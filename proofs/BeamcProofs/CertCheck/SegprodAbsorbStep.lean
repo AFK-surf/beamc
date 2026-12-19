@@ -98,3 +98,58 @@ theorem absorb_jmp_step (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.G
     rw [hk', ← hv]
 
 end BeamcProofs.CertCheck.SegprodTrace
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+
+variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+  {runtime : Runtime W}
+variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+  {atoms : Slice String}
+
+/-- **The machine side of an absorbed call** `c` (`Goto q`): a step at its op emits nothing, only
+moves the pc to `q`, and the producer keeps the offset. `absorb_label_step` / `absorb_jmp_step`
+give it for a `Label` / a non-cut `Jmp`; a folded `Jcc` gives it on its fall-through arm only. -/
+def GotoStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
+    (c : Call mf sigs atoms) (q : Usize) : Prop :=
+  c.sp' = c.sp ∧ ∀ (s s' : BeamcProofs.Sim.MachEv.State W) tr,
+    prog.funcs[s.func]? = some mf.ops.val → s.m.pc = c.pos.val →
+    MachEvStep arch abi prog tbl runtime s tr s' → tr = [] ∧ s' = { s with m := s.m.goto q.val }
+
+/-- **A run over the absorbed prefix**: along a trajectory `st` of `MachEv` steps, from a state at
+`x`'s op, the machine reaches `y`'s op after `n` silent steps that only move the pc, at the same
+offset (`x.2 = y.2`). -/
+theorem absorb_run {x y : Pt} (a : Absorb mf sigs atoms x y)
+    (good : ∀ (c : Call mf sigs atoms) q, c.r = .Ok (.Goto q) → GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val) (hpc : (st k).m.pc = x.1) :
+    ∃ n, (∀ j < n, ev (k + j) = []) ∧ x.2 = y.2 ∧
+      st (k + n) = { st k with m := { (st k).m with pc := y.1 } } := by
+  induction a generalizing k with
+  | refl x =>
+    refine ⟨0, fun j hj => absurd hj (Nat.not_lt_zero _), rfl, ?_⟩
+    rw [← hpc]
+    rfl
+  | @goto c x y q hx hr np rest ih =>
+    obtain ⟨hsp, gs⟩ := good c q hr
+    have hpc' : (st k).m.pc = c.pos.val := by rw [hpc, ← hx]; rfl
+    obtain ⟨he, hs⟩ := gs (st k) (st (k + 1)) (ev k) hfun hpc' (step k)
+    have hfun1 : prog.funcs[(st (k + 1)).func]? = some mf.ops.val := by rw [hs]; exact hfun
+    have hpc1 : (st (k + 1)).m.pc = (q.val, c.sp').1 := by rw [hs]; rfl
+    obtain ⟨n, hn, hd, hst⟩ := ih (k + 1) hfun1 hpc1
+    refine ⟨n + 1, fun j hj => ?_, ?_, ?_⟩
+    · rcases j with _ | j
+      · simpa using he
+      · have := hn j (by omega)
+        rwa [show k + (j + 1) = k + 1 + j by omega]
+    · rw [← hx]
+      show c.sp = y.2
+      rw [← hsp]
+      exact hd
+    · rw [show k + (n + 1) = k + 1 + n by omega, hst, hs]
+      rfl
+
+end BeamcProofs.CertCheck.SegprodTrace
