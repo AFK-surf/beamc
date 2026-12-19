@@ -128,14 +128,22 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
       X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
 /-- **A silent walk step keeps `PendFree`** (LV's `pendFree_iter`, from the step's `Iter` and the
-hop's `StepPrem`: the cover lemmas read the checker's step only). A named premise of `inv_step` until
-that lemma lands (owner LV, 12-20 12:00 UTC); it then proves this for every `X`. -/
+hop's `StepPrem`: the cover lemmas read the checker's step only). Stated for **this run's** walk
+record only (reviewer B P1 on #1989): `psT` is the record `TgtAt` gives for an accepted path at walk
+step `i`, so its pending results are the `Val` leaves the pairing interned at the path start, not an
+arbitrary set (for an arbitrary `psT` a silent `MovRI` can hash-share a pending node). A named premise
+of `inv_step` until that lemma lands (owner LV, 12-20 12:00 UTC); it then proves this for every `X`. -/
 def PendFreeIter (X : CutCtx World) : Prop :=
-  ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (Zn : BeamcProofs.CertCheck.Region.Zones)
-    (lits : certcheck_word.Lits) (psT : certcheck_mach.path_check.P)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
-    (s : opt_verify.seg.Segment) (choices : Slice Std.U32) (y y' : BeamcProofs.RouteB.Checker.Walk.WState),
-    Iter s choices y y' → Hop X σt σt' Zn lits psT cm ma s choices y y' →
+  ∀ (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (i : Nat)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) (y' : BeamcProofs.RouteB.Checker.Walk.WState),
+    Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 i y psT lits →
+    Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
+    ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (Zn : BeamcProofs.CertCheck.Region.Zones)
+      (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory),
+    Hop X σt σt' Zn lits psT cm ma X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)
 
@@ -222,7 +230,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
     exact invBody_silent (List.getElem?_eq_getElem hsg) hb
       (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
-      (fun Zn h => pfI _ _ Zn _ _ _ _ _ _ _ _ hi' h)
+      (fun Zn h => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' Zn _ _ h)
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htrs, hbf, hwy⟩
