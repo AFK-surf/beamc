@@ -91,8 +91,10 @@ theorem ExtExportInvocation.of_steps {runtime : Runtime World} {exports : Export
         split at run
         · rename_i signature
           exact .localFun isApp unwrapped count found signature (FullSsa.Steps.enterCall_next_nil run)
-        · cases run
-      · cases run
+        · exact ((FullSsa.Steps.raisedFrom_of_raise (s := (before.charge runtime _).2) run).2.false_of_clear
+            handlers.1 handlers.2).elim
+      · exact ((FullSsa.Steps.raisedFrom_of_raise (s := (before.charge runtime _).2) run).2.false_of_clear
+          handlers.1 handlers.2).elim
   | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 theorem export_invocation_next

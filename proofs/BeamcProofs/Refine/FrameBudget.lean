@@ -147,10 +147,10 @@ theorem fInvokeResolved_budget (runtime : Runtime World) (exports : Exports) (s 
     · exact unwindFrame_same (by rfl) _ _
   · exact unwindFrame_same (by rfl) _ _
 
-theorem fEnterLocalFun_budget (funs : FunEntries) (s : State World) (b : Nat) (funVal : FullVal)
+theorem fEnterLocalFun_budget (runtime : Runtime World) (funs : FunEntries) (s : State World) (b : Nat) (funVal : FullVal)
     (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
-    observed (fEnterLocalFun funs (rb s b) funVal modAtom index arity captures args mode) =
-      observed (fEnterLocalFun funs s funVal modAtom index arity captures args mode) := by
+    observed (fEnterLocalFun runtime funs (rb s b) funVal modAtom index arity captures args mode) =
+      observed (fEnterLocalFun runtime funs s funVal modAtom index arity captures args mode) := by
   unfold fEnterLocalFun
   repeat' (first
     | rfl
@@ -165,7 +165,6 @@ theorem fInvokeExport_budget (runtime : Runtime World) (exports : Exports) (funs
   unfold fInvokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => rfl
     | call m f xs evs cost =>
       dsimp only
       rw [charge_rb, charge_s]

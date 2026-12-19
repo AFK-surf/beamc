@@ -18,7 +18,7 @@
 # Measured and not counted (SF 13:11): BIFDIRECT-ARGS-4 (1975 bifDirect calls, at most 3 arguments: 0/1/2/3 = 158/625/1018/174),
 # APPLY-ARGS-XREGS (668 applyMfa calls, at most 4 arguments, xRegs = 16). Recount on the certified run once b1 / hv move there.
 # Closed: R-RT-NIF-BITS-CERTIFIED (cdc4d2ca withdrew it from RouteB/Checker/RULES.md: load_nif is admitted and sets bits; SF 13:11 measured 8 nif::install).
-# Partly closed: SAFEFROM-ORACLE-STUCK (F-A, #1843, lead's rulings 12-17 03:10-03:18 on E's and Fable's
+# Closed: SAFEFROM-ORACLE-STUCK (F-A, #1843 for C1 / C3, the C4 PR for C4; lead's rulings 12-17 03:10-03:18 on E's and Fable's
 # reviews; split 12-18 02:45). The reference semantics' stuck / malformed branches an oracle answer can
 # reach, closed without adding trust where the runtime never gives that answer: C1 an infinite wait
 # answered timedOut stays blocked (Spec/FullMachine.lean waitTimeout; beamrt arms no timer for it,
@@ -27,8 +27,12 @@
 # except test_arity / is_native_record / is_record_accessible, which read the operand unchecked and stay
 # undefined (static: beam_validator, S-ARITY). What remains is trust, counted: C2 a BIF result in
 # beam_call_types' return type (TCB_UNTESTED U-ORACLE-CALLTYPES) and C5 finite floats (TCB_UNTESTED
-# U-RT-FLOAT-FINITE). C4 (a local fun with no matching funs entry or signature, a legacy fun) stays open in
-# the row below. Probes: SF's tools/machev-probe/orc (hello88, main 04f139d9: A1 0 of 240 infinite waits,
+# U-RT-FLOAT-FINITE). C4 (a local fun with no matching funs entry or signature, a legacy fun) raises as beamrt does
+# (FullMachine.unresolvedLocalExc: system_limit past 256 arguments and captures, else {badfun, F} with the
+# module loaded and error:undef without it, R-RT-MODLOADED; legacyFunExc {badfun, F}), in callFun,
+# enterLocalFun and unwrapApply; the stop sites fault alike because the lifted closure table has no entry
+# the folded source lacks (ClosureTablesF0's last conjunct). A fun of the image with a wrong uniq stays
+# with TCB_UNTESTED U-RT-NEWFUN-ETF. Probes: SF's tools/machev-probe/orc (hello88, main 04f139d9: A1 0 of 240 infinite waits,
 # R1 0 of 1,071 judged returns over 43 MFAs, R3 0) and orc/float (9 floats, 0 non-finite; NaN / Inf
 # external terms refused with badarg).
 # hv = the rows below + every TCB_UNTESTED row not listed in HELLO_VACUOUS_EXCLUDED (fail closed: a trusted clause no
@@ -44,4 +48,3 @@
 ["THUNK-NO-INCALL-EXIT", "THUNK-RETURN's antecedent pendingExit = none asserts that no process ends inside a runtime call body; exit/2, kill and exit signals fetched during a call break it, so the clause is false of beamrt for such a run", "Front C", "Front C exit half Draft 12-17 04:00 (with ENV-END's killed branch, after F2 step 5 12-16 12:00)", "SF exit assertion on hello88's production exe, main d0c0dfa9, exit 0: all 12 pending_exit sets happen when a fetch returns an exit (0 elsewhere; grow / max_heap / exit/1: 0); 11 of them while the process is inside beamrt_recv_wait (the call has not returned: 2 in recv_wait_body, 9 fetched by Scheduler::run_loop while it is suspended there), 1 in a Rust-native process (13, no compiled code); none at a yield between slices; source proofs/BeamcProofs/Top/ThunkReturn.lean (antecedent pendingExit = none, #1624)"]
 
 ["APPLY-NIF-FIRST", "RowSem.applyMfa's export branch (Sim/MachEv.lean:724-731) enters the export, while beamrt's resolve_call takes an installed NIF of the MFA first (exports.rs:1612-1621; README R-RT-ApplyMfaPacked's order); the model clause only rules out NIFs of builtin modules, so the trusted row is false for any run that applies a NIF-replaced function (107 such functions)", "K2 (R2c resolver row: installed NIF -> builtin -> export -> undef, with the apply_cached_nif path); registry P1", "12-16 15:00 (R2c, K2 to confirm)", "SF DWARF-runtime build on hello88 (12-15 15:06): call_nif_xregs_ref hit 44 times, 19 via exports::resolve_mfa_impl <- bif_fast::apply_mfa <- asm_ctx::apply_mfa_on_os (applyMfa entering a NIF through resolve_call's NIF-first order) and 25 via bif_fast::apply_cached_nif (the cached NIF after a first resolve), all on the apply path: false for hello; source Sim/MachEv.lean:724-731 vs exports.rs:1612-1621"]
-["SAFEFROM-ORACLE-STUCK", "SafeFrom (inside EndToEndRefines, Refine/Resumable.lean:94) is assumed of the source run. C1 (infinite wait answered timedOut) and C3 (type test of a non-term) are closed by #1843 (see the comment above). Open: C4, a closure call whose callee is a local fun with no matching funs entry or signature, or a legacy fun, is stuck in the reference semantics (FullMachine.callFun) while beamrt raises system_limit / {badfun, F} (exports.rs resolve_local_fun:1804-1840; OTP 29 undefined_lambda, SF's tools/machev-probe/orc/funtest.erl). Making it raise needs the target to fault alike at the stop sites (LiftClosureFaultStop, LiftAdmitPlacedCall): the lifted closure table has no entry the folded source's lacks (the converse of ClosureTablesF0.signatures), not yet stated", "F-A (reference semantics) with SF", "C4: statement of the converse closure-table agreement to V5 / Fable after #1843 lands; PR 12-19 12:00 UTC", "C4 is not measurable by the runtime probe on hello88 (every closure there is made by make_fun of a lambda of the program); counted fail-closed; source: Refine/Resumable.lean:94, Spec/FullMachine.lean callFun"]

@@ -399,7 +399,7 @@ inductive ExtInvocation (runtime : Runtime World) (exports : Exports) (funs : Fu
       {cost : Nat} {trace : Trace} {after : State World} :
       runtime.isApply m n args.length = true →
       unwrapApply runtime m n args = .localFun funVal m' index arity captures args' evs cost →
-      enterLocalFun funs (before.charge runtime cost).2 funVal m' index arity captures args' mode =
+      enterLocalFun runtime funs (before.charge runtime cost).2 funVal m' index arity captures args' mode =
         .next trace after →
       ExtInvocation runtime exports funs before m n args mode after
   | raised {after : State World} :
@@ -425,7 +425,6 @@ theorem invokeExport_next {runtime : Runtime World} {exports : Exports} {funs : 
     · obtain ⟨_, taken⟩ := prepend_next taken
       obtain ⟨_, taken⟩ := prepend_next taken
       exact .raised (RaisedFrom.of_raise (charge_state _ runtime _).1 (charge_state _ runtime _).2 taken)
-    · cases taken
   · rename_i notApp
     exact .resolved (by simpa using notApp) (invokeResolved_next taken)
 
@@ -492,14 +491,14 @@ theorem callFun_next {runtime : Runtime World} {exports : Exports} {funs : FunEn
           split at taken
           · rename_i signature
             exact .localFunction rfl (by omega) found signature taken
-          · cases taken
-        · cases taken
+          · exact .raised (RaisedFrom.of_raise rfl rfl taken)
+        · exact .raised (RaisedFrom.of_raise rfl rfl taken)
     · -- an exported closure
       split at taken
       · rename_i matched
         exact .exported (by subst matched; rfl) (invokeExport_next taken)
       · exact .raised (RaisedFrom.of_raise rfl rfl taken)
-    · cases taken
+    · exact .raised (RaisedFrom.of_raise rfl rfl taken)
   · exact .raised (RaisedFrom.of_raise rfl rfl taken)
 
 /-- A successful apply from `before` (from the charged state `charged`): atoms invoke the export,

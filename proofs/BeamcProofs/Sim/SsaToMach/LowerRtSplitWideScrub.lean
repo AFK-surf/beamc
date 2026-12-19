@@ -317,11 +317,11 @@ def FunsFit (funs : FunEntries) : Prop :=
   ∀ m i e, funs m i = some e → ∀ r, In ⟨m, e.pc⟩ → F r →
     e.signature.arity + e.signature.captures ≤ r
 
-theorem enterLocalFun_state {funs : FunEntries} (ff : FunsFit (In := In) (F := F) funs)
+theorem enterLocalFun_state {runtime : Runtime World} {funs : FunEntries} (ff : FunsFit (In := In) (F := F) funs)
     {s : State World} (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
     (funVal : FullVal) (m index arity : Nat) (captures args : List FullVal) :
-    enterLocalFun funs (state In F s) funVal m index arity captures args mode =
-      step In F (enterLocalFun funs s funVal m index arity captures args mode) := by
+    enterLocalFun runtime funs (state In F s) funVal m index arity captures args mode =
+      step In F (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
   unfold enterLocalFun
   split
   · exact raise_state inv.frame inv.stack _
@@ -336,8 +336,8 @@ theorem enterLocalFun_state {funs : FunEntries} (ff : FunsFit (In := In) (F := F
         simp only [List.length_append] at this ⊢
         have : args.length = arity := not_not.mp counted
         omega
-      · rfl
-    · rfl
+      · exact raise_state inv.frame inv.stack _
+    · exact raise_state inv.frame inv.stack _
 
 /-- `invokeExport`, `erlang:apply/2,3` unwrapping included, commutes with the scrub: unwrapping
 reads only the runtime and the values, the charge keeps the frame and the stack. -/
@@ -370,7 +370,6 @@ theorem invokeExport_state (runtime : Runtime World) {exports : Exports} {funs :
       rw [step_prepend, step_prepend]
       exact congrArg (fun t => TracedStep.prepend _ (TracedStep.prepend evs t))
         (raise_state (s := (s.charge runtime cost).2) inv.frame inv.stack exc)
-    · rfl
   · exact invokeResolved_state runtime exports inv ok m n args (fun pc h => ef _ _ _ pc h)
 
 theorem callExt_state (runtime : Runtime World) {exports : Exports} {funs : FunEntries}
@@ -434,12 +433,12 @@ theorem callFun_state (runtime : Runtime World) {exports : Exports} {funs : FunE
             simp only [List.length_append] at this ⊢
             have : args.length = arity := not_not.mp counted
             omega
-          · rfl
-        · rfl
+          · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
+        · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
     · split
       · exact invokeExport_state (s := (s.charge runtime 1).2) runtime ef ff inv' ⟨ok.adv, ok.dsts⟩ _ _ args
       · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
-    · rfl
+    · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
   · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
 
 theorem advance_withRegs_state {s : State World} {r : RegFile}

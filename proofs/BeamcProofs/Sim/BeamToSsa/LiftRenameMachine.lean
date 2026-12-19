@@ -434,7 +434,16 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
       exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .tuple [.atom atomBadarity,
         .tuple [.fn r captures, args.foldr FullVal.cons .nil]], .nil⟩
     cases ref with
-    | legacy => rfl
+    | legacy e =>
+      have fault : (stateWith rename worldMap (s.charge runtime 1).2).raise
+          ⟨.error, .tuple [.atom atomBadfun, .fn (funRef rename (.legacy e)) (values rename captures)], .nil⟩ =
+          outcomeWith rename worldMap ((s.charge runtime 1).2.raise
+            ⟨.error, .tuple [.atom atomBadfun, .fn (.legacy e) captures], .nil⟩) :=
+        raise_renamed rename (s.charge runtime 1).2
+          ⟨.error, .tuple [.atom atomBadfun, .fn (.legacy e) captures], .nil⟩
+      simpa only [legacyFunExc, funRef, trace] using congrArg
+        (fun step => (step.prepend [.evFunCall (funRef rename (.legacy e)) (values rename args)]).prepend
+          (trace rename (s.charge runtime 1).1)) fault
     | exported m f arity =>
       simp only [funRef]
       split
@@ -449,13 +458,29 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
       by_cases fits : args.length = arity
       · have good : ¬ args.length ≠ arity := fun wrong => wrong fits
         simp only [ite_eq_right good]
+        have unres : (stateWith rename worldMap (s.charge runtime 1).2).raise
+            (unresolvedLocalExc runtime (.fn (funRef rename (.local m i arity)) (values rename captures)) m
+              (values rename args) (values rename captures)) =
+            outcomeWith rename worldMap ((s.charge runtime 1).2.raise
+              (unresolvedLocalExc runtime (.fn (.local m i arity) captures) m args captures)) := by
+          unfold unresolvedLocalExc
+          simp only [values_length]
+          split
+          · exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .atom atomSystemLimit, .nil⟩
+          · split
+            · exact raise_renamed rename (s.charge runtime 1).2
+                ⟨.error, .tuple [.atom atomBadfun, .fn (.local m i arity) captures], .nil⟩
+            · exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .atom atomUndef, .nil⟩
+        have fault := congrArg
+          (fun step => (step.prepend [.evFunCall (.local m id arity) (values (forward names) args)]).prepend
+            (trace (forward names) (s.charge runtime 1).1)) unres
         cases found : source.tables.funs m i with
-        | none => rfl
+        | none => simpa only [rename, funRef, mapFun, trace] using fault
         | some row =>
           by_cases signature : row.signature = ⟨arity, captures.length⟩
           · simp only [ite_eq_left signature, ← values_append, enter_renamed]
           · simp only [ite_eq_right signature]
-            rfl
+            simpa only [rename, funRef, mapFun, trace] using fault
       · have failed : args.length ≠ arity := fits
         simp only [ite_eq_left failed]
         have fault := arityFault (.local m i arity)

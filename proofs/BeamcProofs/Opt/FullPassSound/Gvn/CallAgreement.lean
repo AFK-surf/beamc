@@ -231,20 +231,20 @@ private theorem MatchedCallContext.resolved
     simp only [invokeResolved, PcLayout.exports, exported]
     exact ctx.raises process _
 
-private theorem MatchedCallContext.enterLocal
+private theorem MatchedCallContext.enterLocal {runtime : Runtime World}
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
     (funs : FunEntries) (process : Process World) (funVal : FullVal) (modAtom id arity : Nat)
     (captures args : List FullVal)
     (closures : ∀ m id handle, funs m id = some handle → isEntry ⟨m, handle.pc⟩) :
     MatchedMachineResult after
-      (enterLocalFun funs {source with process} funVal modAtom id arity captures args mode)
-      (enterLocalFun (layout.closures funs) {target with process} funVal modAtom id arity captures args mode) := by
+      (enterLocalFun runtime funs {source with process} funVal modAtom id arity captures args mode)
+      (enterLocalFun runtime (layout.closures funs) {target with process} funVal modAtom id arity captures args mode) := by
   by_cases count : args.length = arity
   · simp only [enterLocalFun, count, ne_eq, not_true_eq_false, ite_false]
     cases found : funs modAtom id with
     | none =>
       simp only [PcLayout.closures, found, Option.map_none]
-      exact .stuck
+      exact ctx.raises process _
     | some entry =>
       simp only [PcLayout.closures, found, Option.map_some]
       by_cases signature : entry.signature = ⟨arity, captures.length⟩
@@ -252,7 +252,7 @@ private theorem MatchedCallContext.enterLocal
         exact ctx.related.enterMatched ctx.adjacent ctx.post process ⟨modAtom, entry.pc⟩
           (args ++ captures) (closures modAtom id entry found)
       · simp only [ite_eq_right signature]
-        exact .stuck
+        exact ctx.raises process _
   · simp only [enterLocalFun, count, ne_eq, not_false_eq_true, ite_true]
     exact ctx.raises process _
 
@@ -271,7 +271,6 @@ private theorem MatchedCallContext.invoke
   unfold invokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => exact .stuck
     | call m f xs evs cost =>
       exact ((ctx.resolved runtime exports (({source with process}.charge runtime cost).2.process)
         m f xs entries).prepend evs).prepend _
@@ -432,7 +431,7 @@ theorem MatchedCallContext.closureCall
   case fn handle captures =>
     apply MatchedMachineResult.prepend
     cases handle with
-    | legacy _ => exact .stuck
+    | legacy _ => exact ctx.raises process _
     | exported modAtom funAtom arity =>
       by_cases arityFits : args.length = arity
       · simp only [ite_eq_left arityFits]
@@ -445,7 +444,7 @@ theorem MatchedCallContext.closureCall
         cases found : funs modAtom id with
         | none =>
           simp only [PcLayout.closures, found, Option.map_none]
-          exact .stuck
+          exact ctx.raises process _
         | some entry =>
           simp only [PcLayout.closures, found, Option.map_some]
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
@@ -453,7 +452,7 @@ theorem MatchedCallContext.closureCall
             exact ctx.related.enterMatched ctx.adjacent ctx.post process ⟨modAtom, entry.pc⟩
               (args ++ captures) (closures modAtom id entry found)
           · simp only [ite_eq_right signature]
-            exact .stuck
+            exact ctx.raises process _
       · simp only [count, ne_eq, not_false_eq_true, ite_true]
         exact ctx.raises process _
 

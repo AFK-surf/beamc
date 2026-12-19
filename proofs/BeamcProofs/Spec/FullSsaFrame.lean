@@ -240,7 +240,7 @@ theorem invokeResolved_eq (runtime : Runtime World) (exports : Exports) (s : Sta
     | raised exc => exact raise_eq _ _
   | undefined => exact raise_eq _ _
 
-def fEnterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
+def fEnterLocalFun (runtime : Runtime World) (funs : FunEntries) (s : State World) (funVal : FullVal)
     (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) : FrameOut World :=
   if args.length ≠ arity then
     unwindFrame s.process
@@ -249,23 +249,23 @@ def fEnterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
     | some entry =>
       if entry.signature = ⟨arity, captures.length⟩ then
         fEnterCall s ⟨modAtom, entry.pc⟩ (args ++ captures) mode
-      else .stuck
-    | none => .stuck
+      else unwindFrame s.process (unresolvedLocalExc runtime funVal modAtom args captures) s.frame
+    | none => unwindFrame s.process (unresolvedLocalExc runtime funVal modAtom args captures) s.frame
 
-theorem enterLocalFun_eq (funs : FunEntries) (s : State World) (funVal : FullVal)
+theorem enterLocalFun_eq (runtime : Runtime World) (funs : FunEntries) (s : State World) (funVal : FullVal)
     (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
-    enterLocalFun funs s funVal modAtom index arity captures args mode =
-      (fEnterLocalFun funs s funVal modAtom index arity captures args mode).resume s.stack := by
+    enterLocalFun runtime funs s funVal modAtom index arity captures args mode =
+      (fEnterLocalFun runtime funs s funVal modAtom index arity captures args mode).resume s.stack := by
   unfold enterLocalFun fEnterLocalFun
   split
   · exact raise_eq _ _
   · cases funs modAtom index with
-    | none => rfl
+    | none => exact raise_eq _ _
     | some entry =>
       dsimp only
       split
       · exact enterCall_eq _ _ _ _
-      · rfl
+      · exact raise_eq _ _
 
 def fInvokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
@@ -278,11 +278,10 @@ def fInvokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntri
     | .localFun funVal m index arity captures xs evs cost =>
       let (tr, next) := s.charge runtime cost
       FrameOut.prepend tr <| FrameOut.prepend evs <|
-        fEnterLocalFun funs next funVal m index arity captures xs mode
+        fEnterLocalFun runtime funs next funVal m index arity captures xs mode
     | .raise exc evs cost =>
       let (tr, next) := s.charge runtime cost
       FrameOut.prepend tr <| FrameOut.prepend evs <| unwindFrame next.process exc next.frame
-    | .stuck => .stuck
   else fInvokeResolved runtime exports s modAtom funAtom args mode
 
 theorem fInvokeExport_of_not_apply (runtime : Runtime World) (exports : Exports)
@@ -299,7 +298,6 @@ theorem invokeExport_eq (runtime : Runtime World) (exports : Exports) (funs : Fu
   unfold invokeExport fInvokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => rfl
     | call m f xs evs cost =>
       dsimp only
       rw [FrameOut.resume_prepend, FrameOut.resume_prepend, ← charge_stack runtime s cost,
@@ -365,12 +363,14 @@ def fCallFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (
         | some entry =>
           if entry.signature = ⟨arity, captures.length⟩ then
             fEnterCall next ⟨modAtom, entry.pc⟩ (args ++ captures) mode
-          else .stuck
-        | none => .stuck
+          else unwindFrame next.process
+            (unresolvedLocalExc runtime funVal modAtom args captures) next.frame
+        | none => unwindFrame next.process
+            (unresolvedLocalExc runtime funVal modAtom args captures) next.frame
     | .exported modAtom funAtom arity =>
       if args.length = arity then fInvokeExport runtime exports funs next modAtom funAtom args mode
       else badArity
-    | .legacy _ => .stuck
+    | .legacy _ => unwindFrame next.process (legacyFunExc funVal) next.frame
   | _ => unwindFrame next.process ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ next.frame
 
 theorem callFun_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
@@ -394,12 +394,12 @@ theorem callFun_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntr
       · fsplit
         · fsplit
           · exact enterCall_eq _ _ _ _
-          · rfl
-        · rfl
+          · exact raise_eq _ _
+        · exact raise_eq _ _
     · fsplit
       · exact invokeExport_eq _ _ _ _ _ _ _ _
       · exact raise_eq _ _
-    · rfl
+    · exact raise_eq _ _
   · exact raise_eq _ _
 
 def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :

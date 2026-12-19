@@ -33,7 +33,7 @@ theorem localEntry_of_tables {World : Type} {runtime : Runtime World} {core : Be
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (tailBif : F0TailBif real) :
     LocalEntry core lifted folded := by
   intro m index spc tpc arity free args width srcHit tgtHit
-  obtain ⟨_, linkFuns, _, sourceAt, tables⟩ := tablesOk runtime core real lifted folded setting allowed tailBif
+  obtain ⟨_, linkFuns, _, sourceAt, tables, -⟩ := tablesOk runtime core real lifted folded setting allowed tailBif
   have ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m :=
     fun m mem => ((Narrow.check_narrow_ok tailBif.narrow).2.2.2 m mem).1
   exact calleeEntry_local BootExportNarrow.labelsUniqueF0 funTDecodedF0 uniqueIds setting tailBif.codeFits ranges
@@ -52,7 +52,7 @@ theorem closure_enter (pi : LiftF0Sites.PlacedInputs) {World : Type} {runtime : 
         (.enter targetEntry passed) ∧
       LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
         ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
-  obtain ⟨signatures, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
+  obtain ⟨signatures, _, classes, _, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
   obtain ⟨targetEntry, _, targetResolves⟩ := LiftB0Resolve.resolution_transfer sourceResolves signatures classes
   exact ⟨targetEntry, targetResolves,
     calleeEntry_of_resolutions pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
@@ -93,7 +93,7 @@ theorem callFun_reads {runtime : Runtime World} {source : LiftGuard.SourceProgra
       exact ⟨fn, values, rfl, rfl, by simpa [LiftIndirect.Callee.call] using moves⟩
 
 /-- **A closure dispatch that continues, on a state without handlers**, enters code or calls a BIF
-of an exported closure that returns: a fault, a raising BIF and a stuck dispatch take no step. -/
+of an exported closure that returns: a fault and a raising BIF take no step. -/
 theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {s s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
@@ -109,7 +109,7 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
       runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace)) := by
   rcases LiftClosureFaultStop.closure_call_cases runtime exports funs s values fn mode with
     ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
-      ⟨cost, evs, inner, unwrapped⟩ | stuck
+      ⟨cost, evs, inner, unwrapped⟩
   · exact .inl ⟨entry, passed, enters⟩
   · exfalso
     rw [fault.execute] at step
@@ -168,8 +168,6 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
             process := { ((s.charge runtime 1).2.charge runtime cost).2.process with world } }) clear stackClear step
     | unwrapped _ _ _ => cases unwrapped with
       | closureUnwrap _ u => cases u
-  · rw [stuck] at step
-    cases step
 
 /-- **Where a placed closure call goes, when the source continues** (`ClosureCallee`): the source's
 dispatch enters code (then so does the target's, as a callee entry: `closure_enter`) or calls a
@@ -183,7 +181,7 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
     (step : (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
       .next events s') :
     LiftB0FunCalls.ClosureCallee runtime core folded lifted s t values fn := by
-  obtain ⟨signatures, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
+  obtain ⟨signatures, _, classes, _, _, reverse⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
   rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
     ⟨m, f, captures, value, world, bifTrace, isFn, builtin, notApply, invoked⟩ |
     ⟨cost, evs, entry, passed, enters⟩ | ⟨cost, evs, m, f, xs, value, world, bifTrace, unwrapped, invoked⟩
@@ -200,7 +198,7 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
       (calleeEntry_of_unwrapped pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
         (localEntry_of_tables pi.closureTables setting allowed tailBif) enters targetResolves)
   · exact .unwrapBuiltin unwrapped
-      (LiftB0Resolve.resolution_transfer_unwrapped_other (by intro _ _ h; cases h) unwrapped classes)
+      (LiftB0Resolve.resolution_transfer_unwrapped_other (by intro _ _ h; cases h) unwrapped classes reverse)
       sameModule invoked
 
 /-- The folded source instruction of a placed closure call (`callFun … (.keep 0)`): the tail closure
