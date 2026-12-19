@@ -25,6 +25,19 @@ def callArgs : Term → Option (List Operand × CallMode)
     some (args, mode)
   | _ => none
 
+/-- Arguments and written registers of an effect row (a rule 6 barrier on the source side): a
+returning call row (`callArgs`, the registers its mode writes) or a `send` primitive with no
+failure exit. A tail call is not an effect row. -/
+def effectArgs : Block → Option (List Operand × List Nat)
+  | .control t =>
+    match callArgs t with
+    | some (args, .keep dst) => some (args, [dst])
+    | some (args, .keepMany dsts) => some (args, dsts)
+    | _ => none
+  | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
+  | _ => none
+
 /-- What `instr_sym`'s result says about the lowered row `row`. A `marker` row's trace and
 next process depend only on the process: every state with the same process steps to its
 own next row with that trace and process, whatever its registers, handlers or stack. -/
@@ -53,8 +66,7 @@ def InstrSound (runtime : Runtime World) (p : Program) (s : State World)
       | some true, _ => s.raise (denoteFailExc ar E r.fails)
       | _, _ => .stuck
   | .effect, defs =>
-    ∃ t args, row = .control t ∧
-      callArgs t = some (args, .keepMany (defs.map fun d => slot entry d.1)) ∧
+    ∃ args, effectArgs row = some (args, defs.map fun d => slot entry d.1) ∧
       args.mapM (Operand.read s.frame.regs) = denoteAll ar E syms
   | .marker, _ =>
     ∃ tr process, ∀ s' : State World, s'.process = s.process →

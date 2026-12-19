@@ -13,8 +13,10 @@ chooses (`fv`: the register's word before the step for a `reg_get` node, after t
 clobber); its key is new (**`FRESH-UNIQUE`**, same premise family: `fresh` is the only producer of
 `Fresh`). A new flags node not built from a compare or an addition gets the caller's flag state
 (`flv`). The environment keeps every field the old nodes read; it gains the new `Fresh` keys, a
-`valNode` entry for each new value node (an `I64` lane, any word represents some value there) and
-`some` for environment leaves it had no word for. The reserved opaque codes (flags condition,
+`some` for environment leaves it had no word for. It keeps `valNode`: the value layer's meanings
+are one global `V` (the source denotation on the final arena, P1 ruling 12-15 13:15), never chosen
+by the walk, so a new value node's word (`fv`) must represent `V`'s value there (`hnv`; vacuous for
+a step that appends no value node). The reserved opaque codes (flags condition,
 narrow load) are not uninterpreted operations (`OpqFree`; LV defines `E.opaqueOp` from the ISA,
 none at those codes).
 -/
@@ -121,12 +123,11 @@ def ρx (i : Nat) : BitVec 64 := ext A n0 E ρ φ fv flv (i + 1) i
 def φx : Nat → FlagState := phiOf A n0 φ flv (ρx A n0 E ρ φ fv flv)
 
 /-- **The extended environment.** -/
-noncomputable def Ex : WEnv :=
+noncomputable def Ex (A : WArena) (n0 : Nat) (E : WEnv) (_ρ : Nat → BitVec 64)
+    (_φ : Nat → FlagState) (fv : Nat → BitVec 64) (_flv : Nat → FlagState) : WEnv :=
   open Classical in
   { E with
     live := fun i => E.live i ∨ n0 ≤ i
-    valNode := fun i => if i < n0 then E.valNode i else
-      some (.I64, .i64 (Int64.ofInt (ρx A n0 E ρ φ fv flv i).toInt))
     csr := fun k => some ((E.csr k).getD 0)
     callRet := fun c k => some ((E.callRet c k).getD 0)
     callExc := fun c => some ((E.callExc c).getD 0)
@@ -139,6 +140,23 @@ noncomputable def Ex : WEnv :=
       else E.fresh n }
 
 end
+
+/-- **What a non-collecting walk step keeps of the environment** (LV, CutWalk `Inv` step): the
+value layer's meanings (`valNode`, the global `V`), the heap view, the entry sp / ctx, and every
+known CSR word. -/
+def Keeps (E E' : WEnv) : Prop :=
+  E'.valNode = E.valNode ∧ E'.view = E.view ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
+    ∀ k v, E.csr k = some v → E'.csr k = some v
+
+theorem Keeps.refl (E : WEnv) : Keeps E E := ⟨rfl, rfl, rfl, rfl, fun _ _ h => h⟩
+
+theorem Keeps.trans {E E' E'' : WEnv} (h1 : Keeps E E') (h2 : Keeps E' E'') : Keeps E E'' :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
+    fun k v h => h2.2.2.2.2 k v (h1.2.2.2.2 k v h)⟩
+
+theorem keeps_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+    (fv : Nat → BitVec 64) (flv : Nat → FlagState) : Keeps E (Ex A n0 E ρ φ fv flv) :=
+  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h]⟩
 
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}
@@ -204,6 +222,11 @@ theorem ρx_new (wf : Arena.WF A) {i : Nat} (hi : n0 ≤ i) :
   intro c hc
   exact ext_stable wf c i hc
 
+/-- A value node's word under `nodeVal` is the caller's. -/
+theorem nodeVal_of_value {g : Nat → BitVec 64} {i : Nat} {w : WNode}
+    (h : isValueNode w = true) : nodeVal A n0 E φ fv flv g i (some w) = fv i := by
+  cases w <;> first | rfl | (simp [isValueNode] at h)
+
 theorem φx_old {x : Nat} (hx : x < n0) : φx A n0 E ρ φ fv flv x = φ x := by
   unfold φx phiOf; simp [hx]
 
@@ -214,10 +237,14 @@ theorem old_at {old : WArena} (pre : old <+: A) {i : Nat} (hi : i < old.length) 
 
 theorem u_inj {a b : U32} (h : u a = u b) : a = b := UScalar.eq_of_val_eq h
 
-/-- **The extension is coherent** with the longer arena (`PathVal`). -/
-theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) {old : WArena}
-    (pre : old <+: A) (hn0 : old.length = n0) (pv : PathVal old E ρ) :
-    PathVal A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) := by
+/-- **The extension is coherent** with the longer arena (`PathVal`), for any live set `L` that is
+`E`'s on the old nodes: a new live value node's word (`fv`) represents its value (`hnv`). -/
+theorem extend_pathVal_live (L : Nat → Prop) (wf : Arena.WF A) (fu : FreshUnique A)
+    (opq : OpqFree E) {old : WArena} (pre : old <+: A) (hn0 : old.length = n0)
+    (pv : PathVal old E ρ) (hL : ∀ i, L i → i < n0 → E.live i)
+    (hnv : ∀ i w, L i → n0 ≤ i → A[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (fv i) v) :
+    PathVal A { Ex A n0 E ρ φ fv flv with live := L } (ρx A n0 E ρ φ fv flv) := by
   -- an old node: its slot in `old`, its children old
   have oldN : ∀ {i w}, A[i]? = some w → i < n0 → old[i]? = some w := fun {i w} hw hi => by
     rw [← old_at pre (by omega)]; exact hw
@@ -231,21 +258,18 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     ?loadNarrow⟩
   case value =>
     intro i hl hv
-    by_cases hi : i < n0
-    · have hl' : E.live i := by
-        rcases hl with hl | hl
-        · exact hl
-        · omega
-      cases hw : A[i]? with
-      | none => rw [hw] at hv; simp at hv
-      | some w =>
-        rw [hw] at hv
-        obtain ⟨t, v, h1, h2⟩ := pv.value i hl' (by rw [oldN hw hi]; exact hv)
-        refine ⟨t, v, ?_, ?_⟩
-        · show (if i < n0 then E.valNode i else _) = _; rw [if_pos hi]; exact h1
-        · rw [ρx_old hi]; exact h2
-    · refine ⟨.I64, _, ?_, rfl⟩
-      show (if i < n0 then E.valNode i else _) = _; rw [if_neg hi]
+    cases hw : A[i]? with
+    | none => rw [hw] at hv; simp at hv
+    | some w =>
+      rw [hw] at hv
+      by_cases hi : i < n0
+      · obtain ⟨t, v, h1, h2⟩ := pv.value i (hL i hl hi) (by rw [oldN hw hi]; exact hv)
+        exact ⟨t, v, h1, by rw [ρx_old hi]; exact h2⟩
+      · have hv' : isValueNode w = true := by simpa using hv
+        obtain ⟨t, v, h1, h2⟩ := hnv i w hl (by omega) hw hv'
+        refine ⟨t, v, h1, ?_⟩
+        rw [newN hw (by omega), nodeVal_of_value hv']
+        exact h2
   case imm =>
     intro i c hw
     by_cases hi : i < n0
@@ -396,6 +420,39 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
       simp only [opqVal, show 279773184 ≤ k.val ∧ k.val - 279773184 < 256 from ⟨hk1, hk2⟩,
         and_self, if_true, hei]
       rw [show E.memAt c.val = some m from hm]
+
+/-- **The extension is coherent** with the longer arena (`PathVal`): every new node is live, so
+every new value node's word must represent its value (`hnv`). -/
+theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) {old : WArena}
+    (pre : old <+: A) (hn0 : old.length = n0) (pv : PathVal old E ρ)
+    (hnv : ∀ i w, n0 ≤ i → A[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (fv i) v) :
+    PathVal A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) :=
+  extend_pathVal_live (Ex A n0 E ρ φ fv flv).live wf fu opq pre hn0 pv
+    (fun i h hi => h.resolve_right (by omega)) (fun i w _ => hnv i w)
+
+/-- **No new value node**: the nodes appended past `old` are not value nodes (a target step:
+`rebuild`, `reg_get`, `apply_writes` intern machine nodes and `Fresh` only). -/
+def NoNewVal (old A : WArena) : Prop :=
+  ∀ i w, old.length ≤ i → A[i]? = some w → isValueNode w = false
+
+theorem NoNewVal.hnv {old : WArena} (h : NoNewVal old A) (hn0 : old.length = n0) :
+    ∀ i w, n0 ≤ i → A[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (fv i) v :=
+  fun i w hi hw hv => by rw [h i w (by omega) hw] at hv; exact absurd hv (by decide)
+
+theorem NoNewVal.left {old mid : WArena} (h : NoNewVal old A) (p : mid <+: A) :
+    NoNewVal old mid := fun i w hi hw => by
+  obtain ⟨t, rfl⟩ := p
+  have hl : i < mid.length := (List.getElem?_eq_some_iff.mp hw).1
+  exact h i w hi (by rw [List.getElem?_append_left hl]; exact hw)
+
+theorem NoNewVal.right {old mid : WArena} (h : NoNewVal old A) (hl : old.length ≤ mid.length) :
+    NoNewVal mid A := fun i w hi hw => h i w (le_trans hl hi) hw
+
+/-- The two halves of a move inside a checked one (`a <+: b <+: c`). -/
+theorem NoNewVal.split {a b : WArena} (h : NoNewVal a A) (p1 : a <+: b) (p2 : b <+: A) :
+    NoNewVal a b ∧ NoNewVal b A := ⟨h.left p2, h.right p1.length_le⟩
 
 /-- **The extension is coherent for flags** (`FlagsVal`). -/
 theorem extend_flagsVal (wf : Arena.WF A) (opq : OpqFree E) {old : WArena} (pre : old <+: A)

@@ -68,7 +68,9 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   /-- An accepted path has no `Bad` event. -/
   nobad : x'.2.2.2.2 = false → ∀ k, x'.2.2.2.1 ≠ certcheck_mach.Ev.Bad k
   /-- A write step's machine effect (E2's `segprod_sound`), for every coherent environment. -/
-  eff : ∀ {Zn} A S E ρ φ, Coh Zn R A S E ρ φ →
+  eff : ∀ {Zn} A S, ((A, S) = (x.1, x.2.1) ∨
+      ∃ cond c, certcheck_mach.subst x.1 x.2.1 cond = ok (c, A, S)) →
+    ∀ E ρ φ, Coh Zn R A S E ρ φ →
     StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
   /-- The step's writes are well formed (`check_segment`). -/
   swf : SegWF (wArena x.1) (alloc.vec.Vec.deref stp.writes)
@@ -76,8 +78,12 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
   /-- A taken failure keeps the reads. -/
   failR : ∀ p, x'.2.2.2.1 = certcheck_mach.Ev.Fails x.2.2.1.step p true → R' = R
-  /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
-  branch : ∀ A S E ρ φ, Coh Zn R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ x'.2.1
+  /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true, at the state the branch's
+  condition substitution leaves (STEP-BRANCH-SAT: stated at that arena and state only, not for
+  every arena, where it would be refutable). -/
+  branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
+    certcheck_mach.subst x.1 x.2.1 cond = ok (c, ar1, st1) →
+    ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ x'.2.1
   /-- The `B_BIFCMP` epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the writes, then a new epoch with
   no memory facts (`E2-T13`; open, with the barrier walk). -/
   bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
@@ -93,6 +99,10 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
       (alloc.vec.Vec.deref ke) rm (k != ssa_sym.sym.NONE) x'.1 x'.2.1
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
   bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
+  /-- **`NO-NEW-VALUE`**: a target step appends no value node (R3's fail-closed `no_value_since`
+  after each target step, P1 12-15 18:07): the value layer's meanings are the global `V`, never
+  chosen by the walk (`Extend.Ex`). -/
+  nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena x.1) (wArena x'.1)
 
 /-- An iteration that continues was running. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
@@ -114,10 +124,10 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
+  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
     p.branch (fun k ro ke rm hk => BeamcProofs.CertCheck.WalkGcStep.cohAt_applyGc R R'
-      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.sia
-      (p.gc k ro ke rm hk)) p.bifcmp p.zn p.vle p.bmt
+      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
+      p.sia (p.gc k ro ke rm hk)) p.bifcmp p.zn p.vle p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
