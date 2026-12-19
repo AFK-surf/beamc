@@ -451,12 +451,12 @@ theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
       (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
   obtain ⟨E0, fv, live', keep, ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
-    memEnv, mem, region, kept', litsLive⟩ := mach pok ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc ema opq cv lt ll vw
+    memEnv, mem, region, kept', litsLive⟩ := mach pok ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc ema opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he

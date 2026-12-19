@@ -411,7 +411,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P : WEnv → Prop} (hP : FrameStable P)
   have homes : HomesStable arB stB := homesStable_step (a := (ar, st)) (b := (arB, stB)) ch.1 homes0
   have c1 := ch.2.2 faB (nnv.left (wArena_prefix preBF)) hP c
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c1
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, vk⟩ := fa
   have noA : arA.overflow = false := no_back fg2.2.1 no
   have noB : arB.overflow = false := no_back g12.2.1 noA
   -- every node above `arB` in `ar'` is a `Fresh`
@@ -453,7 +453,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P : WEnv → Prop} (hP : FrameStable P)
     exact h0
   have hepl : stB.epoch.val ≤ st'.epoch.val := by rw [epoch', hep]; omega
   obtain ⟨E0, fv, live', keep, ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
-    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc pn evn ema opq cv lt ll vw
+    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc pn evn ema opq cv lt ll vw
   -- what a register of `st'` holds
   have regCase : ∀ r x, RegHolds st' r x →
       (∃ e ∈ vv.val, e.1.val = r ∧ e.2.val = x) ∨
