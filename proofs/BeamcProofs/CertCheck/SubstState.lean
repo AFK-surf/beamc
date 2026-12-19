@@ -144,10 +144,23 @@ theorem fresh_node {ar ar' : Arena} {id : U32}
 open BeamcProofs.CertCheck.RegFile (Sorted reg_get_spec)
 
 /-- The state's references lie in the arena: register nodes and the flags node are earlier
-nodes; the register table is sorted. -/
+nodes; the register table is sorted; it binds neither SP nor `ctx` (**NO-PIN-BIND**). -/
 def Below (a : Arena × MState) : Prop :=
   Sorted a.2.regs.val ∧ (∀ r x, RegHolds a.2 r x → x < a.1.nodes.val.length) ∧
-    (a.2.flags = ssa_sym.sym.NONE ∨ a.2.flags.val < a.1.nodes.val.length)
+    (a.2.flags = ssa_sym.sym.NONE ∨ a.2.flags.val < a.1.nodes.val.length) ∧ NoPinBind a.2
+
+/-- **NO-PIN-BIND is kept by `reg_get`**: the register it may bind is neither SP nor `ctx`. -/
+theorem noPinBind_regGet {ar ar' : Arena} {st st' : MState} {rg r : U32}
+    (hg : certcheck_mach.reg_get ar st rg = ok (r, ar', st')) (n : NoPinBind st) :
+    NoPinBind st' := by
+  obtain ⟨hsp, hctx, hc⟩ := BeamcProofs.CertCheck.RegFile.reg_get_unpinned hg
+  rcases hc with rfl | ⟨h1, h2, -, hm⟩
+  · exact n
+  intro e he
+  rw [hsp, hctx]
+  rcases hm e he with k | m
+  · rw [k]; exact ⟨fun q => h1 (UScalar.eq_of_val_eq q), fun q => h2 (UScalar.eq_of_val_eq q)⟩
+  · exact n e m
 
 /-- Node `x` of `b` was pushed after `a` and is a `Fresh`. -/
 def NewFresh (a b : Arena × MState) (x : Nat) : Prop :=
@@ -176,8 +189,8 @@ theorem newFresh_back {a b c : Arena × MState} (h : a.1.nodes.val <+: b.1.nodes
 /-- A move that keeps the state. -/
 theorem sstep_same {a b : Arena × MState} (hs : Step a b) (e : b.2 = a.2) : SStep a b := by
   refine ⟨hs, fun ba _ => ⟨?_, ?_⟩⟩
-  · obtain ⟨s1, s2, s3⟩ := ba
-    refine ⟨by rw [e]; exact s1, fun r x h => ?_, ?_⟩
+  · obtain ⟨s1, s2, s3, s4⟩ := ba
+    refine ⟨by rw [e]; exact s1, fun r x h => ?_, ?_, by rw [e]; exact s4⟩
     · rw [e] at h; exact lt_of_lt_of_le (s2 r x h) hs.1.1.length_le
     · rw [e]; rcases s3 with h | h
       · exact .inl h
@@ -241,13 +254,13 @@ theorem rebuild_sstep {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U
       show ar'.nodes.val[r.val]? = _
       rw [hnodes, hid]; simp⟩⟩
     have hfl : st'.flags = st.flags := by rw [est]
-    refine ⟨⟨srt, fun r' y hy => ?_, ?_⟩, fun r' y hy => ?_, fun r1 r2 y h1 h2 hy => ?_,
-      fun hne => absurd hfl hne⟩
+    refine ⟨⟨srt, fun r' y hy => ?_, ?_, noPinBind_regGet hg ba.2.2.2⟩, fun r' y hy => ?_,
+      fun r1 r2 y h1 h2 hy => ?_, fun hne => absurd hfl hne⟩
     · rcases (iff r' y).mp hy with ⟨-, rfl⟩ | hy
       · show r.val < ar'.nodes.val.length; omega
       · have := ba.2.1 r' y hy; dsimp only at this; show y < ar'.nodes.val.length; omega
     · show st'.flags = _ ∨ st'.flags.val < ar'.nodes.val.length
-      rw [hfl]; rcases ba.2.2 with h | h
+      rw [hfl]; rcases ba.2.2.1 with h | h
       · exact .inl h
       · dsimp only at h; exact .inr (by omega)
     · rcases (iff r' y).mp hy with ⟨-, rfl⟩ | hy
@@ -265,7 +278,7 @@ theorem rebuild_sstep {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U
     subst e
     have hnf : NewFresh (ar, st) (ar', { st with flags := r }) r.val := ⟨by simp [hid],
       ⟨ar'.fresh, by show ar'.nodes.val[r.val]? = _; rw [hnodes, hid]; simp⟩⟩
-    refine ⟨⟨ba.1, fun r' y hy => ?_, .inr ?_⟩, fun r' y hy => .inl hy, fun r1 r2 y h1 _ hy => ?_,
+    refine ⟨⟨ba.1, fun r' y hy => ?_, .inr ?_, ba.2.2.2⟩, fun r' y hy => .inl hy, fun r1 r2 y h1 _ hy => ?_,
       fun _ => ⟨hnone, hnf⟩⟩
     · have := ba.2.1 r' y hy
       dsimp only at this

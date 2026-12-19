@@ -578,6 +578,9 @@ fn walk_end(
     st.stack_lo = abi.stack_lo;
     st.stack_hi = abi.stack_hi;
     st.heap_reg = abi.heap_reg;
+    // The pinned SP / ctx registers (NO-PIN-BIND), as `path_check::path` sets them.
+    st.sp_reg = abi.sp_reg;
+    st.ctx_reg = abi.ctx_reg;
     // The Term-lane values, as `check_mach` seeds them (`st.terms`), so a GC boundary keeps the
     // same roots here as in the checker.
     for (u, t) in f.val_types.iter().enumerate() {

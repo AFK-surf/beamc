@@ -95,6 +95,9 @@ def abi : certcheck_mach.path_check.Abi where
   arg_locs := vec [.Reg 0#u32, .Reg 1#u32]
   names := vec []
   heap_reg := none32
+  -- NO-PIN-BIND: SP / `ctx` are registers the witness never names.
+  sp_reg := 200#u32
+  ctx_reg := 201#u32
   stack_lo := 0#i64
   stack_hi := 0#i64
   csr_slots := vec []

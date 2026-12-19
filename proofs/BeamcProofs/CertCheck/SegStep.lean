@@ -121,7 +121,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
-    (eff : StepEffect (wArena ar) E R R' ws.val)
+    (eff : StepEffectP (wArena ar) E R R' ws.val st.sp_reg.val st.ctx_reg.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
       MachTree (wArena ar) ws.val[k].val.val)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
@@ -200,7 +200,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     · by_cases hf : st1.flags = st.flags
       · have hne' : st.flags.val ≠ 4294967295 := by rw [← hf]; exact hne
         have hlt : st.flags.val < n0 := by
-          rcases ba.2.2 with h0 | h0
+          rcases ba.2.2.1 with h0 | h0
           · exact absurd (by rw [h0, none_val]) hne'
           · exact h0
         rw [hf, φold _ hlt]
@@ -308,7 +308,11 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
         intro w hw hl
         obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
         exact hno k hk (by omega) e.1 hl he1
-      rw [← he1, eff.regK e.1 nw, he1]
+      -- NO-PIN-BIND after loop 0 (`b1`), with the pin numbers loop 0 keeps (`rs1`)
+      have np := b1.2.2.2 e he
+      have esp : st1.sp_reg = st.sp_reg := rs1.2.2.2.2.2.2.2.2.2.2.2.1
+      have ectx : st1.ctx_reg = st.ctx_reg := rs1.2.2.2.2.2.2.2.2.2.2.2.2
+      rw [← he1, eff.regK e.1 (by rw [← esp]; exact np.1) (by rw [← ectx]; exact np.2) nw, he1]
       exact coh1.hm.regs r x ⟨e, he, he1, he2⟩
   case flags =>
     intro hne

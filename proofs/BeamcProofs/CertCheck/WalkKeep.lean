@@ -200,7 +200,8 @@ theorem cohAtK_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sl
     {K : WEnv}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtK Zn R lits (ar, st) K)
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ →
+      StepEffectP (wArena ar) E R R' ws.val st.sp_reg.val st.ctx_reg.val)
     (swf : SegWF (wArena ar) ws) : CohAtK Zn R' lits (ar', st') K := by
   obtain ⟨mtv, nfv, mta, nfr⟩ := swf
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hk, hc, opq, cv, lt, ll⟩ := c
@@ -245,7 +246,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ →
-      StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
+      StepEffectP (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val S.sp_reg.val S.ctx_reg.val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)

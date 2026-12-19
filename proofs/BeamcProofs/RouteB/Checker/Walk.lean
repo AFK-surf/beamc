@@ -71,7 +71,7 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   eff : ∀ {Zn} A S, ((A, S) = (x.1, x.2.1) ∨
       ∃ cond c, certcheck_mach.subst x.1 x.2.1 cond = ok (c, A, S)) →
     ∀ E ρ φ, Coh Zn R A S E ρ φ →
-    StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
+    StepEffectP (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val S.sp_reg.val S.ctx_reg.val
   /-- The step's writes are well formed (`check_segment`). -/
   swf : SegWF (wArena x.1) (alloc.vec.Vec.deref stp.writes)
   /-- A step without writes keeps the reads. -/

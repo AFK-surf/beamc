@@ -59,7 +59,12 @@ theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_ve
   split at h
   · change (if k = Slice.len results then _ else _) = _ at h
     split at h
-    · peel_bind h as ⟨o, ar1, st1⟩
+    · -- NO-PIN-BIND: a barrier writing SP or `ctx` is refused (not accepted)
+      peel_bind h as bp
+      change (if bp = true then _ else _) = _ at h
+      split at h
+      · ok_inj h <;> simp_all
+      peel_bind h as ⟨o, ar1, st1⟩
       cases o with
       | none => first | simp_all | (ok_inj h <;> simp_all) | simp at h
       | some c =>

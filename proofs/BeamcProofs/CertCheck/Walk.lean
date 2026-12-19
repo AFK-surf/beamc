@@ -118,7 +118,7 @@ theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
   · by_cases hf : st1.flags = st.flags
     · have hne' : st.flags.val ≠ 4294967295 := by rw [← hf]; exact hne
       have hlt : st.flags.val < n0 := by
-        rcases ba.2.2 with h0 | h0
+        rcases ba.2.2.1 with h0 | h0
         · exact absurd (by rw [h0, none_val]) hne'
         · exact h0
       rw [hf, φold _ hlt]
@@ -396,7 +396,8 @@ for every coherent environment (P1 12-14 23:40). -/
 theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ →
+      StepEffectP (wArena ar) E R R' ws.val st.sp_reg.val st.ctx_reg.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
       MachTree (wArena ar) ws.val[k].val.val)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
@@ -671,7 +672,8 @@ theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : S
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ →
+      StepEffectP (wArena ar) E R R' ws.val st.sp_reg.val st.ctx_reg.val)
     (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
   exact cohAt_write R R' h c fa nnv sia eff m1 m2 m3 m4
@@ -693,7 +695,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ →
-      StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
+      StepEffectP (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val S.sp_reg.val S.ctx_reg.val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)

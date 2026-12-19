@@ -169,7 +169,7 @@ theorem rebuild_goodL (R : Reads) : RebuildSound (GoodL L) Step := by
     cases l with
     | Reg rg =>
       obtain ⟨-, hold⟩ := reg_get_holds h
-      exact sl.1 _ _ hold
+      exact sl.1 _ _ (hold hrn)
     | Flags =>
       try dsimp only at h
       split at h

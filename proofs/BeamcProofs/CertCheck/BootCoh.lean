@@ -88,7 +88,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
   have regLt : ∀ r x, RegHolds st r x → x < ar.nodes.val.length := by
     intro r x hx
     rcases regs r x hx with (⟨u, j, r', -, -, -, h⟩ | ⟨k, -, h⟩) | ⟨-, k, h⟩ <;> exact lt_of_get h
-  refine boot_cohAtE fa opq ⟨es.sorted, regLt, Or.inl es.flags⟩
+  refine boot_cohAtE fa opq ⟨es.sorted, regLt, Or.inl es.flags, es.nopin⟩
     (fun e he => by rw [es.mem] at he; cases he)
     ⟨fun hroom => by rw [es.room] at hroom; simp at hroom,
      fun t ht => by obtain ⟨u, hu, -⟩ := hterms t ht; exact lt_of_get hu⟩

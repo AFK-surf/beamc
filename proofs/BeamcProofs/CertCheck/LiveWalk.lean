@@ -340,9 +340,11 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨hs, hc, -, -, hk1, hk2⟩ hb
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -353,18 +355,22 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb
+        okc hb
         exact ⟨hs, hc, hk1, hk2⟩
-    · okc hb
+    · rw [if_neg hlt] at hb
+      okc hb
       exact ⟨hs, hc, hk1, hk2⟩
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hs, hc, hlv, hla, hk1, hk2⟩ hb
     dsimp only at hs hc hlv hla hk1 hk2
     unfold certcheck_mach.apply_writes_loop0.body at hb
     dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
         rw [hwe] at hb1
@@ -387,19 +393,24 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
         obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
         have hst : ar3 = ar2 ∧ st3 = st2 := by
-          split at hok2
-          · okc hok2; exact ⟨rfl, rfl⟩
-          · split at hok2
-            · okc hok2; exact ⟨rfl, rfl⟩
-            · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+          -- `by_cases` + `rw`, not `split` (its `simp` runs out of steps on the refusal chain)
+          by_cases hvn : v = ssa_sym.sym.NONE
+          · rw [if_pos hvn] at hok2; okc hok2; exact ⟨rfl, rfl⟩
+          · rw [if_neg hvn] at hok2
+            by_cases han : a = ssa_sym.sym.NONE
+            · rw [if_pos han] at hok2; okc hok2; exact ⟨rfl, rfl⟩
+            · rw [if_neg han] at hok2
+              obtain ⟨b, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               okc hok2
-              split at hb1
-              · okc hb1; exact ⟨rfl, rfl⟩
-              · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                split at hb1
-                · okc hb1; exact ⟨rfl, rfl⟩
-                · -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
+              by_cases hbt : b = true
+              · rw [if_pos hbt] at hb1; okc hb1; exact ⟨rfl, rfl⟩
+              · rw [if_neg hbt] at hb1
+                obtain ⟨b2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                by_cases hb2 : b2 = true
+                · rw [if_pos hb2] at hb1; okc hb1; exact ⟨rfl, rfl⟩
+                · rw [if_neg hb2] at hb1
+                  -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
                   obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   okc hb1; exact ⟨rfl, rfl⟩
@@ -429,8 +440,10 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
             have e := Option.some.inj hwk
             subst e
             exact ra an wd hl
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb
+        okc hb
+    · rw [if_neg hlt] at hb
+      okc hb
 
 /-- **An accepted `apply_writes` keeps the cover**: the new registers, flags and memory writes are
 the writes' values and addresses (substitutions' results or clobbers' `Fresh`). -/

@@ -362,6 +362,8 @@ structure certcheck_mach.MState where
   heap0 : Std.U32
   room : Std.I64
   csr_homes : alloc.vec.Vec (Std.U32 × Std.U32)
+  sp_reg : Std.U32
+  ctx_reg : Std.U32
   mem_facts : Std.Usize
 
 /-- [beamc_core::opt_verify::seg::Loc]
@@ -475,6 +477,8 @@ structure certcheck_mach.path_check.Abi where
   arg_locs : alloc.vec.Vec certfmt.MachLoc
   names : alloc.vec.Vec String
   heap_reg : Std.U32
+  sp_reg : Std.U32
+  ctx_reg : Std.U32
   stack_lo : Std.I64
   stack_hi : Std.I64
   csr_slots : alloc.vec.Vec (Std.U32 × Std.I64)

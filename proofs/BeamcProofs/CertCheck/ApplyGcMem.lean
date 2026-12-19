@@ -47,7 +47,7 @@ theorem Step.unboxed {a b : Arena × MState} (h : Step a b) : b.2.unboxed = a.2.
 
 /-- A move keeps the state's CSR home slots. -/
 theorem Step.homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.csr_homes := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hh⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hh, -⟩ := h
   exact hh
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
@@ -517,19 +517,19 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
     {v : alloc.vec.Vec (U32 × U32)} {i : U32} {v1 : alloc.vec.Vec (U32 × U8 × U32)} {i1 : U32}
     {v2 : alloc.vec.Vec (U32 × U32)} {i2 i3 : I64} {v3 : alloc.vec.Vec U32} {v4 : alloc.vec.Vec Bool}
     {v5 : alloc.vec.Vec (U32 × U64)} {v6 : alloc.vec.Vec (U32 × I64)} {i4 i5 : U32} {i6 : I64}
-    {v7 : alloc.vec.Vec (U32 × U32)} {i7 : Usize}
+    {v7 : alloc.vec.Vec (U32 × U32)} {isp ictx : U32} {i7 : Usize}
     (h : certcheck_mach.gc_boundary_loop1 ar st en carry 0#usize =
-      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, carry1)) :
+      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, isp, ictx, i7, carry1)) :
     Grows ar ar2 ∧ v = st.regs ∧ i = st.flags ∧ v1 = st.mem ∧ i1 = st.epoch ∧ v2 = st.epoch_regs ∧
       i2 = st.stack_lo ∧ i3 = st.stack_hi ∧ v3 = st.terms ∧ v4 = st.unboxed ∧ v5 = st.tags ∧
       v6 = st.sizes ∧ i4 = st.heap_reg ∧ i5 = st.heap0 ∧ i6 = st.room ∧ v7 = st.csr_homes ∧
-      i7 = st.mem_facts ∧ ∀ e ∈ carry1.val, e ∈ carry.val ∨ CsrCarry R ar2 st en e := by
+      isp = st.sp_reg ∧ ictx = st.ctx_reg ∧ i7 = st.mem_facts ∧ ∀ e ∈ carry1.val, e ∈ carry.val ∨ CsrCarry R ar2 st en e := by
   unfold certcheck_mach.gc_boundary_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success (body1 st en) (Inv1 R st en ar carry.val)
     (fun (y : Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 ×
         alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool ×
         alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 ×
-        alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U8 × U32)) =>
+        alloc.vec.Vec (U32 × U32) × U32 × U32 × Usize × alloc.vec.Vec (U32 × U8 × U32)) =>
       Grows ar y.1 ∧ y.2.1 = st.regs ∧ y.2.2.1 = st.flags ∧ y.2.2.2.1 = st.mem ∧
       y.2.2.2.2.1 = st.epoch ∧ y.2.2.2.2.2.1 = st.epoch_regs ∧ y.2.2.2.2.2.2.1 = st.stack_lo ∧
       y.2.2.2.2.2.2.2.1 = st.stack_hi ∧ y.2.2.2.2.2.2.2.2.1 = st.terms ∧
@@ -537,8 +537,10 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
       y.2.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧ y.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap_reg ∧
       y.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
       y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
-      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
-      ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e ∈ carry.val ∨ CsrCarry R y.1 st en e)
+      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.sp_reg ∧
+      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.ctx_reg ∧
+      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
+      ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e ∈ carry.val ∨ CsrCarry R y.1 st en e)
     (fun s s' inv step => loop1_step R s s' inv step) ?_ _ _
     ⟨grows_refl _, fun e he => .inl he⟩ h
   rintro ⟨ar', c, hh⟩ y ⟨g, hc⟩ step
@@ -551,6 +553,6 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
     obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
     okc step
   · okc step
-    exact ⟨g, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hc⟩
+    exact ⟨g, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hc⟩
 
 end BeamcProofs.CertCheck.ApplyGcMem
