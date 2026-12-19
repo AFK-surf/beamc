@@ -89,10 +89,7 @@ theorem module_functions_atoms {mi : Usize} {m : beam.BeamModule} {modAtom : U32
         intro x mem
         rcases register_atoms registered x mem with old | fresh
         · exact inv x old
-        · first
-          | exact .inr fresh
-          | exact .inr (by simpa [alloc.vec.Vec.deref] using fresh)
-          | exact .inr (by simpa using fresh)
+        · exact .inr fresh
 
 private theorem branch_ok {α E : Type} (value : α) :
     core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok value : core.result.Result α E) =
@@ -138,7 +135,7 @@ theorem build_module_atoms {mi : Usize} {m : beam.BeamModule}
         intro info mem
         rcases rows info mem with old | fresh
         · exact .inl old
-        · exact .inr fresh
+        · exact .inr (by simpa [alloc.vec.Vec.deref] using fresh)
 
 /-- Every row names its module's atom-map entry of its `func_info`'s name operand. -/
 def FuncAtoms (modules : List beam.BeamModule) (mods : List ssa.program.ModCtx)
