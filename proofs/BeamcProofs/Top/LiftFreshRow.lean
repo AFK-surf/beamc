@@ -38,12 +38,13 @@ theorem FramePlacement.branch_reached {core : ssa.SsaProgram} [ProgOf core] {s t
     site.term_edge_reached (k := 1) (args := noArgs) (by simp [term, termEdges])⟩
 
 
-/-- **A placement on a fresh row.** A placed in-block dispatch that closes its row with a `Branch`
-whose then target is a fresh empty row `cont`, the new cursor, continues the same BEAM block on
+/-- **A placement on a reached fresh row.** A placed in-block dispatch that leaves the cursor on a
+fresh empty row `cont` the emitted function reaches (`reached`, e.g. either target of the `Branch`
+that closed the row, `branch_reached`) continues the same BEAM block on
 `cont` at the next bytecode. For any frames `s'` (the source at that bytecode) and `u` (the target)
 the caller relates through the dispatch's final state (`registers`, `handlers`), the target runs the
 compacted row's header from the row's first PC and stands at a placement. -/
-theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
+theorem FramePlacement.fresh_row_reached {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
     (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -54,8 +55,7 @@ theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Sp
       ok (.Ok skip, after))
     {cont : U32} {contRow : ssa.SsaBlock} (moved : after.cur = some cont)
     (contAt : after.blocks.val[cont.val]? = some contRow) (empty : contRow.instrs.val = [])
-    {cond : ssa.ValId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId} {no : U32}
-    (term : site.original.term = .Branch cond cont yesArgs no noArgs)
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks cont.val)
     {s' u : Spec.FullMachine.Frame}
     (sourcePc : ∀ next : Usize, next.val = site.bytecode.val + 1 + skip.val →
       site.context.offsets[next.val]? = some s'.point.pc)
@@ -73,7 +73,6 @@ theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Sp
   obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   -- the fresh row in the emitted function
   obtain ⟨original, originalAt, _, grown⟩ := (site.lifted.emitsIn_retained emission).1 _ _ contAt
-  have reached := (site.branch_reached term).1
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
   obtain ⟨dense, moved', final, header, _, rank, remapped, finalAt, _, _, _, instructions⟩ :=
@@ -120,5 +119,38 @@ theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Sp
   apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
   intro i
   exact (reachable i).trans (site.visitedRows i).symm
+
+/-- **A placement on a fresh row.** A placed in-block dispatch that closes its row with a `Branch`
+whose then target is a fresh empty row `cont`, the new cursor, continues the same BEAM block on
+`cont` at the next bytecode (`fresh_row_reached` on `branch_reached`). -/
+theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
+    (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop skip : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {after : FnLift}
+    (dispatch : BeamcCore.Lift.ssa.lift.FnLift.lift_instr site.state site.lifted.input site.bytecode site.block =
+      ok (.Ok skip, after))
+    {cont : U32} {contRow : ssa.SsaBlock} (moved : after.cur = some cont)
+    (contAt : after.blocks.val[cont.val]? = some contRow) (empty : contRow.instrs.val = [])
+    {cond : ssa.ValId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId} {no : U32}
+    (term : site.original.term = .Branch cond cont yesArgs no noArgs)
+    {s' u : Spec.FullMachine.Frame}
+    (sourcePc : ∀ next : Usize, next.val = site.bytecode.val + 1 + skip.val →
+      site.context.offsets[next.val]? = some s'.point.pc)
+    (sourceMod : s'.point.modAtom = site.context.modAtom)
+    (registers : LiftFrame.RegistersAgree after site.entry.params.val s'.regs u.regs)
+    (sized : LiftFrame.RegistersSized after)
+    (handlers : FrameHandlersAgree site.context after s' u) :
+    ∃ (dense : U32) (final : ssa.SsaBlock) (count : Nat),
+      dense.val = LiftNumbering.reachableRank site.visited.val cont.val ∧
+      site.fn.blocks.val[dense.val]? = some final ∧
+      LandingPrefixAt program { u with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ }
+        { u with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val + count⟩ } count ∧
+      FrameSite core s'
+        { u with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val + count⟩ } :=
+  site.fresh_row_reached projected unique fits stopAt within dispatch moved contAt empty
+    (site.branch_reached term).1 sourcePc sourceMod registers sized handlers
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

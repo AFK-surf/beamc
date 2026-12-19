@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LiftReadPrefix
 import BeamcProofs.Top.LiftHopF0Fallthrough
 import BeamcProofs.Top.LiftFreshRow
+import BeamcProofs.Top.LiftHopReads
 import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Abi
 import Batteries.Tactic.OpenPrivate
@@ -632,7 +633,8 @@ theorem placed_branch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site 
     have := site.offsetEq
     have lower := site.widthLower
     have upper := site.widthUpper
-    rw [rawBody, List.length_append, tailLen] at lower upper
+    have origLen : site.original.instrs.val.length = site.prefixRow.instrs.val.length + 4 := by
+      rw [rawBody, List.length_append, tailLen]
     omega
   refine ⟨yes, newNo, ?_, ?_⟩
   · rw [noNumber, contRank]
@@ -645,5 +647,153 @@ theorem placed_branch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site 
     exact fetchedTail
 
 end Fetch
+
+/-! ## The unloaded `nif_start` at a placement (`LocalStepSite.quietAdvance`) -/
+
+section Site
+
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open Spec FullMachine BeamcProofs.Opt.Extracted
+open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
+open private steps_of_segment from BeamcProofs.Sim.BeamToSsa.LiftMixed
+
+variable {World : Type}
+
+/-- Writing the slot of a value allocated after every live binding keeps `RegistersAgree`. -/
+theorem registers_write_unbound {state : FnLift} {entry : List ssa.ValId} {source target : RegFile}
+    (agree : LiftFrame.RegistersAgree state entry source target)
+    (below : LiftReadPrefix.RegistersBelow state) {id : ssa.ValId}
+    (fresh : state.val_types.val.length ≤ id.val) (value : FullVal) :
+    LiftFrame.RegistersAgree state entry source (target.write (CoreToFullSsa.slot entry id) value) := by
+  have away : ∀ (j : Nat) (b : ssa.ValId), state.regs.val[j]? = some (some b) →
+      CoreToFullSsa.slot entry b ≠ CoreToFullSsa.slot entry id := by
+    intro j b bound same
+    have equal := CoreToFullSsa.slot_injective _ same
+    have small := below j b bound
+    rw [equal] at small
+    omega
+  refine ⟨fun i hi b bound => ?_, fun i hi b bound => ?_, agree.x_defined, agree.y_defined,
+    fun i hi b bound => ?_, agree.f_defined⟩
+  · rw [agree.x_agree i hi b bound]
+    unfold RegFile.write
+    rw [if_neg (Ne.symm (away _ b bound))]
+  · rw [agree.y_agree i hi b bound]
+    unfold RegFile.write
+    rw [if_neg (Ne.symm (away _ b bound))]
+  · rw [agree.f_agree i hi b bound]
+    unfold RegFile.write
+    rw [if_neg (Ne.symm (away _ b bound))]
+
+/-- **NIFSTART-PLACED (b): the unloaded `nif_start` at a placement.** With no NIF loaded for the
+stub, the source steps to the next instruction with no event; the target runs the three constant
+moves, the query (writing `false`) and the `Branch` into the fresh `cont` row, then the row's header,
+and stands at the successor's placement on `cont` (`fresh_row_reached`). -/
+theorem placed_unloaded {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 179#u16)
+    (narrow : site.state.fi.arity.val < 256) (noHandler : site.state.hstack.val = [])
+    (valsFit : site.state.val_types.val.length + 4 < 2 ^ 32)
+    (rowsFit : site.state.blocks.val.length + 2 < 2 ^ 32)
+    (sourceStep : LiftGuard.sourceStep runtime source s = .next [] s.advance)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (unloaded : nifLoadedAt runtime t.process.world (.atom site.lifted.input.mc.mod_atom.val)
+      (.atom site.state.fi.fun_atom.val) (.int (site.state.fi.arity.val : Int)) = false) :
+    LocalStepSite runtime source program s t site := by
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.numBits] at this
+    omega
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨run, skipZero⟩ := dispatch_nif_start found opcode dispatch
+  obtain ⟨ids, mv, fv, av, loaded, arity, dsts, args, nif, cont, instrs, _, arityVal, mvEq, fvEq, avEq,
+    loadedEq, dstsEq, argsEq, instrsEq, _, _, afterEq, typesEq, shape, _, contAfter, contRow, contAt⟩ :=
+    placed_rows site stopAt within dispatch run narrow noHandler valsFit rowsFit bounded
+  -- the value types of the query rows
+  obtain ⟨types, _⟩ :=
+    BeamcProofs.Top.LiftHopGeneric.dispatch_kept site.lifted site.emission site.active stopAt within dispatch
+  have typeAt : ∀ (k : Nat) (ty : ssa.ValType), after.val_types.val[k]? = some ty →
+      site.fn.val_types.val[k]? = some ty := by
+    intro k ty h
+    obtain ⟨rest, eq⟩ := types
+    rw [← eq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+    exact h
+  have avTerm := typeAt av.val .Term (by rw [typesEq, avEq, mvEq]; simp)
+  have loadedBool := typeAt loaded.val .Bool (by rw [typesEq, loadedEq, mvEq]; simp)
+  -- the five linked rows
+  obtain ⟨f0, f1, f2, f3⟩ := placed_fetch site projected unique fits dstsEq argsEq instrsEq shape avTerm loadedBool
+  obtain ⟨yes, newNo, noRank, branchAt⟩ := placed_branch site projected unique fits
+    (tail := [.ConstAtom mv site.lifted.input.mc.mod_atom, .ConstAtom fv site.state.fi.fun_atom,
+      .ConstSmall av arity, .Prim dsts .NifStart args none]) rfl instrsEq shape contAt
+  -- the run into `cont`
+  have slotNe : ∀ a b : ssa.ValId, a.val ≠ b.val →
+      CoreToFullSsa.slot site.entry.params.val a ≠ CoreToFullSsa.slot site.entry.params.val b :=
+    fun a b ne same => ne (congrArg (·.val) (CoreToFullSsa.slot_injective _ same))
+  have n1 := slotNe mv fv (by omega)
+  have n2 := slotNe mv av (by omega)
+  have n3 := slotNe fv av (by omega)
+  have unloaded' : nifLoadedAt runtime t.process.world (.atom site.lifted.input.mc.mod_atom.val)
+      (.atom site.state.fi.fun_atom.val) (.int arity.val) = false := by
+    rw [arityVal]; exact unloaded
+  obtain ⟨trace, finish, setup, span, frameEq⟩ := query_run (runtime := runtime) (s := t)
+    (yes := yes) (no := ⟨CoreToFullSsa.blockPc site.fn site.base newNo.val, []⟩) (writes := [])
+    f0 f1 f2 f3 branchAt
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n1, n2])
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n3, Ne.symm n1])
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, Ne.symm n2, Ne.symm n3])
+    unloaded' rfl
+  -- the successor placement on `cont`
+  have afterRegs : after.regs = site.state.regs := by rw [afterEq]
+  have afterLay : after.lay = site.state.lay := by rw [afterEq]
+  have afterHstack : after.hstack = site.state.hstack := by rw [afterEq]
+  have moved : after.cur = some cont := by rw [afterEq]
+  have below : LiftReadPrefix.RegistersBelow site.state := site.lifted.emitsIn_names site.emission
+  have registers : LiftFrame.RegistersAgree after site.entry.params.val
+      (s.atPc (s.frame.point.pc + 1)).frame.regs finish.frame.regs := by
+    rw [frameEq]
+    simp only [List.foldl_nil]
+    have kept := site.registers
+    have w1 := registers_write_unbound kept below (id := mv) (by omega) (.atom site.lifted.input.mc.mod_atom.val)
+    have w2 := registers_write_unbound w1 below (id := fv) (by omega) (.atom site.state.fi.fun_atom.val)
+    have w3 := registers_write_unbound w2 below (id := av) (by omega) (.int arity.val)
+    have w4 := registers_write_unbound w3 below (id := loaded) (by omega) (.bool false)
+    rw [afterEq]
+    exact w4
+  have sized : LiftFrame.RegistersSized after := by
+    have w := site.registerWidth
+    unfold LiftFrame.RegistersSized at w ⊢
+    rw [afterRegs, afterLay]
+    exact w
+  have handlers : FrameHandlersAgree site.context after (s.atPc (s.frame.point.pc + 1)).frame finish.frame := by
+    rw [frameEq, afterEq]
+    exact site.handlers
+  have contReached := (site.branch_reached (by rw [shape])).2
+  obtain ⟨dense, final, count, denseRank, _, path, destination⟩ :=
+    site.fresh_row_reached projected unique fits stopAt within dispatch moved contAfter rfl contReached
+      (s' := (s.atPc (s.frame.point.pc + 1)).frame) (u := finish.frame)
+      (fun next step => by
+        rw [step, show skip.val = 0 from skipZero]
+        simpa [State.atPc] using nextPc)
+      site.sourceMod registers sized handlers
+  have sameNumber : newNo.val = dense.val := noRank.trans denseRank.symm
+  have startEq : finish.frame =
+      { finish.frame with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ } := by
+    rw [frameEq]
+    have point := site.targetPc
+    simp only at point ⊢
+    rw [point, sameNumber]
+  obtain ⟨tail, last, segment, silent, frameAt, stack, process⟩ := path.run runtime finish startEq
+  have landed : Prefix runtime program finish last tail :=
+    ⟨steps_of_segment segment, silent, stack, process, by rw [frameAt], by rw [frameAt]⟩
+  exact .quietAdvance sourceStep (setup.append landed) (span.after (steps_of_segment segment) silent)
+    (by rw [frameAt]; exact destination)
+
+end Site
 
 end BeamcProofs.Top.LiftNifStart
