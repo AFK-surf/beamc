@@ -23,7 +23,7 @@ use crate::abi::{
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
 use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
-use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{CallConv, LitNode, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
 /// No boundary / no return point.
@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 69 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside its codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -150,6 +150,18 @@ pub fn why_text(why: u16) -> &'static str {
         69 => "literal address",
         70 => "roots in frame",
         71 => "saved csr mask root",
+        72 => "make_fun: closure shape",
+        73 => "make_fun call",
+        74 => "make_fun locations across the call",
+        75 => "tail_fun call",
+        76 => "tail_fun frame exit",
+        77 => "tail_fun template",
+        78 => "const_lit: not a pointer literal",
+        79 => "const_lit template",
+        80 => "const_lit locations",
+        81 => "const_lit: a map reachable from the literal",
+        82 => "const_lit: an exported fun reachable from the literal",
+        83 => "const_lit: a native record reachable from the literal",
         _ => "unknown",
     }
 }
@@ -1565,6 +1577,357 @@ fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
     ok
 }
 
+/// `MakeFunRowOk` (TODO Lean: `Sim/F0/MakeFun.lean`, R-RT-MakeFun through `RowSem.makeFun`):
+/// the free variables into `X(i)`, `A(1) = XEntry(callee)`, `A(2) = arity - n`, `A(3) = n`
+/// (`ctx` implicit: the native thunk reads the pinned register), `CallRt MakeFun` naming a safepoint, and the next row
+/// right after the call, where `dst` is in `CRET` and every other value it locates survives the
+/// call (`CallSafe`: a root CSR or slot, or a stable immediate) where the moves read it from here.
+// Not yet called: MakeFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then MakeFun has no row and the certified build refuses it.
+#[allow(dead_code)]
+fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, free: &[ValId]) -> Result<(), u16> {
+    let ci = callee as usize;
+    if ci >= prog.functions.len() || !fx.ty_is(dst, ValType::Term) || free.len() > CTX_X_REG_COUNT {
+        return Err(72);
+    }
+    let arity = prog.functions[ci].ssa.param_types.len() as u64;
+    let n = free.len() as u64;
+    if n > arity {
+        return Err(72);
+    }
+    let k = fx.op_at(i) as usize;
+    let m1 = moves_end(&fx.mf.ops, k);
+    let a1 = fx.a.c_args[1];
+    let a2 = fx.a.c_args[2];
+    let a3 = fx.a.c_args[3];
+    let lea_ok = match fx.op(m1) {
+        Some(MachOp::LeaSym { dst: d, sym: SymRef::XEntry(f) }) => d == a1 && f == callee,
+        _ => false,
+    };
+    let c = moves_end(&fx.mf.ops, m1 + 1);
+    let sp_ok = match fx.op(c) {
+        Some(MachOp::CallRt { sym: RtSym::MakeFun, safepoint }) => safepoint != crate::mach::NO_SAFEPOINT,
+        _ => false,
+    };
+    if !(lea_ok && sp_ok && fx.op_at(i + 1) == (c + 1) as u32) {
+        return Err(73);
+    }
+    let imm_ok = fx.msrc(m1 + 1, c, Src::Reg(a2)) == Src::Imm(arity - n)
+        && fx.msrc(m1 + 1, c, Src::Reg(a3)) == Src::Imm(n)
+        && fx.msrc(m1 + 1, c, Src::Reg(a1)) == Src::Reg(a1);
+    // The free variables: `X(j)` at the call holds `free[j]` as located at this row (the second
+    // run of moves leaves the context words alone).
+    let mut j = 0;
+    let mut args_ok = true;
+    while args_ok && j < free.len() {
+        let off = (CTX_OFF_X_REGS as u64) + 8 * (j as u64);
+        let x = fx.msrc(m1 + 1, c, Src::Ctxw(off));
+        let here = match fx.loc(i, free[j].0) {
+            Some(l) => x == Src::Ctxw(off) && fx.msrc(k, m1, Src::Ctxw(off)) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.ty_is(free[j], ValType::Term) && here) {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    if !(fx.moves_ok(k, m1)
+        && fx.moves_ok(m1 + 1, c)
+        && imm_ok
+        && args_ok
+        && call_cert(fx, c, 16)
+        && roots_in_frame(fx)
+        && ra_frame(fx))
+    {
+        return Err(73);
+    }
+    let rs = match roots_after(fx, c + 1) {
+        Some(sp) => &fx.mf.safepoints[sp].roots,
+        None => return Err(73),
+    };
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return Err(74),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let l2 = src_of_vloc(e.loc);
+        if e.id == dst.0 {
+            if l2 != Src::Reg(fx.a.ret) {
+                ok = false;
+            }
+        } else {
+            // Unchanged by the argument set-up, and where the first run of moves read it from.
+            let d = fx.msrc(m1 + 1, c, l2);
+            let here = match fx.loc(i, e.id) {
+                Some(l) => fx.msrc(k, m1, d) == src_of_vloc(l),
+                None => false,
+            };
+            if !(fx.src_ok(l2) && call_safe(fx, rs, e.id, l2) && d == l2 && l2 != Src::Reg(a1) && here) {
+                ok = false;
+            }
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(74)
+    }
+}
+
+/// `TailFunRowOk` (TODO Lean: `Sim/F0/TailFun.lean`, R-RT-ApplyFun through `RowSem.applyFun`;
+/// `TailMfaRowOk`'s continuation): the arguments into `X(i)`, `A(1) ~ fun`, `A(2) = n`
+/// (`ctx` implicit: the native thunk reads the pinned register), `CallRt ApplyFun`, `CmpRI CRET, 0`, `Jcc Eq` to the
+/// propagation fragment, the frame left, `TailJmpInd CRET`.
+// Not yet called: TailCallFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then the certified build refuses it.
+#[allow(dead_code)]
+fn tail_fun_row(fx: &Fx, i: usize, fun: ValId, args: &[ValId]) -> Result<(), u16> {
+    if !fx.ty_is(fun, ValType::Term) || args.len() > CTX_X_REG_COUNT {
+        return Err(75);
+    }
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let call_ok = match fx.op(mend) {
+        Some(MachOp::CallRt { sym: RtSym::ApplyFun, safepoint }) => safepoint != crate::mach::NO_SAFEPOINT,
+        _ => false,
+    };
+    let cmp_ok = matches!(fx.op(mend + 1), Some(MachOp::CmpRI { a, imm: 0 }) if a == fx.a.ret);
+    let cold = match fx.op(mend + 2) {
+        Some(MachOp::Jcc { cond: Cond::Eq, label }) => fx.label_pos(label),
+        _ => NONE,
+    };
+    if !(call_ok && cmp_ok && cold != NONE) {
+        return Err(75);
+    }
+    let ktail = match fx.exit_ops(mend + 3) {
+        Some(x) => x,
+        None => return Err(76),
+    };
+    let tail_ok = matches!(fx.op(ktail), Some(MachOp::TailJmpInd { reg }) if reg == fx.a.ret);
+    let a1 = fx.a.c_args[1];
+    let a2 = fx.a.c_args[2];
+    let fun_ok = match fx.loc(i, fun.0) {
+        Some(l) => fx.msrc(k, mend, Src::Reg(a1)) == src_of_vloc(l),
+        None => false,
+    };
+    let n_ok = fx.msrc(k, mend, Src::Reg(a2)) == Src::Imm(args.len() as u64);
+    let mut j = 0;
+    let mut args_ok = true;
+    while args_ok && j < args.len() {
+        let off = (CTX_OFF_X_REGS as u64) + 8 * (j as u64);
+        let here = match fx.loc(i, args[j].0) {
+            Some(l) => fx.msrc(k, mend, Src::Ctxw(off)) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.ty_is(args[j], ValType::Term) && here) {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    let c0 = cold as usize + 1;
+    let ce = moves_end(&fx.mf.ops, c0);
+    let kret = fx.exit_ops(ce);
+    let cold_ok = fx.moves_ok(c0, ce)
+        && fx.msrc(c0, ce, Src::Reg(fx.a.ret)) == Src::Imm(TERM_THE_NON_VALUE)
+        && match kret {
+            Some(x) => matches!(fx.op(x), Some(MachOp::Ret)),
+            None => false,
+        };
+    if fx.moves_ok(k, mend)
+        && tail_ok
+        && fun_ok
+        && n_ok
+        && args_ok
+        && cold_ok
+        && call_cert(fx, mend, 16)
+        && roots_in_frame(fx)
+        && ra_frame(fx)
+    {
+        Ok(())
+    } else {
+        Err(77)
+    }
+}
+
+/// A literal node `ConstLiteral` materialises by `LeaSym _ (Literal n)` (the selector's
+/// `sel_const_literal`): not one of the immediates (`Small`, `Atom`, `Nil`), which it
+/// materialises as constants.
+fn lit_pointer(lits: &[LitNode], n: u32) -> bool {
+    (n as usize) < lits.len() && !matches!(&lits[n as usize], LitNode::Small(_) | LitNode::Atom(_) | LitNode::Nil)
+}
+
+/// The literal kinds B3's value proof does not cover (`LitKindsCovered p n`, LIT-VALUE-KINDS:
+/// `FullRepr` has no exported-fun or native-record constructor, and a literal map is built in its
+/// own key order, not `canonPairs`). Each kind is its own reason, so each can be lifted alone
+/// (map: after the canonical key order; exported fun / native record: their open rows).
+fn lit_kind_refused(node: &LitNode) -> u16 {
+    match node {
+        LitNode::Map { .. } => 81,
+        LitNode::ExternalFun { .. } => 82,
+        LitNode::NativeRecord { .. } => 83,
+        _ => 0,
+    }
+}
+
+/// Push the children of literal node `node` (`litChildren`: a tuple's elements, a cons's head
+/// and tail, a map's keys and values, a record's values) that are not yet `seen`.
+fn lit_push_children(node: &LitNode, seen: &mut [bool], work: &mut alloc::vec::Vec<u32>) {
+    match node {
+        LitNode::Tuple(ids) => lit_push_all(ids, seen, work),
+        LitNode::Cons { head, tail } => {
+            lit_push(*head, seen, work);
+            lit_push(*tail, seen, work);
+        }
+        LitNode::Map { keys, values } => {
+            lit_push_all(keys, seen, work);
+            lit_push_all(values, seen, work);
+        }
+        LitNode::NativeRecord { values, .. } => lit_push_all(values, seen, work),
+        _ => {}
+    }
+}
+
+fn lit_push_all(ids: &[u32], seen: &mut [bool], work: &mut alloc::vec::Vec<u32>) {
+    let mut j = 0;
+    while j < ids.len() {
+        lit_push(ids[j], seen, work);
+        j += 1;
+    }
+}
+
+fn lit_push(c: u32, seen: &mut [bool], work: &mut alloc::vec::Vec<u32>) {
+    if (c as usize) < seen.len() && !seen[c as usize] {
+        seen[c as usize] = true;
+        work.push(c);
+    }
+}
+
+/// `LitKindsCovered p n` (B3, `Top/LitValue.lean`), checked: no node reachable from literal `n`
+/// is of a refused kind (`0`: none; else the first refused node's reason). A breadth-first walk
+/// over a work list with a read cursor; every node is queued at most once (`seen`), so it ends
+/// after at most `lits.len()` nodes. A child index out of range is refused (`78`).
+fn lit_kinds(lits: &[LitNode], n: u32) -> u16 {
+    if (n as usize) >= lits.len() {
+        return 78;
+    }
+    let mut seen = alloc::vec::Vec::new();
+    seen.resize(lits.len(), false);
+    let mut work = alloc::vec::Vec::new();
+    seen[n as usize] = true;
+    work.push(n);
+    let mut why = 0u16;
+    let mut cur = 0;
+    while why == 0 && cur < work.len() {
+        let node = &lits[work[cur] as usize];
+        why = lit_kind_refused(node);
+        if why == 0 && !lit_children_in_range(node, lits.len()) {
+            why = 78;
+        }
+        if why == 0 {
+            lit_push_children(node, &mut seen, &mut work);
+        }
+        cur += 1;
+    }
+    why
+}
+
+fn lit_children_in_range(node: &LitNode, len: usize) -> bool {
+    match node {
+        LitNode::Tuple(ids) => all_below(ids, len),
+        LitNode::Cons { head, tail } => (*head as usize) < len && (*tail as usize) < len,
+        LitNode::Map { keys, values } => all_below(keys, len) && all_below(values, len),
+        LitNode::NativeRecord { values, .. } => all_below(values, len),
+        _ => true,
+    }
+}
+
+fn all_below(ids: &[u32], len: usize) -> bool {
+    let mut ok = true;
+    let mut j = 0;
+    while j < ids.len() {
+        if ids[j] as usize >= len {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// The literal `ConstLiteral` / `LeaSym _ (Literal n)` may name in the certified build: a
+/// pointer literal of covered kinds (`0`), else the reason.
+pub(crate) fn lit_admitted(lits: &[LitNode], n: u32) -> u16 {
+    if !lit_pointer(lits, n) {
+        78
+    } else {
+        lit_kinds(lits, n)
+    }
+}
+
+
+/// `LitRowOk` (TODO Lean, `Sim/F0/ConstLit.lean`: `LeaSym d (.Literal lit)` writes
+/// `env.syms (.Literal lit)`, whose value is `LitWordRepr` (B3, LIT-VALUE-FROM-VERIFY (1)) under
+/// `LitKindsCovered p lit`, checked here): a pointer literal of covered kinds, a run of moves, then
+/// `LeaSym d (Literal lit)` into a general register that is not pinned, and the next row right
+/// after it, where `dst` is in `d` and every other value it locates is where the moves put it
+/// from this row's location, not in `d`.
+// Not yet called: ConstLiteral's row: checked by `check_row` together with lifting reason 69 (#1895's second layer, on B3's LIT-VALUE); until then reason 69 refuses every literal address first.
+#[allow(dead_code)]
+fn lit_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, lit: u32) -> Result<(), u16> {
+    if !fx.ty_is(dst, ValType::Term) {
+        return Err(78);
+    }
+    let why = lit_admitted(&prog.literals, lit);
+    if why != 0 {
+        return Err(why);
+    }
+    let k = fx.op_at(i) as usize;
+    let m1 = moves_end(&fx.mf.ops, k);
+    let d = match fx.op(m1) {
+        Some(MachOp::LeaSym { dst: d, sym: SymRef::Literal(n) }) => {
+            if n == lit {
+                d
+            } else {
+                return Err(79);
+            }
+        }
+        _ => return Err(79),
+    };
+    if !(is_gpr(d) && !pinned(&fx.a, d) && fx.moves_ok(k, m1) && fx.op_at(i + 1) == (m1 + 1) as u32) {
+        return Err(79);
+    }
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return Err(80),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let l2 = src_of_vloc(e.loc);
+        if e.id == dst.0 {
+            if l2 != Src::Reg(d) {
+                ok = false;
+            }
+        } else {
+            let here = match fx.loc(i, e.id) {
+                Some(l) => fx.msrc(k, m1, l2) == src_of_vloc(l),
+                None => false,
+            };
+            if !(fx.src_ok(l2) && l2 != Src::Reg(d) && here) {
+                ok = false;
+            }
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(80)
+    }
+}
+
 /// The row's form (`RowCert`, `TailRowCert`) and the `Cert.WellFormed` fields at the row.
 fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result<(), u16> {
     let blk = &fx.f.blocks[b];
@@ -1704,8 +2067,9 @@ pub fn check_func_cert(
     if !export_arities_ok(prog, f) {
         return Err(CertReject { why: 68, row: 0 });
     }
-    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`): the image's
-    // data relocations for it are not modelled yet (ISA-DATA-RELOC).
+    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`) until B3's
+    // value proof (LIT-VALUE-FROM-VERIFY (1)) is in the headline; then `lit_row` admits the
+    // pointer literals of covered kinds.
     if !no_literal_lea(mf) {
         return Err(CertReject { why: 69, row: 0 });
     }
@@ -2187,6 +2551,46 @@ mod slot_tests {
         assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
         assert!(slot_in_frame(64, 16, 40));
         assert!(!slot_in_frame(64, 16, 48));
+    }
+}
+
+#[cfg(test)]
+mod lit_tests {
+    use super::lit_admitted;
+    use crate::ssa::LitNode;
+    use alloc::vec;
+
+    /// `LitKindsCovered` per literal: a map, an exported fun or a native record anywhere in the
+    /// literal's reachable closure is refused with its own reason; a node not reachable from the
+    /// literal is not looked at; immediates and out-of-range indices are refused (`78`).
+    #[test]
+    fn literal_kinds_by_reachable_closure() {
+        let lits = vec![
+            LitNode::Atom(0),                                      // 0
+            LitNode::Small(1),                                     // 1
+            LitNode::Tuple(vec![0, 1]),                            // 2
+            LitNode::Map { keys: vec![0], values: vec![1] },       // 3
+            LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 0 }, // 4
+            LitNode::Cons { head: 2, tail: 99 },                  // 5: tail out of range
+            LitNode::NativeRecord { mod_atom: 0, name_atom: 0, exported: false, field_atoms: vec![], values: vec![] }, // 6
+            LitNode::Cons { head: 2, tail: 8 },                    // 7
+            LitNode::Cons { head: 4, tail: 7 },                    // 8: a cycle through 7 (kept finite by `seen`)
+            LitNode::Tuple(vec![2, 2, 7]),                         // 9
+            LitNode::Tuple(vec![6]),                               // 10
+            LitNode::Cons { head: 3, tail: 2 },                    // 11
+        ];
+        assert_eq!(lit_admitted(&lits, 2), 0);
+        assert_eq!(lit_admitted(&lits, 0), 78);
+        assert_eq!(lit_admitted(&lits, 1), 78);
+        assert_eq!(lit_admitted(&lits, 12), 78);
+        assert_eq!(lit_admitted(&lits, 3), 81);
+        assert_eq!(lit_admitted(&lits, 11), 81);
+        assert_eq!(lit_admitted(&lits, 4), 82);
+        assert_eq!(lit_admitted(&lits, 7), 82);
+        assert_eq!(lit_admitted(&lits, 6), 83);
+        assert_eq!(lit_admitted(&lits, 10), 83);
+        assert_eq!(lit_admitted(&lits, 5), 78);
+        assert_eq!(lit_admitted(&lits, 9), 82);
     }
 }
 

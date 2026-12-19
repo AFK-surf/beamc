@@ -345,6 +345,11 @@ pub fn linear_check_cert(
         }
     };
     let mut mx = Mx::new(low, mf, target, locs, lv);
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        mx.arities.push(prog.functions[fi].ssa.param_types.len() as u32);
+        fi += 1;
+    }
     match run(&mut mx, low, mf, &prog.atom_table, &prog.functions, match_ctx) {
         Ok(()) => {
             *cert = Some(crate::mach_verify::cert::FuncCert {

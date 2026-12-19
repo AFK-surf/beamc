@@ -8,7 +8,7 @@ use super::{linear_check, LinearVerdict};
 use crate::lower_rt::{lower_function, LowProgram};
 use crate::mach::{negate_cond, select_function, MachOp, PhysMachFunction};
 use crate::ssa::{
-    BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType,
+    BlockId, CallConv, FuncId, LitNode, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType,
 };
 use crate::Target;
 use alloc::string::String;
@@ -357,7 +357,9 @@ fn every_template_is_exercised() {
         // builtin with a direct key (none in F0 yet).
         let l = super::table::form_label(k);
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" {
+        // `make_fun` / `tail_fun`: reachable once their rows are admitted (`U-RT-FUN-ROWS`);
+        // `const_lit` by `pointer_literals_are_walked` (a literal program).
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -1864,4 +1866,86 @@ fn rt_entries_invariants() {
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
     assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
+}
+
+/// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,
+/// 2 `{ok, 1}`, 3 `#{ok => 1}`, 4 `fun m:f/0`, 5 `{#{ok => 1}, 1}`, 6 a native record. Function
+/// `i` returns literal `LITS[i]`; the last returns the immediate `1` through `ConstLiteral`.
+const LITS: [u32; 6] = [2, 3, 4, 5, 6, 1];
+
+fn literal_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let mut functions = Vec::new();
+    for (i, lit) in LITS.iter().enumerate() {
+        let f = func(
+            i as u32,
+            vec![],
+            1,
+            vec![block(0, vec![], vec![reds.clone(), SsaInstr::ConstLiteral { dst: ValId(0), lit: *lit }], SsaTerm::Return(vec![ValId(0)]))],
+        );
+        functions.push(lower_function(&f).expect("lower literal function"));
+    }
+    LowProgram {
+        atom_table: atoms(),
+        functions,
+        exports: vec![],
+        literals: vec![
+            LitNode::Atom(6),
+            LitNode::Small(1),
+            LitNode::Tuple(vec![0, 1]),
+            LitNode::Map { keys: vec![0], values: vec![1] },
+            LitNode::ExternalFun { mod_atom: 6, fun_atom: 6, arity: 0 },
+            LitNode::Tuple(vec![3, 1]),
+            LitNode::NativeRecord { mod_atom: 6, name_atom: 6, exported: false, field_atoms: vec![], values: vec![] },
+        ],
+        on_load: vec![],
+        records: vec![],
+    }
+}
+
+#[test]
+fn pointer_literals_are_walked() {
+    use super::table::{form_index, Form};
+    let prog = literal_program();
+    for t in TARGETS {
+        for i in 0..5 {
+            let mf = select(&prog, i, t);
+            assert!(mf.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: crate::mach::SymRef::Literal(_), .. })), "{i} {t:?}: {:#?}", mf.ops);
+            match linear_check(&prog, i, t, &mf, &no_mctx(&prog)) {
+                LinearVerdict::Accepted(st) => assert_eq!(st.uses[form_index(Form::ConstLit)], 1, "{i} {t:?}"),
+                other => panic!("{i} {t:?}: {other:?}\n{:#?}", mf.ops),
+            }
+            // The certified build still refuses every literal address (reason 69) until B3's
+            // value proof is in the headline.
+            let c = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
+            assert!(matches!(c, LinearVerdict::Mismatch { why: "literal address", .. }), "{i} {t:?}: {c:?}");
+        }
+        // 5: an immediate through `ConstLiteral` has no `LeaSym`: outside the form (uncovered).
+        let mf = select(&prog, 5, t);
+        assert!(!linear_check(&prog, 5, t, &mf, &no_mctx(&prog)).accepted(), "immediate {t:?}");
+    }
+}
+
+#[test]
+fn pointer_literal_mutants_are_rejected() {
+    let prog = literal_program();
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        // Another literal's address (a covered one: the walk's literal check, not the kinds).
+        let mut g = mf.clone();
+        for op in g.ops.iter_mut() {
+            if let MachOp::LeaSym { sym: crate::mach::SymRef::Literal(n), .. } = op {
+                *n = 0;
+            }
+        }
+        assert!(!linear_check(&prog, 0, t, &g, &no_mctx(&prog)).accepted(), "other literal {t:?}");
+        // The address into a register the return does not read.
+        let mut g = mf.clone();
+        for op in g.ops.iter_mut() {
+            if let MachOp::LeaSym { dst, sym: crate::mach::SymRef::Literal(_) } = op {
+                *dst = crate::mach::reg_info(t).s1;
+            }
+        }
+        assert!(!linear_check(&prog, 0, t, &g, &no_mctx(&prog)).accepted(), "dst {t:?}");
+    }
 }

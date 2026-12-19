@@ -27,7 +27,7 @@
     clippy::new_without_default
 )]
 
-use super::table::{cold_form, form_index, Cold, Form, Pat, Side, Sync, Thunk, When, TABLE};
+use super::table::{cold_form, form_index, row_call, Cold, Form, Pat, RtResult, Side, Sync, Thunk, When, TABLE};
 use crate::abi::{
     encode_atom, encode_small, GcLocKind, GcRootKind, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS,
     CTX_X_REG_COUNT, IMMED2_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TERM_NIL, TERM_THE_NON_VALUE,
@@ -35,7 +35,7 @@ use crate::abi::{
 use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
 use crate::lower_rt::{LowFunction, Liveness};
 use crate::mach::{
-    csr_regs, AluOp, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, NO_SAFEPOINT,
+    csr_regs, AluOp, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, NO_SAFEPOINT,
 };
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::PhysLoc;
@@ -60,6 +60,8 @@ pub enum Av {
     Csr(u8),
     /// The result of the current template's call.
     Res,
+    /// The address of function `f`'s x-entry (`LeaSym XEntry(f)`, a `Fresh` row's argument).
+    XEntry(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +202,8 @@ pub struct Mx {
     /// no such moves): the next rows start there.
     pub ovr_pc: usize,
     pub ovr_st: Option<AState>,
+    /// Parameter count of every program function (a `MakeFun` row's `arity - n` argument).
+    pub arities: Vec<u32>,
 }
 
 /// Work allowed per op of the function (plus a constant): linear cost, fail closed beyond.
@@ -393,6 +397,7 @@ impl Mx {
             seq: 0,
             ovr_pc: 0,
             ovr_st: None,
+            arities: Vec::new(),
         };
         mx.root_slot.resize(nslots, false);
         mx.covered.resize(mf.ops.len(), false);
@@ -423,7 +428,25 @@ impl Mx {
     /// live-in values and parameters, less the destinations of the instructions from `k` on.
     fn live_at(&self, low: &LowFunction, b: usize, k: usize) -> Vec<ValId> {
         let f = &low.ssa;
-        let uses = term_uses(&f.blocks[b].term);
+        let mut uses = term_uses(&f.blocks[b].term);
+        // Operands of the block's instructions from `k` on (`MakeFun`'s free variables; the
+        // other instructions of the table read none).
+        let ins = &f.blocks[b].instrs;
+        let mut j = k;
+        while j < ins.len() {
+            match &ins[j] {
+                SsaInstr::MakeFun { free, .. } => {
+                    let mut q = 0;
+                    while q < free.len() {
+                        uses.push(free[q]);
+                        q += 1;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let uses = args_sorted(&uses);
         let t = jump_target(&f.blocks[b].term);
         let n = f.blocks.len();
         let at = target_or(t, n, b);
@@ -757,6 +780,13 @@ impl Mx {
                     return Err("move into a pinned or FP register");
                 }
                 st.regs[dst as usize] = Av::Imm(imm);
+                Ok(true)
+            }
+            MachOp::LeaSym { dst, sym: SymRef::XEntry(fid) } => {
+                if !self.movable(dst) {
+                    return Err("move into a pinned or FP register");
+                }
+                st.regs[dst as usize] = Av::XEntry(fid);
                 Ok(true)
             }
             MachOp::Load { dst, base, off } => {
@@ -1324,6 +1354,9 @@ impl Mx {
                 let op = mf.ops[at].clone();
                 self.covered[at] = true;
                 self.steps += 1;
+                // A fixed op ends the run of moves before it: a later row starts after it (a call
+                // inside a block, `MakeFun`, is followed by more rows of the same block).
+                self.ovr_st = None;
                 // Flags live from one fixed op to the next only: every fixed op clobbers them
                 // unless it sets them (`RedsSub`, `ProbeCmp`, `CmpCretZero`).
                 let flags_in = w.st.flags;
@@ -1526,6 +1559,20 @@ impl Mx {
                 if sym == RtSym::Raise {
                     w.st.regs[self.ri.cret as usize] = av_unknown();
                 }
+                match sync {
+                    // The row's result: the instruction's value (a fresh term, never failing).
+                    Sync::Row(RtResult::Fresh) => match Self::make_fun_at(low, site) {
+                        Some((dst, _, _)) => {
+                            w.st.regs[self.ri.cret as usize] = Av::Val(dst.0);
+                        }
+                        None => return Err(fail("fresh-term row for a non-MakeFun instruction", w)),
+                    },
+                    // A resolved entry (or 0), tested by the template's `CmpCretZero`.
+                    Sync::Row(RtResult::Resolver) => {
+                        w.st.regs[self.ri.cret as usize] = av_res();
+                    }
+                    _ => {}
+                }
                 Ok(())
             }
             (Pat::CallThunk(t, sync), MachOp::CallFunc { func, safepoint }) => {
@@ -1607,6 +1654,22 @@ impl Mx {
                 }
                 Ok(())
             }
+            (Pat::LeaLit, MachOp::LeaSym { dst: d, sym: SymRef::Literal(n) }) => {
+                // The form's `ConstLiteral { dst, lit }`: `d` holds `dst` (the literal's linked
+                // address); which literals are admitted is the certificate's (`lit_row`).
+                let (v, lit) = match &f.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::ConstLiteral { dst, lit } => (dst.0, *lit),
+                    _ => return Err(fail("literal address for another instruction", w)),
+                };
+                if lit != *n {
+                    return Err(fail("address of another literal", w));
+                }
+                if !self.movable(*d) {
+                    return Err(fail("literal address into a pinned or FP register", w));
+                }
+                w.st.regs[*d as usize] = Av::Val(v);
+                Ok(())
+            }
             (Pat::TailJmpIndResult, MachOp::TailJmpInd { reg }) => {
                 self.exit_ok(w)?;
                 if *reg != self.ri.cret || w.st.regs[self.ri.cret as usize] != Av::Res {
@@ -1671,6 +1734,89 @@ impl Mx {
         Ok(())
     }
 
+    /// The `MakeFun` instruction of `site`: its value, callee and free variables.
+    fn make_fun_at(low: &LowFunction, site: Site) -> Option<(ValId, u32, &[ValId])> {
+        let ins = &low.ssa.blocks[site.b as usize].instrs;
+        let k = site.k as usize;
+        if k < ins.len() {
+            match &ins[k] {
+                SsaInstr::MakeFun { dst, callee, free } => Some((*dst, callee.0, free)),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    /// `X(i) ~ vs[i]` for every operand (at most the x register file).
+    fn xvals_ok(&self, st: &AState, vs: &[ValId]) -> bool {
+        let mut ok = vs.len() <= CTX_X_REG_COUNT;
+        let mut i = 0;
+        while ok && i < vs.len() {
+            if !self.holds(st.xregs[i], vs[i]) {
+                ok = false;
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    /// A row call's machine arguments (`Sync::Row`): the shape's convention.
+    fn row_sync(&mut self, low: &LowFunction, w: &Walk, shape: RtResult, site: Site, implicit_ctx_ok: bool) -> Result<(), Fail> {
+        let f = &low.ssa;
+        let st = &w.st;
+        let a = &self.ri.args;
+        if a.len() < 4 {
+            return Err(fail("row call needs four argument registers", w));
+        }
+        if !implicit_ctx_ok && st.regs[a[0] as usize] != Av::Ctx {
+            return Err(fail("runtime helper without its ctx argument", w));
+        }
+        match shape {
+            RtResult::Fresh => {
+                let (_, callee, free) = match Self::make_fun_at(low, site) {
+                    Some(m) => m,
+                    None => return Err(fail("fresh-term row for a non-MakeFun instruction", w)),
+                };
+                if callee as usize >= self.arities.len() {
+                    return Err(fail("closure of an unknown function", w));
+                }
+                let arity = self.arities[callee as usize] as u64;
+                let n = free.len() as u64;
+                if n > arity
+                    || st.regs[a[1] as usize] != Av::XEntry(callee)
+                    || st.regs[a[2] as usize] != Av::Imm(arity - n)
+                    || st.regs[a[3] as usize] != Av::Imm(n)
+                {
+                    return Err(fail("closure row arguments do not match", w));
+                }
+                if !self.xvals_ok(st, free) {
+                    return Err(fail("free variable not in its x register", w));
+                }
+                Ok(())
+            }
+            RtResult::Resolver => {
+                let (fun, args) = match &f.blocks[site.b as usize].term {
+                    SsaTerm::TailCallFun { fun_val, args } => {
+                        let s: &[ValId] = args;
+                        (*fun_val, s)
+                    }
+                    _ => return Err(fail("fun resolver for a non-fun call", w)),
+                };
+                if !self.holds(st.regs[a[1] as usize], fun)
+                    || st.regs[a[2] as usize] != Av::Imm(args.len() as u64)
+                {
+                    return Err(fail("fun resolver arguments do not match", w));
+                }
+                if !self.xvals_ok(st, args) {
+                    return Err(fail("call argument not in its x register", w));
+                }
+                Ok(())
+            }
+            RtResult::Own => Err(fail("row with its own convention", w)),
+        }
+    }
+
     /// The runtime contract's precondition at a call.
     fn sync(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &Walk, s: Sync, site: Site, sp: u32) -> Result<(), Fail> {
         let f = &low.ssa;
@@ -1720,6 +1866,14 @@ impl Mx {
                     return Err(fail("BIF argument not in its register", w));
                 }
                 self.safepoint(low, mf, w, site.b, nk, sp)
+            }
+            Sync::Row(shape) => {
+                // Row calls go through native thunks, which take `ctx` from its pinned register
+                // on every target (`rt_uses_implicit_ctx`): no `A(0)`.
+                let implicit = true;
+                self.row_sync(low, w, shape, site, implicit)?;
+                let k = site.k;
+                self.safepoint(low, mf, w, site.b, k, sp)
             }
             Sync::Mfa => {
                 let (m, fu, n) = match &f.blocks[site.b as usize].term {
@@ -2007,6 +2161,11 @@ fn term_uses(t: &SsaTerm) -> Vec<ValId> {
         }
         SsaTerm::TailCallBif { args, .. } => args_sorted(args),
         SsaTerm::TailCallDirect { args, .. } => args_sorted(args),
+        SsaTerm::TailCallFun { fun_val, args } => {
+            let mut vs = args.clone();
+            vs.push(*fun_val);
+            args_sorted(&vs)
+        }
         _ => Vec::new(),
     }
 }
@@ -2191,6 +2350,7 @@ fn head_kind_matches(p: Pat, op: &MachOp) -> bool {
         | (Pat::RetResult, MachOp::Ret)
         | (Pat::RetNonValue, MachOp::Ret)
         | (Pat::TailJmpIndResult, MachOp::TailJmpInd { .. })
+        | (Pat::LeaLit, MachOp::LeaSym { .. })
         | (Pat::TailJmpFunc, MachOp::TailJmpFunc { .. }) => true,
         _ => false,
     }
@@ -2219,6 +2379,7 @@ fn straight_instr(ins: &SsaInstr) -> bool {
         SsaInstr::ConstSmall { .. }
         | SsaInstr::ConstAtom { .. }
         | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstLiteral { .. }
         | SsaInstr::Line { .. }
         | SsaInstr::RedsCheck { .. } => true,
         _ => false,
@@ -2284,6 +2445,24 @@ pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
             match const_word(f, ins) {
                 Some(_) => Some(Form::Const),
                 None => None,
+            }
+        }
+        SsaInstr::ConstLiteral { dst, .. } => {
+            if f.val_types[dst.0 as usize] == ValType::Term {
+                Some(Form::ConstLit)
+            } else {
+                None
+            }
+        }
+        SsaInstr::MakeFun { dst, free, .. } => {
+            if f.val_types[dst.0 as usize] == ValType::Term
+                && free.len() <= CTX_X_REG_COUNT
+                && all_term(f, free)
+                && row_call(RtSym::MakeFun) == Some(RtResult::Fresh)
+            {
+                Some(Form::MakeFun)
+            } else {
+                None
             }
         }
         _ => None,
@@ -2451,6 +2630,19 @@ pub fn classify_term(
             }
         }
         SsaTerm::Jump { .. } => Some(Form::Jump),
+        SsaTerm::TailCallFun { fun_val, args } => {
+            if f.val_types[fun_val.0 as usize] == ValType::Term
+                && args.len() <= CTX_X_REG_COUNT
+                && all_term(f, args)
+                && f.ret_types.len() == 1
+                && f.ret_types[0] == ValType::Term
+                && row_call(RtSym::ApplyFun) == Some(RtResult::Resolver)
+            {
+                Some(Form::TailFun)
+            } else {
+                None
+            }
+        }
         SsaTerm::TailCallDirect { callee, args } => {
             classify_tail_direct(f, funcs, mctx, nargs, callee.0, args)
         }
@@ -2574,3 +2766,4 @@ pub fn term_name(t: &SsaTerm) -> &'static str {
         SsaTerm::Unreachable => "Unreachable",
     }
 }
+
