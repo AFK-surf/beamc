@@ -139,10 +139,15 @@ There is no single stand-alone lemma "certified ⇒ callees ⊆ {Yield, Raise, a
 grow}"; it is discharged inside the narrow hop by the per-row flights above. Widening adds a row,
 its flight, and a line of this table before admitting a new callee.
 
-**OPEN OSBODY-XREG-WRITES** (`SPEC_MISMATCH.jsonl`, owner V2): `osBodyWrites` (`Sim/MachEv.lean`) marks every
-`.xReg _` written by every OSBODY row, so no collecting row has to keep a live x root. Every
-collecting row above had `liveX 0` until #1949; now `applyMfaPacked` (the packed arity) and `ApplyFun`
-(`Arity`) have `liveX > 0`, and it is this marking that keeps their ctx x registers out of `machRoots`
-(P0#2 stays closed through it: only `x_extra[0..liveX-16)` are roots). Narrowing it to the x fields
-the row writes (x0 for `applyMfaPacked`) makes `x1..x(arity-1)` roots of that collection: true of
-beamrt (`collect_at_call` relocates them), and the narrowing PR then proves `Relocated` for them.
+**CLOSED OSBODY-XREG-WRITES** (was `SPEC_MISMATCH.jsonl`, owner V2; closed by #1949): `osBodyWrites`
+(`Sim/MachEv.lean`) takes the x registers a row writes (`xw`, every one by default). The two
+collecting rows with live x registers, `applyMfaPacked` (the packed arity) and `ApplyFun`
+(`Arity`), write `x0` only (`xWritesX0`), so their live ctx x registers `x1..x(min(liveX,16)-1)`
+are roots of that collection and `Relocated` keeps them, as beamrt's `collect_at_call` does
+(RT-COLLECT-CONTRACT, `TCB.jsonl`); `x0` is the builtin's result or the callee's first argument,
+which `RowSem` states itself. The resolver paths that rewrite `x[0..)` (`erlang:apply/2,3`
+unwrapped, `apply_past_max_arity`, `resolve_unloaded_export`) are where `RowSem` has no successor
+or a certified image never goes (`certified::gate_on_load_hooks`). Every other row keeps
+`liveX 0` and its x registers written. The tripwire `abiTable_collect_xWrites` (`Sim/MachEv.lean`,
+replacing `abiTable_collect_liveX0`) checks that a collecting row writing an x register `i > 0`
+has `liveX = 0`.

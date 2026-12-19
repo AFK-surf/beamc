@@ -1570,19 +1570,36 @@ def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
       a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
         (m.regs arch.spReg).toNat + prog.frameSize f
 
-/-- The `ctx` fields an OSBODY row writes: the common synchronised fields, every x register, and
-`writes`. -/
-def osBodyWrites (writes : List CtxField) : CtxField → Bool
-  | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft | .xReg _ => true
+/-- The `ctx` fields an OSBODY row writes: the common synchronised fields, the x registers `xw`
+selects (every one by default), and `writes`. `OSBODY-XREG-WRITES`: a row whose collection keeps
+live x registers (`liveX > 0`) names the x registers it really writes, so the others below
+`liveX` are roots (`machRoots`) and `Relocated` keeps them. -/
+def osBodyWrites (writes : List CtxField) (xw : Nat → Bool := fun _ => true) : CtxField → Bool
+  | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft => true
+  | .xReg i => xw i
   | f => decide (f ∈ writes)
 
+/-- The x registers the MFA loop rows write (`ApplyMfaPacked`, `ApplyFun`): `x0` only. The loop
+collects first, with x registers `0..arity` as roots (`collect_at_call(p, live_x)`,
+`exports.rs:1578`), then either returns an x-entry with the arguments in place, runs a builtin
+whose result goes to `x_regs[0]` (`run_bif_xregs`), raises (`undef`, `badarity`, `badfun`,
+`system_limit`: `fail` writes no x register), or (`ApplyFun`, a local closure) writes the
+captures from `x[Arity]` on (`resolve_local_fun`, `:1896`), above the live registers: a
+collecting row may change an x register it does not write (`RowSat`'s ctx clause), only the roots
+below `liveX` are kept. The resolver's paths that rewrite `x[0..)` (`erlang:apply/2,3` unwrapped,
+`:1689-1690`; `apply_past_max_arity`; `resolve_unloaded_export`, `:1809-1811`, an `on_load`
+pending module) are those where `RowSem` has no successor or a certified image never goes
+(`resolveMfa` excludes `erlang:apply/2,3`; `applyMfa`'s producer admits only F0 builtins;
+`certified::gate_on_load_hooks`), see `ABI_ROWSAT.md` OSBODY-XREG-WRITES. -/
+def xWritesX0 : Nat → Bool := fun i => i == 0
+
 /-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
-`ctx` fields synchronised. -/
+`ctx` fields synchronised; the x registers `xw` selects written (every one by default). -/
 def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState → Nat)
-    (sem : RowSem) : AbiRow where
+    (sem : RowSem) (xw : Nat → Bool := fun _ => true) : AbiRow where
   regsKept := []
   collects := collects
-  ctxWrites := osBodyWrites writes
+  ctxWrites := osBodyWrites writes xw
   writtenSlots _ := []
   liveX := liveX
   mayExit := mayExit
@@ -1741,12 +1758,13 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     | .oracleXRet =>
       osBodyRow e.collects e.mayExit e.ctxWrites
         (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0) (.applyMfa unpack exportOf)
+        xWritesX0
     | .resolver =>
       match e.key with
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
       | .rt .ApplyFun =>
         { osBodyRow e.collects e.mayExit e.ctxWrites (fun m => (arch.arg m 2).toNat)
-            (.applyFun exportOf) with bufWrites := fun _ => true }
+            (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true }
       | _ => unmodeledRow
     -- BifCmp keeps the pinned heap-top and reductions registers (BIFCMP-ROW-TRUSTED (b)): the
     -- fast path of `beamrt_bif_cmp_thunk` does not touch them (`asm_ctx.rs:1816-2347`, x86-64;
@@ -1810,20 +1828,28 @@ theorem abiTable_applyMfaPacked_noBufWrite (arch : Arch) (thunkOf : Nat → Opti
     ((abiTable (W := W) arch thunkOf unpack exportOf).row (.thunk .applyMfaPacked)).bufWrites j =
       false := rfl
 
-/-- **No collecting row has a live x register** (tripwire for `OSBODY-XREG-WRITES`,
-`SPEC_MISMATCH.jsonl`): `osBodyWrites` counts every in-`ctx` `.xReg _` as written by every OSBODY
-row, wider than the runtime (`applyMfaPacked` writes `x0` only), so `machRoots` never asks a
-collecting row to keep a live x root. That is sound only while every collecting row has
-`liveX = 0`. Proved per row, independently of `abiTable_noBuffer`, so widening that tripwire's
-guards does not lift this one: a row that lets a live x register cross a collecting call breaks
-this theorem, and its PR must narrow `osBodyWrites` to the x fields the row really writes. -/
-theorem abiTable_collect_liveX0 (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+/-- **A collecting row with live x registers writes none of them but `x0`** (tripwire for
+`OSBODY-XREG-WRITES`, `SPEC_MISMATCH.jsonl`): every collecting row that writes an x register
+`i > 0` (`osBodyWrites`, by default every one) has `liveX = 0`, so a live x register `0 < i <
+liveX` of a collecting row is a root (`machRoots`) and `Relocated` keeps it. Today the collecting
+rows with `liveX > 0` are `ApplyMfaPacked` (the packed arity) and `ApplyFun` (`Arity`), both
+writing `x0` only (`xWritesX0`). A row that gives a collecting row live x registers while still
+counting them written breaks this theorem, and its PR names the x registers the row really
+writes. Proved per row, independently of `abiTable_noBuffer`. -/
+theorem abiTable_collect_xWrites (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState)
-    (hc : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = true) :
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (i : Nat)
+    (hc : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = true)
+    (hi : 0 < i)
+    (hw : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).ctxWrites (.xReg i) = true) :
     ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
-    first | rfl | (exfalso; revert hc; decide)
+    first
+    | rfl
+    | (exfalso; revert hc; decide)
+    | (exfalso; revert hw
+       show xWritesX0 i = true → False
+       simp only [xWritesX0, beq_iff_eq]; omega)
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/

@@ -283,7 +283,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       (show ((unpack (arch.arg sc.m 1)).map (·.2.2)).getD 0 ≤ abi.xRegs by simpa [arg1, hunpack] using arityLe) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0)
-        (.applyMfa unpack exportOf)) sc tr sr from sat)
+        (.applyMfa unpack exportOf) xWritesX0) sc tr sr from sat)
   obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
