@@ -419,4 +419,94 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
       have hge' : ¬ j.val < ws.val.length := by simpa [alloc.vec.Vec.len] using hge
       exact I i hi (by omega) c hic hin
 
+set_option maxHeartbeats 3000000 in
+/-- **BAR-RES-HELD**: after an accepted `finish_barrier`, every result (a node, not `NONE`) is held
+by a register of the state after it. With the term facts among the results (`term_subset`) this is
+`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`. -/
+theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) → Sorted st1.regs.val)
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t := by
+  unfold certcheck_mach.finish_barrier at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
+  try dsimp only at h
+  obtain ⟨bw, hbw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases bw with
+  | false => simp at h
+  | true =>
+  try simp only [↓reduceIte] at h
+  obtain ⟨⟨ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if ok1 = true then _ else _) = ok (true, ar', st', cur') at h
+  split at h
+  · rename_i hok1
+    subst hok1
+    change (if k = results.len then _ else _) = ok (true, ar', st', cur') at h
+    split at h
+    · rename_i hk
+      try dsimp only at h
+      obtain ⟨⟨o, ar1, st1⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+      have bind := FinishBarrier.loop0_spec h0
+      have used := loop0_used h0
+      cases o with
+      | none =>
+        have e := Result.ok_injective h
+        simp at e
+      | some c =>
+        try dsimp only at h
+        obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨ar2, st3, ok2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl, -⟩ := e
+        have hiv : (UScalar.cast .Usize step).val = step.val := by simp
+        have hidx : s.steps.val[step.val]? = some stp := by
+          have hiv' : i.val = step.val := by
+            rw [← hiv]
+            first
+              | (cases hi; rfl)
+              | (simp only [lift, ok.injEq] at hi; rw [hi])
+              | (simp at hi; rw [hi])
+              | (simp at hi; rw [← hi])
+          rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
+        have srt1 := sorted stp c ar1 st1 _ hidx hg
+        obtain ⟨ie, ve, hie, hve, est2⟩ := FinishBarrier.new_epoch_eq hst2
+        have hs0 : Sorted ({ st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v,
+            mem_facts := alloc.vec.Vec.len c } : MState).regs.val := by
+          show Sorted st2.regs.val
+          rw [est2]; exact srt1
+        have wok := barrier_writes_ok_spec hbw
+        obtain ⟨len, -, -, all⟩ := bind
+        have uniq : ∀ i (hi : i < ws.val.length) c, ws.val[i].loc = .Reg c →
+            ∀ j (hj : j < ws.val.length), j < i → ws.val[j].loc ≠ .Reg c := by
+          intro i hi c hc j hj hji
+          have hi' : i < stp.writes.val.length := len ▸ hi
+          have hj' : j < stp.writes.val.length := len ▸ hj
+          rw [(all i hi hi').1] at hc
+          rw [(all j hj hj').1]
+          exact (wok i hi').2 c hc j hj' hji
+        have held := loop2_held hs0 uniq h2 rfl
+        intro t ht
+        obtain ⟨m, hm, rfl⟩ := List.getElem_of_mem ht
+        have hkv : k.val = results.val.length := by rw [hk]; simp [Slice.len]
+        obtain ⟨j, hj, hjv⟩ := used m hm (by omega)
+        have hj' : j < stp.writes.val.length := len ▸ hj
+        have hne : ws.val[j].val ≠ ssa_sym.sym.NONE := by
+          rw [hjv]; exact nonNone _ (List.getElem_mem hm)
+        have hne' : stp.writes.val[j].val ≠ ssa_sym.sym.NONE := fun h0 => hne ((all j hj hj').2.1 h0)
+        obtain ⟨cr, hc⟩ := (wok j hj').1 hne'
+        have hcw : ws.val[j].loc = .Reg cr := by rw [(all j hj hj').1]; exact hc
+        obtain ⟨e, he, -, h2e⟩ := held j hj cr hcw hne
+        exact ⟨e, he, UScalar.eq_of_val_eq (by rw [h2e, hjv])⟩
+    · have e := Result.ok_injective h
+      simp at e
+  · have e := Result.ok_injective h
+    simp at e
+
 end BeamcProofs.CertCheck.BarResHeld
