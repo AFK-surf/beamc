@@ -2626,8 +2626,8 @@ pub struct NarrowReport {
 
 /// More than `u32::MAX` instructions.
 pub const NARROW_MOD_CODE_LEN: u8 = 1;
-/// An instruction outside every function range outside the narrow fragment, or falling
-/// through into a label there.
+/// An instruction outside every function range that fails one of the function-level checks
+/// (`NARROW_FN_*`) there.
 pub const NARROW_MOD_CODE: u8 = 2;
 /// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
 pub const NARROW_MOD_NAME: u8 = 4;
@@ -2638,6 +2638,9 @@ pub const NARROW_MOD_ATOMS: u8 = 8;
 pub const NARROW_MOD_TABLES: u8 = 16;
 /// The function ranges cannot be cut (`scan_functions` fails).
 pub const NARROW_MOD_SCAN: u8 = 32;
+/// A literal of the module's literal table outside `record_free` / `literal_shapes`
+/// (`module_literals_keys_narrow`'s table half, `first_wide_literal_module`).
+pub const NARROW_MOD_LITERALS: u8 = 64;
 /// An instruction of the function outside the narrow fragment (`narrow_instr`).
 pub const NARROW_FN_INSTR: u8 = 1;
 /// Retired: `check_narrow` admits a fallthrough into a label (the lift hop covers it,
@@ -2648,6 +2651,40 @@ pub const NARROW_FN_FALLTHROUGH: u8 = 2;
 pub const NARROW_FN_RANGE: u8 = 4;
 /// An instruction of the function outside `registers_narrow` (`first_wide_register_module`).
 pub const NARROW_FN_REGS: u8 = 8;
+/// An instruction of the function outside `first_wide_literal_module`'s instruction checks: a
+/// select key outside small integers and atoms (`select_keys_narrow`), an `is_tagged_tuple` arity
+/// beyond `u32` (`tagged_arity_narrow`), or a label naming a try landing other than from `try` /
+/// `jump`, a `try` naming a non-landing, a `try_case` opening none (`module_labels_not_try`).
+pub const NARROW_FN_LITERAL: u8 = 16;
+
+/// Whether some literal of `m`'s literal table is outside `record_free` / `literal_shapes`
+/// (the table half of `module_literals_keys_narrow`; an undecodable literal passes, as there).
+fn literal_table_wide(m: &BeamModule) -> bool {
+    let mut wide = false;
+    let mut l = 0;
+    while l < m.literals.len() {
+        let ok = match decode_etf(&m.literals[l]) {
+            Ok(t) => record_free(&t) && literal_shapes(&t),
+            Err(_) => true,
+        };
+        if !ok {
+            wide = true;
+        }
+        l += 1;
+    }
+    wide
+}
+
+/// Whether instruction `k` of `m` passes the instruction half of `first_wide_literal_module`
+/// (`select_keys_narrow`, `tagged_arity_narrow`, and `module_labels_not_try`'s per-instruction
+/// checks against the module's try landings `landing`).
+fn literal_instr_narrow(landing: &[bool], code: &[crate::beam::BeamInstr], k: usize) -> bool {
+    select_keys_narrow(&code[k])
+        && tagged_arity_narrow(&code[k])
+        && labels_not_try(landing, &code[k])
+        && try_label_case(landing, &code[k])
+        && try_case_at_landing(code, k)
+}
 
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
@@ -2664,6 +2701,9 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     }
     if !tables_narrow(m) || module_from(&prog.modules, i + 1, i) {
         bits |= NARROW_MOD_TABLES;
+    }
+    if literal_table_wide(m) {
+        bits |= NARROW_MOD_LITERALS;
     }
     let mut out: Vec<(usize, u8)> = Vec::new();
     match scan_functions(m) {
@@ -2683,6 +2723,7 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 f += 1;
             }
             let code = &m.code;
+            let landing = try_landings(m);
             // `r`: the range holding instruction `k` (`fns.len()` before the first one).
             let mut r = fns.len();
             let mut k = 0;
@@ -2697,6 +2738,9 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 }
                 if !registers_narrow(&code[k]) {
                     kb |= NARROW_FN_REGS;
+                }
+                if !literal_instr_narrow(&landing, code, k) {
+                    kb |= NARROW_FN_LITERAL;
                 }
                 if kb != 0 {
                     if r < out.len() {
