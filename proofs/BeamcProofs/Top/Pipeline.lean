@@ -104,6 +104,17 @@ theorem certifiedMode_lowerRt :
     BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
   decide
 
+/-- **A certified build mode**: the two tests a run's stages make of the mode outside the selection
+check (`compile_program_with`'s `mode & CERTIFIED`, `lower_program_mode`'s `mode & CERTIFIED`).
+`certifiedMode` (strict selection check) and the CUT mode (`Top/CutStmt.lean`, Route B's check) are
+both; every front-end fact of a run reads the mode only through these, and the selection facts it
+reads are given at either check (`ImageFuns.sel_header`). -/
+class CertMode (mode : Std.U64) : Prop where
+  certified : certified mode = true
+  lowerRt : mode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64
+
+instance : CertMode certifiedMode := ⟨certified_certifiedMode, certifiedMode_lowerRt⟩
+
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
