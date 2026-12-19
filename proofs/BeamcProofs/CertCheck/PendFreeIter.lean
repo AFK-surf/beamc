@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CovIter
 import BeamcProofs.CertCheck.PendFree
+import BeamcProofs.CertCheck.CutInvStep
 
 /-! # A silent walk step keeps `PendFree` (LV, BAR-RES-REPR, `CutWalk.PendFreeIter`)
 
@@ -46,5 +47,15 @@ theorem pendFree_iterRun (R : Reads) {s : opt_verify.seg.Segment} {choices : Sli
     (fun k ro ke rm hk => by rw [hk] at rk; simp at rk)
   refine ⟨cov_step_run R s choices stp h' hstp (fun _ => ba) pf.1 swf bmt, fun p hp => ?_⟩
   exact (pf.2 p hp).mono ⟨g.1, g.2⟩
+
+private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
+
+/-- **`CutWalk.PendFreeIter` holds** (LV, PEND-FREE under CUT-P-STEP-HOP): the hop's `StepPrem`
+gives the step's `check_segment` facts, `pendFree_iterRun` the rest. -/
+theorem pendFree_iter {World : Type} (X : BeamcProofs.CertCheck.CutWalk.CutCtx World) :
+    BeamcProofs.CertCheck.CutWalk.PendFreeIter X := by
+  intro pi ci ar0 w0 i hpc hs y psT lits y' _ _ hi σt σt' W Zn cm ma hop hr' ba pf
+  obtain ⟨⟨Zn', stp, ma', pin, pin', p, -⟩⟩ := hop
+  exact pendFree_iterRun reads0 hi hr' p.hstp p.swf p.bmt ba pf
 
 end BeamcProofs.CertCheck.PendFreeIter
