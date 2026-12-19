@@ -486,7 +486,7 @@ theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.
   rw [e, Option.map_eq_some_iff] at h
   obtain ⟨i, hi, rfl⟩ := h
   unfold lowerNifStart at hi
-  simp only [bind, Option.bind, pure] at hi
+  simp only [_root_.bind, Option.bind, pure] at hi
   repeat' split at hi
   all_goals first
     | (cases hi; exact ⟨_, _, _, rfl⟩)
@@ -511,7 +511,7 @@ theorem lowers_nifStart : LowersOk LiftAdmit.specNifStart := by
     simp only [LiftGuard.lowerSource, ref, Option.some.injEq] at lowered
     subst lowered
     obtain ⟨m, f, a, rfl⟩ := lowered_nif_start op shape ref
-  exact ⟨_, rfl, .nifStart _ _ _⟩
+    exact ⟨_, rfl, .nifStart _ _ _⟩
 
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
