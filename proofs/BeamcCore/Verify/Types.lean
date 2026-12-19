@@ -317,6 +317,13 @@ structure encode.verify.lits.Areas where
   ro : alloc.vec.Vec Std.U64
   storage : alloc.vec.Vec encode.verify.lits.Word
 
+/-- [beamc_core::encode::verify::lits::Decoded]
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+structure encode.verify.lits.Decoded where
+  areas : encode.verify.lits.Areas
+  header : Std.Usize
+  header_size : Std.Usize
+
 /-- [beamc_core::encode::verify::lits::Check]
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 structure encode.verify.lits.Check where
@@ -406,6 +413,46 @@ structure encode.verify.objfile.ElfHits where
   others : Std.Usize
   shndx : Std.Usize
   value : Std.Usize
+
+/-- [beamc_core::encode::verify::objfile::ElfSecs]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+structure encode.verify.objfile.ElfSecs where
+  text : Std.Usize
+  rodata : Std.Usize
+  relro : Std.Usize
+  rela_text : Std.Usize
+  rela_relro : Std.Usize
+  bss : Std.Usize
+  symtab : Std.Usize
+
+/-- [beamc_core::encode::verify::objfile::ElfSyms]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+structure encode.verify.objfile.ElfSyms where
+  names : alloc.vec.Vec String
+  kept : alloc.vec.Vec Bool
+  defined : alloc.vec.Vec encode.DefinedSymbol
+
+/-- [beamc_core::encode::verify::objfile::ObjView]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
+    Visibility: public -/
+structure encode.verify.objfile.ObjView where
+  data : encode.CompiledProgram
+  outside : alloc.vec.Vec String
+
+/-- [beamc_core::encode::verify::objlits::LitAt]
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+structure encode.verify.objlits.LitAt where
+  «section» : encode.SymSection
+  offset : Std.U32
+
+/-- [beamc_core::encode::verify::objlits::LitSnapshot]
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs'
+    Visibility: public -/
+structure encode.verify.objlits.LitSnapshot where
+  areas : encode.verify.lits.Areas
+  header_size : Std.Usize
+  literal_bss_size : Std.U32
+  places : alloc.vec.Vec (Option encode.verify.objlits.LitAt)
 
 /-- [beamc_core::encode::verify::objtab::Row]
     Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
