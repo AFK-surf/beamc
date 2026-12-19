@@ -96,7 +96,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
       (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (IsParam ps)))
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
   have fa' := fa
-  obtain ⟨wf, fu, no, sm⟩ := fa'
+  obtain ⟨wf, fu, no, sm, -⟩ := fa'
   have regs := es.regs no
   -- the start facts: `[ctx + off]` holds the parameter's word (`hwc`)
   have pv := boot_pathVal wf fu opq ρ φ w d flv (bootLive (wArena ar) (IsParam ps)) (boot_hv hvn hP)

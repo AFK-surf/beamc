@@ -241,12 +241,12 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     (mach : GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
     CohAt Zn' R' hv' lits (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
   obtain ⟨E0, fv, live', ag, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
-    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc opq cv lt ll vw
+    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he

@@ -56,7 +56,7 @@ theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
     CohAt Zn R hv lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
   obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, -⟩ := cohMove R hc ba bm rb ss wf fu opq no sm nnv
   have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
@@ -113,7 +113,7 @@ theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧
       (∀ i, i < ar.nodes.val.length → E'.valNode i = E.valNode i) ∧
       (∀ k v, E.csr k = some v → E'.csr k = some v) := by
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have ss : SStep (ar, st) (ar', st) :=
     sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g) rfl
   obtain ⟨h1, h2, h3, h3v, h4, h5⟩ := cohMove_ex R hc ia.1 ia.2.1 ia.2.2 ss wf fu opq no sm hnv

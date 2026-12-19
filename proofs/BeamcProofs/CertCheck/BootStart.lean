@@ -127,7 +127,7 @@ theorem boot_cohAtE {Zn : BeamcProofs.CertCheck.Region.Zones}
         ρb (wArena ar) E ρ φ w d flv st.mem.val[j].2.2.val) :
     BeamcProofs.CertCheck.CutWalk.CohAtE Zn R lits (ar, st) (Eb (wArena ar) E ρ φ w d flv L)
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have pv := boot_pathVal wf fu opq ρ φ w d flv L hnv
   have fv := extend_flagsVal (fv := bootFv (wArena ar) w d) (flv := flv) (E := E) wf opq
     (List.nil_prefix) rfl (flagsVal_nil ρ φ)
