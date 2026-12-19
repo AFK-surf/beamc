@@ -70,6 +70,11 @@ theorem callSite_step {s : State W} {tr : Trace} {s₁ : State W} (site : CallSi
     · simp [MachEv.AbiTable.calleeAt, hop] at hc
   | callFunc => exact ⟨rfl, _, rfl⟩
   | callInd => exact ⟨rfl, _, rfl⟩
+  | callXret _ hop' hx hnone =>
+    exfalso
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, hfn⟩
+    · rw [hop] at hop'; cases hop'
+    · rw [hop] at hop'; cases hop'; exact hfn (by rw [hx]; exact hnone)
   | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, -⟩ <;> simp_all
 
 /-- **What an edge does to the frames**: keeps them, pushes one, pops the top one (resuming at its
