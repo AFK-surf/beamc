@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CutHopTgt
+import BeamcProofs.CertCheck.SegprodLabelPos
 import BeamcProofs.Sim.F0.CertPinned
 import BeamcProofs.Sim.MachToIsa.Effects
 
@@ -75,5 +76,24 @@ theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTab
     obtain ⟨-, -, -, -, -, hpc, -⟩ := post
     exact ⟨rfl, rfl, rfl, hpc⟩
   | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+
+/-- **A stepped call at a falling-through op lands at its exit**: from the machine at call `c`'s op,
+one `MachEv` step emits nothing, keeps the function and moves the pc to where `c` leaves the walk
+(`c.exit`, the next op). -/
+theorem land_step {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws))
+    {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hf : prog.funcs[s.func]? = some mf.ops.val) (hpc : s.m.pc = c.pos.val) (ha : AdvOp c.op = true) :
+    c.exit = some (c.pos.val + 1, c.sp') ∧ tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧
+      s'.m.pc = c.pos.val + 1 := by
+  have hop := SegprodTrace.call_opAt c hf hpc
+  obtain ⟨h1, h2, h3, h4⟩ := mev_adv h hop ha
+  refine ⟨?_, h1, h2, h3, by rw [h4, hpc]⟩
+  unfold SegprodTrace.Call.exit
+  rw [hr]
 
 end BeamcProofs.CertCheck.SegprodLand
