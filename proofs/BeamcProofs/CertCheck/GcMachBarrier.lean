@@ -178,7 +178,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
-  obtain ⟨wf', fu', no', sm'⟩ := fa
+  obtain ⟨wf', fu', no', sm', -⟩ := fa
   -- the arenas
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
   have pA : arB.nodes.val <+: arA.nodes.val := g12.1
