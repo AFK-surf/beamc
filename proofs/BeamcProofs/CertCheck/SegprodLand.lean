@@ -96,4 +96,30 @@ theorem land_step {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiT
   unfold SegprodTrace.Call.exit
   rw [hr]
 
+/-- **A macro step through a stepped call, machine side**: along a trajectory, from a state whose op
+reaches call `c`'s over absorbed ops at offset `d`, the machine runs the absorbed prefix silently,
+then `c`'s falling-through op, and lands at `c`'s exit (`c.pos + 1`) in the same function, after
+`n + 1` silent steps; the offset was `c.sp` (`d = c.sp`). -/
+theorem macro_land {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (ha : AdvOp c.op = true)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ d = c.sp ∧
+      (st (k + n + 1)).func = (st k).func ∧ (st (k + n + 1)).m.pc = c.pos.val + 1 := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  obtain ⟨-, h1, h2, -, h4⟩ := land_step c hr (step (k + n)) hfunN hpcN ha
+  refine ⟨n, fun j hj => ?_, hd, by rw [h2, hst], h4⟩
+  rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+  · exact hn j hj
+  · exact h1
+
 end BeamcProofs.CertCheck.SegprodLand
