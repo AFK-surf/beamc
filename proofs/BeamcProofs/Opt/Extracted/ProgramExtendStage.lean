@@ -96,7 +96,8 @@ theorem extend_tables (entries : ReferenceExternalEntries core external) (export
     (funsEq : target.funs = source.funs) :
     SroaLock.ExportsRel (CodeRel source) noWrap source.exports target.exports ∧
       SroaLock.FunsRel (CodeRel source) noWrap source.funs target.funs := by
-  refine ⟨fun m n a => ⟨fun pc found => ?_, fun found => ?_, fun found => ?_⟩, fun m i entry found => ?_⟩
+  refine ⟨fun m n a => ⟨fun pc found => ?_, fun found => ?_, fun found => ?_⟩, ⟨fun m i entry found => ?_,
+    by rw [funsEq]⟩⟩
   · rw [exportsEq] at found
     exact ⟨pc, found, ⟨rfl, entry_code lowered (linked_reference_function_entry lowered entries found)⟩, rfl⟩
   · rw [exportsEq] at found; exact found

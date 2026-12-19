@@ -173,9 +173,9 @@ private theorem unwrap_terminal {evs : Trace} (h : ∀ e ∈ evs, e.IsUnwrap) : 
   have := h e he
   cases e <;> simp_all [Event.IsUnwrap]
 
-private theorem local_terminal (funs : FunEntries) (s : State World) (funVal : FullVal)
+private theorem local_terminal {runtime : Runtime World} (funs : FunEntries) (s : State World) (funVal : FullVal)
     (m index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
-    MarksFinal (enterLocalFun funs s funVal m index arity captures args mode) := by
+    MarksFinal (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
   unfold enterLocalFun
   repeat first | rfl | trivial | exact raise_terminal _ _ | split
 
@@ -186,7 +186,6 @@ private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (f
   split
   · have quiet := unwrapApply_events runtime m n args
     cases h : unwrapApply runtime m n args with
-    | stuck => trivial
     | call m' f' xs evs cost =>
       rw [h] at quiet
       exact prepend_terminal (charge_terminal _ _ _)
@@ -223,7 +222,7 @@ private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) 
     · split
       · exact invoke_terminal _ _ _ _ _ _ _ _
       · exact raise_terminal _ _
-    · trivial
+    · exact raise_terminal _ _
   · exact raise_terminal _ _
 
 private theorem wait_terminal (runtime : Runtime World) (s : State World) (resume : Nat)

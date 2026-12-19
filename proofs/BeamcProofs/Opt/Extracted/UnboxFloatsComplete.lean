@@ -1542,8 +1542,20 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
                   · simp only [har, ↓reduceIte] at hstepS hstepT
                     cases hft : target.funs m idx with
                     | none =>
-                      apply retained_stuck runtime env
-                      simp only [hft, TracedStep.prepend] at hstepT; exact hstepT
+                      have hfsNone : source.funs m idx = none := by
+                        cases found : source.funs m idx with
+                        | none => rfl
+                        | some se =>
+                          obtain ⟨te, hte, _⟩ := env.info.funsRelS m idx se found
+                          rw [hft] at hte
+                          cases hte
+                      simp only [hft] at hstepT
+                      simp only [hfsNone] at hstepS
+                      have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
+                      rw [raise_eq_done (s := { s with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                      rw [raise_eq_done (s := { t with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                      simp only [TracedStep.prepend] at hstepS hstepT
+                      exact retained_done runtime env hstepS hstepT rfl
                     | some te =>
                       obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m idx te hft
                       simp only [hfs, hsig] at hstepS
@@ -1568,8 +1580,12 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
                             exact unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
                         exact retained_step_one runtime env hstepS hstepT rfl
                           ⟨hfnFrame, .cons (hmkCont [dst] rfl (by simpa using hdP) (mode := .keep (CoreToFullSsa.slot env.entry dst)) rfl rfl rfl) hrel.stack, rfl⟩
-                      · apply retained_stuck runtime env
-                        simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
+                      · simp only [hsigOk, ↓reduceIte] at hstepS hstepT
+                        have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
+                        rw [raise_eq_done (s := { s with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                        rw [raise_eq_done (s := { t with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                        simp only [TracedStep.prepend] at hstepS hstepT
+                        exact retained_done runtime env hstepS hstepT rfl
                 | exported m n arity =>
                   by_cases har : vals.length = arity
                   · simp only [har, ↓reduceIte] at hstepS hstepT
@@ -1594,8 +1610,12 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
                     simp only [TracedStep.prepend] at hstepS hstepT
                     exact retained_done runtime env hstepS hstepT rfl
                 | legacy _ =>
-                  apply retained_stuck runtime env
-                  simp only [TracedStep.prepend] at hstepT; exact hstepT
+                  have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
+                  dsimp only at hstepS hstepT
+                  rw [raise_eq_done (s := { s with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                  rw [raise_eq_done (s := { t with process := { t.process with reds := (charge runtime.sliceReds t.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                  simp only [TracedStep.prepend] at hstepS hstepT
+                  exact retained_done runtime env hstepS hstepT rfl
               | _ =>
                 have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
                 dsimp only at hstepS hstepT

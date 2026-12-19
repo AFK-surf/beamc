@@ -323,6 +323,30 @@ theorem _root_.BeamcProofs.Spec.Runtime.isApply_false_of_names {runtime : Runtim
     simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
     exact ⟨h.1.1, h.1.2, h.2⟩
 
+/-- **A local fun the image has no code for** (SAFEFROM-ORACLE-STUCK C4): no entry at
+`(modAtom, index)` in the closure table, or one of another signature. Such a fun reaches a process
+only from an oracle answer (an ETF-decoded term, a message). As beamrt's `resolve_local_fun`
+(`crates/beamrt/src/exports.rs:1866-1898`, after its arity check, which the callers make first):
+more than `CTX_X_MAX_ARGS` (256) arguments and captures raise `system_limit`; otherwise, as OTP 29
+`error_handler:undefined_lambda/3`, `{badfun, F}` if the fun's module is loaded
+(`Runtime.moduleLoaded`, R-RT-MODLOADED) and `error:undef` if it is not. beamrt pushes the frame
+`{F, Args, []}` with `undef`; the model keeps no stack trace, as every other `undef` here
+(`invokeResolved`'s `.undefined` arm), so the third component is `.nil`. beamrt checks the 256 bound
+before the code lookup, so a resolved fun would raise `system_limit` too past it; the resolved branch
+omits the check because no fun of a certified image reaches it: a FunT entry's arity is at most 255
+(`DecodeProj.funs_arity_small_of_decoded`), and a resolved fun's arguments and captures are its
+signature, `(arity - num_free, num_free)`. -/
+def unresolvedLocalExc (runtime : Runtime World) (funVal : FullVal) (modAtom : Nat)
+    (args captures : List FullVal) : Exception :=
+  if 256 < args.length + captures.length then ⟨.error, .atom atomSystemLimit, .nil⟩
+  else if runtime.moduleLoaded modAtom then ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
+  else ⟨.error, .atom atomUndef, .nil⟩
+
+/-- **A legacy fun called** (`callFun`, `apply/2`): beamrt has no legacy-fun code and raises
+`{badfun, F}`, as OTP 29 (legacy funs are no longer created, SAFEFROM-ORACLE-STUCK C4). -/
+def legacyFunExc (funVal : FullVal) : Exception :=
+  ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
+
 /-- What a call of `M:F(Args)` resolves to after the apply unwrapping, with the events and
 reductions of the unwrapped levels. -/
 inductive Unwrapped where
@@ -332,15 +356,12 @@ inductive Unwrapped where
   | localFun (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal)
       (evs : Trace) (cost : Nat)
   | raise (exc : Exception) (evs : Trace) (cost : Nat)
-  /-- A legacy fun (as `callFun`). -/
-  | stuck
 
 /-- Prefix the events and reductions of an outer level. -/
 def Unwrapped.after (evs : Trace) (cost : Nat) : Unwrapped → Unwrapped
   | .call m f a e c => .call m f a (evs ++ e) (cost + c)
   | .localFun fv m i n caps a e c => .localFun fv m i n caps a (evs ++ e) (cost + c)
   | .raise x e c => .raise x (evs ++ e) (cost + c)
-  | .stuck => .stuck
 
 /-- beamrt's unwrapping of `erlang:apply/2,3`, as OTP 29.1.2 (`beam_common.c` `apply`,
 `apply_fun`; APPLY-OTP-DIVERGENCE D1 / D2, #1884). An improper argument list is `badarg`. A list of
@@ -378,7 +399,7 @@ def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List F
             else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
           | .fn (.local m index arity) captures =>
             .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 0
-          | .fn (.legacy _) _ => .stuck
+          | .fn (.legacy _) _ => .raise (legacyFunExc funVal) [] 0
           | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 0
         else if xs.length < 1024 then
           match funVal with
@@ -406,7 +427,6 @@ def _root_.BeamcProofs.Spec.Event.IsUnwrap : Event → Prop
 /-- The events an unwrapping emits. -/
 def Unwrapped.events : Unwrapped → Trace
   | .call _ _ _ evs _ | .localFun _ _ _ _ _ _ evs _ | .raise _ evs _ => evs
-  | .stuck => []
 
 theorem Unwrapped.events_after (evs : Trace) (cost : Nat) (u : Unwrapped)
     (h : ∀ e ∈ evs, e.IsUnwrap) (hu : ∀ e ∈ u.events, e.IsUnwrap) :
@@ -438,8 +458,9 @@ def invokeResolved (runtime : Runtime World) (exports : Exports) (s : State Worl
     | .raised exc => next.raise exc
   | .undefined => s.raise ⟨.error, .atom atomUndef, .nil⟩
 
-/-- Entering a local fun with its arguments (`callFun`'s local arm; `apply(Fun, As)`). -/
-def enterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
+/-- Entering a local fun with its arguments (`callFun`'s local arm; `apply(Fun, As)`). A fun with
+no entry of its signature in the image raises `unresolvedLocalExc`. -/
+def enterLocalFun (runtime : Runtime World) (funs : FunEntries) (s : State World) (funVal : FullVal)
     (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   if args.length ≠ arity then
@@ -448,8 +469,8 @@ def enterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
     | some entry =>
       if entry.signature = ⟨arity, captures.length⟩ then
         enterCall s ⟨modAtom, entry.pc⟩ (args ++ captures) mode
-      else .stuck
-    | none => .stuck
+      else s.raise (unresolvedLocalExc runtime funVal modAtom args captures)
+    | none => s.raise (unresolvedLocalExc runtime funVal modAtom args captures)
 
 /-- A call of `M:F(Args)`: `erlang:apply/2,3` unwrapped first (`unwrapApply`), then the
 export table (`invokeResolved`). -/
@@ -464,11 +485,10 @@ def invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntrie
     | .localFun funVal m index arity captures xs evs cost =>
       let (tr, next) := s.charge runtime cost
       TracedStep.prepend tr <| TracedStep.prepend evs <|
-        enterLocalFun funs next funVal m index arity captures xs mode
+        enterLocalFun runtime funs next funVal m index arity captures xs mode
     | .raise exc evs cost =>
       let (tr, next) := s.charge runtime cost
       TracedStep.prepend tr <| TracedStep.prepend evs <| next.raise exc
-    | .stuck => .stuck
   else invokeResolved runtime exports s modAtom funAtom args mode
 
 /-- **`invokeExport` of `erlang:apply/2,3`, unfolded**: the unwrapped levels' charge and events,
@@ -485,11 +505,10 @@ theorem invokeExport_of_apply (runtime : Runtime World) (exports : Exports) (fun
           invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode
       | .localFun funVal m index arity captures xs evs cost =>
         TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
-          enterLocalFun funs (s.charge runtime cost).2 funVal m index arity captures xs mode
+          enterLocalFun runtime funs (s.charge runtime cost).2 funVal m index arity captures xs mode
       | .raise exc evs cost =>
         TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
-          (s.charge runtime cost).2.raise exc
-      | .stuck => .stuck := by
+          (s.charge runtime cost).2.raise exc := by
   simp only [invokeExport, h, ↓reduceIte]
 
 theorem invokeExport_of_not_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
@@ -559,12 +578,12 @@ def callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s
         | some entry =>
           if entry.signature = ⟨arity, captures.length⟩ then
             enterCall next ⟨modAtom, entry.pc⟩ (args ++ captures) mode
-          else .stuck
-        | none => .stuck
+          else next.raise (unresolvedLocalExc runtime funVal modAtom args captures)
+        | none => next.raise (unresolvedLocalExc runtime funVal modAtom args captures)
     | .exported modAtom funAtom arity =>
       if args.length = arity then invokeExport runtime exports funs next modAtom funAtom args mode
       else badArity
-    | .legacy _ => .stuck
+    | .legacy _ => next.raise (legacyFunExc funVal)
   | _ => next.raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
 
 def timeoutValue (runtime : Runtime World) : FullVal → Option (Option Nat)
@@ -845,18 +864,18 @@ theorem plain_invokeResolved (runtime : Runtime World) (exports : Exports) (s : 
     · exact plain_raise { s with process := _ } _ plain
   · exact plain_raise s _ plain
 
-theorem plain_enterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
-    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode)
+theorem plain_enterLocalFun (runtime : Runtime World) (funs : FunEntries) (s : State World)
+    (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode)
     (plain : Plain s.stack) :
-    PlainResult (enterLocalFun funs s funVal modAtom index arity captures args mode) := by
+    PlainResult (enterLocalFun runtime funs s funVal modAtom index arity captures args mode) := by
   unfold enterLocalFun
   split
   · exact plain_raise s _ plain
   · split
     · split
       · exact plain_enterCall s _ _ mode plain
-      · trivial
-    · trivial
+      · exact plain_raise s _ plain
+    · exact plain_raise s _ plain
 
 theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
@@ -876,7 +895,7 @@ theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (funs :
          rw [PlainResult.prepend, PlainResult.prepend]
          first
            | exact plain_invokeResolved runtime exports next _ _ _ mode (stack ▸ plain)
-           | exact plain_enterLocalFun funs next _ _ _ _ _ _ mode (stack ▸ plain)
+           | exact plain_enterLocalFun runtime funs next _ _ _ _ _ _ mode (stack ▸ plain)
            | exact plain_raise next _ (stack ▸ plain))
   · exact plain_invokeResolved runtime exports s _ _ args mode plain
 
@@ -936,12 +955,12 @@ theorem plain_callFun (runtime : Runtime World) (exports : Exports) (funs : FunE
       · split
         · split
           · exact plain_enterCall next _ _ mode plain'
-          · trivial
-        · trivial
+          · exact plain_raise next _ plain'
+        · exact plain_raise next _ plain'
     · split
       · exact plain_invokeExport runtime exports funs next _ _ args mode plain'
       · exact plain_raise next _ plain'
-    · trivial
+    · exact plain_raise next _ plain'
   · exact plain_raise next _ plain'
 
 theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat)

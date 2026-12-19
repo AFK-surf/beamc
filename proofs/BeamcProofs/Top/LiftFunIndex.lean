@@ -78,4 +78,51 @@ theorem funIndex_local_callee {plan : ssa.program.LiftPlan} {k : Nat} {m : beamc
     | exact ⟨fe', by simpa using hit, rfl⟩
     | (simp only [Option.pure_def, Option.some.injEq]; exact ⟨fe', hit, rfl⟩)
 
+private theorem find?_first {α} {l : List α} {p : α → Bool} {b : α} (h : l.find? p = some b) :
+    ∃ k : Nat, l[k]? = some b ∧ p b = true ∧ ∀ j < k, ∀ x, l[j]? = some x → p x = false := by
+  induction l with
+  | nil => simp at h
+  | cons x xs ih =>
+    cases hx : p x with
+    | true =>
+      simp only [List.find?, hx, Option.some.injEq] at h
+      subst h
+      exact ⟨0, rfl, hx, fun j hj => absurd hj (Nat.not_lt_zero _)⟩
+    | false =>
+      simp only [List.find?, hx] at h
+      obtain ⟨k, hk, hb, hfirst⟩ := ih h
+      refine ⟨k + 1, by simpa using hk, hb, fun j hj y hy => ?_⟩
+      cases j with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hy
+        subst hy; exact hx
+      | succ j => exact hfirst j (by omega) y (by simpa using hy)
+
+/-- `funIndexOf` read back: the first module of the plan with the atom, and a FunT entry of it whose
+label the module's `label_func` maps to the function. -/
+theorem funIndexOf_some {plan : BeamcCore.Lift.ssa.program.LiftPlan} {a id index free : Nat}
+    (h : funIndexOf plan a id = some (index, free)) :
+    ∃ (k : Nat) (m : beamc_core.beam.BeamModule) (mc : BeamcCore.Opt.ssa.program.ModCtx),
+      (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (m, mc) ∧ mc.mod_atom.val = a ∧
+      (∀ j < k, ∀ m' mc', (plan.prog.modules.val.zip plan.ctx.mods.val)[j]? = some (m', mc') →
+        mc'.mod_atom.val ≠ mc.mod_atom.val) ∧
+      ∃ fe ∈ m.funs.val, ∃ callee : Std.U32, mc.label_func.val[fe.label.val]? = some callee ∧
+        callee.val = id ∧ fe.index.val = index ∧ fe.num_free.val = free := by
+  unfold LiftFunIndex.funIndexOf at h
+  simp only [Option.bind_eq_bind] at h
+  obtain ⟨⟨m, mc⟩, hp, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  obtain ⟨fe, hfe, h⟩ := Option.bind_eq_some_iff.mp h
+  simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨k, hk, hmod, hfirst⟩ := find?_first hp
+  simp only [decide_eq_true_eq] at hmod
+  have member := List.mem_of_find?_eq_some hfe
+  have test := List.find?_some hfe
+  simp only [decide_eq_true_eq] at test
+  obtain ⟨callee, at', same⟩ := Option.map_eq_some_iff.mp test
+  refine ⟨k, m, mc, hk, hmod, fun j hj m' mc' hj' => ?_, fe, member, callee, at', same, h.1, h.2⟩
+  have := hfirst j hj (m', mc') hj'
+  simp only [decide_eq_false_iff_not] at this
+  rw [hmod]; exact this
+
 end BeamcProofs.Top.LiftFunIndex

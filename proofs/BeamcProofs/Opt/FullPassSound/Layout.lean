@@ -445,23 +445,26 @@ theorem PcLayout.invokeResolved (layout : PcLayout) (runtime : Runtime World) (e
 
 /-- Entering a local fun (`apply(Fun, As)` after unwrapping) moves the callee's PC and keeps the
 arity and signature checks. -/
-theorem PcLayout.enterLocalFun (layout : PcLayout) (funs : FunEntries) (state : State World)
+theorem PcLayout.enterLocalFun (layout : PcLayout) (runtime : Runtime World) (funs : FunEntries) (state : State World)
     (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode)
     (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
-    FullMachine.enterLocalFun (layout.closures funs) (layout.state state) funVal modAtom index arity
+    FullMachine.enterLocalFun runtime (layout.closures funs) (layout.state state) funVal modAtom index arity
       captures args mode =
-    layout.result (FullMachine.enterLocalFun funs state funVal modAtom index arity captures args mode) := by
+    layout.result (FullMachine.enterLocalFun runtime funs state funVal modAtom index arity captures args mode) := by
   by_cases count : args.length = arity
   · simp only [FullMachine.enterLocalFun, count, ne_eq, not_true_eq_false, ite_false]
     cases found : funs modAtom index with
-    | none => simp only [PcLayout.closures, found, Option.map_none, PcLayout.result]
+    | none =>
+      simp only [PcLayout.closures, found, Option.map_none]
+      exact layout.raise state _
     | some entry =>
       simp only [PcLayout.closures, found, Option.map_some]
       by_cases signature : entry.signature = ⟨arity, captures.length⟩
       · simp only [signature, ite_true]
         exact layout.enterCall state ⟨modAtom, entry.pc⟩ (args ++ captures) mode adjacent
-      · simp only [signature, ite_false, PcLayout.result]
+      · simp only [signature, ite_false]
+        exact layout.raise state _
   · simp only [FullMachine.enterLocalFun, count, ne_eq, not_false_eq_true, ite_true]
     exact layout.raise state _
 
@@ -478,7 +481,6 @@ theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exp
   unfold FullMachine.invokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => rfl
     | call m f xs evs cost =>
       let charged := (state.charge runtime cost).2
       let trace := (state.charge runtime cost).1
@@ -491,12 +493,12 @@ theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exp
       let charged := (state.charge runtime cost).2
       let trace := (state.charge runtime cost).1
       change TracedStep.prepend trace (TracedStep.prepend evs
-          (FullMachine.enterLocalFun (layout.closures funs) (layout.state charged) funVal m index arity
+          (FullMachine.enterLocalFun runtime (layout.closures funs) (layout.state charged) funVal m index arity
             captures xs mode)) =
         layout.result (TracedStep.prepend trace (TracedStep.prepend evs
-          (FullMachine.enterLocalFun funs charged funVal m index arity captures xs mode)))
+          (FullMachine.enterLocalFun runtime funs charged funVal m index arity captures xs mode)))
       rw [layout.prepend, layout.prepend,
-        layout.enterLocalFun funs charged funVal m index arity captures xs mode adjacent]
+        layout.enterLocalFun runtime funs charged funVal m index arity captures xs mode adjacent]
     | raise exc evs cost =>
       let charged := (state.charge runtime cost).2
       let trace := (state.charge runtime cost).1
@@ -565,7 +567,7 @@ theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : 
     rw [layout.prepend]
     apply congrArg (TracedStep.prepend [.evFunCall target args])
     cases target with
-    | legacy _ => rfl
+    | legacy _ => exact layout.raise charged _
     | exported modAtom funAtom arity =>
       by_cases count : args.length = arity
       · simp only [count, ite_true]
@@ -576,13 +578,16 @@ theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : 
       by_cases count : args.length = arity
       · simp only [count, ne_eq, not_true_eq_false, ite_false]
         cases found : funs modAtom index with
-        | none => simp only [PcLayout.closures, found, Option.map_none, PcLayout.result]
+        | none =>
+          simp only [PcLayout.closures, found, Option.map_none]
+          exact layout.raise charged _
         | some entry =>
           simp only [PcLayout.closures, found, Option.map_some]
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
           · simp only [signature, ite_true]
             exact layout.enterCall charged ⟨modAtom, entry.pc⟩ (args ++ captures) mode adjacent
-          · simp only [signature, ite_false, PcLayout.result]
+          · simp only [signature, ite_false]
+            exact layout.raise charged _
       · simp only [count, ne_eq, not_false_eq_true, ite_true]
         exact layout.raise charged _
 

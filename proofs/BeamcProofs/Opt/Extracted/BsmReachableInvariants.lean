@@ -191,14 +191,13 @@ private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Export
         · split at h
           · unfold enterCall at h
             cases mode <;> simp only at h <;> cases h <;> exact chargeHeap cost
-          · cases h
-        · cases h
+          · rw [raise_heap_eq h, chargeHeap]
+        · rw [raise_heap_eq h, chargeHeap]
     | raise exc evs cost =>
       rw [hu] at h
       obtain ⟨_, h⟩ := prepend_next_eq h
       obtain ⟨_, h⟩ := prepend_next_eq h
       rw [raise_heap_eq h, chargeHeap]
-    | stuck => rw [hu] at h; cases h
 
 /-- Every continuing control step preserves or grows `process.heap.size`. -/
 theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State World} {tr : Trace}
@@ -290,12 +289,12 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
         · have heq := raise_heap_eq h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
         · cases hp : p.funs m i with
-          | none => rw [hp] at h2; cases h2
+          | none => rw [hp] at h2; have heq := raise_heap_eq h2; exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
           | some fe =>
             rw [hp] at h2; dsimp only at h2
             split at h2
             · unfold enterCall at h2; cases mode <;> simp only at h2 <;> cases h2 <;> exact Nat.le_refl _
-            · cases h2
+            · have heq := raise_heap_eq h2; exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
       | exported m n a =>
         dsimp only at h2
         split at h2
@@ -303,7 +302,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
         · have heq := raise_heap_eq h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-      | legacy _ => cases h2
+      | legacy _ => have heq := raise_heap_eq h2; exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
     | _ =>
       dsimp only at h1
       have heq := raise_heap_eq h1
@@ -1528,7 +1527,6 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
       obtain ⟨_, hie⟩ := prepend_next_eq hie
       have hinvCh := hinv.charge runtime cost
       exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers hie)
-    | stuck => rw [hu] at hie; cases hie
     | localFun funVal m' index arity captures xs evs cost =>
       rw [hu] at hie
       obtain ⟨_, hie⟩ := prepend_next_eq hie
@@ -1540,7 +1538,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
       · rename_i hneArity
         have harity : xs.length = arity := by omega
         cases hfn : source.funs m' index with
-        | none => rw [hfn] at hie; cases hie
+        | none => rw [hfn] at hie; exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers hie)
         | some fe =>
           rw [hfn] at hie; dsimp only at hie
           split at hie
@@ -1553,7 +1551,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
               have haEq : fe.signature.arity = arity := congrArg FunSignature.arity hsig
               have hcEq : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
               exact ⟨hpc0, by rw [List.length_append, harity, ← haEq, ← hcEq]; exact hlenFe⟩
-          · cases hie
+          · exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers hie)
 
 /-- Helper: `execEdge` on a `Jump` or `Branch` edge from block `b` to `dst` preserves
 `SourceReachableInv` (using `BsmContexts.context_phi_predecessors` for `FrameContextInv`
@@ -2031,7 +2029,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                 · rename_i hneArity
                   have harity : vals.length = a := by omega
                   cases hfn : source.funs m i with
-                  | none => rw [hfn] at h2; cases h2
+                  | none => rw [hfn] at h2; exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
                   | some fe =>
                     rw [hfn] at h2; dsimp only at h2
                     split at h2
@@ -2047,14 +2045,14 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                         have haEq : fe.signature.arity = a := congrArg FunSignature.arity hsig
                         have hcEq : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
                         exact ⟨hpc0, by rw [List.length_append, harity, ← haEq, ← hcEq]; exact hlenFe⟩
-                    · cases h2
+                    · exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
               | exported m n a =>
                 dsimp only at h2
                 split at h2
                 · exact sourceReachableInv_of_invokeExport lay hswf hinvCh hblk hpc hctx hdef
                     (fun _ => ⟨hrowLt, hinsAt, hneStart, fun _ hEq => (by cases hEq; simp [hdEq]), fun _ hc => (by cases hc)⟩) h2
                 · exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
-              | legacy _ => cases h2
+              | legacy _ => exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
             | _ =>
               dsimp only at h1
               exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h1)
@@ -2234,7 +2232,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
               · rename_i hneArity
                 have harity : vals.length = a := by omega
                 cases hfn : source.funs m i with
-                | none => rw [hfn] at h2; cases h2
+                | none => rw [hfn] at h2; exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
                 | some fe =>
                   rw [hfn] at h2; dsimp only at h2
                   split at h2
@@ -2245,14 +2243,14 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                     have haEq : fe.signature.arity = a := congrArg FunSignature.arity hsig
                     have hcEq : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
                     exact ⟨hpc0, by rw [List.length_append, harity, ← haEq, ← hcEq]; exact hlenFe⟩
-                  · cases h2
+                  · exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
             | exported m n a =>
               dsimp only at h2
               split at h2
               · exact sourceReachableInv_of_invokeExport lay hswf hinvCh hblk hpc hctx hdef
                   (ins := .Line 0#u32) (fun hc => absurd rfl hc) h2
               · exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
-            | legacy _ => cases h2
+            | legacy _ => exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h2)
           | _ =>
             dsimp only at h1
             exact False.elim (raise_empty_not_next hinvCh.frameHandlers hinvCh.stackHandlers h1)

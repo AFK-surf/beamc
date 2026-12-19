@@ -61,15 +61,34 @@ theorem resolution_transfer {World : Type} {runtime : Runtime World} {srcExports
   | badApply _ => cases hOut
   | badFun _ => cases hOut
   | badArity _ => cases hOut
+  | unresolvedLocal _ => cases hOut
+  | legacyFun => cases hOut
   | appliedUnwrap _ _ => cases hOut
   | closureUnwrap _ _ => cases hOut
+
+/-- **A closure the source cannot resolve, the target cannot either** (SAFEFROM-ORACLE-STUCK C4):
+every target entry has a source entry of the same signature. -/
+theorem missing_transfer {srcFuns tgtFuns : FunEntries} {m index : Nat} {sig : FunSignature}
+    (reverse : ∀ m index e', tgtFuns m index = some e' →
+      ∃ e, srcFuns m index = some e ∧ e.signature = e'.signature)
+    (missing : ∀ pc, srcFuns m index ≠ some ⟨pc, sig⟩) : ∀ pc, tgtFuns m index ≠ some ⟨pc, sig⟩ := by
+  intro pc found
+  obtain ⟨e, src, same⟩ := reverse m index _ found
+  apply missing e.pc
+  rw [src]
+  cases e
+  simp only at same
+  rw [same]
 
 /-- **A faulting call faults alike on the target**: the faults depend only on the callee's shape, the
 arity, and whether the export table names the key (`classify`). -/
 theorem resolution_transfer_fault {World : Type} {runtime : Runtime World} {srcExports tgtExports : Exports} {srcFuns tgtFuns : FunEntries}
     {values : List FullVal} {callee : LiftIndirect.Callee} {exc : Exception}
     (source : LiftIndirect.Resolution runtime srcExports srcFuns values callee (.fault exc))
-    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a)
+    (reverse : ∀ m index e', tgtFuns m index = some e' →
+      ∃ e, srcFuns m index = some e ∧ e.signature = e'.signature)
+    :
     LiftIndirect.Resolution runtime tgtExports tgtFuns values callee (.fault exc) := by
   have undefined : ∀ m f a, srcExports m f a = .undefined → tgtExports m f a = .undefined := by
     intro m f a found
@@ -89,6 +108,8 @@ theorem resolution_transfer_fault {World : Type} {runtime : Runtime World} {srcE
   | badApply shape => cases hOut; exact .badApply shape
   | badFun shape => cases hOut; exact .badFun shape
   | badArity mismatch => cases hOut; exact .badArity mismatch
+  | unresolvedLocal missing => cases hOut; exact .unresolvedLocal (missing_transfer reverse missing)
+  | legacyFun => cases hOut; exact .legacyFun
   | appliedUnwrap _ _ => cases hOut
   | closureUnwrap _ _ => cases hOut
 
@@ -136,7 +157,10 @@ theorem unwraps_transfer_other {World : Type} {runtime : Runtime World} {srcExpo
     {srcFuns tgtFuns : FunEntries} {m f cost : Nat} {values : List FullVal} {evs : Trace}
     {inner : LiftIndirect.Outcome} (notEnter : ∀ point args, inner ≠ .enter point args)
     (source : LiftIndirect.Unwraps runtime srcExports srcFuns m f values cost evs inner)
-    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a)
+    (reverse : ∀ m index e', tgtFuns m index = some e' →
+      ∃ e, srcFuns m index = some e ∧ e.signature = e'.signature)
+    :
     LiftIndirect.Unwraps runtime tgtExports tgtFuns m f values cost evs inner := by
   cases source with
   | function _ _ => exact absurd rfl (notEnter _ _)
@@ -147,6 +171,8 @@ theorem unwraps_transfer_other {World : Type} {runtime : Runtime World} {srcExpo
   | localEntry _ _ _ _ => exact absurd rfl (notEnter _ _)
   | localBadArity unwrapped arity => exact .localBadArity unwrapped arity
   | raise unwrapped => exact .raise unwrapped
+  | localUnresolved unwrapped arity missing =>
+    exact .localUnresolved unwrapped arity (missing_transfer reverse missing)
 
 /-- An unwrapped entry is an entry on the target too, in the same module with the same arguments. -/
 theorem unwraps_transfer_enter {World : Type} {runtime : Runtime World} {srcExports tgtExports : Exports}
@@ -172,6 +198,7 @@ theorem unwraps_transfer_enter {World : Type} {runtime : Runtime World} {srcExpo
     exact ⟨⟨_, e.pc⟩, rfl, .localEntry unwrapped arity target (same.trans sig)⟩
   | localBadArity _ _ => cases hOut
   | raise _ => cases hOut
+  | localUnresolved _ _ _ => cases hOut
 
 /-- `resolution_transfer` for a call unwrapped as `erlang:apply/2,3` into a builtin or a fault. -/
 theorem resolution_transfer_unwrapped_other {World : Type} {runtime : Runtime World}
@@ -179,14 +206,17 @@ theorem resolution_transfer_unwrapped_other {World : Type} {runtime : Runtime Wo
     {callee : LiftIndirect.Callee} {cost : Nat} {evs : Trace} {inner : LiftIndirect.Outcome}
     (notEnter : ∀ point args, inner ≠ .enter point args)
     (source : LiftIndirect.Resolution runtime srcExports srcFuns values callee (.unwrapped cost evs inner))
-    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a)
+    (reverse : ∀ m index e', tgtFuns m index = some e' →
+      ∃ e, srcFuns m index = some e ∧ e.signature = e'.signature)
+    :
     LiftIndirect.Resolution runtime tgtExports tgtFuns values callee (.unwrapped cost evs inner) := by
   generalize hOut : (LiftIndirect.Outcome.unwrapped cost evs inner) = out at source
   cases source with
   | appliedUnwrap isApply unwraps =>
-    cases hOut; exact .appliedUnwrap isApply (unwraps_transfer_other notEnter unwraps classes)
+    cases hOut; exact .appliedUnwrap isApply (unwraps_transfer_other notEnter unwraps classes reverse)
   | closureUnwrap isApply unwraps =>
-    cases hOut; exact .closureUnwrap isApply (unwraps_transfer_other notEnter unwraps classes)
+    cases hOut; exact .closureUnwrap isApply (unwraps_transfer_other notEnter unwraps classes reverse)
   | applyEntry _ _ => cases hOut
   | localEntry _ => cases hOut
   | exportEntry _ _ => cases hOut
@@ -195,6 +225,8 @@ theorem resolution_transfer_unwrapped_other {World : Type} {runtime : Runtime Wo
   | badApply _ => cases hOut
   | badFun _ => cases hOut
   | badArity _ => cases hOut
+  | unresolvedLocal _ => cases hOut
+  | legacyFun => cases hOut
 
 /-- `resolution_transfer` for a call unwrapped as `erlang:apply/2,3` into an entry. -/
 theorem resolution_transfer_unwrapped_enter {World : Type} {runtime : Runtime World}
@@ -226,5 +258,7 @@ theorem resolution_transfer_unwrapped_enter {World : Type} {runtime : Runtime Wo
   | badApply _ => cases hOut
   | badFun _ => cases hOut
   | badArity _ => cases hOut
+  | unresolvedLocal _ => cases hOut
+  | legacyFun => cases hOut
 
 end BeamcProofs.Top.LiftB0Resolve

@@ -111,9 +111,9 @@ theorem Invocation.shape {runtime : Runtime World} {exports : Exports} {c after 
     refine StackShape.of_charged ?_ ?_ shape <;> rfl
   | raised raised => exact RaisedFrom.shape raised
 
-theorem enterLocalFun_shape {funs : FunEntries} {c after : State World} {funVal : FullVal}
+theorem enterLocalFun_shape {runtime : Runtime World} {funs : FunEntries} {c after : State World} {funVal : FullVal}
     {m index arity : Nat} {captures args : List FullVal} {mode : CallMode} {trace : Trace}
-    (run : enterLocalFun funs c funVal m index arity captures args mode = .next trace after) :
+    (run : enterLocalFun runtime funs c funVal m index arity captures args mode = .next trace after) :
     StackShape c after := by
   unfold enterLocalFun at run
   split at run
@@ -121,8 +121,8 @@ theorem enterLocalFun_shape {funs : FunEntries} {c after : State World} {funVal 
   · split at run
     · split at run
       · exact enterCall_shape run
-      · cases run
-    · cases run
+      · exact RaisedFrom.shape (RaisedFrom.of_raise rfl rfl run)
+    · exact RaisedFrom.shape (RaisedFrom.of_raise rfl rfl run)
 
 theorem ExtInvocation.shape {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {c after : State World} {m n : Nat} {args : List FullVal} {mode : CallMode}

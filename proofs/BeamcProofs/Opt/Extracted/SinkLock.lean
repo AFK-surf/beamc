@@ -337,13 +337,13 @@ theorem Related.invokeResolved (runtime : Runtime World) (exports : Exports) {s 
     | raised exc => exact next.raise exc
   · exact related.raise _
 
-theorem Related.enterLocalFun (funs : FunEntries) {s t : State World}
+theorem Related.enterLocalFun {runtime : Runtime World} (funs : FunEntries) {s t : State World}
     (related : Related rel live s t) {funVal : FullVal} {m i a : Nat} {captures args : List FullVal}
     {mode : CallMode}
     (fixedFuns : ∀ m i entry, funs m i = some entry → rel ⟨m, entry.pc⟩ ⟨m, entry.pc⟩)
     (advanced : mode ≠ .tail → AdvanceRel rel live s t) :
-    LockStep rel live (enterLocalFun funs s funVal m i a captures args mode)
-      (enterLocalFun funs t funVal m i a captures args mode) := by
+    LockStep rel live (enterLocalFun runtime funs s funVal m i a captures args mode)
+      (enterLocalFun runtime funs t funVal m i a captures args mode) := by
   unfold FullMachine.enterLocalFun
   split
   · exact related.raise _
@@ -351,8 +351,8 @@ theorem Related.enterLocalFun (funs : FunEntries) {s t : State World}
     · rename_i entry found
       split
       · exact related.enterCall (fixedFuns _ _ entry found) _ mode advanced
-      · exact LockStep.stuck _
-    · exact LockStep.stuck _
+      · exact related.raise _
+    · exact related.raise _
 
 /-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike, so the
 fixed-entry facts are needed for every export and closure entry. -/
@@ -367,7 +367,6 @@ theorem Related.invokeExport (runtime : Runtime World) (exports : Exports) (funs
   unfold FullMachine.invokeExport
   split
   · cases unwrapApply runtime m n args with
-    | stuck => exact LockStep.stuck _
     | call m' f' xs evs cost =>
       exact (((related.charge (runtime := runtime) cost).invokeResolved runtime exports
         (fixedExports _ _ _) advanced).prepend rfl).prepend
@@ -439,12 +438,12 @@ theorem Related.callFun (runtime : Runtime World) (exports : Exports) (funs : Fu
         · rename_i entry found
           split
           · exact charged.enterCall (fixedFuns _ _ entry found) _ mode advanced
-          · exact LockStep.stuck _
-        · exact LockStep.stuck _
+          · exact charged.raise _
+        · exact charged.raise _
     · split
       · exact charged.invokeExport runtime exports funs fixedExports fixedFuns advanced
       · exact charged.raise _
-    · exact LockStep.stuck _
+    · exact charged.raise _
   · exact charged.raise _
 
 end Lock

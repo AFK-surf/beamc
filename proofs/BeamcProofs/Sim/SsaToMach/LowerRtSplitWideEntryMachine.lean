@@ -143,12 +143,11 @@ private theorem ok_invoke {next : FullMachine.Point} {runtime : Runtime World} {
         · rename_i entry found
           split
           · exact ok_enter (state := (state.charge runtime cost).2) saved resumes (closures _ _ _ found)
-          · trivial
-        · trivial
+          · exact ok_raise (state := (state.charge runtime cost).2) empty _
+        · exact ok_raise (state := (state.charge runtime cost).2) empty _
     · rename_i exc evs cost _
       dsimp only
       exact ((ok_raise (state := (state.charge runtime cost).2) empty _).prepend _).prepend _
-    · trivial
   · exact ok_resolved empty saved resumes adv exported _ _ _ _
 
 private theorem ok_callFun {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
@@ -170,12 +169,12 @@ private theorem ok_callFun {next : FullMachine.Point} {runtime : Runtime World} 
         · rename_i entry found
           split
           · exact ok_enter (state := (state.charge runtime 1).2) saved resumes (closures _ _ _ found)
-          · trivial
-        · trivial
+          · exact ok_raise (state := (state.charge runtime 1).2) empty _
+        · exact ok_raise (state := (state.charge runtime 1).2) empty _
     · split
       · exact ok_invoke (state := (state.charge runtime 1).2) empty saved resumes adv exported closures _ _ _ _
       · exact ok_raise (state := (state.charge runtime 1).2) empty _
-    · trivial
+    · exact ok_raise (state := (state.charge runtime 1).2) empty _
   · exact ok_raise (state := (state.charge runtime 1).2) empty _
 
 private theorem ok_apply {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports}

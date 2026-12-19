@@ -241,10 +241,10 @@ private theorem NoReferenceHandlers.resolved {state : State World} (valid : NoRe
         · exact ((valid.withProcess process).raiseResult _).prepend _
   · exact valid.raiseResult _
 
-private theorem NoReferenceHandlers.enterLocal {state : State World} (valid : NoReferenceHandlers state)
+private theorem NoReferenceHandlers.enterLocal {runtime : Runtime World} {state : State World} (valid : NoReferenceHandlers state)
     (funs : FunEntries) (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal)
     (mode : CallMode) :
-    EmptyHandlersResult (enterLocalFun funs state funVal modAtom index arity captures args mode) := by
+    EmptyHandlersResult (enterLocalFun runtime funs state funVal modAtom index arity captures args mode) := by
   unfold enterLocalFun
   repeat' first
     | exact valid.enterCall _ _ _
@@ -259,7 +259,6 @@ private theorem NoReferenceHandlers.invoke {state : State World} (valid : NoRefe
   unfold invokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => exact True.intro
     | call m f xs evs cost =>
       exact (((valid.charge runtime cost).resolved runtime exports m f xs mode).prepend _).prepend _
     | localFun funVal m index arity captures xs evs cost =>

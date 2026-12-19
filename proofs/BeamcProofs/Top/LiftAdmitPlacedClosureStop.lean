@@ -116,6 +116,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
     (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
     LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) := by
   have classes := (closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
+  have reverse := (closureTables runtime core real lifted folded setting allowed tailBif).2.2.2.2.2
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
@@ -136,7 +137,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
       rw [image]
       simp [LiftIndirect.foldInstruction, selected, forwards]
     rw [isTail] at fetched
-    exact LiftClosureFaultStop.tail_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes
+    exact LiftClosureFaultStop.tail_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes reverse
       clear targetClear stackClear agree sameModule noNext notStuck
   · -- a kept call row: the source keeps the call
     obtain ⟨⟨tail, tailRun, notPos⟩, dst, fetchedT⟩ := keepRow
@@ -148,7 +149,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
       rw [image]
       simp [LiftIndirect.foldInstruction, selected]
     rw [isKeep] at fetched
-    exact LiftClosureFaultStop.keep_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes
+    exact LiftClosureFaultStop.keep_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes reverse
       clear targetClear stackClear agree sameModule noNext notStuck
 
 /-- Where the lifter tail-calls, the source's kept closure call is folded to `tailClosure`. -/
@@ -253,18 +254,19 @@ theorem closure2_const_stop {World : Type} {runtime : Runtime World} {core : ssa
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
     clear caught decoded fnRead valuesRead
   have classes := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
+  have reverse := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.2.2.2
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
   obtain ⟨exc, fault⟩ := LiftClosureFaultStop.not_fn_faults (runtime := runtime) folded.tables.exports folded.tables.funs values notFn
   obtain ⟨u, setup, funOp, operands, pre, funRead, targetRead, tailRow | keepRow⟩ := behind
   · obtain ⟨tail, tailRun, pos, fetchedT⟩ := tailRow
     rw [image, fold_tail setting allowed site clear caught found (.inr op) tailRun pos] at fetched
     exact LiftClosureFaultStop.fault_stop_behind pre
-      (.foldedClosure fetched clear rfl fnRead funRead valuesRead targetRead) fetchedT fault classes
+      (.foldedClosure fetched clear rfl fnRead funRead valuesRead targetRead) fetchedT fault classes reverse
       clear targetClear stackClear agree
   · obtain ⟨⟨tail, tailRun, notPos⟩, dst, fetchedT⟩ := keepRow
     rw [image, fold_keep setting site clear caught found (.inr op) tailRun notPos] at fetched
     exact LiftClosureFaultStop.fault_stop_behind pre
-      (.closure fetched fnRead funRead valuesRead targetRead) fetchedT fault classes
+      (.closure fetched fnRead funRead valuesRead targetRead) fetchedT fault classes reverse
       clear targetClear stackClear agree
 
 set_option maxHeartbeats 1600000 in

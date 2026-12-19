@@ -267,16 +267,16 @@ theorem invokeResolved_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
 theorem enterLocalFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (funs : FunEntries)
     {s₁ s₂ : State World} (funVal : FullVal) (modAtom index arity : Nat)
     (captures args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
-    After R Rs (enterLocalFun funs s₁ funVal modAtom index arity captures args mode)
-      (enterLocalFun funs s₂ funVal modAtom index arity captures args mode) := by
+    After R Rs (enterLocalFun runtime funs s₁ funVal modAtom index arity captures args mode)
+      (enterLocalFun runtime funs s₂ funVal modAtom index arity captures args mode) := by
   unfold enterLocalFun
   split
   · exact raise_congr _ h
   · split
     · split
       · exact enterCall_congr rel _ _ mode h
-      · exact .same trivial
-    · exact .same trivial
+      · exact raise_congr _ h
+    · exact raise_congr _ h
 
 theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
     (runtime : Runtime World) (exports : Exports) (funs : FunEntries) {s₁ s₂ : State World}
@@ -288,7 +288,6 @@ theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
   unfold invokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => exact .same trivial
     | call m f xs evs cost =>
       unfold State.charge
       dsimp only
@@ -341,12 +340,12 @@ theorem callFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Ru
       · split
         · split
           · exact enterCall_congr rel _ _ mode (stateRelS_mk hr hst)
-          · exact .same trivial
-        · exact .same trivial
+          · exact raise_congr _ (stateRelS_mk hr hst)
+        · exact raise_congr _ (stateRelS_mk hr hst)
     · split
       · exact invokeExport_congr rel runtime exports funs _ _ args mode (stateRelS_mk hr hst)
       · exact raise_congr _ (stateRelS_mk hr hst)
-    · exact .same trivial
+    · exact raise_congr _ (stateRelS_mk hr hst)
   · exact raise_congr _ (stateRelS_mk hr hst)
 
 theorem waitTimeout_congr {R : Regs} {Rs : List Regs} (runtime : Runtime World)

@@ -465,28 +465,37 @@ theorem Related.callLocal (runtime : Runtime World) {s t : State World} (related
 /-- Local closures of the second program enter related points of the
 first's, with the same signature. -/
 def FunsRel (rel : Point → Point → Prop) (inWrap : Point → Point → Bool) (funs funs' : FunEntries) : Prop :=
-  ∀ m i entry', funs' m i = some entry' →
+  (∀ m i entry', funs' m i = some entry' →
     ∃ entry, funs m i = some entry ∧ entry'.signature = entry.signature ∧ rel ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ ∧
-      inWrap ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ = false
+      inWrap ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ = false) ∧
+  -- the converse, by signature: a first-program closure is a second-program one of the same
+  -- signature, so a call the second cannot resolve (which raises) raises in the first too
+  funSignatures funs' = funSignatures funs
 
 theorem Related.enterLocalFun {funs funs' : FunEntries} (closures : FunsRel rel inWrap funs funs')
     {s t : State World} (related : Related rel inWrap wrap s t) {funVal : FullVal} {m i a : Nat}
     {captures args : List FullVal} {mode : CallMode}
     (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
-    LockStep rel inWrap wrap (enterLocalFun funs s funVal m i a captures args mode)
-      (enterLocalFun funs' t funVal m i a captures args mode) := by
+    LockStep rel inWrap wrap (enterLocalFun runtime funs s funVal m i a captures args mode)
+      (enterLocalFun runtime funs' t funVal m i a captures args mode) := by
   unfold FullMachine.enterLocalFun
   split
   · exact related.raise _
   · cases found' : funs' m i with
-    | none => exact LockStep.stuck _
+    | none =>
+      have none : funs m i = none := by
+        have same := congrFun (congrFun closures.2 m) i
+        simp only [funSignatures, found', Option.map_none] at same
+        exact Option.map_eq_none_iff.mp same.symm
+      rw [none]
+      exact related.raise _
     | some entry' =>
-      obtain ⟨entry, found, signature, landed, entered⟩ := closures m i entry' found'
+      obtain ⟨entry, found, signature, landed, entered⟩ := closures.1 m i entry' found'
       rw [found]
       simp only [signature]
       split
       · exact related.enterCall landed entered _ mode resumes tail
-      · exact LockStep.stuck _
+      · exact related.raise _
 
 /-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike. -/
 theorem Related.invokeExport (runtime : Runtime World) {exports exports' : Exports} {funs funs' : FunEntries}
@@ -499,7 +508,6 @@ theorem Related.invokeExport (runtime : Runtime World) {exports exports' : Expor
   unfold FullMachine.invokeExport
   split
   · cases unwrapApply runtime m n args with
-    | stuck => exact LockStep.stuck _
     | call m' f' xs evs cost =>
       exact (((related.charge (runtime := runtime) cost).invokeResolved runtime tables
         (fun h => (resumes h).charge runtime cost) tail).prepend rfl).prepend
@@ -554,20 +562,26 @@ theorem Related.callFun (runtime : Runtime World) {exports exports' : Exports} {
       split
       · exact charged.raise _
       · cases found' : funs' m i with
-        | none => exact LockStep.stuck _
+        | none =>
+          have none : funs m i = none := by
+            have same := congrFun (congrFun closures.2 m) i
+            simp only [funSignatures, found', Option.map_none] at same
+            exact Option.map_eq_none_iff.mp same.symm
+          rw [none]
+          exact charged.raise _
         | some entry' =>
-          obtain ⟨entry, found, signature, landed, entered⟩ := closures m i entry' found'
+          obtain ⟨entry, found, signature, landed, entered⟩ := closures.1 m i entry' found'
           rw [found]
           simp only [signature]
           split
           · exact charged.enterCall landed entered _ mode (fun h => (resumes h).charge runtime 1) tail
-          · exact LockStep.stuck _
+          · exact charged.raise _
     | exported m n a =>
       simp only
       split
       · exact charged.invokeExport runtime tables closures (fun h => (resumes h).charge runtime 1) tail
       · exact charged.raise _
-    | legacy _ => exact LockStep.stuck _
+    | legacy _ => exact charged.raise _
   | _ => exact charged.raise _
 
 

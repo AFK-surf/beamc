@@ -629,7 +629,11 @@ def HoistCallCompatAll (source target : Program)
           ContinuationAgreement extLayout ⟨s.advance.frame, sd, none, none⟩ ⟨t.advance.frame, td, none, none⟩
         | .keepMany sds, .keepMany tds =>
           ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds, none⟩ ⟨t.advance.frame, 0, some tds, none⟩
-        | _, _ => False))
+        | _, _ => False)) ∧
+  -- the converse lookup: a source lambda is a target lambda of the same signature, so a call the
+  -- target cannot resolve (which raises) raises the same exception in the source (SAFEFROM C4)
+  (∀ (m i : Nat) (se : LocalFunEntry), source.funs m i = some se →
+    ∃ te : LocalFunEntry, target.funs m i = some te ∧ te.signature = se.signature)
 
 /-- **`invokeResolved` from re-charged states** (`hoistStateRel_invokeExport_match`'s three export
 branches): the call resolves from `s0` / `t0`, which differ from `s` / `t` only in reductions (the
@@ -839,7 +843,7 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
       (by simp only [eraseInternalEvents_append, hsilent]) hleft
   · rw [invokeExport_of_apply _ _ _ _ _ hApply] at hleft
     rw [invokeExport_of_apply _ _ _ _ _ hApply]
-    obtain ⟨hexpAll, hlocAll⟩ := hall
+    obtain ⟨hexpAll, hlocAll, hsrcAll⟩ := hall
     have hsame : { s.process with reds := 0 } = { t.process with reds := 0 } := hproc
     cases hu : unwrapApply runtime m n args with
     | call m' f' xs evs cost =>
@@ -856,7 +860,6 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
       rw [hcharge2 t 1 cost]
       exact hoistStateRel_external_raise_gen runtime edit hframe hstack
         (by simp only [eraseInternalEvents_append, hsilent]) hleft
-    | stuck => simp [TracedStep.prepend, StrictMatchStep]
     | localFun funVal m' index arity captures xs evs cost =>
       simp only [hu] at hleft ⊢
       simp only [prepend_prepend_assoc] at hleft ⊢
@@ -876,7 +879,16 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
         rw [if_neg harity]
         have harity' : xs.length = arity := by simpa using harity
         cases htgtFun : target.funs m' index with
-        | none => simp [TracedStep.prepend, StrictMatchStep]
+        | none =>
+          have hsrcNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := hsrcAll m' index se found
+              rw [htgtFun] at hte
+              cases hte
+          simp only [hsrcNone] at hleft
+          exact hoistStateRel_external_raise_gen runtime edit hframe hstack hpre hleft
         | some te =>
           by_cases hts : te.signature = ⟨arity, captures.length⟩
           · obtain ⟨se, hsrcFun, hss, hentry, hcall⟩ :=
@@ -891,7 +903,19 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
               (s0 := { s with process := { s.process with reds := ((s.charge runtime 1).2.charge runtime cost).2.process.reds } })
               (t0 := { t with process := { t.process with reds := ((t.charge runtime 1).2.charge runtime cost).2.process.reds } })
               ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ hproc0 hentry hsaved hpre hleft
-          · simp [htgtFun, hts, TracedStep.prepend, StrictMatchStep]
+          · cases found : source.funs m' index with
+            | none =>
+              simp only [found] at hleft
+              simp only [htgtFun, hts, ↓reduceIte]
+              exact hoistStateRel_external_raise_gen runtime edit hframe hstack hpre hleft
+            | some se =>
+              obtain ⟨te', hte', hsig⟩ := hsrcAll m' index se found
+              rw [htgtFun] at hte'
+              cases hte'
+              have hss : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hts (hsig.trans h)
+              simp only [found, hss, ↓reduceIte] at hleft
+              simp only [htgtFun, hts, ↓reduceIte]
+              exact hoistStateRel_external_raise_gen runtime edit hframe hstack hpre hleft
 
 /-- `Return` / `ReturnMany` stack pop from an external function: pops any `HoistContRel`
 (`inMain`, `inFailure`, or `inExternal`) or top-level `[]` without requiring
@@ -1495,7 +1519,17 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
           | «local» m i a =>
             by_cases harity : args.length = a
             · cases htgtFun : target.funs m i with
-              | none => simp [callFun, harity, htgtFun, TracedStep.prepend, StrictMatchStep]
+              | none =>
+                have hsrcNone : source.funs m i = none := by
+                  cases found : source.funs m i with
+                  | none => rfl
+                  | some se =>
+                    obtain ⟨te, hte, _⟩ := hall.2.2 m i se found
+                    rw [htgtFun] at hte
+                    cases hte
+                simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, hsrcNone] at hsrcCall
+                simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun]
+                exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
               | some te =>
                 by_cases hts : te.signature = ⟨a, captures.length⟩
                 · obtain ⟨se, hsrcFun, hss, hentry, hcall⟩ :=
@@ -1503,7 +1537,19 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
                   have hsaved := hoistContRel_push_external edit hstack hcall
                   exact hoistStateRel_callFun_match runtime edit hproc harity hsrcFun htgtFun
                     hss hts hentry hsaved hsrcCall
-                · simp [callFun, harity, htgtFun, hts, TracedStep.prepend, StrictMatchStep]
+                · cases found : source.funs m i with
+                  | none =>
+                    simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, found] at hsrcCall
+                    simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun, hts]
+                    exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
+                  | some se =>
+                    obtain ⟨te', hte', hsig⟩ := hall.2.2 m i se found
+                    rw [htgtFun] at hte'
+                    cases hte'
+                    have hss : ¬ se.signature = ⟨a, captures.length⟩ := fun h => hts (hsig.trans h)
+                    simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, found, hss] at hsrcCall
+                    simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun, hts]
+                    exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
             · simp only [callFun, harity, ne_eq, not_false_eq_true, ↓reduceIte] at hsrcCall ⊢
               exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
           | exported m n a =>
@@ -1513,7 +1559,9 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
                 (hexp m n a args captures hfunRead hargRead harity) hall hsrcCall
             · simp only [callFun, harity, ↓reduceIte] at hsrcCall ⊢
               exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
-          | legacy _ => simp [callFun, TracedStep.prepend, StrictMatchStep]
+          | legacy _ =>
+            simp only [callFun] at hsrcCall ⊢
+            exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hsrcCall
         | _ =>
           have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
             cases st <;> rfl

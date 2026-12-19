@@ -69,10 +69,10 @@ theorem invokeResolved_uncaught {World : Type} {runtime : Runtime World} {export
     · exact (raise_unhandled afterUnhandled _ h).elim
   · exact (raise_unhandled nextUnhandled _ h).elim
 
-theorem enterLocalFun_uncaught {World : Type} {funs : FullMachine.FunEntries} {next t : State World}
+theorem enterLocalFun_uncaught {World : Type} {runtime : Runtime World} {funs : FullMachine.FunEntries} {next t : State World}
     {funVal : FullVal} {m index arity : Nat} {captures values : List FullVal} {tr : Trace}
     (nextClear : Uncaught next) (nextUnhandled : Unhandled next)
-    (h : FullMachine.enterLocalFun funs next funVal m index arity captures values .tail = .next tr t) :
+    (h : FullMachine.enterLocalFun runtime funs next funVal m index arity captures values .tail = .next tr t) :
     Uncaught t := by
   unfold FullMachine.enterLocalFun at h
   split at h
@@ -82,8 +82,8 @@ theorem enterLocalFun_uncaught {World : Type} {funs : FullMachine.FunEntries} {n
       · simp only [FullMachine.enterCall, TracedStep.next.injEq] at h
         obtain ⟨-, rfl⟩ := h
         exact ⟨rfl, nextClear.stack⟩
-      · cases h
-    · cases h
+      · exact (raise_unhandled nextUnhandled _ h).elim
+    · exact (raise_unhandled nextUnhandled _ h).elim
 
 theorem callExt_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
     {funs : FullMachine.FunEntries}
@@ -105,7 +105,6 @@ theorem callExt_uncaught {World : Type} {runtime : Runtime World} {exports : Ful
   split at h
   · revert h
     cases FullMachine.unwrapApply runtime m f values with
-    | stuck => intro h; cases h
     | call m' f' xs evs cost =>
       intro h
       obtain ⟨_, h⟩ := prepend_next h
@@ -173,10 +172,10 @@ theorem invokeResolved_uncaught_any {World : Type} {runtime : Runtime World} {ex
     · exact (raise_unhandled afterUnhandled _ h).elim
   · exact (raise_unhandled unhandled _ h).elim
 
-theorem enterLocalFun_uncaught_any {World : Type} {funs : FullMachine.FunEntries} {next t : State World}
+theorem enterLocalFun_uncaught_any {World : Type} {runtime : Runtime World} {funs : FullMachine.FunEntries} {next t : State World}
     {funVal : FullVal} {m index arity : Nat} {captures values : List FullVal} {mode : FullMachine.CallMode}
     {tr : Trace} (nextClear : Uncaught next) (nextUnhandled : Unhandled next)
-    (h : FullMachine.enterLocalFun funs next funVal m index arity captures values mode = .next tr t) :
+    (h : FullMachine.enterLocalFun runtime funs next funVal m index arity captures values mode = .next tr t) :
     Uncaught t := by
   unfold FullMachine.enterLocalFun at h
   split at h
@@ -184,8 +183,8 @@ theorem enterLocalFun_uncaught_any {World : Type} {funs : FullMachine.FunEntries
   · split at h
     · split at h
       · exact enterCall_uncaught nextClear h
-      · cases h
-    · cases h
+      · exact (raise_unhandled nextUnhandled _ h).elim
+    · exact (raise_unhandled nextUnhandled _ h).elim
 
 /-- `invokeExport` (`erlang:apply/2,3` unwrapped first) keeps an uncaught state uncaught, in any mode. -/
 theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
@@ -197,7 +196,6 @@ theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports 
   split at h
   · revert h
     cases FullMachine.unwrapApply runtime m f values with
-    | stuck => intro h; cases h
     | call m' f' xs evs cost =>
       intro h
       obtain ⟨_, h⟩ := prepend_next h
@@ -240,12 +238,12 @@ theorem callFun_uncaught {World : Type} {runtime : Runtime World} {exports : Ful
       · split at h
         · split at h
           · exact enterCall_uncaught nextClear h
-          · cases h
-        · cases h
+          · exact (raise_unhandled nextUnhandled _ h).elim
+        · exact (raise_unhandled nextUnhandled _ h).elim
     · split at h
       · exact invokeExport_uncaught nextUnhandled nextClear h
       · exact (raise_unhandled nextUnhandled _ h).elim
-    · cases h
+    · exact (raise_unhandled nextUnhandled _ h).elim
   · exact (raise_unhandled nextUnhandled _ h).elim
 
 /-- A local call keeps the state uncaught: the callee frame catches nothing, and a kept caller is

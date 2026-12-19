@@ -553,25 +553,25 @@ theorem Similar.resolvedRel (sim : Similar core A s1 s2) (q : NoReferenceHandler
     simp only [invokeResolved, exported]
     exact sim.raiseRel q _
 
-theorem Similar.localFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
+theorem Similar.localFunRel {runtime : Runtime World} (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
     (funs : FunEntries) (funVal : FullVal) (modAtom id arity : Nat) (captures args : List FullVal)
     (mode : CallMode)
     (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
       r ∉ mode.writes → A r) :
-    Lift (StateRel core) (enterLocalFun funs s1 funVal modAtom id arity captures args mode)
-      (enterLocalFun funs s2 funVal modAtom id arity captures args mode) := by
+    Lift (StateRel core) (enterLocalFun runtime funs s1 funVal modAtom id arity captures args mode)
+      (enterLocalFun runtime funs s2 funVal modAtom id arity captures args mode) := by
   unfold FullMachine.enterLocalFun
   by_cases count : args.length = arity
   · simp only [count, ne_eq, not_true_eq_false, ite_false]
     cases found : funs modAtom id with
-    | none => exact .stuck
+    | none => exact sim.raiseRel q _
     | some entry =>
       simp only
       by_cases signature : entry.signature = ⟨arity, captures.length⟩
       · simp only [ite_eq_left signature]
         exact sim.enterRel q _ _ mode adv
       · simp only [ite_eq_right signature]
-        exact .stuck
+        exact sim.raiseRel q _
   · simp only [count, ne_eq, not_false_eq_true, ite_true]
     exact sim.raiseRel q _
 
@@ -586,7 +586,6 @@ theorem Similar.invokeRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers 
   unfold FullMachine.invokeExport
   split
   · cases unwrapApply runtime ma fa args with
-    | stuck => exact .stuck
     | call m f xs evs cost =>
       dsimp only
       rw [charge_eq, charge_eq, ← sim.process]
@@ -671,7 +670,7 @@ theorem Similar.callFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers
   case fn handle captures =>
     apply Lift.prepend
     cases handle with
-    | legacy _ => exact .stuck
+    | legacy _ => exact sim'.raiseRel q _
     | exported modAtom funAtom arity =>
       by_cases arityFits : args.length = arity
       · simp only [ite_eq_left arityFits]
@@ -682,14 +681,14 @@ theorem Similar.callFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers
       by_cases count : args.length = arity
       · simp only [count, ne_eq, not_true_eq_false, ite_false]
         cases found : funs modAtom id with
-        | none => exact .stuck
+        | none => exact sim'.raiseRel q _
         | some entry =>
           simp only
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
           · simp only [ite_eq_left signature]
             exact sim'.enterRel q _ _ mode adv
           · simp only [ite_eq_right signature]
-            exact .stuck
+            exact sim'.raiseRel q _
       · simp only [count, ne_eq, not_false_eq_true, ite_true]
         exact sim'.raiseRel q _
 

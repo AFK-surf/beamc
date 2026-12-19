@@ -181,6 +181,26 @@ private theorem fun_lookup {ctx : Frontend.Context} :
     · obtain ⟨fe, inside, rest⟩ := fun_lookup hys hl
       exact ⟨fe, List.mem_cons_of_mem _ inside, rest⟩
 
+private theorem fun_lookup_some {ctx : Frontend.Context} :
+    ∀ {fs : List beamc_core.beam.FunEntry} {r : List (Nat × LocalFunEntry)},
+      fs.mapM (fun f => do
+        let pc ← ctx.pc f.label.val
+        return (f.index.val, (⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩ : LocalFunEntry))) = some r →
+      ∀ {fe : beamc_core.beam.FunEntry}, fe ∈ fs → ∃ e, r.lookup fe.index.val = some e
+  | [], r, h, fe, mem => by simp at mem
+  | x :: xs, r, h, fe, mem => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h
+    obtain ⟨pc, hpc, rfl⟩ := hy
+    rw [List.lookup_cons]
+    split
+    · exact ⟨_, rfl⟩
+    · rename_i differ
+      rcases List.mem_cons.mp mem with rfl | later
+      · simp at differ
+      · exact fun_lookup_some hys later
+
 /-- **The source closure table of a projected module.** An entry at `(modAtom, index)` is the FunT
 entry with that index, at its label's PC, with signature `(arity - num_free, num_free)`. -/
 theorem projectSource_fun {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
@@ -243,4 +263,60 @@ theorem projectSource_fun {link : Frontend.Linkage} {m : beamc_core.beam.BeamMod
       obtain ⟨_, _, _, _, _, _, _, _, projected⟩ := projected
       split at projected <;> simp at projected
 
+/-- **A FunT entry has a source closure table entry** (the converse of `projectSource_fun`): a
+projected module's closure table has an entry at every FunT index. -/
+theorem projectSource_fun_of_mem {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
+    {literals : List (Option FullVal)} {source : LiftGuard.SourceProgram} {ctx : Frontend.Context}
+    (projected : LiftGuard.projectSource link m literals = some source)
+    (context : Frontend.moduleContext link m literals = some ctx)
+    {fe : beamc_core.beam.FunEntry} (member : fe ∈ m.funs.val) :
+    ∃ e, source.tables.funs ctx.modAtom fe.index.val = some e := by
+  have ctxModule : ctx.module = m := moduleContext_module context
+  have core : ∀ funs, localFunEntries ctx = some funs → ∃ e, funs.lookup fe.index.val = some e := by
+    intro funs run
+    unfold localFunEntries at run
+    rw [ctxModule] at run
+    exact fun_lookup_some run member
+  cases source with
+  | extended tables code =>
+    unfold LiftGuard.projectSource at projected
+    split at projected
+    · cases projected
+    unfold extendedModule at projected
+    split at projected
+    · cases projected
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
+    obtain ⟨ctx', hctx, rows, _, entries, _, funs, hfuns, projected⟩ := projected
+    rw [context] at hctx
+    obtain rfl := Option.some.inj hctx
+    split at projected
+    · cases projected
+    simp only [Option.pure_def, Option.some.injEq] at projected
+    obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
+    simp only [LiftGuard.SourceProgram.tables, ite_true, ↓reduceIte]
+    exact core funs hfuns
+  | reference p =>
+    unfold LiftGuard.projectSource at projected
+    split at projected
+    · rename_i original reference
+      cases projected
+      unfold Frontend.projectModule at reference
+      split at reference
+      · cases reference
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at reference
+      obtain ⟨ctx', hctx, _, _, _, _, funs, hfuns, reference⟩ := reference
+      rw [context] at hctx
+      obtain rfl := Option.some.inj hctx
+      split at reference
+      · cases reference
+      simp only [Option.pure_def, Option.some.injEq] at reference
+      subst reference
+      simp only [LiftGuard.SourceProgram.tables, ite_true, ↓reduceIte]
+      exact core funs hfuns
+    · unfold extendedModule at projected
+      split at projected
+      · cases projected
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
+      obtain ⟨_, _, _, _, _, _, _, _, projected⟩ := projected
+      split at projected <;> simp at projected
 end BeamcProofs.Top.LiftHopGeneric

@@ -151,11 +151,11 @@ theorem lands_invokeResolved (runtime : Runtime World) {p : Program} (entries : 
     · exact lands_unwind _ _ mod fin
   · exact lands_unwind _ _ mod fin
 
-theorem lands_enterLocalFun {p : Program} (entries : Entries C p)
+theorem lands_enterLocalFun (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {funVal : FullVal} {modAtom index arity : Nat} {captures args : List FullVal}
     {mode : CallMode} (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
     (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
-    Lands P m C (fEnterLocalFun p.funs s funVal modAtom index arity captures args mode) := by
+    Lands P m C (fEnterLocalFun runtime p.funs s funVal modAtom index arity captures args mode) := by
   unfold fEnterLocalFun
   split
   · exact lands_unwind _ _ mod fin
@@ -163,8 +163,8 @@ theorem lands_enterLocalFun {p : Program} (entries : Entries C p)
     · rename_i entry found
       split
       · exact lands_enterCall (entries.funs _ _ _ found) caller
-      · trivial
-    · trivial
+      · exact lands_unwind _ _ mod fin
+    · exact lands_unwind _ _ mod fin
 
 /-- An external call lands at a callee or unwinds, through any `erlang:apply/2,3` unwrapping:
 the unwrapped target is again an export or closure entry of the program. -/
@@ -176,7 +176,6 @@ theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : En
   unfold fInvokeExport
   split
   · cases unwrapApply runtime modAtom funAtom args with
-    | stuck => trivial
     | call m' f' xs evs cost =>
       unfold State.charge
       dsimp only
@@ -184,7 +183,7 @@ theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : En
     | localFun funVal m' index arity captures xs evs cost =>
       unfold State.charge
       dsimp only
-      exact lands_prepend _ (lands_prepend _ (lands_enterLocalFun entries mod fin caller))
+      exact lands_prepend _ (lands_prepend _ (lands_enterLocalFun runtime entries mod fin caller))
     | raise exc evs cost =>
       unfold State.charge
       dsimp only
@@ -249,12 +248,12 @@ theorem lands_callFun (runtime : Runtime World) {p : Program} (entries : Entries
         · rename_i entry found
           split
           · exact lands_enterCall (entries.funs _ _ _ found) caller
-          · trivial
-        · trivial
+          · exact lands_unwind _ _ mod fin
+        · exact lands_unwind _ _ mod fin
     · split
       · exact lands_invokeExport runtime entries mod fin caller
       · exact lands_unwind _ _ mod fin
-    · trivial
+    · exact lands_unwind _ _ mod fin
   · exact lands_unwind _ _ mod fin
 
 theorem lands_waitTimeout (runtime : Runtime World) {s : State World} {resume : Nat}
