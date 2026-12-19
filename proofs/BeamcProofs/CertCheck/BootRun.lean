@@ -128,7 +128,8 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
   grows : Grows ar0 ar
   lits : lits.v.val = []
   flags : st.flags = ssa_sym.sym.NONE
-  mem : st.mem.val = []
+  /-- The start facts (#1754): one `([ctx + off], 8, Val u)` per parameter at `CtxWord off`. -/
+  mem : ∀ x ∈ st.mem.val, EntryMem ar ps al x
   epoch : st.epoch = 0#u32
   tags : st.tags.val = []
   sizes : st.sizes.val = []
@@ -163,12 +164,13 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   have e0 := Result.ok_injective hnew
   subst e0
   have L := path_loop0_entry (f := f) (hk hkc) rfl rfl hl0
-  obtain ⟨g2, srt2, frm2, reg2, terms2⟩ := L
+  obtain ⟨g2, srt2, frm2, reg2, terms2, mem2⟩ := L
   try dsimp only at g2
   try dsimp only at srt2
   try dsimp only at frm2
   try dsimp only at reg2
   try dsimp only at terms2
+  try dsimp only at mem2
   obtain ⟨har, hlt⟩ := start_facts_nil (by simpa using hfacts hic) hsf
   subst ar
   subst hlt
@@ -211,6 +213,11 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
   all_goals try (rw [frm3]; exact Nat.le_refl _)
+  · intro x hx
+    have hx' : x ∈ st1.mem.val := by rw [frm3] at hx; exact hx
+    rcases mem2 x hx' with hx | e
+    · simp at hx
+    · exact (e.mono g3).mono g4
   · intro ov r x hx
     rcases reg3 (sticky g4 ov) r x hx with hx | e
     · exact Or.inl (((reg2 r x hx (sticky (g3.trans g4) ov)).mono g3.1).mono g4.1)

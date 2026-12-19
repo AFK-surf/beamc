@@ -152,6 +152,11 @@ structure CutCtx (World : Type) where
   /-- The runtime-call table of the linked image: the one `ProgOfImage` binds with `prog` (its
   thunks are the certified ones, `EncodeVerifyRelocs.certified_rt_symbol_true`). -/
   tbl : BeamcProofs.Sim.MachEv.AbiTable World
+  /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
+  word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
+  `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
+  not import `Top/`). The boot environment's `literal` is this table (`bootE`). -/
+  litAddr : Nat → Option (BitVec 64)
 
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
 compiled function's defining module is the cut's module. The BIF-key half is stated where the
