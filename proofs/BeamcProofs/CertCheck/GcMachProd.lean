@@ -410,7 +410,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     intro x k hk hs
     obtain ⟨w, hw, -, -, -, hc'⟩ := hs x .refl
     rw [hk] at hw; cases hw; simp [isCsr] at hc'
-  refine ⟨E0, fv, live', ag, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩

@@ -205,7 +205,7 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     rw [est2, hstA] at h0
     exact h0
   have hepl : stB.epoch.val ≤ st'.epoch.val := by rw [epoch', hep]; omega
-  obtain ⟨E0, fv, live', ag, ecm0, ema0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
+  obtain ⟨E0, fv, live', ag, ecm0, ema0, -, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
     unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc ema opq cv lt ll vw
   -- what a register of `st'` holds
   have regCase : ∀ r x, RegHolds st' r x →

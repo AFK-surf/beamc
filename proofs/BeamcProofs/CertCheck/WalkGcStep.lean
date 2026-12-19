@@ -85,7 +85,7 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
     (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop :=
     ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
-      EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
+      EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ E0.valNode = E.valNode ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
       UnbKeep (wArena ar1) (ubS st1) fv ρ ∧
       (∀ i w, (wArena ar2)[i]? = some w → isValueNode w = true → live' i →
@@ -121,23 +121,28 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
     GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
 
 /-- **`GcMach` for a pinned valuation**: `GcMach` with the base's valuation also agreeing with
-the composer's pins (`Pinned pin`). A collecting barrier needs it: a `Fresh` result's returned
-word is its pin, which no other coherent valuation of the base fixes (BAR-GC-MACH). -/
+the composer's pins (`Pinned pin`) and the value layer's map (`E.valNode = vn`). A collecting
+barrier needs both: a `Fresh` result's returned word is its pin, which no other coherent valuation
+of the base fixes; a paired result is not live in the base, so only the value layer's own map
+names its value (BAR-GC-MACH, Fable on `a66a022a`). -/
 def GcMachPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits)
     (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
   Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → Pinned pin ar1.nodes.val.length ρ → E.memAt = ma → OpqFree E →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
+    E.memAt = ma → OpqFree E →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
     GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
 
-/-- `GcMach` gives `GcMachPin` for every pin. -/
+/-- `GcMach` gives `GcMachPin` for every pin and value map. -/
 theorem GcMach.toPin {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads} {hv hv' : BeamcProofs.Sim.HeapView}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {lits : certcheck_word.Lits} {roots saved : Slice Loc} {ar1 : Arena}
     {st1 : MState} {ar2 : Arena} {st' : MState} (h : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st')
-    (pin : Nat → Option (BitVec 64)) : GcMachPin Zn Zn' R R' hv hv' ma pin lits roots saved ar1 st1 ar2 st' :=
-  fun fa ba rb E ρ φ hc _ ema opq cv lt ll vw => h fa ba rb E ρ φ hc ema opq cv lt ll vw
+    (pin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) :
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st' :=
+  fun fa ba rb E ρ φ hc _ _ ema opq cv lt ll vw => h fa ba rb E ρ φ hc ema opq cv lt ll vw
 
 /-- The new heap region after the heap register read `st4` (E2-ROOM), in the collection's zones
 `Zn'` (the machine's after it). -/
@@ -274,7 +279,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
-  obtain ⟨E0, fv, live', ag, ecm0, ema0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
+  obtain ⟨E0, fv, live', ag, ecm0, ema0, -, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
     memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc ema opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
