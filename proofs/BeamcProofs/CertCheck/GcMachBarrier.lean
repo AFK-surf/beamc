@@ -116,7 +116,7 @@ theorem reaches_leaf {A : WArena} {x y : Nat} {w : WNode} (hw : A[x]? = some w)
     · rw [hv] at hnv; cases hnv
     · simp [kidsW] at hk
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`GcMach` across a collecting barrier** (BAR-GC-MACH), for the pinned valuations of the
 boundary's base: over a `finish_barrier` run (`run`) whose barrier collects through `gc_boundary`
 with saved locations `sv` and carried words `c` (`out`, at the base `(arB, stB)`), with

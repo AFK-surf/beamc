@@ -121,7 +121,7 @@ def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
       BoundaryOut R lits ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true c true arB stB arA stA →
       GcMachPin Zn Zn' R R' hv hv' ma pin vn lits (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) arB stB ar' st'
 
-set_option maxHeartbeats 6000000 in
+set_option maxHeartbeats 3000000 in
 /-- **A collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
 
 * `col`: the step is a barrier that collects;
