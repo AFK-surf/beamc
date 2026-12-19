@@ -130,6 +130,7 @@ theorem build_module_atoms {mi : Usize} {m : beam.BeamModule}
         rw [branch_ok, bind_ok] at run
         obtain ⟨made, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
         obtain rfl := core.result.Result.Ok.inj made
+        simp only [BuiltAtoms] at rows
         exact rows
 
 /-- Every row names its module's atom-map entry of its `func_info`'s name operand. -/
@@ -198,10 +199,29 @@ theorem module_tables_atoms {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTab
         rw [appended, List.getElem?_append_right (by omega), size, Nat.sub_self]
         rfl
 
+/-- `FuncAtoms` read through atom maps that import resolution kept. -/
+theorem funcs_of_maps {modules : List beam.BeamModule} {mods changed : List ssa.program.ModCtx}
+    {funcs : List ssa.program.FuncInfo} (named : FuncAtoms modules mods funcs)
+    (same : BeamcProofs.Top.LiftAtomMap.SameMaps mods changed) :
+    ∀ info ∈ funcs, ∃ (k : Nat) (m : beam.BeamModule),
+      modules[k]? = some m ∧ info.module.val = k % 2 ^ 32 ∧
+      ∃ (ins : beam.BeamInstr) (x : U32), m.code.val[info.info_idx.val]? = some ins ∧
+        ins.args.val[1]? = some (.Atom x) ∧
+        ∀ mc, changed[k]? = some mc → mc.atom_map.val[x.val]? = some info.fun_atom := by
+  intro info mem
+  obtain ⟨k, m, mc, atK, modK, row⟩ := named info mem
+  obtain ⟨module, ins, x, insAt, arg1, mapped⟩ := row
+  refine ⟨k, m, atK, module, ins, x, insAt, arg1, fun mc' found => ?_⟩
+  obtain ⟨mc'', old, eq⟩ := same k mc' found
+  rw [modK] at old
+  obtain rfl := Option.some.inj old
+  rw [eq]
+  exact mapped
+
+set_option maxHeartbeats 1600000 in
 /-- **The name atom of every prepared row.** Row `info` of module `k` was registered from the
 `func_info` at `info.info_idx`, whose name operand `x` the module's final atom map sends to
 `info.fun_atom`. -/
-set_option maxHeartbeats 1600000 in
 theorem prepared_fun_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
     {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ info ∈ plan.ctx.funcs.val, ∃ (k : Nat) (m : beam.BeamModule),
@@ -233,6 +253,7 @@ theorem prepared_fun_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
     | Ok result =>
       obtain ⟨mods, modKeys⟩ := result
       change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _ at prepared
+      have named' : FuncAtoms prog.modules.val mods.val tab.funcs.val := named
       rw [bind_ok] at prepared
       obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
       obtain ⟨unique, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -260,16 +281,7 @@ theorem prepared_fun_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
                  rw [bind_ok] at prepared
                  simp at prepared
                  subst plan
-                 intro info mem
-                 obtain ⟨k, m, mc, atK, modK, ⟨module, ins, x, insAt, arg1, mapped⟩⟩ := named info mem
-                 refine ⟨k, m, atK, module, ins, x, insAt, arg1, fun mc' found => ?_⟩
-                 obtain ⟨mc'', old, eq⟩ := same k mc' found
-                 have dv : (alloc.vec.Vec.deref mods).val = mods.val := by
-                   first | rfl | simp [alloc.vec.Vec.deref]
-                 rw [dv, modK] at old
-                 obtain rfl := Option.some.inj old
-                 rw [eq]
-                 exact mapped)
+                 exact funcs_of_maps named' same)
             | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 end BeamcProofs.Sim.BeamToSsa.LiftFunAtoms

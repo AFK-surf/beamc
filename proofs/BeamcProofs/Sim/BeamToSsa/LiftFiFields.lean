@@ -341,12 +341,12 @@ theorem propagate_types (self : FnLift) (input : LiftInput) (b : Std.Usize) (unk
   emission_effects
 
 theorem lift_block_loop0.body (self : FnLift) (r : Std.Usize) :
-    Preserves (FnLift.lift_block_loop0.body self r) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+    Preserves (FnLift.lift_block_loop0.body self r) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => out.2.2.1)) (effectTable self) := by
   unfold FnLift.lift_block_loop0.body
   emission_effects
 
 theorem lift_block_loop0 (self : FnLift) (r : Std.Usize) :
-    Preserves (FnLift.lift_block_loop0 self r) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+    Preserves (FnLift.lift_block_loop0 self r) (fun out => out.2.2.1) (effectTable self) := by
   unfold FnLift.lift_block_loop0
   apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
   rintro ⟨x0, x1⟩
@@ -365,12 +365,12 @@ theorem lift_block (self : FnLift) (input : LiftInput) (b : Std.Usize) :
   emission_effects
 
 theorem lift_all_loop0.body (self : FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
-    Preserves (FnLift.lift_all_loop0.body self params i) (flowTable (fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1) (fun out => (out.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+    Preserves (FnLift.lift_all_loop0.body self params i) (flowTable (fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1) (fun out => (⟨out.2.2.1, out.2.2.2.1, out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.1⟩ : ssa.program.FuncInfo))) (effectTable self) := by
   unfold FnLift.lift_all_loop0.body
   emission_effects
 
 theorem lift_all_loop0 (self : FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
-    Preserves (FnLift.lift_all_loop0 self params i) (fun out => (out.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+    Preserves (FnLift.lift_all_loop0 self params i) (fun out => (⟨out.2.2.1, out.2.2.2.1, out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.1⟩ : ssa.program.FuncInfo)) (effectTable self) := by
   unfold FnLift.lift_all_loop0
   apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1)
   rintro ⟨x0, x1, x2⟩
@@ -389,14 +389,14 @@ theorem lift_all_loop1_loop0 (self : FnLift) (total : Std.U32) (b : Std.Usize) (
   apply lift_all_loop1_loop0.body
 
 theorem lift_all_loop1.body (nb : Std.Usize) (total : Std.U32) (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo) (l : ssa.lift.Layout) (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec Std.Usize) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec ssa.lift.Eff) (v5 : alloc.vec.Vec (Option (alloc.vec.Vec (Std.U32 × Std.U32 × Bool)))) (v6 : alloc.vec.Vec Std.U64) (v7 : alloc.vec.Vec ssa.SsaBlock) (v8 : alloc.vec.Vec ssa.ValType) (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v11 : alloc.vec.Vec (Option ssa.ValId)) (o : Option Std.U32) (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (b : Std.Usize) :
-    Preserves (FnLift.lift_all_loop1.body nb total v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 b) (flowTable (fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => (cursor.2.2.2.2.1, cursor.2.2.2.2.2.1, cursor.2.2.2.2.2.2.1, cursor.2.1)) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) ((v1, v2, v3, i)) := by
+    Preserves (FnLift.lift_all_loop1.body nb total v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 b) (flowTable (fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => cursor.2.2.1) (fun out => out.2.2.1)) fi := by
   unfold FnLift.lift_all_loop1.body
   emission_effects
 
 theorem lift_all_loop1 (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo) (l : ssa.lift.Layout) (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec Std.Usize) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec ssa.lift.Eff) (v5 : alloc.vec.Vec (Option (alloc.vec.Vec (Std.U32 × Std.U32 × Bool)))) (v6 : alloc.vec.Vec Std.U64) (v7 : alloc.vec.Vec ssa.SsaBlock) (v8 : alloc.vec.Vec ssa.ValType) (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v11 : alloc.vec.Vec (Option ssa.ValId)) (o : Option Std.U32) (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (nb : Std.Usize) (total : Std.U32) (b : Std.Usize) :
-    Preserves (FnLift.lift_all_loop1 v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 nb total b) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) ((v1, v2, v3, i)) := by
+    Preserves (FnLift.lift_all_loop1 v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 nb total b) (fun out => out.2.2.1) fi := by
   unfold FnLift.lift_all_loop1
-  apply preserves_loop (cursor := fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => (cursor.2.2.2.2.1, cursor.2.2.2.2.2.1, cursor.2.2.2.2.2.2.1, cursor.2.1))
+  apply preserves_loop (cursor := fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => cursor.2.2.1)
   rintro ⟨x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17⟩
   apply lift_all_loop1.body
 
@@ -413,24 +413,24 @@ theorem lift_all_loop2 (self : FnLift) (s : Slice String) (a : Array Std.U32 7#u
   apply lift_all_loop2.body
 
 theorem prune_guard_failures_loop0.body (self : FnLift) (g : Std.Usize) :
-    Preserves (FnLift.prune_guard_failures_loop0.body self g) (flowTable (fun (_ : Usize) => effectTable self) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+    Preserves (FnLift.prune_guard_failures_loop0.body self g) (flowTable (fun (_ : Usize) => effectTable self) (fun out => out.2.2.1)) (effectTable self) := by
   unfold FnLift.prune_guard_failures_loop0.body
   emission_effects
 
 theorem prune_guard_failures_loop0 (self : FnLift) (g : Std.Usize) :
-    Preserves (FnLift.prune_guard_failures_loop0 self g) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+    Preserves (FnLift.prune_guard_failures_loop0 self g) (fun out => out.2.2.1) (effectTable self) := by
   unfold FnLift.prune_guard_failures_loop0
   apply preserves_loop (cursor := fun (_ : Usize) => effectTable self)
   intro x0
   apply prune_guard_failures_loop0.body
 
 theorem prune_guard_failures_loop1_loop0.body (self : FnLift) (i : Std.Usize) :
-    Preserves (FnLift.prune_guard_failures_loop1_loop0.body self i) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+    Preserves (FnLift.prune_guard_failures_loop1_loop0.body self i) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => out.2.2.1)) (effectTable self) := by
   unfold FnLift.prune_guard_failures_loop1_loop0.body
   emission_effects
 
 theorem prune_guard_failures_loop1_loop0 (self : FnLift) (i : Std.Usize) :
-    Preserves (FnLift.prune_guard_failures_loop1_loop0 self i) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+    Preserves (FnLift.prune_guard_failures_loop1_loop0 self i) (fun out => out.2.2.1) (effectTable self) := by
   unfold FnLift.prune_guard_failures_loop1_loop0
   apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
   rintro ⟨x0, x1⟩
