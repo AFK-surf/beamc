@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.CutBootEntry
 import BeamcProofs.RouteB.Checker.CutPathsOf
 import BeamcProofs.CertCheck.BootAccept
 import BeamcProofs.Top.MachSimNarrow
+import BeamcProofs.RouteB.E2.SigsOf
 
 /-!
 # One checked function of a CUT build as a `CutCtx` (BOOT-FCLINK, CUT-SELHOP's per-function part; G7)
@@ -182,12 +183,13 @@ theorem valid_ne_literalLea : certcheck_mach.path_check.CUT_LITERAL_LEA ≠ opt_
   unfold certcheck_mach.path_check.CUT_LITERAL_LEA opt_verify.VALID; decide
 
 /-- **An accepted `check_program_cut` accepts every function** with one signature table `sigs` (its
-first loop's). -/
+first loop's), whose parameter counts are the source functions' own (`SigsOf`, T14-MAKEFUN). -/
 theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
-    ∃ sigs : Slice (Std.U32 × Std.U32), ∀ g, g < mach.functions.val.length →
+    ∃ sigs : Slice (Std.U32 × Std.U32),
+      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
       ∃ gg : Std.Usize, gg.val = g ∧
         certcheck_mach.path_check.check_function_cut low target mach certs sigs gg =
           ok opt_verify.VALID := by
@@ -195,10 +197,16 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
   try dsimp only at h
   split at h
   · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_noSegments
-  obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨sigs, bad⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if bad < alloc.vec.Vec.len mach.functions then _ else _) = _ at h
   split at h
   · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_abi
+  rename_i hbad
+  have hsigs : BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val :=
+    BeamcProofs.RouteB.E2.sigsOf_loop0 hl0 hbad
+  have ed : (alloc.vec.Vec.deref sigs).val = sigs.val := by
+    show (Slice.from sigs.val sigs.property).val = sigs.val
+    rw [Slice.from_val]
   obtain ⟨⟨i1, i2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if (i2 != opt_verify.VALID) = true then _ else _) = _ at h
   split at h
@@ -207,7 +215,7 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
     have e : i2 = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
     rw [e] at hne
     simp at hne
-  refine ⟨alloc.vec.Vec.deref sigs, fun g hg => ?_⟩
+  refine ⟨alloc.vec.Vec.deref sigs, by rw [ed]; exact hsigs, fun g hg => ?_⟩
   exact loop1_valid (r := (k, opt_verify.VALID)) h rfl g (by simpa [alloc.vec.Vec.len] using hg)
 
 /-! ## `check_mach_listed`'s acceptance: the cut count and the BIF keys -/
@@ -433,15 +441,17 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     listed := ⟨ar1, _, ar3, hl⟩
     bifs := hbv }
 
-/-- **An accepted `check_program_cut` gives every function's data.** -/
+/-- **An accepted `check_program_cut` gives every function's data**, and its signature table's
+parameter counts are the source functions' own (`SigsOf`). -/
 theorem accepts_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
-    ∃ sigs : Slice (Std.U32 × Std.U32), ∀ g, g < mach.functions.val.length →
+    ∃ sigs : Slice (Std.U32 × Std.U32),
+      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
       ∃ d : CutFnData, d.Accepts low target mach certs sigs g := by
-  obtain ⟨sigs, hall⟩ := checkFunctionCut_of_checkProgramCut h
-  refine ⟨sigs, fun g hg => ?_⟩
+  obtain ⟨sigs, hsigs, hall⟩ := checkFunctionCut_of_checkProgramCut h
+  refine ⟨sigs, hsigs, fun g hg => ?_⟩
   obtain ⟨gg, rfl, hgg⟩ := hall g hg
   exact accepts_of_checkFunctionCut hgg
 

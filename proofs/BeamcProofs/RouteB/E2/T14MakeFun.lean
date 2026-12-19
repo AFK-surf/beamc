@@ -1,0 +1,221 @@
+import BeamcProofs.RouteB.E2.RtRow
+
+/-!
+# E2 producer, T14 `CallRt MakeFun` (T14-MAKEFUN)
+
+`segprod::rt_row_call` maps a `CallRt sym` whose `RT_ENTRIES` row is `Fresh` to one `Barrier` step.
+For `MakeFun` (`LeaSym args[1], XEntry(f)`; `args[2] = k`; `args[3] = n`) that step is
+`Barrier{B_MAKE_FUN, [f], x words 0..n}`, and the producer accepts it only when `k = np(f) − n`, `np(f)`
+being the callee's parameter count from `sigs` (`check_program_cut` takes it from the source,
+`entry_params`).
+
+* `RtRow.rt_row_call_ok` / `one_op_callRt_row` (#1750): what an accepted `rt_row_call` read and
+  emitted, for any table row.
+* `rt_row_sound` / `rt_row_makeFun_row`: a row `rt_row` finds is a row of `RT_ENTRIES` with that key;
+  `MakeFun`'s is `Fresh`, three arguments, barrier `BAR_MAKE_FUN`.
+* `t14_makeFun`: all together: the step `Barrier{BAR_MAKE_FUN, [f], xreg_words n}` with `n` from
+  `args[3]`, and the arity equation `k = np − n`.
+
+What the registers hold at the call, and the call against `RowSem.makeFun`, is `T14MakeFunCall.lean`;
+that `sigs[f]` is the source's parameter count is `SigsOf.lean`.
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.E2
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+
+theorem u32_u64_val (x : Std.U32) : (UScalar.cast .U64 x).val = x.val :=
+  UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+
+theorem u32_usize_val (x : Std.U32) : (UScalar.cast .Usize x).val = x.val :=
+  UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+
+theorem u64_u32_val (x : Std.U64) (h : x.val ≤ 65535) : (UScalar.cast .U32 x).val = x.val :=
+  UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+
+/-- Partial-correctness induction for a loop that terminates by a measure, from `= ok`. -/
+private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ : α → Nat) (I : α → Prop)
+    (Q : β → Prop)
+    (hstep : ∀ x, I x → (∀ y, body x = ok (ControlFlow.done y) → Q y) ∧
+      (∀ x', body x = ok (ControlFlow.cont x') → I x' ∧ μ x' < μ x)) :
+    ∀ x y, I x → loop body x = ok y → Q y := by
+  intro x
+  induction h : μ x using Nat.strong_induction_on generalizing x with
+  | _ n ih =>
+    intro y hx hl
+    rw [loop.eq_1] at hl
+    rw [bind_eq_ok] at hl
+    obtain ⟨r, hr, hl⟩ := hl
+    cases r with
+    | done z => simp at hl; subst hl; exact (hstep x hx).1 z hr
+    | cont x' =>
+      simp only at hl
+      obtain ⟨hi, hμ⟩ := (hstep x hx).2 x' hr
+      exact ih (μ x') (h ▸ hμ) x' rfl y hi hl
+
+/-! ## `rt_row`: the runtime table -/
+
+theorem ctx_exc_class : mach_verify.linear.table.CTX_EXC_CLASS = ok 64#u16 := by
+  unfold mach_verify.linear.table.CTX_EXC_CLASS; rfl
+theorem ctx_exc_reason : mach_verify.linear.table.CTX_EXC_REASON = ok 128#u16 := by
+  unfold mach_verify.linear.table.CTX_EXC_REASON; rfl
+theorem ctx_exc_trace : mach_verify.linear.table.CTX_EXC_TRACE = ok 256#u16 := by
+  unfold mach_verify.linear.table.CTX_EXC_TRACE; rfl
+theorem ctx_stack_limit : mach_verify.linear.table.CTX_STACK_LIMIT = ok 16#u16 := by
+  unfold mach_verify.linear.table.CTX_STACK_LIMIT; rfl
+theorem ctx_saved_sp : mach_verify.linear.table.CTX_SAVED_SP = ok 2#u16 := by
+  unfold mach_verify.linear.table.CTX_SAVED_SP; rfl
+
+theorem ctx_exc : mach_verify.linear.table.CTX_EXC = ok 448#u16 := by
+  unfold mach_verify.linear.table.CTX_EXC
+  rw [ctx_exc_class, ctx_exc_reason, ctx_exc_trace]
+  simp [lift]; rfl
+
+theorem nt_eq_true {a b : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+    (h : abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq a b = ok true) :
+    a = b := by
+  unfold abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq at h
+  cases a <;> cases b <;>
+    simp_all [read_discriminant, BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]
+
+theorem aidx_mem {α} {n : Std.Usize} {a : Std.Array α n} {i : Std.Usize} {x : α}
+    (h : Std.Array.index_usize a i = ok x) : x ∈ a.val := by
+  unfold Std.Array.index_usize at h
+  rcases hx : a.val[i.val]? with _ | y
+  · have : a[i]? = a.val[i.val]? := rfl
+    rw [this, hx] at h; simp at h
+  · have : a[i]? = a.val[i.val]? := rfl
+    rw [this, hx] at h
+    cases Result.ok_injective h
+    exact List.mem_of_getElem? hx
+
+/-- **`rt_row` is sound** (for every key): a `Some r` is a row of `RT_ENTRIES` whose key is `k`. -/
+theorem rt_row_sound {k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+    {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+    (h : mach_verify.linear.table.rt_row k = ok (some r)) :
+    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ r ∈ a.val ∧ r.key = k := by
+  unfold mach_verify.linear.table.rt_row mach_verify.linear.table.rt_row_loop at h
+  let Q : Option BeamcCore.Verify.mach_verify.linear.table.RtEntry → Prop := fun y => ∀ r, y = some r →
+    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ r ∈ a.val ∧ r.key = k
+  refine loop_ind _ (fun i => 100 - i.val) (fun i => i.val ≤ 100) Q ?_ 0#usize (some r) (by simp) h r rfl
+  intro i hi
+  constructor
+  · intro y hy r' hr'
+    unfold mach_verify.linear.table.rt_row_loop.body at hy
+    obtain ⟨a, ha, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨s, hs, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    dsimp only at hy
+    split at hy
+    · have e := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at e
+      subst e; simp at hr'
+    · obtain ⟨e, he, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨b, hb, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hy
+        obtain ⟨_, _, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        simp at hy
+      · simp only [↓reduceIte] at hy
+        have e' := Result.ok_injective hy
+        simp only [ControlFlow.done.injEq] at e'
+        subst e'
+        simp only [Option.some.injEq] at hr'
+        subst hr'
+        unfold mach_verify.linear.table.rt_entry_at at he
+        obtain ⟨a2, ha2, he⟩ := (bind_eq_ok _ _ _).mp he
+        exact ⟨a2, ha2, aidx_mem he, nt_eq_true hb⟩
+  · intro i' hy
+    unfold mach_verify.linear.table.rt_row_loop.body at hy
+    obtain ⟨a, ha, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨s, hs, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    dsimp only at hy
+    split at hy
+    · simp at hy
+    rename_i hlt
+    obtain ⟨e, he, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨b, hb, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    cases b
+    swap
+    · simp at hy
+    simp only [Bool.false_eq_true, ↓reduceIte] at hy
+    obtain ⟨i2, hi2, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    have e' := Result.ok_injective hy
+    simp only [ControlFlow.cont.injEq] at e'
+    subst e'
+    have v2 : i2.val = i.val + 1 := add1_val hi2
+    have hl : i.val < 16 := by
+      have es : Array.to_slice a = s := by
+        exact Result.ok_injective hs
+      subst es
+      have : ¬ i.val ≥ (Slice.len (Array.to_slice a)).val := by intro h'; exact hlt (by scalar_tac)
+      have hlen : (Slice.len (Array.to_slice a)).val = 16 := by
+        simp [Slice.len, Array.to_slice]
+      omega
+    exact ⟨by omega, by omega⟩
+
+/-- `MakeFun`'s row, read off the extracted `RT_ENTRIES` (`rt_row_sound`): `Fresh`, three arguments,
+barrier `BAR_MAKE_FUN`, not suspending. -/
+theorem rt_row_makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+    (h : mach_verify.linear.table.rt_row .MakeFun = ok (some r)) :
+    r.result = .Fresh ∧ r.args = 3#u8 ∧ r.barrier = mach_verify.linear.table.BAR_MAKE_FUN ∧
+      r.suspends = false := by
+  obtain ⟨a, ha, hmem, hkey⟩ := rt_row_sound h
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  simp [ctx_exc, ctx_stack_limit, ctx_saved_sp, lift] at ha
+  subst ha
+  simp [Std.Array.make] at hmem
+  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
+
+variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+  {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String}
+  {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {sp sp' : Std.I64} {start : Std.Usize}
+  {on_path on' : alloc.vec.Vec Std.U32} {first prev first' prev' : Std.U32}
+  {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {o : mach_verify.segprod.Op}
+
+/-- **T14-MAKEFUN, the producer half**: a successful `one_op` on `CallRt MakeFun` read the callee `f`
+off `LeaSym args[1], XEntry(f)` (`xentry_before`), the free-variable count `n` off `args[3]` and the
+user arity `k` off `args[2]` (`const_before`), checked `k = np − n` against the callee's parameter
+count `np` (`sigs[f]`), and emitted `Barrier{BAR_MAKE_FUN, [f], xreg_words n, roots}`, the producer
+state unchanged. `MakeFun`'s row (three arguments, `BAR_MAKE_FUN`) is `rt_row_makeFun_row`. -/
+theorem t14_makeFun {safepoint}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .MakeFun safepoint) pos sp start on_path
+      first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
+    p' = p ∧ sp' = sp ∧
+    ∃ a1 f, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.xentry_before mf pos a1 = ok (some f) ∧
+    ∃ a3 n, p.ri.args.val[3]? = some a3 ∧ mach_verify.segprod.const_before mf pos a3 = ok (some n) ∧
+      n.val ≤ 65535 ∧
+    ∃ a2 k, p.ri.args.val[2]? = some a2 ∧ mach_verify.segprod.const_before mf pos a2 = ok (some k) ∧
+    ∃ np fv, sigs.val[f.val]? = some (np, fv) ∧ n.val ≤ np.val ∧ k.val = np.val - n.val ∧
+    ∃ args ar1, mach_verify.segprod.xreg_words ar (UScalar.cast .U32 n) = ok (.Ok args, ar1) ∧
+    ∃ ws roots imm, imm.val = [UScalar.cast .U64 f] ∧
+      o = .Step (.Barrier mach_verify.linear.table.BAR_MAKE_FUN imm args roots) ws := by
+  obtain ⟨hc, hsp, -, -, -, -⟩ := one_op_callRt_row (sym := .MakeFun) trivial h
+  obtain ⟨nt, r, hnt, hrow, -, -, -, -, an, n, han, hn, hle, hcase⟩ := rt_row_call_ok hc
+  have hnt' : nt = .MakeFun := by
+    unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
+    exact (Result.ok_injective hnt).symm
+  subst hnt'
+  obtain ⟨hres, hargs, hbar, -⟩ := rt_row_makeFun_row hrow
+  rw [hargs] at han
+  rcases hcase with ⟨-, hp, a1, f, ha1, hf, ⟨a2, k, np, fv, i7, ha2, hk, hsig, hsub, hki⟩, args, ar1, hx,
+    ws, ar2, roots, imm, -, -, himm, ho⟩ | ⟨hprim, -⟩
+  swap
+  · rw [hres] at hprim; cases hprim
+  -- `sigs[f]` and the arity equation, in values
+  obtain ⟨hfi, hsig'⟩ := sidx_ok hsig
+  have hsig2 : sigs.val[f.val]? = some (np, fv) := by
+    rw [← u32_usize_val f, List.getElem?_eq_getElem hfi, hsig']
+  have vn : (UScalar.cast .U32 n).val = n.val := u64_u32_val n hle
+  have hsv : n.val ≤ np.val ∧ i7.val = np.val - n.val := by
+    have e := UScalar.sub_equiv np (UScalar.cast .U32 n)
+    rw [hsub] at e
+    obtain ⟨h1, h2, -⟩ := e
+    omega
+  have hkv : k.val = np.val - n.val := by rw [hki, u32_u64_val, hsv.2]
+  exact ⟨hp, hsp, a1, f, ha1, hf, an, n, by simpa using han, hn, hle, a2, k, ha2, hk, np, fv, hsig2,
+    hsv.1, hkv, args, ar1, hx, ws, roots, imm, himm, by rw [ho, hbar]⟩
+
+end BeamcProofs.RouteB.E2
