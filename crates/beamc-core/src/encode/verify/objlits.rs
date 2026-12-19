@@ -157,11 +157,11 @@ fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
     let mut ok = inside.len() == want && lits::rd64(&view.relro, hb) == Some(0);
     if ok {
         let k0 = inside[0];
-        ok = reloc_is(&view.relro_relocs[k0], hb, PURE);
+        ok = reloc_is(&view.relro_relocs[k0], hb, "beamc_pure_literals");
     }
     if ok && packed {
         let k1 = inside[1];
-        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[k1], hb + STORAGE_BASE, STORAGE);
+        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[k1], hb + STORAGE_BASE, "beamc_literal_storage");
     }
     ok
 }
