@@ -244,16 +244,16 @@ whose entry memory is the path's prophecy (`memOpen`, `MEMAT-PROPHECY`) and whos
 facts are the carried frame writes (they hold there: `carried_holds`); registers, arena,
 environment, valuation and pins unchanged; the region facts are the old ones (the stack bounds
 and term facts kept, the young heap gone). -/
-theorem cohAt_newEpochCarry (R' : Reads) {ar : Arena} {st st3 : MState} {op : U32}
+theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R' : Reads) {ar : Arena} {st st3 : MState} {op : U32}
     {args : Slice U32} {carry : alloc.vec.Vec (U32 × U8 × U32)}
-    (c : CohAt Zn R' hv cm ma vn pin lits (ar, st))
+    (c : CohAtP P Zn R' hv cm ma vn pin lits (ar, st))
     (hcar : certcheck_mach.noncollect_frame_carry ar { st with flags := ssa_sym.sym.NONE } op args =
       ok carry)
     (hne : certcheck_mach.new_epoch { st with flags := ssa_sym.sym.NONE } = ok st3)
     (memOpen : ma st3.epoch.val = some R'.mem)
     (sia : InArena (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry })) :
-    CohAt Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
+    CohAtP P Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨ie, ve, hie, hve, est3⟩ := FinishBarrier.new_epoch_eq hne
   subst est3
   -- the carried writes are writes of the epoch, every later write apart, so they hold
@@ -302,7 +302,19 @@ theorem cohAt_newEpochCarry (R' : Reads) {ar : Arena} {st st3 : MState} {op : U3
         exact cv _ (.inl (.inl ⟨e, he', rfl⟩))
       · exact cv _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
     · exact absurd rfl hne
-  exact ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc', opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn⟩
+  exact ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc', opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
+
+/-- `cohAtP_newEpochCarry` at `True`. -/
+theorem cohAt_newEpochCarry (R' : Reads) {ar : Arena} {st st3 : MState} {op : U32}
+    {args : Slice U32} {carry : alloc.vec.Vec (U32 × U8 × U32)}
+    (c : CohAt Zn R' hv cm ma vn pin lits (ar, st))
+    (hcar : certcheck_mach.noncollect_frame_carry ar { st with flags := ssa_sym.sym.NONE } op args =
+      ok carry)
+    (hne : certcheck_mach.new_epoch { st with flags := ssa_sym.sym.NONE } = ok st3)
+    (memOpen : ma st3.epoch.val = some R'.mem)
+    (sia : InArena (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry })) :
+    CohAt Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) :=
+  (cohAtP_newEpochCarry frameStable_true R' c.toP hcar hne memOpen sia).toCohAt
 
 set_option maxHeartbeats 3000000 in
 /-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`** (the walk's `StepPrem.bifcmp`).
@@ -310,7 +322,7 @@ The arguments' resolution is a `Chain`; the writes (`cret`, the clobbers) are a 
 reads before the call `R` to those after it `R'` (`eff`, E2's step effect at the state the
 resolution leaves); then the new epoch (`cohAt_newEpochCarry`). Given: an accepted path has no
 `Bad` event (`nobad`); `memOpen` (`MEMAT-PROPHECY` at the opening). -/
-theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
+theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
@@ -318,7 +330,7 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
-    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
@@ -330,7 +342,7 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
-    CohAt Zn R' hv cm ma vn pin lits (ar', st') := by
+    CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -368,11 +380,36 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
   have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st2)) g2 fa2
   have ch := chain_resolveAll (lits := lits) R hr
   have nv := nnv.split (wArena_prefix ch.1.1.1) (wArena_prefix g2.1)
-  have c1 := ch.2 fa1 nv.1 c
+  have c1 := ch.2.2 fa1 nv.1 hP c
   have ia2 : InArena (ar2, st2) := siaW _ _ _ _ _ hr hw
-  have c2 := cohAt_write' R R' hw c1 fa2 nv.2 ia2
+  have c2 := cohAtP_write' hP R R' hw c1 fa2 nv.2 ia2
     (fun E ρ φ hc => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc)
     (swf _ (wArena_prefix ch.1.1.1))
-  exact cohAt_newEpochCarry R' c2 hcar hst3 memOpen sia
+  exact cohAtP_newEpochCarry hP R' c2 hcar hst3 memOpen sia
+
+/-- `cohAtP_bifcmp` at `True`. -/
+theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
+    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (nnv : NoNewVal (wArena ar) (wArena ar'))
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
+    (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
+        ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ →
+      StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
+    (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
+    (memOpen : ma st'.epoch.val = some R'.mem)
+    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
+      InArena (A, S)) :
+    CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
+  (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad eff swf memOpen
+    siaW).toCohAt
 
 end BeamcProofs.CertCheck.BifCmpWalk
