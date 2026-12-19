@@ -367,6 +367,9 @@ RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_
            "c9_args_not_fullrepr"]
 
 FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
+# C26: non-collecting rows rows.json does not carry (the checker's barriers, nc_rows.py)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nc_rows import NC_EXTRA  # noqa: E402
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -505,6 +508,64 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
         fail("C17 applyFun badfun", "rax %#x, reason %r, fun %r" % (fo["rax"], r, fi["fun_value"]))
     if not raised_error():
         fail("C17 applyFun badfun class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+
+def c26_check(e, stats, add_fail):
+    """C26 (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`; closes `TCB_UNTESTED`
+    `U-RT-NC-VIEW`): across a call of a row that does not collect (rows.json `collects` false, and
+    the checker's non-collecting barriers, nc_rows.py) every word the heap view reads before the
+    call reads the same after it, and every binary keeps its published bytes. Before the call the
+    view is the young words [young start, heap register) and `proc.off` as the runtime lists it
+    (gc.rs apart assertion): the old block up to `old_top`, the chunks of `frags`, `overflow`,
+    `survivors` and every queued message's fragment; the binaries are the refc binaries of
+    `heap.mso`, `heap.old_mso` and every chunk's MSO, each to its published length
+    `RcBinary.used` (probe.py `nc_view`). After it: the young start is the same and the heap
+    register not lower (else young words leave the view), the old block starts at the same
+    address with `old_top` not lower, every fragment chunk is still in the view (in any chain: a
+    message may be attached) with at least as many used words, every binary is still listed with
+    `used` not lower, and every pre range and binary prefix hashes as before; every refc cell's
+    byte size is at most its binary's `used`. A collection of this process inside the call is red
+    too. Chunks, messages and binaries that appear during the call are growth, not red. Memory the
+    probe could not read, before or after, is undecided, not passed (run.sh fails on it)."""
+    a, b = (e.get("pre") or {}).get("c26"), (e.get("post") or {}).get("c26")
+    rh = (e.get("post") or {}).get("c26_rehash")
+    c = e["callee"]
+    if a is None or b is None or rh is None or any(r[3] is None for r in a["ranges"] + b["ranges"]) \
+            or any(x[3] is None for x in a["bins"] + b["bins"]) or None in rh["ranges"] or None in rh["bins"]:
+        stats[(c, "c26-undecided")] += 1
+        return
+    stats[(c, "c26")] += 1
+    stats[(c, "c26-words")] += sum(r[2] for r in a["ranges"]) // 8
+    stats[(c, "c26-bins")] += len(a["bins"])
+    stats[(c, "c26-bin-bytes")] += sum(x[2] for x in a["bins"])
+    stats[(c, "c26-msg-chunks")] += sum(1 for r in a["ranges"] if r[0] == "message")
+    for k, n in (a.get("mso_src") or {}).items():
+        stats[(c, "c26-mso-" + k)] += n
+    if b["hp"] != a["hp"]:
+        stats[(c, "c26-hp-moved")] += 1
+    fail = lambda msg: add_fail("C26 GATE nc-view", msg)
+    if e["post"].get("c26_gc", 0) > e["pre"].get("c26_gc", 0):
+        fail("a collection of this process ran inside a non-collecting row")
+    if b["young_lo"] != a["young_lo"]:
+        fail("young start %#x -> %#x" % (a["young_lo"], b["young_lo"]))
+    if b["hp"] < a["hp"]:
+        fail("heap register lowered %#x -> %#x" % (a["hp"], b["hp"]))
+    kind = lambda r: r[0] if r[0] in ("young", "old") else "frag"
+    post_r = {(kind(r), r[1]): r[2] for r in b["ranges"]}
+    for r, h in zip(a["ranges"], rh["ranges"]):
+        if kind(r) != "young" and post_r.get((kind(r), r[1]), -1) < r[2]:
+            fail("%s range [%#x, +%d) left the view (after: %r)" % (r[0], r[1], r[2], post_r.get((kind(r), r[1]))))
+        if h != r[3]:
+            fail("%s words [%#x, +%d) changed" % (r[0], r[1], r[2]))
+    post_b = {x[0]: x[2] for x in b["bins"]}
+    for x, h in zip(a["bins"], rh["bins"]):
+        if post_b.get(x[0], -1) < x[2]:
+            fail("binary %#x: published %d bytes, after %r" % (x[0], x[2], post_b.get(x[0])))
+        if h != x[3]:
+            fail("binary %#x: published %d bytes changed" % (x[0], x[2]))
+    used = {x[0]: x[2] for x in a["bins"]}
+    for cell, rc, size in a.get("cells", []):
+        if size > used.get(rc, -1):
+            fail("refc cell %#x: byte size %d past its binary %#x's used %r" % (cell, size, rc, used.get(rc)))
 
 def c24_check(callee, pre, post, stats, fail):
     """C24 (HEAP-ALIGN, R-RT-SEPARATED, `MachEv.HeapAlignKept`): a heap register 8-aligned at the
@@ -697,6 +758,8 @@ def main():
             xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            if e["callee"] in NC_EXTRA:
+                c26_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             ga, gb = e["pre"]["regs"], e["post"]["regs"]
             c24_check(e["callee"], ga[heapr], gb[heapr], stats,
                       lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
@@ -717,6 +780,8 @@ def main():
         sep_check(e, stats, fail)
         xextra_check(e, stats, fail)
         gcroom_check(e, stats, fail)
+        if not row["collects"]:
+            c26_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
             if b["rip"] != e["ra"]:
@@ -979,6 +1044,13 @@ def main():
     print("  C24 per callee (returns / heap moved): " + ", ".join(
         "%s %d/%d" % (c, stats[(c, "events")] - noret[c], stats[(c, "C24 heap moved")])
         for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
+    nc = sorted({k for k, v in R.items() if not v["collects"]} | NC_EXTRA)
+    for c in nc:
+        print("- C26 nc-view %-10s calls %d, checked %d (undecided %d), heap register moved %d, view words compared %d, binaries %d (%d bytes), message chunks %d, MSO entries heap %d / old %d / chunk %d (boxed-Vec chunks %d), failures %d" % (
+            c, stats[(c, "events")], stats[(c, "c26")], stats[(c, "c26-undecided")], stats[(c, "c26-hp-moved")],
+            stats[(c, "c26-words")], stats[(c, "c26-bins")], stats[(c, "c26-bin-bytes")], stats[(c, "c26-msg-chunks")],
+            stats[(c, "c26-mso-heap")], stats[(c, "c26-mso-old")], stats[(c, "c26-mso-chunk")], stats[(c, "c26-mso-chunk_many")],
+            len(fails.get((c, "C26 GATE nc-view"), []))))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):
