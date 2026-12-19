@@ -81,8 +81,8 @@ def procW : Proc Unit where
   off _ := none
   bins _ := none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   pendingExit := none
@@ -219,7 +219,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       · intro k hk; exact absurd hk (by simp [rowY, osBodyRow])
     · refine ⟨(), ⟨rfl, rfl⟩, ?_⟩
       simp only [rowY, osBodyRow, ite_true]
-      exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl⟩
+      exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl, fun _ => by simp⟩
     · unfold Separated at h ⊢
       obtain ⟨h1, h2, h3⟩ := h
       have hctx : ∀ f, CtxReal abiReal f →

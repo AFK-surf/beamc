@@ -31,7 +31,7 @@ state: SP back, `rtKept` kept, writes only `RtWritable`) and (II). Premises from
 `hroots` (every root slot is an aligned stack word or a root `ctx` field) and `hdisj` (distinct
 real `ctx` fields are distinct words). -/
 theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} (row : AbiRow)
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} (row : AbiRow)
     (hcol : row.collects = true) (hkept : row.regsKept = []) (hres : row.resumes = .next)
     (ms : State W) (t' : A64St) (proc' : Proc W) (tr : Trace)
     (hrun : ms.outcome = .running) (henv : ms.m.env = prog.consts ms.func)
@@ -119,7 +119,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_neg h31]
     exact keep r (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hr, by simpa using hn⟩))
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
+    exact ⟨w₁, h1, h2, sem.mboxCtl, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,
       sem.buf, sem.xsep, sem.xplaced, sem.align⟩
 
 end BeamcProofs.Sim
