@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.CertCheck.CutTrace
+import BeamcProofs.CertCheck.PendPin
 
 /-! # The tgt walk across an accepted `Barrier` event (LV, CUT-P-BARRIER composition)
 
@@ -377,5 +378,50 @@ theorem cohAtF_event_barrier_c (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 6
     CohAtF Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr sp ctx
       (ar2, st2) :=
   cohAtP_event_barrier_c (frameStable_frame entryCsr sp ctx) bgc R R' h c fa sia nnvR fz K prem
+
+/-! ### BAR-RES-REPR at the barrier: the paired results' pins
+
+A paired result the barrier names is pending before it (its `bar_res` entry's step is the one being
+passed), so `PendPinned` gives its pin: the prophecy word `pw y`, the word the call returns. The two
+other parts of `pairRepr` (lead 12-19 15:43): `vn y` is the src call's returned value (EVENT-STEP,
+P1 / P2) and that word represents it in the view after the call (CALLPOST, LV); here they are
+`retRepr`. -/
+
+/-- **`pairRepr` from the pending pins.** -/
+theorem pairRepr_of_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {hv' : BeamcProofs.Sim.HeapView} {ar1 : Arena} {st2 : MState} {terms : alloc.vec.Vec U32}
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw psT npin)
+    (pend : ∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      BeamcProofs.CertCheck.PendPin.Pend psT y)
+    (retRepr : ∀ (y : Nat) k w, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      pw y = some w → ∃ t v, vn y = some (t, v) ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
+    ∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      ∃ t v w, vn y = some (t, v) ∧ ((npin y).or (fz y)) = some w ∧
+        BeamcProofs.Sim.LaneRepr hv' t w v := by
+  intro y k hk hn
+  obtain ⟨w, hpw, hnp⟩ := pp y (pend y k hk hn)
+  obtain ⟨t, v, hvn, hr⟩ := retRepr y k w hk hn hpw
+  exact ⟨t, v, w, hvn, by simp [hnp], hr⟩
+
+/-- **`regsOld`'s paired branch from the pending pins**: a register after the barrier holding a
+pending paired result holds its prophecy word (`pwRet`: the trajectory's returned word is what the
+call left in that register), so its pin is that register's word. -/
+theorem regsOld_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
+    {R' : Reads} {ar1 : Arena} {st2 : MState}
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw psT npin)
+    (pwRet : ∀ r y w, RegHolds st2 r y → BeamcProofs.CertCheck.PendPin.Pend psT y →
+      pw y = some w → R'.reg r = w)
+    {r y : Nat} (hr : RegHolds st2 r y) (hp : BeamcProofs.CertCheck.PendPin.Pend psT y) {k : U32}
+    (hk : ar1.nodes.val[y]? = some (.Val k)) :
+    ((npin y).or (fz y)) = some (R'.reg r) ∧ ((∃ k, ar1.nodes.val[y]? = some (.Fresh k)) ∨
+      ∃ k, ar1.nodes.val[y]? = some (.Val k)) := by
+  obtain ⟨w, hpw, hnp⟩ := pp y hp
+  refine ⟨?_, .inr ⟨k, hk⟩⟩
+  rw [pwRet r y w hr hp hpw]
+  simp [hnp]
 
 end BeamcProofs.CertCheck.EventBarrier
