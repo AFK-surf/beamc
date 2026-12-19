@@ -231,6 +231,31 @@ fn certified_object_literals() {
     cases.push(("ro_base addend", m));
 
     // 7. Mach-O bytes: above.
+
+    // 8. A referenced literal symbol made weak (another link input's strong definition would win).
+    let mut m = obj.clone();
+    let at = e.syms[reffed].1 + 4;
+    m[at] = (2 << 4) | (m[at] & 0xf);
+    cases.push(("weak literal symbol", m));
+
+    // 9. `beamc_pure_literals` made GNU-unique.
+    let mut m = obj.clone();
+    let at = pure.1 + 4;
+    m[at] = (10 << 4) | (m[at] & 0xf);
+    cases.push(("unique area symbol", m));
+
+    // 10. `.rela.data.rel.ro` applied to `.rodata` instead (`sh_info`).
+    let rodata_ix = e.sections.iter().position(|s| s.1 == rodata).unwrap() as u32;
+    let mut m = obj.clone();
+    m[rela + 0x2c..rela + 0x30].copy_from_slice(&rodata_ix.to_le_bytes());
+    cases.push(("relro relocations aimed at .rodata", m));
+
+    // 11. A relocation section the view does not read (`.strtab` retyped `SHT_REL`).
+    let strtab = e.section(".strtab");
+    let mut m = obj.clone();
+    m[strtab + 4..strtab + 8].copy_from_slice(&9u32.to_le_bytes());
+    cases.push(("unread SHT_REL section", m));
+
     let rejected: Vec<bool> = cases.iter().map(|(_, m)| verify_object_literals(snap, m).is_err()).collect();
     // A certified write without the snapshot is refused (never a snapshot of a changed image).
     let fallback = beamc_driver::write_object(p);

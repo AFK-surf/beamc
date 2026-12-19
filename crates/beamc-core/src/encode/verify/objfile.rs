@@ -398,8 +398,14 @@ fn elf_sections(obj: &[u8], shoff: usize, shnum: usize, shstrndx: usize) -> Opti
                     && elf_name_slot(obj, at, str_end, b".rela.data.rel.ro", i, &mut s.rela_relro, shnum)
                     && elf_name_slot(obj, at, str_end, b".bss.beamc_literals", i, &mut s.bss, shnum)
                     && elf_name_slot(obj, at, str_end, b".symtab", i, &mut s.symtab, shnum);
-                if rd32(obj, shoff + i * 64 + 4) == Some(2) && s.symtab != i {
+                let ty = rd32(obj, shoff + i * 64 + 4);
+                if ty == Some(2) && s.symtab != i {
                     // A symbol table under another name.
+                    ok = false;
+                }
+                if (ty == Some(4) || ty == Some(9)) && s.rela_text != i && s.rela_relro != i {
+                    // A relocation section the view does not read (another `SHT_RELA`, or any
+                    // `SHT_REL`): the linker would apply it, so the object is refused.
                     ok = false;
                 }
             }
@@ -407,10 +413,20 @@ fn elf_sections(obj: &[u8], shoff: usize, shnum: usize, shstrndx: usize) -> Opti
         }
         i += 1;
     }
-    if ok && s.symtab != shnum {
+    if ok && s.symtab != shnum && rela_applies_to(obj, shoff, s.rela_text, s.text, shnum) && rela_applies_to(obj, shoff, s.rela_relro, s.relro, shnum) {
         Some(s)
     } else {
         None
+    }
+}
+
+/// The relocation section `rela` (`shnum`: absent) is an `SHT_RELA` whose `sh_info` is section
+/// `target`, the section the view reads its relocations for.
+fn rela_applies_to(obj: &[u8], shoff: usize, rela: usize, target: usize, shnum: usize) -> bool {
+    if rela == shnum {
+        true
+    } else {
+        rd32(obj, shoff + rela * 64 + 4) == Some(4) && target != shnum && rd32(obj, shoff + rela * 64 + 44) == Some(target)
     }
 }
 
@@ -519,6 +535,12 @@ fn elf_symbol(obj: &[u8], e: usize, str_off: usize, str_end: usize, s: &ElfSecs,
             None => return false,
         }
     };
+    // Binding (high nibble of `st_info`): only STB_LOCAL (0) and STB_GLOBAL (1) are read; a weak
+    // or GNU-unique symbol could be overridden or merged by another link input, so it is refused
+    // rather than read as local.
+    if obj[e + 4] >> 4 > 1 {
+        return false;
+    }
     let mut kept = false;
     if n != 0 && shndx != 0 {
         if let Some(section) = elf_sym_section(s, shndx) {
