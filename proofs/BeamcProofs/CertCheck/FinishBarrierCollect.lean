@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.FinishBarrierWalk
+import BeamcProofs.CertCheck.FinishBarrierRun
 
 /-!
 # The walk across a collecting barrier (P1, 12-19)
@@ -105,13 +106,18 @@ that it is live and represents the paired source value in `hv'` (the pairing fac
 `RowSat`; the collecting form of `cohAt_finishBarrier_nc`'s `pairRepr`). -/
 def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
     (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory)
-    (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment) (step : U32) (ar : Arena) (st : MState)
-    (ar' : Arena) (st' : MState) : Prop :=
-  ∀ stp op imm args roots, s.steps.val[step.val]? = some stp → stp.kind = .Barrier op imm args roots →
+    (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
+    (step : U32) (ar : Arena) (st : MState) (results terms : Slice U32) (ar' : Arena) (st' : MState) :
+    Prop :=
+  ∀ stp ws c arA stA st2 v st3,
+    FinishBarrierRun.FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3 →
+    ∀ op imm args roots (sv : alloc.vec.Vec opt_verify.seg.Loc), stp.kind = .Barrier op imm args roots →
+    certcheck_mach.gc_boundary ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true =
+      ok (some c, arA, stA) →
     Slots8 (alloc.vec.Vec.deref roots) ∧ HomesStable ar st ∧
-    ∀ saved carry arB stB arA stA,
-      BoundaryOut R lits ar st (alloc.vec.Vec.deref roots) saved true carry true arB stB arA stA →
-      GcMach Zn Zn' R R' hv hv' ma lits (alloc.vec.Vec.deref roots) saved arB stB ar' st'
+    ∀ arB stB,
+      BoundaryOut R lits ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true c true arB stB arA stA →
+      GcMachPin Zn Zn' R R' hv hv' ma pin lits (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) arB stB ar' st'
 
 set_option maxHeartbeats 6000000 in
 /-- **A collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
@@ -142,14 +148,14 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (prem : BarGcPrem Zn Zn' R R' hv hv' ma lits s step ar st ar' st') :
+    (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin lits s step ar st results terms ar' st') :
     CohAt Zn' R' hv' cm ma (fun _ => none) lits (ar', st') := by
-  obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall⟩ :=
-    FinishBarrier.finish_barrier_spec h sorted
+  obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
+  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
   obtain ⟨op, imm, args, roots, sv, hk, hgb⟩ := barrierGc_c hg (col stp hstp)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
-  obtain ⟨w8, homes0, mach0⟩ := prem stp op imm args roots hstp hk
-  have mach := mach0 _ _ _ _ _ _ out
+  obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hgb
+  have mach := mach0 _ _ out
   obtain ⟨vv, T, G, Z, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
@@ -206,7 +212,7 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     exact h0
   have hepl : stB.epoch.val ≤ st'.epoch.val := by rw [epoch', hep]; omega
   obtain ⟨E0, fv, live', ag, ecm0, ema0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
-    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc ema opq cv lt ll vw
+    unbLive, memEnv, memR, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc pn ema opq cv lt ll vw
   -- what a register of `st'` holds
   have regCase : ∀ r x, RegHolds st' r x →
       (∃ e ∈ vv.val, e.1.val = r ∧ e.2.val = x) ∨
