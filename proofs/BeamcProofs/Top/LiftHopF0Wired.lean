@@ -25,7 +25,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 theorem liftHop_f0_wired
     {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
     {World : Type} (runtime : Runtime World) (real : RealLift st.core)
     (beam : real.beam = st.beam)
     (atoms : RuntimeAtomsAgree real.link.names runtime)
@@ -41,7 +41,7 @@ theorem liftHop_f0_wired
               (State.initial s process call.args) start := by
   have narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam st.core true = ok (.Ok ()) := by
     have h := compiled.narrow
-    rw [certified_certifiedMode] at h
+    rw [(CertMode.certified (mode := bm))] at h
     rw [beam]; exact h
   exact liftHop_f0_closed runtime real narrow exactTable atoms
 

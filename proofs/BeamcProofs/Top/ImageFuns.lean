@@ -7,6 +7,7 @@ index and free count against the FunT (`LinkedRowsChecked`). A booted call's arg
 object's table (`ExportBoot.entered_valid`, the loader booting with the object's own table,
 `META-LOAD`), are then valid for the translation's (`validEntryValue_mono`).
 -/
+import BeamcProofs.Top.CutHeader
 import BeamcProofs.Top.OrchLocalFuns
 import BeamcProofs.Top.FunIndexTableSem
 import BeamcProofs.Top.Boot
@@ -275,13 +276,14 @@ theorem linear_cert_header {low : BeamcCore.Mach.lower_rt.LowProgram} {i : Usize
 /-- **The selected function's header** in a certified build: function `g` of the Mach program has
 the id and arity of the lowered function `g` (`check_program_strict`), and `g` is below the
 verifier's function bound. -/
-theorem sel_header {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+theorem sel_header_strict {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (spec : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (spec : CompileSpec bm raw target witness extra st)
+    (linear : cutSwitch bm = false)
     (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (hmf : st.mach.functions.val[g]? = some mf) :
     g < 4294967271 ∧ ∃ lf, st.low.functions.val[g]? = some lf ∧ mf.id = lf.ssa.id ∧
       mf.arity = lf.ssa.arity := by
-  obtain ⟨mc, -, strict⟩ := spec.strictChecked certified_certifiedMode cutSwitch_certifiedMode
+  obtain ⟨mc, -, strict⟩ := spec.strictChecked (CertMode.certified (mode := bm)) linear
   obtain ⟨hbound, hlen, -, acc⟩ := BeamcProofs.Sim.F0.CertBridge.check_program_strict_ok strict
   obtain ⟨hg, hgv⟩ := List.getElem?_eq_some_iff.mp hmf
   obtain ⟨i, hi⟩ : ∃ i : Usize, i.val = g := ⟨⟨BitVec.ofNat _ g⟩, by
@@ -293,6 +295,41 @@ theorem sel_header {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
   obtain ⟨lf, hlf, hid, har⟩ := linear_cert_header hlin
   rw [hgv] at hid har
   exact ⟨lf, hlf, hid, har⟩
+
+/-- **The selected function's header, Route B** (CUT-SWITCH): `check_program_cut`'s common header
+check (#1651c-(a), C2: reason 52, arity, function count; fail closed) on a CUT run. -/
+theorem sel_header_cut {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {bm : Std.U64} [CertMode bm] (spec : CompileSpec bm raw target witness extra st)
+    (cut : cutSwitch bm = true)
+    (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (hmf : st.mach.functions.val[g]? = some mf) :
+    g < 4294967271 ∧ ∃ lf, st.low.functions.val[g]? = some lf ∧ mf.id = lf.ssa.id ∧
+      mf.arity = lf.ssa.arity := by
+  obtain ⟨fi, code, hcut, hvalid⟩ := spec.cutChecked (CertMode.certified (mode := bm)) cut
+  have hv : code = BeamcCore.CertCheck.opt_verify.VALID := by
+    revert hvalid
+    unfold BeamcCore.Orch.opt_verify.VALID BeamcCore.CertCheck.opt_verify.VALID
+    simp
+  obtain ⟨hbound, hlen, hdr⟩ := CutHeader.cut_header_of_cut hcut hv
+  obtain ⟨hg, hgv⟩ := List.getElem?_eq_some_iff.mp hmf
+  have hl : g < st.low.functions.val.length := by omega
+  obtain ⟨hid, har⟩ := hdr g hg hl
+  refine ⟨by omega, st.low.functions.val[g], List.getElem?_eq_getElem hl, ?_, ?_⟩
+  · rw [← hgv]; exact hid
+  · rw [← hgv]; exact har
+
+/-- **The selected function's header** in a certified build, at either selection check: function
+`g` of the Mach program has the id and arity of the lowered function `g`, and `g` is below the
+verifier's function bound (`check_program_strict`, or `check_program_cut`'s header check). -/
+theorem sel_header {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {bm : Std.U64} [CertMode bm] (spec : CompileSpec bm raw target witness extra st)
+    (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (hmf : st.mach.functions.val[g]? = some mf) :
+    g < 4294967271 ∧ ∃ lf, st.low.functions.val[g]? = some lf ∧ mf.id = lf.ssa.id ∧
+      mf.arity = lf.ssa.arity := by
+  cases h : cutSwitch bm
+  · exact sel_header_strict spec h g mf hmf
+  · exact sel_header_cut spec h g mf hmf
 
 /-- A lifted function's parameter types are its arity (`verify_function`'s header). -/
 theorem core_arity {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
@@ -405,7 +442,7 @@ its function is the lifted function the FunT entry names, and the translation's 
 (`closureEntries` under `some st.funIndex`) has that function with that signature. -/
 theorem programFuns_included {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (spec : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (spec : CompileSpec bm raw target witness extra st)
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {out : BeamcCore.Verify.encode.CompiledProgram}
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach target true = ok (.Ok out, e1))
@@ -432,10 +469,10 @@ theorem programFuns_included {raw : List (Slice Std.U8)} {target : BeamcCore.Opt
   obtain rfl := Option.some.inj hmf'
   -- the headers along the chain, at the same index `gi`
   obtain ⟨gBound, lf, hlf, hidl, harl⟩ := sel_header spec gi mf hmf
-  obtain ⟨fc, hfc, hidc, -, harc⟩ := lowered_header certifiedMode_lowerRt spec.lowered gi lf hlf
+  obtain ⟨fc, hfc, hidc, -, harc⟩ := lowered_header (CertMode.lowerRt (mode := bm)) spec.lowered gi lf hlf
   have hgid : fc.id.val = gi := spec.optimizedIds gi fc hfc
   have opt := spec.optimized
-  simp only [OptimizeStep, certified_certifiedMode, ↓reduceIte] at opt
+  simp only [OptimizeStep, (CertMode.certified (mode := bm)), ↓reduceIte] at opt
   rw [opt.2] at hfc
   have hparams := core_arity spec.lifted gi fc hfc
   have hmid : mf.id.val = gi := by rw [hidl, hidc]; exact hgid
@@ -458,7 +495,7 @@ theorem programFuns_included {raw : List (Slice Std.U8)} {target : BeamcCore.Opt
     omega
   have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
     have e := spec.narrow
-    rw [certified_certifiedMode] at e
+    rw [(CertMode.certified (mode := bm))] at e
     exact e
   have decoded : ∀ m ∈ st.beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d :=
@@ -498,7 +535,7 @@ decoder's distinct indices); functions sit at their `FuncId` (`sel_header`, `low
 `CompileSpec.optimizedIds`); and the rows' x-entries strictly increase (`RowLinked`). -/
 theorem linked_rows_unique {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (spec : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (spec : CompileSpec bm raw target witness extra st)
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {out : BeamcCore.Verify.encode.CompiledProgram}
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach target true = ok (.Ok out, e1))
@@ -532,7 +569,7 @@ theorem linked_rows_unique {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.T
     rw [hmf] at hmf'
     obtain rfl := Option.some.inj hmf'
     obtain ⟨-, lf, hlf, hidl, -⟩ := sel_header spec g mf hmf
-    obtain ⟨fc, hfc, hidc, -, -⟩ := lowered_header certifiedMode_lowerRt spec.lowered g lf hlf
+    obtain ⟨fc, hfc, hidc, -, -⟩ := lowered_header (CertMode.lowerRt (mode := bm)) spec.lowered g lf hlf
     have hgid : fc.id.val = g := spec.optimizedIds g fc hfc
     refine ⟨mf, hmf, by rw [hidl, hidc]; exact hgid, hmod, f.val, ?_⟩
     rw [← hiv]; exact hkey

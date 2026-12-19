@@ -53,13 +53,13 @@ theorem literalValues_get {link : Frontend.Linkage} :
 linkage named by the lifted program's atom table. -/
 theorem CompileSpec.literalsTotal {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
     (link : Frontend.Linkage) (linked : link.names = st.core.atom_table.val) :
     ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome := by
   intro m mem values hv v vm
   have narrow := compiled.narrow
-  rw [certified_certifiedMode] at narrow
+  rw [(CertMode.certified (mode := bm))] at narrow
   obtain ⟨plan, prepared, planProg, _, atomTable, _⟩ := LiftProgram.lift_program_tables compiled.lifted
   have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load st.beam false =
       ok (.Ok plan) := by
@@ -117,7 +117,7 @@ for every literal `i` of the module (`DECODE-LIT-TOTAL`, with every chunk decode
 `lift_prepare`). -/
 theorem CompileSpec.moduleLiteralsTotal {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
     (link : Frontend.Linkage) (linked : link.names = st.core.atom_table.val) :
     ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
       ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v) := by
