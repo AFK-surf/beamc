@@ -278,7 +278,7 @@ def RootOf (sp : I64) (rs : List beamc_core.abi.StackMapRoot) (ar : XA) :
   | .Reg r => r = opt_verify.seg.NONE ∨
       ∃ x ∈ rs, x.loc_kind = .PhysReg ∧ 0 ≤ x.reg_or_slot.val ∧
         ([3, 5, 12] : List Nat)[x.reg_or_slot.val.toNat]? = some r.val
-  | .Mem a w => w = 8#u8 ∧ ∃ x ∈ rs, x.loc_kind = .StackSlot ∧
+  | .Mem a w => w = 8#u8 ∧ ∃ x ∈ rs, x.loc_kind = .StackSlot ∧ 0 ≤ x.reg_or_slot.val ∧
       ∃ off ar0 ar0', sp + IScalar.cast .I64 x.reg_or_slot = ok off ∧
         mach_verify.segprod.sp_node ar0 off = ok (a, ar0') ∧
         BeamcProofs.CertCheck.AddSound.Grows ar0' ar
@@ -289,8 +289,8 @@ theorem rootOf_grows {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {ar ar' 
     (h : RootOf sp rs ar l) : RootOf sp rs ar' l := by
   cases l with
   | Mem a w =>
-    obtain ⟨hw, x, hx, hk, off, ar0, ar0', h1, h2, g0⟩ := h
-    exact ⟨hw, x, hx, hk, off, ar0, ar0', h1, h2, grows_trans g0 g⟩
+    obtain ⟨hw, x, hx, hk, h0, off, ar0, ar0', h1, h2, g0⟩ := h
+    exact ⟨hw, x, hx, hk, h0, off, ar0, ar0', h1, h2, grows_trans g0 g⟩
   | Reg r => exact h
   | _ => exact h
 
@@ -423,7 +423,14 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
       rcases List.mem_append.mp hl with hl | hl
       · exact .inl hl
       · simp only [List.mem_singleton] at hl; subst hl; exact .inr (.inl rfl)
-    · obtain ⟨i3, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+    · rename_i hc
+      have h0 : 0 ≤ x.reg_or_slot.val := by
+        have hval : (IScalar.cast .I64 x.reg_or_slot).val = x.reg_or_slot.val :=
+          IScalar.val_mod_pow_greater_numBits _ _ (by decide)
+        have : ¬ (IScalar.cast .I64 x.reg_or_slot).val < 0 := by
+          intro hn; apply hc; simp only [IScalar.lt_equiv]; simpa using hn
+        omega
+      obtain ⟨i3, h3, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨a, ar3⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Result.ok_injective h
@@ -435,7 +442,7 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
       · exact .inl hl
       · simp only [List.mem_singleton] at hl
         subst hl
-        exact .inr ⟨rfl, x, hx, hk, i3, ar, _, h3, ha, grows_refl' _⟩
+        exact .inr ⟨rfl, x, hx, hk, h0, i3, ar, _, h3, ha, grows_refl' _⟩
   · -- SavedCsrMask
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
@@ -509,23 +516,91 @@ theorem gc_roots_row {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
 At an inline `CallRt` with a safepoint row, `MfIn` (the program's function `g` is `mf`) makes the
 row the program's StackMap row of the call returning to `pc + 1`, so each `RootOf` names a machine
 root of the current frame: a `PhysReg` entry `i` the CSR `X86_CSR[i]` (= `Arch.x86.csrs[i]`), a
-`StackSlot` entry `off ≥ 0` the slot `SP + off`. Two entry shapes have no machine root and are
-named premises here: an out-of-range `PhysReg` entry (`Reg NONE`) and a negative `StackSlot`
-offset (`RowSlotsNonneg`). Both are refused in the Rust (`check_segment` refuses a `Reg(NONE)`
-root, `opt_verify/seg.rs`; `gc_roots` maps a negative offset to `Reg(NONE)`, `segprod.rs`); they
-are not yet derived from the accepted segment in Lean. -/
+`StackSlot` entry `off ≥ 0` the slot `SP + off`. Two entry shapes have no machine root, and
+`gc_roots` makes `Reg(NONE)` for both: an out-of-range `PhysReg` entry and a negative `StackSlot`
+offset (so a `RootOf` slot has `off ≥ 0`, `gc_roots_row`). `check_segment` refuses a `Reg(NONE)`
+root (`opt_verify/seg.rs` `roots_ok`): `roots_ok_noNone` gives `Reg NONE ∉ roots` from its
+acceptance. -/
 
 section Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Sim.F0.CertBridge (MfIn rootsAfterMf rootAbs rootRaw)
 
-/-- **Named premise** (refused in the Rust by `gc_roots` → `Reg(NONE)` → `check_segment`; not yet
-derived here): every `StackSlot` entry of a safepoint row
-has a non-negative offset (`rootRaw` reads only those; the producer's `mach.rs` emits only
-frame-relative offsets `≥ 0`). -/
-def RowSlotsNonneg (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
-  ∀ row ∈ mf.safepoints.val, ∀ x ∈ row.roots.val,
-    x.loc_kind = .StackSlot → 0 ≤ x.reg_or_slot.val
+/-- **`check_segment`'s root check refuses `Reg(NONE)`** (`roots_ok`: every root names a
+register): an accepted root list has no `Reg NONE`. -/
+theorem roots_ok_noNone {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {locs : Slice opt_verify.seg.Loc}
+    (h : opt_verify.seg.roots_ok ar locs = ok true) :
+    opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ locs.val := by
+  unfold opt_verify.seg.roots_ok opt_verify.seg.roots_ok_loop at h
+  have post := BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Bool × Usize) => opt_verify.seg.roots_ok_loop.body ar locs x.1 x.2)
+    (fun x => x.1 = true → ∀ j (hj : j < x.2.val) (hj' : j < locs.val.length),
+      locs.val[j] ≠ opt_verify.seg.Loc.Reg opt_verify.seg.NONE)
+    (fun y => y = true → ∀ j (hj : j < locs.val.length),
+      locs.val[j] ≠ opt_verify.seg.Loc.Reg opt_verify.seg.NONE)
+    (by
+      rintro ⟨g, i⟩ ⟨g', i'⟩ I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_ok_loop.body at step
+      dsimp only at step
+      split at step
+      · rename_i hlt
+        split at step
+        · rename_i hg
+          obtain ⟨l, hl, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨g1, hg1, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          have ei := BeamcProofs.Ssa.add1_ok _ _ hi2
+          obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hl
+          intro hg1t j hj hj'
+          rw [ei] at hj
+          rcases Nat.lt_or_ge j i.val with hj2 | hj2
+          · exact I hg j hj2 hj'
+          · have : j = i.val := by omega
+            subst this
+            split at hg1
+            · intro heq
+              rw [heq] at hg1
+              simp only [opt_verify.seg.reg_named, bne_self_eq_false] at hg1
+              rw [← Result.ok_injective hg1] at hg1t; cases hg1t
+            · rw [← Result.ok_injective hg1] at hg1t; cases hg1t
+        · have e := Result.ok_injective step
+          simp at e
+      · have e := Result.ok_injective step
+        simp at e)
+    (by
+      rintro ⟨g, i⟩ y I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_ok_loop.body at step
+      dsimp only at step
+      split at step
+      · split at step
+        · obtain ⟨l, hl, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨g1, hg1, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step
+          simp at e
+        · rename_i hg
+          have e := Result.ok_injective step
+          simp only [ControlFlow.done.injEq] at e
+          subst e
+          intro hy; exact absurd hy hg
+      · rename_i hge
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro hy j hj
+        have : ¬ i.val < locs.val.length := by simpa [Slice.len] using hge
+        exact I hy j (by omega) hj)
+  have hall := post _ _ (fun _ j hj => by simp at hj) h rfl
+  intro hm
+  obtain ⟨j, hj, he⟩ := List.getElem_of_mem hm
+  exact hall j hj he
 
 theorem x86_csrs : Arch.x86.csrs = [3, 5, 12] := rfl
 
@@ -564,7 +639,7 @@ theorem rootOf_reg_mach {W : Type} {abi : Abi} {P : Prog} {s : State W} {liveX :
 current frame, and `a`'s offset from `SpEntry` is the producer's `sp` plus `off`. -/
 theorem rootOf_mem_mach {W : Type} {abi : Abi} {P : Prog} {s : State W} {liveX : Nat}
     {written : CtxField → Bool} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (hin : MfIn Arch.x86.csrs P s.func mf) (nn : RowSlotsNonneg mf)
+    (hin : MfIn Arch.x86.csrs P s.func mf)
     {sym : beamc_core.mach.RtSym} {safepoint : U32}
     (hop : mf.ops.val[s.m.pc]? = some (.CallRt sym safepoint))
     (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
@@ -576,9 +651,7 @@ theorem rootOf_mem_mach {W : Type} {abi : Abi} {P : Prog} {s : State W} {liveX :
       o.bv = sp.bv + BitVec.ofNat 64 off ∧
       Loc.slot (s.m.regs Arch.x86.spReg + BitVec.ofNat 64 off) ∈
         machRoots Arch.x86 abi P s (s.m.pc + 1) liveX written := by
-  obtain ⟨hw, x, hx, hk, o, ar0, ar0', ho, hsn, g⟩ := hr
-  have h0 : 0 ≤ x.reg_or_slot.val :=
-    nn _ (List.getElem_mem hl) x hx hk
+  obtain ⟨hw, x, hx, hk, h0, o, ar0, ar0', ho, hsn, g⟩ := hr
   refine ⟨hw, x.reg_or_slot.val.toNat, o, ar0, ar0', hsn, g, ?_, ?_⟩
   · have hb : IScalar.bv o = IScalar.bv sp + IScalar.bv (IScalar.cast .I64 x.reg_or_slot) :=
       (i64_add ho).2
@@ -662,7 +735,7 @@ address `evalC` computes is a machine root, given the stack pointer is `SpEntry 
 producer's `PinInv`). -/
 theorem rootOf_slot_evalC {W : Type} {abi : Abi} {P : Prog} {s : State W} {liveX : Nat}
     {written : CtxField → Bool} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (hin : MfIn Arch.x86.csrs P s.func mf) (nn : RowSlotsNonneg mf)
+    (hin : MfIn Arch.x86.csrs P s.func mf)
     {sym : beamc_core.mach.RtSym} {safepoint : U32}
     (hop : mf.ops.val[s.m.pc]? = some (.CallRt sym safepoint))
     (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
@@ -675,7 +748,7 @@ theorem rootOf_slot_evalC {W : Type} {abi : Abi} {P : Prog} {s : State W} {liveX
     Loc.slot (BeamcProofs.CertCheck.EvalStable.evalC (wArena T) E ρ R a.val) ∈
       machRoots Arch.x86 abi P s (s.m.pc + 1) liveX written := by
   obtain ⟨-, off, o, ar0, ar0', hsn, g, hbv, hmem⟩ :=
-    rootOf_mem_mach (abi := abi) (liveX := liveX) (written := written) hin nn hop hn hl hr
+    rootOf_mem_mach (abi := abi) (liveX := liveX) (written := written) hin hop hn hl hr
   obtain ⟨-, hat⟩ := sp_node_at hsn
   have no0 : ar0'.overflow = false := ovf_of_grows g no
   obtain ⟨hAT, hval⟩ := hat T wf (g.1.trans pre) no0

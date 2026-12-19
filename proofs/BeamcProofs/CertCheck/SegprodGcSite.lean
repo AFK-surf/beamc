@@ -17,10 +17,9 @@ producer's `Gc` step (`SegprodGcInline.e2_gcCallRt` / `e2_gcGrow`), with
 
 `kept` is empty (segprod's inline `Gc` step has `kept = []`). `GcSite.homeKeep` is taken as
 `homeKeep`; at a row resuming at the next op that writes no slot, `gcSite_homeKeep` below gives it.
-Named premises: `Reg NONE ∉ roots`
-and `RowSlotsNonneg` (both checks are in the Rust: `check_segment` refuses a `Reg(NONE)` root,
-`opt_verify/seg.rs`, and `gc_roots` turns a negative slot offset into `Reg(NONE)`, `segprod.rs`;
-not yet derived here from the accepted segment), `pin` (the producer's `PinInv`: SP is
+Named premises: `Reg NONE ∉ roots` (from `check_segment`'s acceptance by `roots_ok_noNone`:
+`roots_ok` refuses `Reg(NONE)`, which `gc_roots` makes for an out-of-range CSR index and a
+negative slot offset; a `RootOf` slot has a non-negative offset, `gc_roots_row`), `pin` (the producer's `PinInv`: SP is
 `SpEntry + sp`), the checker's arena extends the producer's (`wf`, `pre`, `no`), for `GrowStack`
 the argument registers are among the row's kept ones, and one fact about the coherent
 valuation that `Coh` does not carry yet (RULES.md `HEAP-ZONE`, owner V2). The old view's pin
@@ -247,7 +246,7 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (hin : MfIn Arch.x86.csrs P s.func mf) (nn : RowSlotsNonneg mf)
+    (hin : MfIn Arch.x86.csrs P s.func mf)
     {sym : beamc_core.mach.RtSym} {safepoint : U32}
     (hop : mf.ops.val[s.m.pc]? = some (.CallRt sym safepoint))
     (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
@@ -274,7 +273,7 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
       hin hop hn hl hall noNone)
     (fun E ρ φ coh ad w hm =>
       rootOf_slot_evalC (abi := abi) (liveX := row.liveX s.m) (written := row.ctxWrites)
-        hin nn hop hn hl (hall _ hm) wf pre no coh.small coh.pv (Reads.ofState s.m) (pin E ρ φ coh))
+        hin hop hn hl (hall _ hm) wf pre no coh.small coh.pv (Reads.ofState s.m) (pin E ρ φ coh))
     heapZone homeKeep zStack zCtx
 
 /-- **`GcSite` at an inline `MachOp::GrowStack`** (the `.grow` row, non-collecting): the
