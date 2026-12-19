@@ -107,7 +107,8 @@ that it is live and represents the paired source value in `hv'` (the pairing fac
 `RowSat`; the collecting form of `cohAt_finishBarrier_nc`'s `pairRepr`). -/
 def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
     (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory)
-    (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
+    (pin : Nat → Option (BitVec 64))
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
     (step : U32) (ar : Arena) (st : MState) (results terms : Slice U32) (ar' : Arena) (st' : MState) :
     Prop :=
   ∀ stp ws c arA stA st2 v st3,
@@ -118,7 +119,7 @@ def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
     Slots8 (alloc.vec.Vec.deref roots) ∧ HomesStable ar st ∧
     ∀ arB stB,
       BoundaryOut R lits ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true c true arB stB arA stA →
-      GcMachPin Zn Zn' R R' hv hv' ma pin lits (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) arB stB ar' st'
+      GcMachPin Zn Zn' R R' hv hv' ma pin vn lits (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) arB stB ar' st'
 
 set_option maxHeartbeats 6000000 in
 /-- **A collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
@@ -149,7 +150,7 @@ theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin lits s step ar st results terms ar' st') :
+    (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s step ar st results terms ar' st') :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
