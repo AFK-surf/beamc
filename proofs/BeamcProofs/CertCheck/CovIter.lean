@@ -147,7 +147,7 @@ theorem cov_step (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) 
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
-    (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st) (no' : ar'.overflow = false)
+    (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Cov L ar' st')
@@ -302,5 +302,55 @@ theorem cov_step (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) 
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, -, -⟩ := e
     exact cov_sstep ba (sstep_resolveEnd R hr) c
+
+/-- **An iteration that keeps running is a write step** (`Float`, `Stutter`, `Join`): every other
+step kind (a barrier, a collection, a branch, an end) stops the walk with an event. -/
+theorem iter_run_kind (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} (stp : opt_verify.seg.SymStep)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', true)))
+    (hstp : s.steps.val[cur.step.val]? = some stp) :
+    stp.kind = .Float ∨ stp.kind = .Stutter ∨ stp.kind = .Join := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.2 (by simp))
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.2 (by simp))
+  obtain ⟨stp', hidx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hstp
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est] at h
+  split at h
+  case h_1 hk => exact .inl hk
+  case h_2 hk => exact .inr (.inl hk)
+  case h_6 hk => exact .inr (.inr hk)
+  all_goals exfalso
+  all_goals repeat (first
+    | (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.2 (by simp))
+    | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+    | split at h)
+
+/-- **One running iteration keeps `Cov L`** (`cov_step` with no collection or `B_BIFCMP` case:
+`iter_run_kind`). -/
+theorem cov_step_run (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) {L : Nat → Prop}
+    {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} (stp : opt_verify.seg.SymStep)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', true)))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st)
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
+    (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
+    Cov L ar' st' := by
+  have rk := iter_run_kind s choices stp h hstp
+  refine cov_step R s choices stp h hstp ba c (fun hf => absurd hf (by simp)) swf ?_ ?_ bmt
+  · intro k ro ke rm hk; rw [hk] at rk; simp at rk
+  · intro imm args ro hk; rw [hk] at rk; simp at rk
 
 end BeamcProofs.CertCheck.CovIter
