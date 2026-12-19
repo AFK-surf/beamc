@@ -59,7 +59,7 @@ theorem produce_loop0_body_lp {v : alloc.vec.Vec beamc_core.mach.MachOp}
         have hj2v : j2 = j := by
           simp only [lift] at hj hj2
           rw [← Result.ok_injective hj, ← Result.ok_injective hj2]
-        subst hj2v
+        subst j2
         obtain ⟨pr, hpr, hlp1⟩ := (bind_eq_ok _ _ _).mp hlp1
         obtain ⟨-, -, hset⟩ := BeamcProofs.CertCheck.ApplyGc.vec_index_mut_ok' hpr
         obtain ⟨a, back⟩ := pr
