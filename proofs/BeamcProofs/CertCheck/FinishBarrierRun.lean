@@ -163,7 +163,7 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
       exact (I.2.2 hno).2
   · exact ⟨hs, le_refl _, fun _ => ⟨below, one0⟩⟩
 
-open BeamcProofs.CertCheck.FinishBarrier (WritesInv loop0_spec loop1_zero loop2_spec new_epoch_eq)
+open BeamcProofs.CertCheck.FinishBarrier (WritesInv loop0_spec loop1_zero loop2_false loop2_spec new_epoch_eq)
 
 /-- **One accepted `finish_barrier` run**, by its parts (`FinishOut`'s, and the write loop's
 equation, which `freshOne` reads). -/
@@ -187,7 +187,10 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
   certcheck_mach.finish_barrier_loop2 ar1
     { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }
     ws true 0#usize = ok (ar', st3, true) ∧
-  Sorted st1.regs.val
+  Sorted st1.regs.val ∧
+  -- `BAR-RESULT-UNTAGGED`: a result that was not a term before has no tag fact
+  ∀ x ∈ terms.val, x ∉ st2.terms.val →
+    certcheck_mach.fact_of (alloc.vec.Vec.deref st2.tags) x = ok core.num.U64.MAX
 
 /-- A run is a `FinishOut`. -/
 theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
@@ -197,7 +200,7 @@ theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {s
     (h : FinishRun s ar st step results terms ar' st' stp ws c ar1 st1 st2 v st3) :
     FinishBarrier.FinishOut s ar st step results terms ar' st' :=
   ⟨stp, ws, c, ar1, st1, st2, v, st3, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
-    h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1⟩
+    h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **An accepted `finish_barrier` is a run** (`finish_barrier_spec` with the write loop's
@@ -236,12 +239,19 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
       | some c =>
         try dsimp only at h
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨v, okv⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨⟨ar2, st3, ok2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl, -⟩ := e
+        have okt : okv = true := by
+          cases okv
+          · exact absurd (loop2_false h2) (by simp)
+          · rfl
+        subst okt
+        obtain ⟨hvv, hvu⟩ := loop1_zero hv
+        obtain ⟨-, untag⟩ := hvu rfl
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2
@@ -257,8 +267,8 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) rfl (by rw [est2]; exact srt1) h2 rfl
-        exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, hst2, loop1_zero hv, w,
-          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, h2, srt1⟩
+        exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, hst2, hvv, w,
+          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, h2, srt1, untag⟩
     · have e := Result.ok_injective h
       simp at e
   · have e := Result.ok_injective h
