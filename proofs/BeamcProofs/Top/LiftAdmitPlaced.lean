@@ -128,6 +128,8 @@ def NifStartSiteF0 : Prop :=
     (site : FramePlacement core s t) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 179 → ins.args.val = [] →
     Frontend.lowerInstruction site.context s.point.pc ins = some [.nifStart m f args] →
+    ∀ stop, site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+    site.state.hstack.val = [] →
     m = site.lifted.input.mc.mod_atom.val ∧ f = site.state.fi.fun_atom.val ∧
       args.length = site.state.fi.arity.val ∧ site.state.fi.arity.val < 256 ∧
       site.state.val_types.val.length + 4 < 2 ^ 32 ∧ site.state.blocks.val.length + 2 < 2 ^ 32

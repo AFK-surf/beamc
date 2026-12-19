@@ -69,9 +69,6 @@ theorem placed_nifStart (loaded : NifStartLoadedF0) (siteFacts : NifStartSiteF0)
       rw [LiftGuard.source_fetch_reference runtime folded s fetched]
       simp [FullBeam.exec, loadedSrc]
     refine ⟨fun _ _ _ => ?_, fun noNext => (noNext _ _ step).elim⟩
-    obtain ⟨mEq, fEq, lenEq, narrow, valsFit, rowsFit⟩ :=
-      siteFacts runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
-        found op shape ref
     have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
     obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
       (by rw [opcode16]; with_unfolding_all decide)
@@ -84,6 +81,9 @@ theorem placed_nifStart (loaded : NifStartLoadedF0) (siteFacts : NifStartSiteF0)
       simp only [Option.map_none, Option.toList_none, List.append_nil, List.forall₂_nil_left_iff,
         List.reverse_eq_nil_iff] at rows
       exact rows
+    obtain ⟨mEq, fEq, lenEq, narrow, valsFit, rowsFit⟩ :=
+      siteFacts runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
+        found op shape ref stop stopAt within noHandler
     have world : s.process.world = t.process.world := by
       have := congrArg (·.world) agree.process
       simpa using this
