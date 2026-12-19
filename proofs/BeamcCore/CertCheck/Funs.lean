@@ -34747,13 +34747,26 @@ def certcheck_mach.finish_barrier
     else ok (false, ar, st, cur)
   else ok (false, ar, st, cur)
 
+/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
+
 /-- [beamc_core::mach_verify::linear::table::ADMITTED_PRIMS]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 0#usize :=
-  Std.Array.empty mach_verify.linear.table.AdmittedPrim
+  : Array mach_verify.linear.table.AdmittedPrim 1#usize :=
+  Array.make 1#usize [
+    {
+      code := 49#u32,
+      result := mach_verify.linear.table.PrimResult.Query,
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM
+    }
+    ]
 
 /-- [beamc_core::mach_verify::linear::table::admitted_prim_at]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
@@ -59222,12 +59235,6 @@ def mach_verify.segprod.prim_exc_value
       let o2 ← mach_verify.linear.table.prim_fail_sentinel r
       core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
         o2 (some k)
-
-/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
 
 /-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

@@ -1856,7 +1856,8 @@ mod tests {
                 args: Vec::new(),
             },
         );
-        assert!(rejected_with(&m, "instruction before the first func_info"));
+        assert!(check_prologue(&m).is_err());
+        assert!(check_prologue(&lambdas()).is_ok());
     }
 
     #[test]
