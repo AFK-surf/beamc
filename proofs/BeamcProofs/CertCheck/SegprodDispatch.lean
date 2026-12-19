@@ -222,8 +222,8 @@ theorem segSound_step_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- A step's call, once the step is in the segment: its arena is a prefix of the final one. -/
 theorem inv_call_grows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {steps : List SymStep} {ar : SegprodSound.XA}
-    {C : Nat → Option (Call mf sigs atoms)} (I : Inv mf sigs atoms steps ar C) {j : Nat}
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {steps : List SymStep} {ar : SegprodSound.XA}
+    {C : Nat → Option (Call mf sigs atoms)} (I : Inv mf sigs atoms p0 steps ar C) {j : Nat}
     {c : Call mf sigs atoms} (hc : C j = some c) : Grows c.arA ar := by
   have hj : j < steps.length := by
     by_contra hn
@@ -239,17 +239,22 @@ theorem inv_call_grows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice
 open BeamcProofs.CertCheck.SegprodTrace in
 set_option maxHeartbeats 1000000 in
 /-- **`segSound`** (E2, P4): every segment the producer returns assigns each step the `one_op`
-call that pushed it, with its origin and links (layer 3), its first step reached from its start;
-and every step a call on a covered op pushed is that op's machine step's effect, in any
+call that pushed it, with its origin and links (layer 3), every call reading the producer's state
+`p0` (register roles from `reg_info target`), its first step reached from its cut's start (`SegsSome`
+/ `SegsAt`); and, for any such assignment (`Inv` against `p0`), every step a call on a covered op pushed is that op's machine step's effect, in any
 well-formed arena extending the producer's final one. Uncovered ops (`Covered` false) are the
 premises their owners discharge. -/
 theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
-    ∀ s ∈ out.segs.val, ∃ (C : Nat → Option (Call mf sigs atoms)) (st : Pt),
-      Inv mf sigs atoms s.steps.val arF C ∧
-      (∃ c0, C 0 = some c0 ∧ Absorb mf sigs atoms st c0.entry) ∧
+    ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64),
+      (∃ ri, beamc_core.mach.reg_info target = ok ri ∧ mach_verify.segprod.regs_of ri = ok p0.ri) ∧
+      (SegsSome mf sigs atoms p0 out.segs.val arF starts sps ∧
+        (out.segs.val.length = starts.val.length →
+          SegsAt mf sigs atoms p0 out.segs.val arF starts sps)) ∧
+      ∀ (s : opt_verify.seg.Segment) (C : Nat → Option (Call mf sigs atoms)),
+      Inv mf sigs atoms p0 s.steps.val arF C →
       ∀ j (c : Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
         {ws : alloc.vec.Vec opt_verify.seg.Write}, C j = some c →
         c.r = .Ok (.Step kind ws) → Covered c.op →
@@ -259,10 +264,9 @@ theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOut c.pB c.pA c.sp' T E m m' kind ws := by
-  intro s hs
-  obtain ⟨C, st, I, h0⟩ := produce_link h s hs
-  refine ⟨C, st, I, h0, ?_⟩
-  intro j c kind ws hc hr cov E ρ T cs g no swf ops m m' P pin
+  obtain ⟨p0, starts, sps, hri, hl⟩ := produce_link h
+  refine ⟨p0, starts, sps, hri, hl, ?_⟩
+  intro s C I j c kind ws hc hr cov E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
   exact segSound_step c hr cov cs gc.1 (by
       cases hA : c.arA.overflow
@@ -277,9 +281,13 @@ theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
-    ∀ s ∈ out.segs.val, ∃ (C : Nat → Option (Call mf sigs atoms)) (st : Pt),
-      Inv mf sigs atoms s.steps.val arF C ∧
-      (∃ c0, C 0 = some c0 ∧ Absorb mf sigs atoms st c0.entry) ∧
+    ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64),
+      (∃ ri, beamc_core.mach.reg_info target = ok ri ∧ mach_verify.segprod.regs_of ri = ok p0.ri) ∧
+      (SegsSome mf sigs atoms p0 out.segs.val arF starts sps ∧
+        (out.segs.val.length = starts.val.length →
+          SegsAt mf sigs atoms p0 out.segs.val arF starts sps)) ∧
+      ∀ (s : opt_verify.seg.Segment) (C : Nat → Option (Call mf sigs atoms)),
+      Inv mf sigs atoms p0 s.steps.val arF C →
       ∀ j (c : Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
         {ws : alloc.vec.Vec opt_verify.seg.Write}, C j = some c →
         c.r = .Ok (.Step kind ws) → DataOp c.op →
@@ -289,10 +297,9 @@ theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOutFull c.pB c.pA c.sp' T E m m' kind ws := by
-  intro s hs
-  obtain ⟨C, st, I, h0⟩ := produce_link h s hs
-  refine ⟨C, st, I, h0, ?_⟩
-  intro j c kind ws hc hr dat E ρ T cs g no swf ops m m' P pin
+  obtain ⟨p0, starts, sps, hri, hl⟩ := produce_link h
+  refine ⟨p0, starts, sps, hri, hl, ?_⟩
+  intro s C I j c kind ws hc hr dat E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
   exact segSound_step_full c hr dat cs gc.1 (by
       cases hA : c.arA.overflow
