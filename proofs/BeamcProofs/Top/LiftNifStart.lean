@@ -744,9 +744,12 @@ theorem placed_unloaded {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨trace, finish, setup, span, frameEq⟩ := query_run (runtime := runtime) (s := t)
     (yes := yes) (no := ⟨CoreToFullSsa.blockPc site.fn site.base newNo.val, []⟩) (writes := [])
     f0 f1 f2 f3 branchAt
-    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n1, n2])
-    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n3, Ne.symm n1])
-    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, Ne.symm n2, Ne.symm n3])
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n1, n2, n3,
+      Ne.symm n1, Ne.symm n2, Ne.symm n3])
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n1, n2, n3,
+      Ne.symm n1, Ne.symm n2, Ne.symm n3])
+    (by simp [CoreToFullSsa.operand, FullSsa.Operand.read, RegFile.write, n1, n2, n3,
+      Ne.symm n1, Ne.symm n2, Ne.symm n3])
     unloaded' rfl
   -- the successor placement on `cont`
   have afterRegs : after.regs = site.state.regs := by rw [afterEq]
@@ -763,8 +766,7 @@ theorem placed_unloaded {runtime : Runtime World} {source : LiftGuard.SourceProg
     have w2 := registers_write_unbound w1 below (id := fv) (by omega) (.atom site.state.fi.fun_atom.val)
     have w3 := registers_write_unbound w2 below (id := av) (by omega) (.int arity.val)
     have w4 := registers_write_unbound w3 below (id := loaded) (by omega) (.bool false)
-    rw [afterEq]
-    exact w4
+    exact w4.transport (by rw [afterRegs]) (by rw [afterLay])
   have sized : LiftFrame.RegistersSized after := by
     have w := site.registerWidth
     unfold LiftFrame.RegistersSized at w ⊢
