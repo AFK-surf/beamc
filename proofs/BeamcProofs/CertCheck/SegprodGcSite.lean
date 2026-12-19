@@ -402,4 +402,18 @@ theorem spImm_addr {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVa
   show ρ s.val + ρ i.val = _
   rw [e2, e3]
 
+/-- `spImm_addr` under `Coh` (lead 12-19 06:43, CSR-MEM-AT-HOME's evaluation half; the shape half,
+every `csr_homes` node is `SpImm` with `c` its CSR's `slotsSpec` offset, is K2's under
+CSR-SAVE-NOTROOT ② `homeNotRoot`): at a coherent step a `SpImm` node of the arena has the word
+`E.spEntry + c`. -/
+theorem spImm_addr_coh {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
+    {st : Coh.MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (coh : Coh Zn R ar st E ρ φ) {a : Nat}
+    (h : BeamcProofs.CertCheck.WalkGcStep.SpImm (wArena ar) a) :
+    ∃ c : U64, ρ a = E.spEntry + BitVec.ofNat 64 c.val ∧
+      ∃ s i : U32, (wArena ar)[a]? = some (.Add s i) ∧ (wArena ar)[s.val]? = some .SpEntry ∧
+        (wArena ar)[i.val]? = some (.Imm c) := by
+  obtain ⟨c, -, hv, hs⟩ := spImm_addr coh.pv h
+  exact ⟨c, hv, hs⟩
+
 end BeamcProofs.CertCheck.SegprodGcSite
