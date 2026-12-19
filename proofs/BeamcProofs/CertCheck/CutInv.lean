@@ -134,6 +134,18 @@ def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
   ∀ i t v, i < arT.nodes.val.length → vn i = some (t, v) →
     denote (absArena arS) Es i = some v
 
+/-- **The producer's calls** (SEGPROD, P4; reviewer B P1 on #1989, 12-19 18:00): the machine
+function the producer read and, per segment, the call that pushed each step (`SegprodTrace.Inv`'s
+`C`, from `produce_link`). A static prophecy fixed by the caller like `E` / `cm` / `ma`: `Inv`
+does not determine `C`, so the machine position and the empty-step count are stated for this one
+table. -/
+structure SegCalls where
+  mf : BeamcCore.Mach.mach.PhysMachFunction
+  sigs : Slice (Std.U32 × Std.U32)
+  atoms : Slice String
+  arF : BeamcCore.Opt.ssa_sym.sym.Arena
+  C : Std.Usize → Nat → Option (BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms)
+
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut
 `Label`, a non-splitting `Jmp`, a `Goto`-returning call), the call that produced the walk's
@@ -141,19 +153,16 @@ current step `y`, at the producer's stack offset `d`; the pinned SP / `ctx` hold
 moved by `d` (`PinInv`), and `d` is related to `entered` both ways (`EnterInv`, `Unent`). The
 segments are the producer's (`segprod.produce` on the function's ops) by `cutChecked`'s
 premise. -/
-def TgtPc (X : CutCtx World) (pin : EntryPin) (ci : Std.Usize)
+def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
-  σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length) (mf : BeamcCore.Mach.mach.PhysMachFunction)
-      (sigs : Slice (Std.U32 × Std.U32)) (atoms : Slice String)
-      (arF : BeamcCore.Opt.ssa_sym.sym.Arena)
-      (C : Nat → Option (BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms))
-      (c : BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms) (d : Std.I64),
-    X.prog.funcs[X.func]? = some mf.ops.val ∧
-    BeamcProofs.CertCheck.SegprodTrace.Inv mf sigs atoms X.segs.val[ci.val].steps.val arF C ∧
-    C y.2.2.1.step.val = some c ∧
-    BeamcProofs.CertCheck.SegprodTrace.Absorb mf sigs atoms (σt.m.pc, d) c.entry ∧
+  σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
+      (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms) (d : Std.I64),
+    X.prog.funcs[X.func]? = some W.mf.ops.val ∧
+    BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
+    W.C ci y.2.2.1.step.val = some c ∧
+    BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
-    BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val σt d.val ∧
+    BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
     BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier
@@ -184,7 +193,7 @@ last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Std.Usize → Nat → Option (BitVec 64))
+    (pw : Std.Usize → Nat → Option (BitVec 64)) (W : SegCalls)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
@@ -198,7 +207,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧
-    TgtPc X pin ci σt y
+    TgtPc X W pin ci σt y
 
 /-- The antecedents of `Inv` for path `pi` at index `i`. -/
 abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci : Std.Usize)
@@ -210,12 +219,12 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Std.Usize → Nat → Option (BitVec 64)) (c : Nat) (π : Nat → Nat) (i : Nat)
+    (pw : Std.Usize → Nat → Option (BitVec 64)) (W : SegCalls) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
-      InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits
 
 end BeamcProofs.CertCheck.CutWalk

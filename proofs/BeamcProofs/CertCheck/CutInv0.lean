@@ -112,7 +112,7 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
@@ -131,12 +131,12 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
         entryCsr pin.sp pin.ctx a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
     -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X pin ci σt y)
+      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
     -- no node of the start's walk state nor literal reaches a pending result (`PendFree`, LV's
     -- `pendFree_start`: a parameter is no paired result, the start's literals are live-in)
     (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
-    Inv X entryCsr pin cm ma pw c π 0 σs σt := by
+    Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := pf0 pi ci ar0 w0 y psT lits hci hacc ht

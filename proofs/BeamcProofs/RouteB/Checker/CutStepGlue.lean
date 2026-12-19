@@ -39,14 +39,14 @@ a sub-item of CUT-P-STEP-HOP (12-20 12:00 UTC); it reads the checker's step only
 here like `gcGrows`. -/
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
-    {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat}
+    {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (pfI : BeamcProofs.CertCheck.CutWalk.PendFreeIter X) (hCB : ∀ j, Cut j → B j)
-    (hop : StepHop X mabi T B Cut E cm ma pw paths) (src : StepSrc X mabi T B Cut E cm ma pw paths Exit) :
-    BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B Cut E cm ma pw Exit) :=
+    (hop : StepHop X mabi T B Cut E W cm ma pw paths) (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
+    BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) :=
   stepOb_cut gcGrows pfI hCB hop src
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
@@ -70,13 +70,13 @@ uses `stepGlue_cut` and `exitFinal_cut` below. -/
 running state, so an exit relation that only relates stopped target states (returned, raised,
 exited) has no target step after it. -/
 theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
-    ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E cm ma pw Exit) := by
+    ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
   intro σs σt ev σt' hx hs
   apply stopped _ _ hx
   have hs' : T.hop B E σt ev σt' := hs
