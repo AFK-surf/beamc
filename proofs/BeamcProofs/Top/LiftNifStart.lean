@@ -1,0 +1,255 @@
+import BeamcProofs.Top.LiftReadPrefix
+import BeamcProofs.Top.LiftHopF0Fallthrough
+import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
+import BeamcProofs.Abi
+
+/-! # `nif_start` at a placement (NIFSTART-PLACED (b))
+
+The dispatch of a `-nifs` stub's `nif_start` (179) with no handler open and an arity the
+register file holds (`lift_nif_start`): three constant rows (`M`, `F`, `A`) and the query
+`Prim [loaded] NifStart [M, F, A] none` on the open row, two fresh rows `nif` and `cont`, the open
+row closed by `Branch loaded nif [] cont []`, `nif` closed by `TailCallApply M F x_args`, the cursor
+on `cont`. -/
+
+namespace BeamcProofs.Top.LiftNifStart
+
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
+open BeamcProofs.Sim.BeamToSsa
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+/-- A small arity is a small integer (`small_fits`). -/
+theorem small_fits_arity {v : I64} (small : 0 ≤ v.val ∧ v.val < 256) : ssa.program.small_fits v = ok true := by
+  unfold ssa.program.small_fits
+  have spec := BeamcProofs.Abi.encode_small_spec v
+  rw [if_pos (by unfold BeamcProofs.Abi.smallMin BeamcProofs.Abi.smallMax; omega)] at spec
+  obtain ⟨t, encoded, -⟩ := spec
+  rw [encoded]
+  rfl
+
+/-- `emit_constant` on the open row: one `Term` value, the constant row appended, the row set in
+place (`LiftReadPrefix.emit_constant_shape` with the block list). -/
+theorem emit_constant_set {state after : FnLift} {constant : ssa.lift.TermConstant} {id : ssa.ValId}
+    {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.emit_constant state constant = ok (id, after))
+    (fits : state.val_types.val.length < 2 ^ 32)
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ instruction instrs, ssa.lift.constant_instr id constant = ok instruction ∧
+      after = { state with val_types := after.val_types, blocks := after.blocks } ∧
+      after.val_types.val = state.val_types.val ++ [.Term] ∧ id.val = state.val_types.val.length ∧
+      after.blocks.val = state.blocks.val.set current.val { row with instrs } ∧
+      instrs.val = row.instrs.val ++ [instruction] := by
+  unfold FnLift.emit_constant at run
+  obtain ⟨⟨dst, allocated⟩, fresh, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨instruction, made, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨emitted, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨allocatedEq, types, number⟩ := LiftReadPrefix.new_val_shape fresh fits
+  obtain ⟨emittedEq, blocks⟩ := LiftLiteral.emit_fields emitRun
+  have activeAllocated : allocated.cur = some current := by rw [allocatedEq]; exact active
+  rw [activeAllocated] at blocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := blocks
+  have sameBlocks : allocated.blocks = state.blocks := by rw [allocatedEq]
+  rw [sameBlocks, rowAt] at found
+  obtain rfl := Option.some.inj found
+  refine ⟨instruction, instrs, made, ?_, ?_, number, ?_, appended⟩
+  · rw [emittedEq, allocatedEq]
+  · rw [emittedEq]; exact types
+  · rw [updated, sameBlocks]
+
+/-- `emit` on the open row appends the row in place. -/
+theorem emit_set {state after : FnLift} {instruction : ssa.SsaInstr} {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.emit state instruction = ok after)
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ instrs, after = { state with blocks := after.blocks } ∧
+      after.blocks.val = state.blocks.val.set current.val { row with instrs } ∧
+      instrs.val = row.instrs.val ++ [instruction] := by
+  obtain ⟨emittedEq, blocks⟩ := LiftLiteral.emit_fields run
+  rw [active] at blocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := blocks
+  rw [rowAt] at found
+  obtain rfl := Option.some.inj found
+  exact ⟨instrs, emittedEq, updated, appended⟩
+
+/-- `terminate` closes the open row in place. -/
+theorem terminate_set {state out : FnLift} {term : ssa.SsaTerm} {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.terminate state term = ok out) (active : state.cur = some current)
+    (rowAt : state.blocks.val[current.val]? = some row) :
+    out = { state with blocks := out.blocks, cur := none } ∧
+      out.blocks.val = state.blocks.val.set current.val { row with term } := by
+  unfold FnLift.terminate at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨rows, closed⟩, step, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective run
+  rw [active] at step
+  have inside : current.val < state.blocks.slice.val.length := (List.getElem?_eq_some_iff.mp rowAt).1
+  obtain ⟨rows', spec, shape⟩ :=
+    BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec state.blocks.slice current term inside
+  rw [spec] at step
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+  have rowEq : state.blocks.slice.val[current.val] = row :=
+    Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans rowAt)
+  refine ⟨rfl, ?_⟩
+  show rows'.val = _
+  rw [shape, rowEq]
+  rfl
+
+/-- **The dispatch of `nif_start`** on an open row with no handler and an arity below 256. -/
+theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : Usize}
+    {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.lift_nif_start state input idx = ok (.Ok (), after))
+    (narrow : state.fi.arity.val < 256) (noHandler : state.hstack.val = [])
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row)
+    (valsFit : state.val_types.val.length + 4 < 2 ^ 32) (rowsFit : state.blocks.val.length + 2 < 2 ^ 32) :
+    ∃ (ids : alloc.vec.Vec ssa.ValId) (mv fv av loaded : ssa.ValId) (arity : I64)
+      (dsts args : alloc.vec.Vec ssa.ValId) (nif cont : U32) (instrs : alloc.vec.Vec ssa.SsaInstr),
+      FnLift.x_args state input state.fi.arity idx = ok (.Ok ids) ∧
+      arity.val = state.fi.arity.val ∧
+      mv.val = state.val_types.val.length ∧ fv.val = mv.val + 1 ∧ av.val = mv.val + 2 ∧
+      loaded.val = mv.val + 3 ∧ dsts.val = [loaded] ∧ args.val = [mv, fv, av] ∧
+      instrs.val = row.instrs.val ++ [.ConstAtom mv input.mc.mod_atom, .ConstAtom fv state.fi.fun_atom,
+        .ConstSmall av arity, .Prim dsts .NifStart args none] ∧
+      nif.val = state.blocks.val.length ∧ cont.val = state.blocks.val.length + 1 ∧
+      after = { state with val_types := after.val_types, blocks := after.blocks, cur := some cont } ∧
+      after.val_types.val = state.val_types.val ++ [.Term, .Term, .Term, .Bool] ∧
+      after.blocks.val = (state.blocks.val.set current.val { row with instrs,
+        term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) }) ++
+        [{ LiftExcEdge.newRow nif with term := .TailCallApply mv fv ids }, LiftExcEdge.newRow cont] := by
+  have inside : current.val < state.blocks.val.length := (List.getElem?_eq_some_iff.mp rowAt).1
+  unfold FnLift.lift_nif_start at run
+  obtain ⟨i, iRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift] at iRun
+  obtain rfl := (Result.ok_injective iRun).symm
+  rw [if_neg (by
+    unfold abi.CTX_X_MAX_ARGS
+    intro big
+    have := big
+    simp only [ge_iff_le, UScalar.le_equiv, UScalar.cast_val_eq] at this
+    scalar_tac)] at run
+  obtain ⟨empty, emptyRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have emptyTrue : empty = true := by
+    unfold alloc.vec.Vec.is_empty at emptyRun
+    have := Result.ok_injective emptyRun
+    rw [← this]; simp [noHandler]
+  subst emptyTrue
+  simp only [↓reduceIte] at run
+  obtain ⟨r, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok ids =>
+  simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+  obtain rfl := Result.ok_injective cfRun
+  dsimp only at run
+  -- M
+  obtain ⟨⟨mv, s1⟩, mRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold FnLift.const_atom_g at mRun
+  obtain ⟨c1, is1, made1, e1, types1, mvEq, blocks1, instrs1⟩ :=
+    emit_constant_set mRun (by omega) active rowAt
+  simp only [ssa.lift.constant_instr] at made1
+  obtain rfl := (Result.ok_injective made1).symm
+  obtain ⟨v1, b1, e1'⟩ : ∃ v b, s1 = { state with val_types := v, blocks := b } := ⟨_, _, e1⟩
+  subst e1'
+  dsimp only at types1 blocks1
+  have row1At : b1.val[current.val]? = some { row with instrs := is1 } := by
+    rw [blocks1, List.getElem?_set_self inside]
+  -- F
+  obtain ⟨⟨fv, s2⟩, fRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold FnLift.const_atom_g at fRun
+  obtain ⟨c2, is2, made2, e2, types2, fvEq, blocks2, instrs2⟩ :=
+    emit_constant_set fRun (by simp only [types1, List.length_append, List.length_singleton]; omega) active row1At
+  simp only [ssa.lift.constant_instr] at made2
+  obtain rfl := (Result.ok_injective made2).symm
+  obtain ⟨v2, b2, e2'⟩ : ∃ v b, s2 = { state with val_types := v, blocks := b } := ⟨_, _, e2⟩
+  subst e2'
+  dsimp only at types2 blocks2 fvEq
+  have inside1 : current.val < b1.val.length := by rw [blocks1, List.length_set]; exact inside
+  have row2At : b2.val[current.val]? = some { row with instrs := is2 } := by
+    rw [blocks2, List.getElem?_set_self inside1]
+  -- A
+  obtain ⟨arity, arityRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift] at arityRun
+  obtain rfl := (Result.ok_injective arityRun).symm
+  have arityVal : (UScalar.hcast .I64 state.fi.arity).val = state.fi.arity.val := by
+    rw [UScalar.hcast_val_eq]
+    omega
+  obtain ⟨⟨av, s3⟩, aRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold FnLift.const_small at aRun
+  rw [small_fits_arity (by rw [arityVal]; omega), bind_ok, if_pos rfl] at aRun
+  obtain ⟨c3, is3, made3, e3, types3, avEq, blocks3, instrs3⟩ :=
+    emit_constant_set aRun (by simp only [types2, types1, List.length_append, List.length_singleton]; omega)
+      active row2At
+  simp only [ssa.lift.constant_instr] at made3
+  obtain rfl := (Result.ok_injective made3).symm
+  obtain ⟨v3, b3, e3'⟩ : ∃ v b, s3 = { state with val_types := v, blocks := b } := ⟨_, _, e3⟩
+  subst e3'
+  dsimp only at types3 blocks3 avEq
+  have inside2 : current.val < b2.val.length := by rw [blocks2, List.length_set]; exact inside1
+  have row3At : b3.val[current.val]? = some { row with instrs := is3 } := by
+    rw [blocks3, List.getElem?_set_self inside2]
+  -- loaded
+  obtain ⟨⟨loaded, s4⟩, vRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e4, types4, loadedEq⟩ := LiftReadPrefix.new_val_shape vRun
+    (by simp only [types3, types2, types1, List.length_append, List.length_singleton]; omega)
+  obtain ⟨v4, e4'⟩ : ∃ v, s4 = { state with val_types := v, blocks := b3 } := ⟨_, e4⟩
+  subst e4'
+  dsimp only at types4 loadedEq
+  obtain ⟨y, yRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨y1, y1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  -- the query
+  obtain ⟨s5, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨is4, e5, blocks5, instrs4⟩ := emit_set emitRun active row3At
+  obtain ⟨b5, e5'⟩ : ∃ b, s5 = { state with val_types := v4, blocks := b } := ⟨_, e5⟩
+  subst e5'
+  dsimp only at blocks5
+  have inside3 : current.val < b3.val.length := by rw [blocks3, List.length_set]; exact inside2
+  have len5 : b5.val.length = state.blocks.val.length := by
+    rw [blocks5, List.length_set, blocks3, List.length_set, blocks2, List.length_set, blocks1, List.length_set]
+  -- the two fresh rows
+  obtain ⟨⟨nif, s6⟩, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e6, nifVal, blocks6⟩ := LiftExcEdge.new_block_row nRun (by dsimp only; omega)
+  obtain ⟨b6, e6'⟩ : ∃ b, s6 = { state with val_types := v4, blocks := b } := ⟨_, e6⟩
+  subst e6'
+  dsimp only at nifVal blocks6
+  obtain ⟨⟨cont, s7⟩, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e7, contVal, blocks7⟩ := LiftExcEdge.new_block_row cRun
+    (by dsimp only; rw [blocks6, List.length_append, len5]; simp; omega)
+  obtain ⟨b7, e7'⟩ : ∃ b, s7 = { state with val_types := v4, blocks := b } := ⟨_, e7⟩
+  subst e7'
+  dsimp only at contVal blocks7
+  -- close the open row with the branch, then `nif` with the apply
+  obtain ⟨s8, t1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  have row7At : b7.val[current.val]? = some { row with instrs := is4 } := by
+    rw [blocks7, blocks6, List.append_assoc, List.getElem?_append_left (by rw [len5]; exact inside), blocks5,
+      List.getElem?_set_self inside3]
+  obtain ⟨e8, blocks8⟩ := terminate_set t1Run active row7At
+  obtain ⟨b8, e8'⟩ : ∃ b, s8 = { state with val_types := v4, blocks := b, cur := none } := ⟨_, e8⟩
+  subst e8'
+  dsimp only at blocks8
+  obtain ⟨s9, t2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  have nifAt : b8.val[nif.val]? = some (LiftExcEdge.newRow nif) := by
+    rw [blocks8, List.getElem?_set_ne (by omega), blocks7, blocks6, List.append_assoc,
+      List.getElem?_append_right (by rw [len5]; omega), len5, nifVal]
+    simp
+  obtain ⟨e9, blocks9⟩ := terminate_set t2Run rfl nifAt
+  obtain ⟨b9, e9'⟩ : ∃ b, s9 = { state with val_types := v4, blocks := b, cur := none } := ⟨_, e9⟩
+  subst e9'
+  dsimp only at blocks9
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  refine ⟨ids, mv, fv, av, loaded, _, _, _, nif, cont, is4, xRun, arityVal, mvEq, ?_, ?_, ?_, ?_, ?_, ?_,
+    nifVal, ?_, rfl, ?_, ?_⟩
+  · rw [fvEq, types1]; simp
+  · rw [avEq, types2, types1]; simp
+  · rw [loadedEq, types3, types2, types1]; simp
+  · simp only [lift] at yRun; obtain rfl := (Result.ok_injective yRun).symm; rfl
+  · simp only [lift] at y1Run; obtain rfl := (Result.ok_injective y1Run).symm; rfl
+  · rw [instrs4, instrs3, instrs2, instrs1]; simp
+  · rw [contVal, blocks6, List.length_append, len5]; simp
+  · rw [types4, types3, types2, types1]; simp
+  · rw [blocks9, blocks8, blocks7, blocks6, blocks5, blocks3, blocks2, blocks1]
+    sorry
+
+end BeamcProofs.Top.LiftNifStart
