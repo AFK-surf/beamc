@@ -891,7 +891,8 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
 one more of the current call's (`staySel_of`), at `E k` it is another call's, reached from where
 the current call leaves the walk (`moveSel_of`), and the machine lands there (`callLand_of`). `E`'s
 truth to the walk (`same` / `diff`) and `callLand_of`'s premises are named premises, fixed with `E`
-/ `W` / `B` at the top. -/
+/ `W` / `B` at the top; `ok` is what certificate check 62 (`pinnedSafeB`) checks per op (no
+`writesConfig` op, no local destination in `P`). -/
 theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {E : Nat → Nat}
     {k k' : Nat × Nat} {evs} {ci : Usize} {s : opt_verify.seg.Segment} {choices : Slice U32}
