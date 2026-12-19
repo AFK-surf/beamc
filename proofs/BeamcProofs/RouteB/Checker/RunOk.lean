@@ -25,11 +25,6 @@ def KidsIn (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   ∀ (x : Nat) (w : BeamcProofs.SsaSym.W.WNode), (wArena a)[x]? = some w →
     ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k ≠ ssa_sym.sym.NONE → k.val < x
 
-/-- The arena is well-formed on the value side (Mirror's `Arena.WF`: operands are earlier nodes) and
-no node has index `NONE` (B3 12-15 07:07, rule 9's `VlkLive`). -/
-def ArenaWF (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
-  BeamcProofs.SsaSym.Arena.WF (BeamcProofs.SsaSym.Ext.absArena a) ∧ a.nodes.val.length ≤ 4294967295
-
 def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
   KidsIn a ∧ ArenaWF a ∧
