@@ -30,44 +30,93 @@ open BeamcProofs.CertCheck.ApplyGc (FreshGrow)
 
 /-! ## Loop 1: the barrier's term facts are appended -/
 
-theorem loop1_spec {v : alloc.vec.Vec U32} {terms : Slice U32} {t : Usize}
-    {out : alloc.vec.Vec U32} (ht : t.val ≤ terms.val.length)
-    (h : certcheck_mach.finish_barrier_loop1 v terms t = ok out) :
-    out.val = v.val ++ terms.val.drop t.val := by
+/-- What loop 1 keeps: every term it has (`vc`) that was not one of the old terms `L0` has no tag
+fact (`fact_of` returns `MAX`), while the flag is set (`BAR-RESULT-UNTAGGED`). -/
+def Untagged (tg : alloc.vec.Vec (U32 × U64)) (L0 : List U32) (vc : List U32) : Prop :=
+  ∀ x ∈ vc, x ∉ L0 → certcheck_mach.fact_of (alloc.vec.Vec.deref tg) x = ok core.num.U64.MAX
+
+theorem loop1_spec {v : alloc.vec.Vec U32} {tg : alloc.vec.Vec (U32 × U64)} {terms : Slice U32}
+    {ok0 : Bool} {t : Usize} {L0 : List U32}
+    {out : alloc.vec.Vec U32} {okOut : Bool} (ht : t.val ≤ terms.val.length)
+    (pre : ok0 = true → Untagged tg L0 v.val)
+    (h : certcheck_mach.finish_barrier_loop1 v tg terms ok0 t = ok (out, okOut)) :
+    out.val = v.val ++ terms.val.drop t.val ∧ (okOut = true → ok0 = true ∧ Untagged tg L0 out.val) := by
   unfold certcheck_mach.finish_barrier_loop1 at h
   have post := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : alloc.vec.Vec U32 × Usize) => certcheck_mach.finish_barrier_loop1.body terms x.1 x.2)
-    (fun x => x.2.val ≤ terms.val.length ∧ x.1.val ++ terms.val.drop x.2.val = v.val ++ terms.val.drop t.val)
-    (fun y => y.val = v.val ++ terms.val.drop t.val)
+    (fun (x : alloc.vec.Vec U32 × Bool × Usize) =>
+      certcheck_mach.finish_barrier_loop1.body tg terms x.1 x.2.1 x.2.2)
+    (fun x => x.2.2.val ≤ terms.val.length ∧
+      x.1.val ++ terms.val.drop x.2.2.val = v.val ++ terms.val.drop t.val ∧
+      (x.2.1 = true → ok0 = true ∧ Untagged tg L0 x.1.val))
+    (fun y => y.1.val = v.val ++ terms.val.drop t.val ∧
+      (y.2 = true → ok0 = true ∧ Untagged tg L0 y.1.val))
     (by
-      rintro ⟨v1, t1⟩ ⟨v2, t2⟩ ⟨hl, hi⟩ step
-      dsimp only at hl hi ⊢
+      rintro ⟨v1, o1, t1⟩ ⟨v2, o2, t2⟩ ⟨hl, hi, hu⟩ step
+      dsimp only at hl hi hu ⊢
       unfold certcheck_mach.finish_barrier_loop1.body at step
       dsimp only at step
       split at step
       · rename_i hlt
         obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨v3, hv3, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨t3, ht3, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl, rfl⟩ := e
         try dsimp only
         obtain ⟨hxl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
         have e3 := BeamcProofs.Ssa.add1_ok _ _ ht3
         have hlt' : t1.val < terms.val.length := by simpa [Slice.len] using hlt
-        refine ⟨by omega, ?_⟩
-        rw [BeamcProofs.Ssa.push_ok _ _ _ hv3, e3, ← hi, List.drop_eq_getElem_cons hxl]
-        simp
+        have hpush := BeamcProofs.Ssa.push_ok _ _ _ hv3
+        refine ⟨by omega, ?_, ?_⟩
+        · rw [hpush, e3, ← hi, List.drop_eq_getElem_cons hxl]
+          simp
+        · intro ho
+          -- the new flag is the old one, or `false` (a new term with a tag fact)
+          have keep : o1 = true ∧ (terms.val[t1.val] ∈ v1.val ∨
+              certcheck_mach.fact_of (alloc.vec.Vec.deref tg) terms.val[t1.val] =
+                ok core.num.U64.MAX) := by
+            cases b with
+            | true =>
+              simp only [↓reduceIte, ok.injEq] at ho3
+              subst ho3
+              refine ⟨ho, .inl ?_⟩
+              simpa [alloc.vec.Vec.deref] using BeamcProofs.CertCheck.Region.contains_mem hb
+            | false =>
+              try simp only [Bool.false_eq_true, ↓reduceIte] at ho3
+              try dsimp only at ho3
+              obtain ⟨i2, hi2, ho3⟩ := (bind_eq_ok _ _ _).mp ho3
+              by_cases e5 : i2 = core.num.U64.MAX
+              · subst e5
+                simp at ho3
+                subst ho3
+                exact ⟨ho, .inr hi2⟩
+              · simp [e5] at ho3
+                subst ho3
+                cases ho
+          obtain ⟨o0, u⟩ := hu keep.1
+          refine ⟨o0, fun y hy hy0 => ?_⟩
+          rw [hpush] at hy
+          rcases List.mem_append.mp hy with hy | hy
+          · exact u y hy hy0
+          · have ey : y = terms.val[t1.val] := by simpa using hy
+            subst ey
+            rcases keep.2 with hm | hf
+            · exact u _ hm hy0
+            · exact hf
       · have e := Result.ok_injective step
         simp at e)
     (by
-      rintro ⟨v1, t1⟩ y ⟨hl, hi⟩ step
-      dsimp only at hl hi ⊢
+      rintro ⟨v1, o1, t1⟩ y ⟨hl, hi, hu⟩ step
+      dsimp only at hl hi hu ⊢
       unfold certcheck_mach.finish_barrier_loop1.body at step
       dsimp only at step
       split at step
       · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨v3, hv3, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨t3, ht3, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
@@ -79,15 +128,40 @@ theorem loop1_spec {v : alloc.vec.Vec U32} {terms : Slice U32} {t : Usize}
         have : t1.val = terms.val.length := by
           have : ¬ t1.val < terms.val.length := by simpa [Slice.len] using hge
           omega
+        refine ⟨?_, hu⟩
         rw [← hi, this, List.drop_length, List.append_nil])
-  exact post _ _ ⟨ht, rfl⟩ h
+  exact post _ _ ⟨ht, rfl, pre⟩ h
 
-/-- With `t = 0`: the result is `v ++ terms`. -/
-theorem loop1_zero {v : alloc.vec.Vec U32} {terms : Slice U32} {out : alloc.vec.Vec U32}
-    (h : certcheck_mach.finish_barrier_loop1 v terms 0#usize = ok out) :
-    out.val = v.val ++ terms.val := by
-  have := loop1_spec (by simp) h
-  simpa using this
+/-- With `t = 0`, `ok0 = true` and the old terms as `L0`: the result is `v ++ terms`, and when the
+flag stays set no new term has a tag fact. -/
+theorem loop1_zero {v : alloc.vec.Vec U32} {tg : alloc.vec.Vec (U32 × U64)} {terms : Slice U32}
+    {ok0 : Bool} {out : alloc.vec.Vec U32} {okOut : Bool}
+    (h : certcheck_mach.finish_barrier_loop1 v tg terms ok0 0#usize = ok (out, okOut)) :
+    out.val = v.val ++ terms.val ∧ (okOut = true → ok0 = true ∧
+      ∀ x ∈ terms.val, x ∉ v.val →
+        certcheck_mach.fact_of (alloc.vec.Vec.deref tg) x = ok core.num.U64.MAX) := by
+  obtain ⟨e, u⟩ := loop1_spec (L0 := v.val) (by simp) (fun _ y hy hy0 => absurd hy hy0) h
+  simp only [Usize.ofNat_val_eq, List.drop_zero] at e
+  first
+    | refine ⟨e, fun ho => ?_⟩
+    | refine ⟨by simpa using e, fun ho => ?_⟩
+  obtain ⟨o0, uu⟩ := u ho
+  refine ⟨o0, fun x hx hx0 => uu x ?_ hx0⟩
+  first
+    | (rw [e]; exact List.mem_append_right _ hx)
+    | (have e' : out.val = v.val ++ terms.val := by simpa using e
+       rw [e']; exact List.mem_append_right _ hx)
+
+/-- Loop 2 started with the flag clear returns it clear. -/
+theorem loop2_false {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MState}
+    {j : Usize} {ok2 : Bool}
+    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws false j = ok (ar2, st3, ok2)) : ok2 = false := by
+  unfold certcheck_mach.finish_barrier_loop2 at h
+  rw [loop.eq_1] at h
+  unfold certcheck_mach.finish_barrier_loop2.body at h
+  try dsimp only at h
+  split at h <;> (try simp at h) <;> (try exact h.2.2.symm) <;> (try exact h.symm) <;>
+    (try (obtain ⟨-, -, rfl⟩ := h; rfl))
 
 /-! ## Loop 2: the barrier's writes -/
 
@@ -426,7 +500,8 @@ theorem loop0_spec {results : Slice U32} {stp : opt_verify.seg.SymStep}
 with every non-`NONE` value one of the results (`loop0`; which write gets which result is not
 stated); `barrier_gc_step` (a collecting barrier's
 `gc_boundary`, or, with no roots, nothing) accepted with carried words `c` at `(ar1, st1)`; then
-the new epoch with memory `c`, no flags, the term facts appended, the writes (`WritesInv` from the
+the new epoch with memory `c`, no flags, the term facts appended (a new one with no tag fact,
+`BAR-RESULT-UNTAGGED`), the writes (`WritesInv` from the
 new epoch's state) and the epoch's register snapshot. -/
 def FinishOut (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U32)
     (results terms : Slice U32) (ar' : Arena) (st' : MState) : Prop :=
@@ -442,10 +517,13 @@ def FinishOut (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
     (∃ v1 : alloc.vec.Vec (U32 × U32), v1.val = st3.regs.val ∧ st' = { st3 with epoch_regs := v1 }) ∧
     -- the writes are the step's locations; a non-`NONE` value is one of the results
     ws.val.length = stp.writes.val.length ∧
-    ∀ j (hj : j < ws.val.length) (hj' : j < stp.writes.val.length),
+    (∀ j (hj : j < ws.val.length) (hj' : j < stp.writes.val.length),
       ws.val[j].loc = stp.writes.val[j].loc ∧
       (stp.writes.val[j].val = ssa_sym.sym.NONE → ws.val[j].val = ssa_sym.sym.NONE) ∧
-      (ws.val[j].val ≠ ssa_sym.sym.NONE → ws.val[j].val ∈ results.val)
+      (ws.val[j].val ≠ ssa_sym.sym.NONE → ws.val[j].val ∈ results.val)) ∧
+    -- `BAR-RESULT-UNTAGGED`: a result that was not a term before has no tag fact
+    ∀ x ∈ terms.val, x ∉ st2.terms.val →
+      certcheck_mach.fact_of (alloc.vec.Vec.deref st2.tags) x = ok core.num.U64.MAX
 
 theorem new_epoch_eq {st st2 : MState} (h : certcheck_mach.new_epoch st = ok st2) :
     ∃ (i : U32) (v : alloc.vec.Vec (U32 × U32)), st.epoch + 1#u32 = ok i ∧ v.val = st.regs.val ∧
@@ -493,12 +571,19 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
       | some c =>
         try dsimp only at h
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨v, okv⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨⟨ar2, st3, ok2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl, -⟩ := e
+        have okt : okv = true := by
+          cases okv
+          · exact absurd (loop2_false h2) (by simp)
+          · rfl
+        subst okt
+        obtain ⟨hvv, hvu⟩ := loop1_zero hv
+        obtain ⟨-, untag⟩ := hvu rfl
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2
@@ -514,8 +599,8 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) rfl (by rw [est2]; exact srt1) h2 rfl
-        refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, hst2, loop1_zero hv, w,
-          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all⟩
+        refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, hst2, hvv, w,
+          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, untag⟩
         exact hidx
     · have e := Result.ok_injective h
       simp at e

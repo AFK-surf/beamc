@@ -13,11 +13,10 @@ in the zones before the barrier (`Zn' = Zn`), for every coherent valuation and e
 * `term`: a term already in `st.terms` is an old node, its word is the old one (`ρx_old`) and its
   `TermWord` the old one (`tags` / `sizes` do not change); a term the barrier appends and that was
   not a term before is a result node, and a `TermWord` needs a boxed / list tag fact on it. The
-  checker records tag facts on any node (`branch_facts`, `certcheck_mach.rs:440-459`), so this is
-  the premise `untagged` (`BAR-RESULT-UNTAGGED`): no boxed / list tag fact names such a result
-  before the barrier. A `Fresh` result is made by `tgt_event` right before the barrier and held
-  by nothing; a paired result's `Val` node is the value the barrier defines, held by no register
-  before it (LV 04:30).
+  checker records tag facts on any node (`branch_facts`), so `finish_barrier` refuses a result
+  that is not a term yet and has a tag fact (`BAR-RESULT-UNTAGGED`, the rule in
+  `certcheck_mach.rs` `finish_barrier`; `FinishOut`'s last conjunct): such a result has none, and
+  no `TermWord` names it.
 -/
 
 namespace BeamcProofs.CertCheck.FinishBarrierRegion
@@ -119,9 +118,6 @@ theorem region_finishBarrier_nc {s : opt_verify.seg.Segment} {ar ar' : Arena}
     (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
     (sorted : BeamcProofs.CertCheck.RegFile.Sorted st.regs.val) (rb : RegionBelow st ar.nodes.val.length)
-    (untagged : ∀ t ∈ terms.val, t ∉ st.terms.val → ∀ tag,
-      certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) t = ok tag →
-      tag ≠ abi.TAG_PRIMARY_BOXED ∧ tag ≠ abi.TAG_PRIMARY_LIST)
     {Zn : Zones} {R : Reads} (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
     (hc : Coh Zn R ar st E ρ φ) (fv : Nat → BitVec 64) (flv : Nat → FlagState) :
     RegionFacts Zn (Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv)
@@ -129,7 +125,7 @@ theorem region_finishBarrier_nc {s : opt_verify.seg.Segment} {ar ar' : Arena}
   have out := FinishBarrier.finish_barrier_spec h (fun stp c1 ar1 st1 ws hs hg => by
     obtain ⟨-, -, rfl⟩ := barrierGc_nc hg (nc stp hs)
     exact sorted)
-  obtain ⟨stp, ws, c1, ar1, st1, st2, v, st3, hstp, hg, hst2, hv, wi, ⟨v1, hv1, est'⟩, -, -⟩ := out
+  obtain ⟨stp, ws, c1, ar1, st1, st2, v, st3, hstp, hg, hst2, hv, wi, ⟨v1, hv1, est'⟩, -, -, untag⟩ := out
   obtain ⟨hc1, e1, e2⟩ := barrierGc_nc hg (nc stp hstp)
   subst ar1 st1
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
@@ -142,6 +138,9 @@ theorem region_finishBarrier_nc {s : opt_verify.seg.Segment} {ar ar' : Arena}
   have room' : st'.room = 0#i64 := by rw [est', est3, est2]
   have terms' : st'.terms.val = st.terms.val ++ terms.val := by
     rw [est', est3]; show v.val = _; rw [hv, est2]
+  have untag' : ∀ x ∈ terms.val, x ∉ st.terms.val →
+      certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) x = ok core.num.U64.MAX := by
+    rw [est2] at untag; exact untag
   have hsp : (Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv).spEntry = E.spEntry := rfl
   have hctx : (Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv).ctx = E.ctx := rfl
   have old := hc.region
@@ -171,11 +170,12 @@ theorem region_finishBarrier_nc {s : opt_verify.seg.Segment} {ar ar' : Arena}
         rcases List.mem_append.mp hmem with hx | hx
         · exact absurd hx hb
         · exact hx
-      obtain ⟨n1, n2⟩ := untagged b hb2 hb tag hft
+      have etag : tag = core.num.U64.MAX := Result.ok_injective (hft.symm.trans (untag' b hb2 hb))
+      subst etag
       exfalso
       rcases hbt' with hx | hx
-      · unfold boxedTest at hx; rw [if_neg n1] at hx; simp at hx
-      · unfold consTest at hx; rw [if_neg n2] at hx; simp at hx
+      · unfold boxedTest at hx; rw [if_neg (by decide +kernel)] at hx; simp at hx
+      · unfold consTest at hx; rw [if_neg (by decide +kernel)] at hx; simp at hx
 
 /-- **`BAR-REGION` in `cohAt_finishBarrier_nc`'s premise form** (`Zn' = Zn`). -/
 theorem region_premise_nc (R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
@@ -184,9 +184,6 @@ theorem region_premise_nc (R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Ar
     (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
     (sorted : BeamcProofs.CertCheck.RegFile.Sorted st.regs.val) (rb : RegionBelow st ar.nodes.val.length)
-    (untagged : ∀ t ∈ terms.val, t ∉ st.terms.val → ∀ tag,
-      certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) t = ok tag →
-      tag ≠ abi.TAG_PRIMARY_BOXED ∧ tag ≠ abi.TAG_PRIMARY_LIST)
     {Zn : Zones} {R : Reads} {ma : Nat → Option BeamcProofs.Sim.Memory} :
     ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
       RegionFacts Zn
@@ -194,6 +191,6 @@ theorem region_premise_nc (R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Ar
           (fun _ => (none, none)))
         (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
           (fun _ => (none, none))) st' :=
-  fun E ρ φ hc _ => region_finishBarrier_nc h nc sorted rb untagged E ρ φ hc _ _
+  fun E ρ φ hc _ => region_finishBarrier_nc h nc sorted rb E ρ φ hc _ _
 
 end BeamcProofs.CertCheck.FinishBarrierRegion
