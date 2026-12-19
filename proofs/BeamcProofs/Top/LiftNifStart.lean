@@ -570,7 +570,8 @@ theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site :
 `condBr` on `loaded`, whose `no` edge enters the compacted `cont` row with no arguments. -/
 theorem placed_branch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {loaded : ssa.ValId} {nif cont : U32} {instrs : alloc.vec.Vec ssa.SsaInstr} {tail : List ssa.SsaInstr}
@@ -691,7 +692,8 @@ and stands at the successor's placement on `cont` (`fresh_row_reached`). -/
 theorem placed_unloaded {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)

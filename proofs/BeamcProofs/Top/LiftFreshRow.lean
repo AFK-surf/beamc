@@ -46,7 +46,8 @@ the caller relates through the dispatch's final state (`registers`, `handlers`),
 compacted row's header from the row's first PC and stands at a placement. -/
 theorem FramePlacement.fresh_row_reached {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop skip : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
@@ -125,7 +126,8 @@ whose then target is a fresh empty row `cont`, the new cursor, continues the sam
 `cont` at the next bytecode (`fresh_row_reached` on `branch_reached`). -/
 theorem FramePlacement.fresh_row {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop skip : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
