@@ -1942,6 +1942,42 @@ fn unwritten_regs(st: &MState, ws: &[Write]) -> Vec<Loc> {
     out
 }
 
+/// A barrier step's writes are well formed (BAR-RES-HELD): a write with a value is to a register,
+/// and no register is written twice (`call_clobbers` lists each clobbered register once).
+pub fn barrier_writes_ok(writes: &[Write]) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < writes.len() {
+        if !barrier_write_ok(writes, i) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Write `i` of a barrier step: a register no earlier write names, or a location written with no
+/// value. (A helper outside the loop of `barrier_writes_ok`, for Aeneas.)
+fn barrier_write_ok(writes: &[Write], i: usize) -> bool {
+    match &writes[i].loc {
+        Loc::Reg(_) => !written_before(writes, i, &writes[i].loc),
+        _ => writes[i].val == NONE,
+    }
+}
+
+/// Does a write before `i` in `ws` write location `l`?
+fn written_before(ws: &[Write], i: usize, l: &Loc) -> bool {
+    let mut found = false;
+    let mut j = 0;
+    while j < i && j < ws.len() {
+        if write_is_at(&ws[j], l) {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
 /// Does `ws` write location `l`?
 fn written_at(ws: &[Write], l: &Loc) -> bool {
     let mut found = false;
@@ -2166,6 +2202,11 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
 /// fresh results) enter `st.terms`. `false` when the counts differ.
 pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, results: &[u32], terms: &[u32], cur: &mut Cursor) -> bool {
     let stp = &s.steps[step as usize];
+    // BAR-RES-HELD (fail-closed, lead 12-19 08:58): a barrier writes a value only to a register,
+    // and each register at most once, so every result stays in the register written with it.
+    if !barrier_writes_ok(&stp.writes) {
+        return false;
+    }
     let mut ws: Vec<Write> = Vec::new();
     let mut k = 0;
     let mut i = 0;
@@ -2225,6 +2266,16 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
 mod tests {
     use super::*;
     use crate::opt_verify::seg::{SymStep, Write};
+
+    /// BAR-RES-HELD: a barrier's value goes only to a register, and no register twice.
+    #[test]
+    fn barrier_writes_ok_rejects_flag_values_and_twice_written_registers() {
+        let r = |n: u32, v: u32| Write { loc: Loc::Reg(n), val: v };
+        assert!(barrier_writes_ok(&[r(0, 7), r(1, NONE), Write { loc: Loc::Flags, val: NONE }]));
+        assert!(!barrier_writes_ok(&[r(0, 7), Write { loc: Loc::Flags, val: 9 }]));
+        assert!(!barrier_writes_ok(&[r(0, 7), r(2, NONE), r(0, NONE)]));
+        assert!(barrier_writes_ok(&[]));
+    }
 
     fn step(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
