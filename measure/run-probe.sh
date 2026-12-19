@@ -6,7 +6,7 @@ tar xzf probe.tgz -C "$O/in" && (cd "$O/in" && erlc sfcut.erl sfcutf.erl) || exi
 for prog in sfcut sfcutf; do for mode in strict cut; do
   flag=(); [ $mode = cut ] && flag=(--cut-switch)
   d=$O/$mode-$prog; mkdir -p $d
-  ( cd $d && MEASURE_KEEP_DIR=$d "$B" --certified "${flag[@]}" --target x86_64-linux --emit exe --entry $prog:main/0 -o $d/$prog.exe "$O/in/$prog.beam" > $d/build.log 2>&1; echo "rc=$?" >> $d/build.log )
+  ( cd $d && MEASURE_KEEP_DIR=$d "$B" --certified "${flag[@]}" --target x86_64-linux --emit exe --runtime $W0/out/libbeamrt.a --entry $prog:main/0 -o $d/$prog.exe "$O/in/$prog.beam" > $d/build.log 2>&1; echo "rc=$?" >> $d/build.log )
   echo "=== $mode-$prog"; tail -3 $d/build.log
   if [ -f $d/$prog.exe ]; then
     objcopy -O binary --only-section=.text $d/$prog.exe $d/text.bin && sha256sum $d/text.bin | cut -d' ' -f1 > $d/text.sha256; rm -f $d/text.bin
