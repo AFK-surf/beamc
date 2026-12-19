@@ -93,16 +93,37 @@ theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U3
       have g2 := intern_grows h
       exact ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
 
+/-- **A move with fresh bookkeeping keeps `CohAtP P`** (`FrameStable P` through `cohMove`'s
+`Keeps`). -/
+theorem cohAtP_sstep {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar ar' : Arena}
+    {st st' : MState}
+    (ss : SStep (ar, st) (ar', st')) (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    CohAtP P Zn R hv cm ma vn pin lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
+  obtain ⟨ba', -⟩ := ss.2 ba no
+  obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, hci, hcm⟩ :=
+    cohMove R hc ba bm rb ss wf fu opq no sm nnv
+  have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
+  exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
+    fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci, hcm.trans ecm,
+    hma.trans ema, hkp.1.trans evn, pn.mono ss.1.1.1.length_le ρold,
+    hP _ _ (FrameAgree.of_keeps hkp) hp⟩
+
 theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1) :
     Chain R lits (ar, st) (ar1, st) :=
   ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa nnv {_ _ _ _ _ _} c =>
-    cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv⟩
+    cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv,
+    fun fa nnv {_} hP {_ _ _ _ _ _} c =>
+    cohAtP_sstep hP R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
 theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv cm ma vn pin lits (ar, st))
     (g : Grow (ar, st) (ar', st)) (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
     CohAt Zn R hv cm ma vn pin lits (ar', st) :=
-  (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2 fa nnv c
+  (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2.1 fa nnv c
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and
 the CSR words `E` has on the old nodes (`Extend.Ex`). -/
