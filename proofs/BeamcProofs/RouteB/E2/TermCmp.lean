@@ -85,12 +85,13 @@ sign. This holds for every name list that agrees with the linked atom table. -/
 theorem bifCmp_at {x : Nat} (hx : x < 2)
     (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
     (h3 : arch.arg s.m 3 = BitVec.ofNat 64 x)
-    (names : List String) (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
     ∃ va vb, FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 2) vb ∧
       BifCmpResult names (decide (x ≠ 0)) va vb
         (runtime.termCmpWord (BitVec.ofNat 64 x) s.m.mem (arch.arg s.m 1) (arch.arg s.m 2)) := by
-  obtain ⟨va, vb, ra, rb, r⟩ := bifCmpResult_of_termCmp h names hn
+  obtain ⟨va, vb, ra, rb, r⟩ := bifCmpResult_of_termCmp h names hlen hn
   rw [bifCmp_ret h, h3, decide_ofNat_ne hx] at r
   exact ⟨va, vb, ra, rb, r⟩
 

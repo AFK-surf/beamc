@@ -571,17 +571,17 @@ def Chain (R : Reads) (lits : certcheck_word.Lits) (a b : Arena × MState) : Pro
     CohAt Zn R hv cm ma vn pin lits a → CohAt Zn R hv cm ma vn pin lits b)
 
 theorem chain_refl (R : Reads) (a : Arena × MState) : Chain R lits a a :=
-  ⟨step_refl a, fun _ _ {_ _ _ _ _} c => c⟩
+  ⟨step_refl a, fun _ _ {_ _ _ _ _ _} c => c⟩
 
 theorem chain_trans {R : Reads} {a b c : Arena × MState} (h1 : Chain R lits a b) (h2 : Chain R lits b c) :
     Chain R lits a c :=
-  ⟨step_trans _ _ _ h1.1 h2.1, fun fc nc {_ _ _ _ _} ca =>
+  ⟨step_trans _ _ _ h1.1 h2.1, fun fc nc {_ _ _ _ _ _} ca =>
     have nv := nc.split (wArena_prefix h1.1.1.1) (wArena_prefix h2.1.1.1)
     h2.2 fc nv.2 (h1.2 (facts_back h2.1 fc) nv.1 ca)⟩
 
 theorem chain_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     (h : certcheck_mach.subst ar st n = ok (r, ar', st')) : Chain R lits (ar, st) (ar', st') :=
-  ⟨(substS R h).1.1, fun fa nnv {_ _ _ _ _} c => cohAt_subst R h c fa nnv⟩
+  ⟨(substS R h).1.1, fun fa nnv {_ _ _ _ _ _} c => cohAt_subst R h c fa nnv⟩
 
 theorem chain_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
     {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}

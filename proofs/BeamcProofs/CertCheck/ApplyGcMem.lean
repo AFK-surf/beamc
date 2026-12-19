@@ -95,7 +95,7 @@ theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U3
 
 theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1) :
     Chain R lits (ar, st) (ar1, st) :=
-  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa nnv {_ _ _ _ _} c =>
+  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa nnv {_ _ _ _ _ _} c =>
     cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/

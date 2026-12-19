@@ -31,14 +31,15 @@ decision (`le`). -/
 theorem termCmp_row_carry {x : Nat} (hx : x < 2)
     (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
     (h3 : arch.arg s.m 3 = BitVec.ofNat 64 x)
-    (names : List String) (hn : ∀ i n, names[i]? = some n → n = prog.atomName i)
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i)
     {E : WEnv} (hE : E.termCmpWord = runtime.termCmpWord) {M : Memory} (hM : M = s.m.mem)
     {wa wb : BitVec 64} (ha : wa = arch.arg s.m 1) (hb : wb = arch.arg s.m 2)
     {hdec : HeapView} (le : (MachEv.heapView arch prog s).Le hdec)
     {va' vb' : FullVal} (ra' : FullRepr hdec wa va') (rb' : FullRepr hdec wb vb') :
     BifCmpResult names (decide (x ≠ 0)) va' vb'
       (E.termCmpWord (BitVec.ofNat 64 x) M wa wb) := by
-  obtain ⟨va, vb, ra, rb, r⟩ := bifCmp_at hx h h3 names hn
+  obtain ⟨va, vb, ra, rb, r⟩ := bifCmp_at hx h h3 names hlen hn
   have e1 : va = va' := FullRepr.functional (FullRepr.mono le ra) (by rw [← ha]; exact ra')
   have e2 : vb = vb' := FullRepr.functional (FullRepr.mono le rb) (by rw [← hb]; exact rb')
   subst e1 e2
