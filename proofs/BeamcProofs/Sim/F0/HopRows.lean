@@ -153,7 +153,7 @@ structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
 def HopR (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
     (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
     (t : FullMachine.State W) : Prop :=
-  MachRel arch abi prog cert bootSp s t ∧ t.stack = [] ∧ SafeFrom (FullSsa.step runtime code) t
+  MachRel arch abi prog cert runtime bootSp s t ∧ t.stack = [] ∧ SafeFrom (FullSsa.step runtime code) t
 
 /-- The in-flight states of the hop. -/
 abbrev HopFlight (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
@@ -364,7 +364,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
   {s : MachEv.State W} {t : FullMachine.State W}
 
 /-- At the top level of the source, the Mach state has no ghost frames. -/
-theorem frames_nil (rel : MachRel arch abi prog cert bootSp s t) (stk : t.stack = []) :
+theorem frames_nil (rel : MachRel arch abi prog cert runtime bootSp s t) (stk : t.stack = []) :
     s.frames = [] := by
   have h := rel.frames
   rw [stk] at h
@@ -372,7 +372,7 @@ theorem frames_nil (rel : MachRel arch abi prog cert bootSp s t) (stk : t.stack 
   | nil => rfl
   | cons fr frs => rw [hf] at h; simp [FramesRel] at h
 
-theorem here_fc (rel : MachRel arch abi prog cert bootSp s t) {fc : FuncCert}
+theorem here_fc (rel : MachRel arch abi prog cert runtime bootSp s t) {fc : FuncCert}
     (hfc : cert.funcs s.func = some fc) :
     t.frame.point.modAtom = fc.modAtom ∧ fc.opAt t.frame.point.pc = some s.m.pc := by
   obtain ⟨fc', hfc', hmod, hop, -⟩ := rel.here
@@ -397,7 +397,7 @@ rows of smaller rank at the same Mach state finishing. -/
 structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
     (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
     (t : FullMachine.State W) (fc : FuncCert) : Prop where
-  rel : MachRel arch abi prog cert bootSp s t
+  rel : MachRel arch abi prog cert runtime bootSp s t
   stk : t.stack = []
   safe : SafeFrom (FullSsa.step runtime code) t
   hfc : cert.funcs s.func = some fc
@@ -407,6 +407,9 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
     HopR arch abi prog cert bootSp runtime code m t' →
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
+  /-- SIGNAL-FETCH-COMMUTE, message half (named premise of the hop): no exit signal arrives
+  (`NO-EXIT-SIGNAL`) and the admitted BIFs answer the same after an early drain (`FETCH-LOCAL`). -/
+  one : runtime.ArrivalsOk prog.f0Adm
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk
@@ -440,7 +443,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (step : FullSsa.step runtime code t = .next tr t') (htr : eraseInternalEvents tr = [])
     (stk' : t'.stack = []) {s' : MachEv.State W}
     (run : Run arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime s [] s')
-    (rel' : MachRel arch abi prog cert bootSp s' t')
+    (rel' : MachRel arch abi prog cert runtime bootSp s' t')
     (rk : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc →
       rank t'.frame.point.pc < rank t.frame.point.pc) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
@@ -548,8 +551,8 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
       exact flight_next at_ ih step htr (reds_stack at_.stk row' step) run rel'
         (by rw [hpoint]; exact rk)
     · obtain ⟨_, _, hsub, hjcc, hcold, -⟩ := full
-      obtain ⟨tr', t'', step', htr', sc, run2, callee, site, chain, post⟩ :=
-        reds_cold runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc
+      obtain ⟨tr', t'', step', htr', sc, run2, pendC, callee, site, chain, post⟩ :=
+        reds_cold runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc
           at_.top row' rc hkc (coldOk reds imm cold kc hsub hjcc hcold)
       have stk'' := reds_stack at_.stk row' step'
       have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr' ++ []) t'' :=
@@ -557,8 +560,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
       have safe' := safe_after at_.safe seg
       have runC := run1.trans run2
       have running := Run.running_of_callee runC at_.rel.running callee
-      have noExit : sc.proc.pendingExit = none := by
-        rw [Run.pendingExit runC]; exact at_.noExit
+      have noExit : sc.proc.pendingExit = none := by rw [pendC]; exact at_.noExit
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
         running callee site chain trivial noExit (fun h => (h rfl).elim)
@@ -676,11 +678,11 @@ theorem flight_raise (ok : HopCore W arch abi prog cert p funIndex code thunkOf 
   rw [← at_.mod] at row'
   obtain ⟨x, defined⟩ := raise_defined row' (safe_now at_.safe)
   have parity := ((ok.certWf s.func fc at_.hfc).2).parity
-  obtain ⟨step, sc, run, callee, site, chain, post⟩ :=
-    raise_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc at_.top
+  obtain ⟨step, sc, run, pendC, callee, site, chain, post⟩ :=
+    raise_top runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc at_.top
       rok row' defined
   have running := Run.running_of_callee run at_.rel.running callee
-  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
+  have noExit : sc.proc.pendingExit = none := by rw [pendC]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site chain trivial noExit (fun h => (h rfl).elim)
@@ -714,8 +716,6 @@ theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none)
     output.map Event.strip = [Event.evExit e].map Event.strip ∧
       final.strip = (Final.exited e).strip := by
   cases given with
-  | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
-  | exited ho => exact (stopped ho).elim
   | uncaught out _ _ hexc =>
     obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
       ends_uncaught_unique noClassZero functional out noExit hexc.1 hexc.2.1 notNonValue other
@@ -736,13 +736,9 @@ theorem stopped_of_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable 
     {se : MachEv.State W} (noExit : se.proc.pendingExit = none) {out : Trace} {fin : Final}
     (e : MachEv.Ends arch abi prog tbl se out fin) : se.outcome ≠ .running := by
   cases e with
-  | pendingAtReturn ho => rw [ho]; simp
   | returned ho => rw [ho]; simp
   | uncaught ho => rw [ho]; simp
   | nonValueNormal ho => rw [ho]; simp
-  | exited _ _ _ _ hex =>
-    obtain ⟨r, hr, -⟩ := hex
-    rw [noExit] at hr; cases hr
 
 /-- The ends of a state that returns a value. -/
 theorem returned_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
@@ -786,24 +782,23 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have hlen : vals.length = args.length := by
     rw [mapM_some_length _ _ reads, List.length_map]
   have wf := (ok.certWf s.func fc at_.hfc).2
-  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, pre, post⟩ :=
-    tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
+  obtain ⟨⟨trc, htrc, step⟩, sc, run, pendC, callee, site, chain, pre, post⟩ :=
+    tail_mfa_top runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
       wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 applyFree exportsFree row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
-  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
+  have noExit : sc.proc.pendingExit = none := by rw [pendC]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site chain pre noExit (fun h => (h rfl).elim)
     (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
-      have noExit2 : se.proc.pendingExit = none := by
-        rw [Run.pendingExit run2, rowSat_pendingExit sat]; exact noExit
       cases hout : (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).1 with
       | returned v =>
         simp only [hout] at step htr ends
         subst htr
+        have noExit2 := ends.pending_none
         have stopped := stopped_of_ends noExit2 ends
         have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
@@ -817,6 +812,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
       | raised e =>
         simp only [hout] at step htr ends
         subst htr
+        have noExit2 := ends.pending_none
         have stopped := stopped_of_ends noExit2 ends
         have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))

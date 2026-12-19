@@ -214,7 +214,8 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         Halts i.arch i.abi i.prog (i.tbl World) m ∨
         (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge (x86LTSR code relocs) (x86RedsBackend code) model obj t events t') ∨
-        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu) ∧
+        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
+          ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
     (∀ {t m owed}, outer.related t m owed → GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
       Good code lim obj.redsSites t)
 

@@ -1,5 +1,6 @@
 import BeamcProofs.Top.NativeEncodedInX86Cert
 import BeamcProofs.Top.NativeOpFacts
+import BeamcProofs.Top.CalleeSym
 
 /-!
 # `X86OpFacts` from the certified validator (Front B, K2's block 1)
@@ -29,38 +30,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top (encAddr fnMask x86OpsStateMask X86SiteAt SiteOp X86EnvOk x86XSymAddr
   x86FuncAddr x86OpFacts_of_encIn SiteNext)
 
-/-! ## The linker symbols of the runtime callees -/
-
-/-- The symbol `thunk_symbol` names for id `g` (empty when it names none). -/
-noncomputable def symOfId (g : Std.U32) : String :=
-  open Classical in
-  if h : ∃ S, abi_names.native_thunk.thunk_symbol g = .ok (some S) then h.choose else ""
-
-/-- The reserved id of a native thunk (`NativeThunk::FIRST_FUNC_ID + index`, the `@native` group). -/
-def thunkIdOf : ThunkKind → Std.U32
-  | .bifDirect => ⟨BitVec.ofNat 32 (2 ^ 32 - 5)⟩
-  | .applyMfaPacked => ⟨BitVec.ofNat 32 (2 ^ 32 - 4)⟩
-  | .recvNext => ⟨BitVec.ofNat 32 (2 ^ 32 - 3)⟩
-  | .flatMapPut1 => ⟨BitVec.ofNat 32 (2 ^ 32 - 2)⟩
-  | .flatMapGet1 => ⟨BitVec.ofNat 32 (2 ^ 32 - 1)⟩
-
-/-- The id `runtime_call` lowers `CallRt s` to (`NativeThunk::from_rt`, `func_id`). -/
-noncomputable def rtIdOf (s : mach.RtSym) : Std.U32 :=
-  open Classical in
-  if h : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = .ok nt ∧
-      abi_names.native_thunk.NativeThunk.func_id nt = .ok g then h.choose_spec.choose else 0#u32
-
-/-- The grow thunk's id. -/
-noncomputable def growId : Std.U32 :=
-  open Classical in
-  if h : ∃ g, abi_names.native_thunk.NativeThunk.func_id .GrowStack = .ok g then h.choose else 0#u32
-
-/-- **The x86-64 linker symbol of a runtime callee**: a `CallRt s`'s thunk (`runtime_call`), a native
-thunk's, the grow thunk's, each as `thunk_symbol` names its id. -/
-noncomputable def x86CalleeSym : Callee → String
-  | .rt s => symOfId (rtIdOf s)
-  | .thunk k => symOfId (thunkIdOf k)
-  | .grow => symOfId growId
 
 theorem symOfId_eq {g : Std.U32} {S : String}
     (h : abi_names.native_thunk.thunk_symbol g = .ok (some S)) : symOfId g = S := by

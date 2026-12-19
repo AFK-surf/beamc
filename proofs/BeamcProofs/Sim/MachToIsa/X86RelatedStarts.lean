@@ -65,7 +65,7 @@ theorem x86_related_starts {code : List Std.U8} {relocs : List Reloc} {abi : Eve
     {midEdge : State W → Trace → State W → Prop} {midEnds : State W → Trace → Final → Prop}
     {guard : State W → Prop}
     (cover : BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
-      (fun u => abi.failStopAt u.cpu) midEdge midEnds (X86Stuck code costs) guard)
+      (x86Halt abi) midEdge midEnds (X86Stuck code costs) guard)
     {quiet : List Std.U8} (pcOf : ∀ s, reds.pc s = s.pc) (hq : CodeQuietX86 quiet abi)
     {t : EventState X86St W} {m : State W} {owed : Trace}
     (related : cover.sim.related t m owed) (guarded : guard m) :
@@ -80,7 +80,10 @@ theorem x86_related_starts {code : List Std.U8} {relocs : List Reloc} {abi : Eve
     cases ended with
     | exited h => exact (hq _ lt).2.2.2.1 _ h
     | returned h => exact (hq _ lt).2.2.2.2.1 _ h
-  · exact .inl (Nat.le_of_not_lt fun lt => (hq _ lt).2.2.2.2.2 halt)
+  · refine .inl (Nat.le_of_not_lt fun lt => ?_)
+    rcases halt with h | ⟨e, h⟩
+    · exact (hq _ lt).2.2.2.2.2.1 h
+    · exact (hq _ lt).2.2.2.2.2.2 _ _ h
   · exact .inr (.inl ⟨nosite, decoded⟩)
 
 end BeamcProofs.Sim

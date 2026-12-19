@@ -40,6 +40,7 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## The source side -/
 
@@ -152,12 +153,12 @@ Mach state runs the moves to the `ApplyMfaPacked` call, where `CallSiteOk` holds
 the resolver's row allows, the call emits the builtin's trace (the source's, on the same
 request and world) and the run continues to an end with the source's result: `[.evReturn v]`
 through `beamc_xret`, or `[.evExit e]` through `cold_propagate`. -/
-theorem tail_mfa_top (runtime : Runtime W) (code : Program)
+theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (modAgree : prog.modAtom s.func = fc.modAtom)
@@ -180,7 +181,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         match outcome with
         | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
         | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
-    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
+    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧ sc.proc.pendingExit = s.proc.pendingExit ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .applyMfaPacked) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked) sc ∧
       ChainHereF arch prog tbl sc ∧
@@ -275,13 +276,13 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe, ?_⟩
     rw [if_pos f0]
     exact ⟨vals, argsRep⟩
-  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
+  refine ⟨sc, run1, rfl, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect rfl (by simp) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
-        (.applyMfa unpack exportOf)) sc tr sr from sat)
+        (.applyMfa unpack exportOf)) sc tr sr from sat) rel.noExit
   obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
@@ -329,10 +330,20 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
     show prog.modAtom s.func = t.frame.point.modAtom
     rw [modAgree, hmod]
-  have sameWorld : sc.proc.world = t.process.world := rel.world
-  rw [sameCaller, sameWorld] at hinv
-  have hout : mout = outcome := by show mout = result.1; rw [show result = _ from hinv]
-  have htr : tr = result.2.2 := by rw [show result = _ from hinv]
+  rw [sameCaller] at hinv
+  -- The machine calls the BIF on its world, a few fetches ahead of the source's: an admitted BIF
+  -- answers the same (`FETCH-LOCAL`).
+  obtain ⟨pending, hfp, -⟩ := rel.ahead
+  have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
+    (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
+  have etr := runtime.bifStep_trace_of_outcome eo
+  have hout : mout = outcome := by
+    show mout = result.1
+    have h1 := congrArg Prod.fst hinv
+    exact h1.symm.trans eo
+  have htr : tr = result.2.2 := by
+    have h2 := congrArg (fun r => r.2.2) hinv
+    exact h2.symm.trans etr
   subst hout
   refine ⟨htr, ?_⟩
   -- Common facts after the call.

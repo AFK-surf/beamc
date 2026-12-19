@@ -39,9 +39,9 @@ Clauses:
   of no row's instance; a silent first row shares that boundary (`Sim/F0/Entry.lean`).
 * **Separation.** The young generation lies below `heap_limit` and outside the process stack and
   the `ctx` words (`MachEv.Separated`): a frame-slot or x-register store keeps `heapView`.
-* **Process.** `s.proc.world = t.process.world`; the mailbox words represent the `FullSsa`
-  messages (F0: both empty; the pending-message relation of `SIGNAL-FETCH-COMMUTE` comes with
-  F2); no pending exit.
+* **Process.** The machine may be a few fetches ahead of the source (`ahead`: the machine's
+  world is the source's after `pending`, its mailbox words the source's messages and then
+  `pending`; SIGNAL-FETCH-COMMUTE, message half); no pending exit.
 
 Not covered yet (the relation requires their absence): exception handlers and caught exceptions
 (`try` / `catch`), multi-value continuations (`workerDsts`).
@@ -248,7 +248,8 @@ open MachEv MachRel in
 /-- **The boundary relation.** `s` is at the start of the template instance of `t`'s current
 row. -/
 structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (bootSp : BitVec 64) (s : MachEv.State W) (t : FullMachine.State W) : Prop where
+    (runtime : Runtime W) (bootSp : BitVec 64) (s : MachEv.State W) (t : FullMachine.State W) :
+    Prop where
   running : s.outcome = .running
   here : ∃ fc, cert.funcs s.func = some fc ∧
     t.frame.point.modAtom = fc.modAtom ∧ fc.opAt t.frame.point.pc = some s.m.pc ∧
@@ -273,9 +274,21 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   sep : Separated arch abi s
   /-- Not covered yet: handlers and caught exceptions in the current frame. -/
   plain : t.frame.handlers = [] ∧ t.frame.caught = none
-  world : s.proc.world = t.process.world
-  mailbox : ArgsRepr (heapView arch prog s) s.proc.mailbox
-    (t.process.mailbox.messages.map (·.value))
+  /-- **Arrivals ahead** (SIGNAL-FETCH-COMMUTE, message half): the machine fetches at rows the
+  source has no counterpart for (Yield), so it may have drained `pending` that the source has not
+  seen. The machine's world is the source's after those fetches, and its mailbox words represent the
+  source's messages followed by `pending` (the F0 source never fetches: no receive is certified).
+  Limits, for the rows that come next: it cannot hold across a self-send (after `send` the source's
+  world has `pending ++ [m]` queued, the machine's `[m]`; no chain of whole drains leads from one to
+  the other, so the Send row needs a wider relation); `pending.map (·.2)` drops the lane, harmless
+  while no row reads the mailbox, needed by receive; and it fetches for `s.proc.pid` with nothing
+  here saying `s.proc.pid = t.process.pid`, which the source's own fetch will need; and the first
+  BIF call that returns into compiled code must re-establish it across the call, which needs the
+  BIF to commute with the pending drains on the after-worlds too (`Runtime.FetchLocal` states only
+  the answer), the same wall as the self-send. -/
+  ahead : ∃ pending, runtime.Fetches s.proc.pid t.process.world pending none s.proc.world ∧
+    ArgsRepr (heapView arch prog s) s.proc.mailbox
+      (t.process.mailbox.messages.map (·.value) ++ pending.map (·.2))
   noExit : s.proc.pendingExit = none
 
 end BeamcProofs.Sim

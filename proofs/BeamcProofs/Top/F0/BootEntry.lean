@@ -229,7 +229,7 @@ theorem bootStart_of_native
   obtain ⟨s0, related, init, args, world, mailbox⟩ :=
     native call process booted_native booted g fc hfc entered
   have hfunc : s0.func = g := init.1
-  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args, typed, world, mailbox⟩, rfl⟩
+  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args, typed, ⟨[], by rw [← world]; exact .done _, by simpa using mailbox⟩⟩, rfl⟩
 
 /-- `BootStart` on `f0LoweredAt L`, for any linkage `L`, from the same native side. -/
 theorem bootStart_of_native_at (L : Frontend.Linkage)

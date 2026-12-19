@@ -98,7 +98,7 @@ structure CheckMachSound (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Ab
         eraseInternalEvents (before ++ last) = eraseInternalEvents output) ∧
     ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
       (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
-      Sim.F0.BootOk arch abi prog s0 fc process args →
+      Sim.F0.BootOk arch abi prog runtime s0 fc process args →
       ∃ x, RelI C x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
 
 theorem srcSteps_relSeg {σs σs' : State World} {evs : Trace}
@@ -174,7 +174,7 @@ theorem machSim_of_checkMach {accepted : Prop} {cert : MachRel.Cert}
     (snd : CheckMachSound accepted arch abi prog tbl runtime code cert) (acc : accepted)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     {guard : MachEv.State World → Prop}
     (guarded : ∀ (C : Checked (machSem arch abi prog tbl runtime code)), Obligations C →
       ∀ t σs x, ReachFromM arch abi prog tbl runtime s0 t → RelI C x σs t → guard t) :

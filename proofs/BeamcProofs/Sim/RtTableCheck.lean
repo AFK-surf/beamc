@@ -5,7 +5,7 @@ import BeamcProofs.Sim.MachEv
 
 `abiTable` reads its rows from the table (`rowOf ∘ entryOf`). This file keeps the hand-written
 table it replaced (`abiTableRowV0`, main `ee7ed785` plus #1603's GcAlloc row, #1631's MakeFun /
-ApplyFun rows and R2b-b's `GrowStack` `mayExit := false`, R2b-c's `BifCmp` row) and shows every
+ApplyFun rows and R2b-b's `GrowStack` `mayExit := false`, R2b-c's `BifCmp` row, Front C #1704's send and receive rows) and shows every
 callee's row is the same, so the refactor changes no `MachEv` edge and no accepted program.
 -/
 
@@ -31,6 +31,13 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
     osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
   | .rt .BifCmp =>
     { osBodyRow false false [] (fun _ => 0) .termCmp with regsKept := [arch.heapReg, arch.redsReg] }
+  -- Front C #1704's send and receive rows (F2), written by hand before they moved onto the table.
+  | .rt .Send => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .send
+  | .rt .RecvPeek => osBodyRow false true [] (fun _ => 0) .recvPeek
+  | .thunk .recvNext => { osBodyRow false false [] (fun _ => 0) .recvNext with mayExhaust := false }
+  | .rt .RecvRemove =>
+    { osBodyRow false false [] (fun _ => 0) .recvRemove with mayExhaust := false }
+  | .rt .RecvWait => { osBodyRow true true [] (fun _ => 0) .recvWait with resumes := .poll }
   | _ => unmodeledRow
 
 /-- **Every row is unchanged.** -/

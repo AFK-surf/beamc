@@ -41,8 +41,8 @@ theorem compose_x86_first {World : Type} {obj : Image} {st : Stages} {prod : Pro
     (fun booting marks => by
       obtain ⟨i, inst, ret, -, progOf, outer, boot, local_⟩ :=
         nativeMachEv_all World obj model prod raw witness st img funs bootRet literals run agrees
-          coherent booting marks env.loads env.otpBifTableN env.interned env.thunkReturn
+          coherent booting marks env.loads env.otpBifTableN env.interned env.thunkReturn env.arrivals
       exact ⟨i, inst, ret, progOf, outer, boot, local_⟩)
-    mach
+    mach env.arrivals env.loads
 
 end BeamcProofs.Top.ComposeX86
