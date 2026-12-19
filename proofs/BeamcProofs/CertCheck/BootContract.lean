@@ -43,7 +43,10 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
 
 variable {World : Type}
 
-/-- The base environment at the entry. -/
+/-- The base environment at the entry. `literal := lit` (`X.litAddr`, BOOT-LITERAL); where
+`lit n = none` the extended environment the boot lemmas hand out (`Extend`, `getD 0`) claims the
+word `0` for `Literal n`: no fact about such `n` is meant, and LITC (B3) uses `litAddr` only at
+`some`. -/
 noncomputable def bootE (A : WArena)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (view : BeamcProofs.Sim.HeapView) (R : Reads) (entryCsr : Nat → BitVec 64)
