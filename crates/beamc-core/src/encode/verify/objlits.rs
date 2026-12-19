@@ -121,16 +121,17 @@ fn area_symbols(view: &CompiledProgram) -> Result<(), CompileError> {
     }
 }
 
-/// What `s` is to `area_symbols`: 1 `beamc_pure_literals` in `.rodata`, 2 the area header in
-/// `.relro`, 3 `beamc_literal_storage` at the start of `.bss` spanning `bss_size`, 4 one of these
+/// What `s` is to `area_symbols`: 1 `beamc_pure_literals` in `.rodata`, local, 2 the area header in
+/// `.relro`, 3 `beamc_literal_storage` local at the start of `.bss` spanning `bss_size` (local, as
+/// the literal symbols: a relocation against them resolves to this object's definition), 4 one of these
 /// names (or a literal symbol) misplaced, 0 any other symbol or a literal symbol in its area.
 fn area_symbol_kind(s: &super::super::DefinedSymbol, bss_size: u32) -> u8 {
     if s.name == PURE {
-        if s.section == SymSection::Rodata { 1 } else { 4 }
+        if s.section == SymSection::Rodata && !s.global { 1 } else { 4 }
     } else if s.name == abi::SYM_LITERALS {
         if s.section == SymSection::Relro { 2 } else { 4 }
     } else if s.name == STORAGE {
-        if s.section == SymSection::Bss && s.offset == 0 && s.size == bss_size { 3 } else { 4 }
+        if s.section == SymSection::Bss && s.offset == 0 && s.size == bss_size && !s.global { 3 } else { 4 }
     } else if literal_index(&s.name).is_some() {
         if s.section == SymSection::Rodata || s.section == SymSection::Bss { 0 } else { 4 }
     } else {
