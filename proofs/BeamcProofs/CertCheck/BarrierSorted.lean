@@ -208,6 +208,33 @@ theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c hP R R' h c fa nnv sia col
     (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
 
+/-- **`cohAtP_finishBarrier_c'` keeping the pins of the pending results `Pend`** (BAR-RES-REPR):
+the collecting barrier's walk step with FINISH-BARRIER-SORTED discharged, for `CohAtP P`
+(`CohAtF`: `P := Frame …`): the register
+table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
+theorem cohAtP_finishBarrier_c'_keepPend {P : BeamcProofs.SsaSym.W.WEnv → Prop}
+    (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
+    (col : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true)
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k))
+    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (Pend : Nat → Prop) [DecidablePred Pend]
+    (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPremK Pend Zn Zn' R R' hv hv' ma pin vn lits s
+      step ar st results terms ar' st')
+    (pok : BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK Pend R lits s step ar st results terms ar'
+      st') :
+    BeamcProofs.CertCheck.Walk.CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
+      (ar', st') :=
+  BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c_keepPend hP R R' h c fa nnv sia col
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok
+
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**: the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
 theorem cohAt_finishBarrier_c' (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
