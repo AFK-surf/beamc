@@ -623,14 +623,15 @@ def c26_vec(ptr_at, len_at):
     return None if b is None else [w for (w,) in struct.iter_unpack("<Q", b)]
 
 def c26_chain(tail_addr):
-    """([data, bytes] of every chunk, MSO entries of every chunk) of the HeapFrag whose `tail`
+    """([data, bytes] of every chunk, MSO entries of every chunk, chunks whose MSO is a boxed
+    Vec) of the HeapFrag whose `tail`
     word is at `tail_addr` (`HeapFrag::ranges`, `mso_objects`); None when unreadable."""
     tail = rd64(tail_addr)
     if tail is None:
         return None
-    chunks, mso = [], []
+    chunks, mso, many = [], [], 0
     if not tail:
-        return chunks, mso
+        return chunks, mso, many
     cur = rd64(tail + LAYOUT["mbuf_next"])
     while len(chunks) < C26_MAX:
         if cur is None:
@@ -644,10 +645,11 @@ def c26_chain(tail_addr):
             if ents is None:
                 return None
             mso += ents
+            many += 1
         elif m:
             mso.append(m)
         if cur == tail:
-            return chunks, mso
+            return chunks, mso, many
         cur = rd64(cur + LAYOUT["mbuf_next"])
     return None
 
@@ -707,12 +709,16 @@ def nc_view(ctx, hp):
     sp = rd64(ctx + LAYOUT["survivors_ptr"])
     tails += [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt]
     mso = heap_mso + old_mso
+    # where the MSO entries came from (check.py reports it: which paths a run reached)
+    v["mso_src"] = {"heap": len(heap_mso), "old": len(old_mso), "chunk": 0, "chunk_many": 0}
     for kind, t in tails:
         ch = c26_chain(t)
         if ch is None:
             return None
         v["ranges"] += [[kind, a, n] for a, n in ch[0]]
         mso += ch[1]
+        v["mso_src"]["chunk"] += len(ch[1])
+        v["mso_src"]["chunk_many"] += ch[2]
     rcs = {}
     for e in mso:
         hw = rd64(e) if e else None

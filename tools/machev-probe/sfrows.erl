@@ -47,8 +47,20 @@ bifcmp_rows() ->
     T2 = id({a, [1, 3], <<"xy">>, Big}),
     %% in guards (branches), where the compiler calls beamrt_bif_cmp; in a value context the
     %% comparison is the erlang:'=:='/2 BIF (bifDirect) instead
-    [cmpb(id(T1), id(T2)), cmpb(id(T1), id(T1)), cmpb(id(T2), id(T1)), cmpb(id([1, 2.0]), id([1, 2])),
-     cmpb(id(Big), id(list_to_binary(binary_to_list(Big)))), cmpb(id({1.5}), id({2}))].
+    R1 = [cmpb(id(T1), id(T2)), cmpb(id(T1), id(T1)), cmpb(id(T2), id(T1)), cmpb(id([1, 2.0]), id([1, 2])),
+          cmpb(id(Big), id(list_to_binary(binary_to_list(Big)))), cmpb(id({1.5}), id({2}))],
+    %% a refc binary promoted by two collections, so its cell is on heap.old_mso during the
+    %% comparison; and a message with two refc binaries left queued in the mailbox, so its
+    %% fragment, and that fragment's MSO (a boxed Vec past one entry), are in the view
+    Old = id(list_to_binary(lists_seq(1, 150))),
+    erlang:garbage_collect(),
+    erlang:garbage_collect(),
+    B2 = id(list_to_binary(lists_seq(2, 130))),
+    B3 = id(list_to_binary(lists_seq(3, 140))),
+    self() ! {sf_queued, B2, B3},
+    R2 = [cmpb(id({Old, T1}), id({Old, T2})), cmpb(id(Old), id(B2)), cmpb(id({B2}), id({B3}))],
+    Q = receive {sf_queued, Q2, Q3} -> byte_size(Q2) + byte_size(Q3) end,
+    {R1, R2, Q}.
 cmpb(A, B) when A =:= B -> exact;
 cmpb(A, B) when A == B -> equal;
 cmpb(A, B) when A < B -> less;

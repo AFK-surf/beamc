@@ -538,6 +538,8 @@ def c26_check(e, stats, add_fail):
     stats[(c, "c26-bins")] += len(a["bins"])
     stats[(c, "c26-bin-bytes")] += sum(x[2] for x in a["bins"])
     stats[(c, "c26-msg-chunks")] += sum(1 for r in a["ranges"] if r[0] == "message")
+    for k, n in (a.get("mso_src") or {}).items():
+        stats[(c, "c26-mso-" + k)] += n
     if b["hp"] != a["hp"]:
         stats[(c, "c26-hp-moved")] += 1
     fail = lambda msg: add_fail("C26 GATE nc-view", msg)
@@ -1044,9 +1046,10 @@ def main():
         for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
     nc = sorted({k for k, v in R.items() if not v["collects"]} | NC_EXTRA)
     for c in nc:
-        print("- C26 nc-view %-10s calls %d, checked %d (undecided %d), heap register moved %d, view words compared %d, binaries %d (%d bytes), message chunks %d, failures %d" % (
+        print("- C26 nc-view %-10s calls %d, checked %d (undecided %d), heap register moved %d, view words compared %d, binaries %d (%d bytes), message chunks %d, MSO entries heap %d / old %d / chunk %d (boxed-Vec chunks %d), failures %d" % (
             c, stats[(c, "events")], stats[(c, "c26")], stats[(c, "c26-undecided")], stats[(c, "c26-hp-moved")],
             stats[(c, "c26-words")], stats[(c, "c26-bins")], stats[(c, "c26-bin-bytes")], stats[(c, "c26-msg-chunks")],
+            stats[(c, "c26-mso-heap")], stats[(c, "c26-mso-old")], stats[(c, "c26-mso-chunk")], stats[(c, "c26-mso-chunk_many")],
             len(fails.get((c, "C26 GATE nc-view"), []))))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
