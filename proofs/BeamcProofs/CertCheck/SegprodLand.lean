@@ -1,24 +1,28 @@
 import BeamcProofs.CertCheck.CutHopTgt
 import BeamcProofs.Sim.F0.CertPinned
+import BeamcProofs.Sim.MachToIsa.Effects
 
 /-!
-# `CallLand` for local ops, machine side (SEGPROD, P4)
+# `CallLand` for local and frame ops, machine side (SEGPROD, P4)
 
 `CallLand` (`CutHopTgt`) is needed at silent walk steps only (`Hop.tgt`), whose kinds are `Float`,
-`Stutter` and `Join`: every call op (`CallFunc`, `CallRt`, `CallInd`) pushes a `Barrier`, an
-`End` or a `Gc`, all walk events. So the call `c` of a silent step is a local op (`MachStep`, the
-`localOp` edge) or a frame op (`FrameEnter` / `FrameExit`). This file has the local-op half:
+`Stutter` and `Join`: every call op (`CallFunc`, `CallRt`, `CallInd`, `GrowStack`) pushes a
+`Barrier`, an `End` or a `Gc`, all walk events. So the call `c` of a silent step is a local op
+(the `localOp` edge) or a frame op (`frameNop` / `frameEnter` / `frameExit`):
 
 * `machStep_pc_succ`: a local step at an op other than `Jmp` / `Jcc` moves the pc to the next op;
-* the pinned registers (SP, `ctx`) are kept by `CertPinned.machStep_keeps` (cert check 62).
+* `mev_adv`: a `MachEv` step at an op that falls through (`AdvOp`: no jump, call, return, tail
+  jump or trap) emits nothing, stays in the function and moves the pc to the next op.
 -/
+
+open Aeneas Aeneas.Std
 
 namespace BeamcProofs.CertCheck.SegprodLand
 
-open BeamcProofs.Sim
+open beamc_core BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 /-- **A local step off the jumps moves the pc to the next op.** -/
-theorem machStep_pc_succ {ops : List BeamcCore.Mach.mach.MachOp} {m m' : MState}
+theorem machStep_pc_succ {ops : List beamc_core.mach.MachOp} {m m' : MState}
     (h : MachStep ops m m') (nj : ∀ l, ops[m.pc]? ≠ some (.Jmp l))
     (nc : ∀ c l, ops[m.pc]? ≠ some (.Jcc c l)) : m'.pc = m.pc + 1 := by
   cases h with
@@ -28,5 +32,44 @@ theorem machStep_pc_succ {ops : List BeamcCore.Mach.mach.MachOp} {m m' : MState}
   | _ =>
     simp only [MState.adv, MState.alu_pc, MState.shift_pc, MState.floatNeg_pc, MState.fcmp,
       MState.setFlags, MState.set, MState.mulOvf, MState.load64, MState.store64, MState.divRem]
+
+/-- The ops that fall through to the next op: no jump, call, return, tail jump or trap. -/
+def AdvOp : beamc_core.mach.MachOp → Bool
+  | .Jmp _ | .Jcc _ _ | .CallFunc _ _ | .CallRt _ _ | .TailJmpFunc _ | .GrowStack _ | .Ret | .Trap
+  | .CallInd _ _ | .TailJmpInd _ => false
+  | _ => true
+
+/-- **A `MachEv` step at a falling-through op** emits nothing, keeps the function and the call
+stack, and moves the pc to the next op. -/
+theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace} {op : beamc_core.mach.MachOp}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') (hop : prog.opAt s.func s.m.pc = some op)
+    (ha : AdvOp op = true) :
+    tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 := by
+  cases h with
+  | localOp _ hf st _ =>
+    have hop' : _ := hop
+    unfold Prog.opAt at hop'
+    rw [hf] at hop'
+    simp only [Option.bind_eq_bind, Option.some_bind] at hop'
+    refine ⟨rfl, rfl, rfl, machStep_pc_succ st (fun l e => ?_) (fun c l e => ?_)⟩
+    · rw [hop'] at e; cases e; simp [AdvOp] at ha
+    · rw [hop'] at e; cases e; simp [AdvOp] at ha
+  | rtCall _ hc _ _ =>
+    unfold AbiTable.calleeAt at hc
+    rw [hop] at hc
+    cases op <;> simp_all [AdvOp]
+  | callFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | callInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | ret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | retTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xretTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | frameNop _ _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
+  | frameEnter _ _ _ _ post => exact ⟨rfl, rfl, rfl, post.2.2.2.2.2.1⟩
+  | frameExit _ _ _ post => exact ⟨rfl, rfl, rfl, post.2.2.2.2.2.1⟩
+  | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
 
 end BeamcProofs.CertCheck.SegprodLand
