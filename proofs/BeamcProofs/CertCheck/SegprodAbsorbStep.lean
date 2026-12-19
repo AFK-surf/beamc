@@ -14,8 +14,12 @@ prefix of a macro step (lead ruling S1 12-19 16:24).
 
 A `Jmp`'s landing needs the producer's label table to agree with the program's labels
 (`LabelPosOK`: the position `label_at` reads holds `Label l`) and the function's labels to be
-unique (`F0.LabelsUnique`, the program's `labels` well-formedness). The folded `Jcc` (the third
-absorbed shape) is its own file: its taken arm leaves for the propagation block (T11).
+unique (`F0.LabelsUnique`, the program's `labels` well-formedness). `Absorb` also crosses a
+folded `Jcc` (T11: its taken arm leaves for the propagation block) and a `CallInd` (the end of a
+resolver call, a real machine call): neither is silent, so a silent absorption (`AbsorbS`) carries
+its calls' machine side (`GotoStep`) and only `Label` / `Jmp` chains give it (`AbsorbLJ.silent`);
+the other two belong to the barrier's composite step (lead ruling 12-19 20:40: `CUT-P-BARRIER`,
+`E2-APPLYMFA-RESTATE`).
 -/
 
 open Aeneas Aeneas.Std
@@ -119,36 +123,53 @@ variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
 
 /-- **The machine side of an absorbed call** `c` (`Goto q`): a step at its op emits nothing, only
 moves the pc to `q`, and the producer keeps the offset. `absorb_label_step` / `absorb_jmp_step`
-give it for a `Label` / a non-cut `Jmp`; a folded `Jcc` gives it on its fall-through arm only. -/
+give it for a `Label` / a non-cut `Jmp`; a folded `Jcc` (its taken arm leaves for the propagation
+block) and a `CallInd` (a real call) do not (`AbsorbS`). -/
 def GotoStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
     (c : Call mf sigs atoms) (q : Usize) : Prop :=
   c.sp' = c.sp ∧ ∀ (s s' : BeamcProofs.Sim.MachEv.State W) tr,
     prog.funcs[s.func]? = some mf.ops.val → s.m.pc = c.pos.val →
     MachEvStep arch abi prog tbl runtime s tr s' → tr = [] ∧ s' = { s with m := s.m.goto q.val }
 
-/-- **A run over the absorbed prefix**: along a trajectory `st` of `MachEv` steps, from a state at
-`x`'s op, the machine reaches `y`'s op after `n` silent steps that only move the pc, at the same
-offset (`x.2 = y.2`). -/
-theorem absorb_run {x y : Pt} (a : Absorb mf sigs atoms x y)
-    (good : ∀ (c : Call mf sigs atoms) q, c.r = .Ok (.Goto q) → GotoStep arch abi prog tbl runtime c q)
-    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace)
-    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
-    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val) (hpc : (st k).m.pc = x.1) :
-    ∃ n, (∀ j < n, ev (k + j) = []) ∧ x.2 = y.2 ∧
+/-- **A silent absorption of `n` calls** (`Absorb`, each call with its machine side `GotoStep`):
+the absorbed prefix of a macro step that the machine runs silently. Only a non-cut `Label` and a
+non-cut `Jmp` give `GotoStep` for every machine step (`absorb_label_step` / `absorb_jmp_step`,
+`AbsorbLJ.silent`); `CallInd` and the folded `Jcc` (T11), which `Absorb` also crosses, are a real
+call and a branch to the propagation block: not silent (lead ruling 12-19 20:40, `CUT-P-BARRIER` /
+`E2-APPLYMFA-RESTATE`). -/
+inductive AbsorbS (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
+    (mf : BeamcCore.Mach.mach.PhysMachFunction) (sigs : Slice (U32 × U32)) (atoms : Slice String) :
+    Pt → Pt → Nat → Prop
+  | refl (x : Pt) : AbsorbS arch abi prog tbl runtime mf sigs atoms x x 0
+  | goto (c : Call mf sigs atoms) {x y : Pt} {q : Usize} {n : Nat} (hx : c.entry = x)
+      (hr : c.r = .Ok (.Goto q)) (gs : GotoStep arch abi prog tbl runtime c q)
+      (rest : AbsorbS arch abi prog tbl runtime mf sigs atoms (q.val, c.sp') y n) :
+      AbsorbS arch abi prog tbl runtime mf sigs atoms x y (n + 1)
+
+/-- **A run over the absorbed prefix**: along `n` `MachEv` steps from `k` (only those: a finite or
+ending trajectory gives them), a silent absorption of `n` calls from `x`'s op reaches `y`'s op
+silently, only moving the pc, at the same offset (`x.2 = y.2`). -/
+theorem absorb_run {x y : Pt} {n : Nat} (a : AbsorbS arch abi prog tbl runtime mf sigs atoms x y n)
+    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace) (k : Nat)
+    (step : ∀ j, j < n → MachEvStep arch abi prog tbl runtime (st (k + j)) (ev (k + j)) (st (k + j + 1)))
+    (hfun : prog.funcs[(st k).func]? = some mf.ops.val) (hpc : (st k).m.pc = x.1) :
+    (∀ j < n, ev (k + j) = []) ∧ x.2 = y.2 ∧
       st (k + n) = { st k with m := { (st k).m with pc := y.1 } } := by
   induction a generalizing k with
   | refl x =>
-    refine ⟨0, fun j hj => absurd hj (Nat.not_lt_zero _), rfl, ?_⟩
+    refine ⟨fun j hj => absurd hj (Nat.not_lt_zero _), rfl, ?_⟩
     rw [← hpc]
     rfl
-  | @goto c x y q hx hr np lp rest ih =>
-    obtain ⟨hsp, gs⟩ := good c q hr
+  | @goto c x y q n hx hr gs0 rest ih =>
+    obtain ⟨hsp, gs⟩ := gs0
     have hpc' : (st k).m.pc = c.pos.val := by rw [hpc, ← hx]; rfl
-    obtain ⟨he, hs⟩ := gs (st k) (st (k + 1)) (ev k) hfun hpc' (step k)
+    obtain ⟨he, hs⟩ := gs (st k) (st (k + 1)) (ev k) hfun hpc' (by simpa using step 0 (by omega))
     have hfun1 : prog.funcs[(st (k + 1)).func]? = some mf.ops.val := by rw [hs]; exact hfun
     have hpc1 : (st (k + 1)).m.pc = (q.val, c.sp').1 := by rw [hs]; rfl
-    obtain ⟨n, hn, hd, hst⟩ := ih (k + 1) hfun1 hpc1
-    refine ⟨n + 1, fun j hj => ?_, ?_, ?_⟩
+    obtain ⟨hn, hd, hst⟩ := ih (k + 1) (fun j hj => by
+      have := step (j + 1) (by omega)
+      rwa [show k + (j + 1) = k + 1 + j by omega] at this) hfun1 hpc1
+    refine ⟨fun j hj => ?_, ?_, ?_⟩
     · rcases j with _ | j
       · simpa using he
       · have := hn j (by omega)
@@ -160,39 +181,26 @@ theorem absorb_run {x y : Pt} (a : Absorb mf sigs atoms x y)
     · rw [show k + (n + 1) = k + 1 + n by omega, hst, hs]
       rfl
 
-end BeamcProofs.CertCheck.SegprodTrace
-
-namespace BeamcProofs.CertCheck.SegprodTrace
-
-open BeamcCore.CertCheck
-open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
-
-variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
-  {runtime : Runtime W}
-variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-  {atoms : Slice String}
-
 /-- **A non-empty macro step, machine side** (S1): from a state whose op reaches call `c`'s op over
-absorbed calls (`Absorb (pc, d) c.entry`), the trajectory runs the absorbed prefix silently and
-then `c`'s op; the producer's offset goes from `d = c.sp` to `c.sp'` and both directions of
-`entered` hold after it (`EnterInv`, `Unent`), for an op that does not end the path. -/
-theorem macro_run {d : I64} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
+a silent absorption of `n` calls (`AbsorbS (pc, d) c.entry n`), the `n + 1` steps from `k` run
+the absorbed prefix silently and then `c`'s op; the producer's offset goes from `d = c.sp` to
+`c.sp'` and both directions of `entered` hold after it (`EnterInv`, `Unent`), for an op that does
+not end the path, given the landing state's `cont` (running; offset `0` at pc `0`). -/
+theorem macro_run {d : I64} {n : Nat} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
     (hr : c.r = .Ok o)
-    (good : ∀ (c : Call mf sigs atoms) q, c.r = .Ok (.Goto q) → GotoStep arch abi prog tbl runtime c q)
-    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace)
-    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
-    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
-    (a : Absorb mf sigs atoms ((st k).m.pc, d) c.entry)
+    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace) (k : Nat)
+    (step : ∀ j, j ≤ n → MachEvStep arch abi prog tbl runtime (st (k + j)) (ev (k + j)) (st (k + j + 1)))
+    (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : AbsorbS arch abi prog tbl runtime mf sigs atoms ((st k).m.pc, d) c.entry n)
     (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
     {saved : List Nat} (un : BeamcProofs.RouteB.E2.Unent saved (st k) d.val)
     (nX : ∀ f, c.op ≠ .FrameExit f) (nRet : c.op ≠ .Ret) (nT : ∀ r, c.op ≠ .TailJmpInd r)
-    (cont : ∀ n, (st (k + n + 1)).outcome = .running ∧
-      ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
-    ∃ n, (∀ j < n, ev (k + j) = []) ∧ d = c.sp ∧
+    (cont : (st (k + n + 1)).outcome = .running ∧ ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
+    (∀ j < n, ev (k + j) = []) ∧ d = c.sp ∧
       (st (k + n)).m.pc = c.pos.val ∧ (st (k + n)).func = (st k).func ∧
       BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n + 1)) c.sp'.val ∧
       BeamcProofs.RouteB.E2.Unent saved (st (k + n + 1)) c.sp'.val := by
-  obtain ⟨n, hn, hd, hst⟩ := absorb_run a good st ev step k hfun rfl
+  obtain ⟨hn, hd, hst⟩ := absorb_run a st ev k (fun j hj => step j (by omega)) hfun rfl
   have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
   have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
   have hop := call_opAt c hfunN hpcN
@@ -200,8 +208,8 @@ theorem macro_run {d : I64} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op
     rw [hst]; exact (show d = c.sp from hd) ▸ inv
   have un' : BeamcProofs.RouteB.E2.Unent saved (st (k + n)) c.sp.val := by
     rw [hst]; exact (show d = c.sp from hd) ▸ un
-  refine ⟨n, hn, hd, hpcN, by rw [hst], ?_, ?_⟩
-  · exact call_enterInv_step c hr (step (k + n)) hop inv' (cont n)
-  · exact call_unent_step c hr (step (k + n)) hop un' nX nRet nT
+  refine ⟨hn, hd, hpcN, by rw [hst], ?_, ?_⟩
+  · exact call_enterInv_step c hr (step n le_rfl) hop inv' cont
+  · exact call_unent_step c hr (step n le_rfl) hop un' nX nRet nT
 
 end BeamcProofs.CertCheck.SegprodTrace
