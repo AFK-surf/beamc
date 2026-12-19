@@ -15,6 +15,7 @@ namespace BeamcProofs.Top.LiftNifStart
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcProofs.Sim.BeamToSsa
+open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
@@ -112,8 +113,8 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
       nif.val = state.blocks.val.length ∧ cont.val = state.blocks.val.length + 1 ∧
       after = { state with val_types := after.val_types, blocks := after.blocks, cur := some cont } ∧
       after.val_types.val = state.val_types.val ++ [.Term, .Term, .Term, .Bool] ∧
-      after.blocks.val = (state.blocks.val.set current.val { row with instrs,
-        term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) }) ++
+      after.blocks.val = (state.blocks.val.set current.val
+        { row with instrs, term := .Branch loaded nif (alloc.vec.Vec.new _) cont (alloc.vec.Vec.new _) }) ++
         [{ LiftExcEdge.newRow nif with term := .TailCallApply mv fv ids }, LiftExcEdge.newRow cont] := by
   have inside : current.val < state.blocks.val.length := (List.getElem?_eq_some_iff.mp rowAt).1
   unfold FnLift.lift_nif_start at run
