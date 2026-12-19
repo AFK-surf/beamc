@@ -182,7 +182,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (hreds : reds = x86RedsBackend code)
-    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86Cut prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
@@ -190,7 +190,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
-      prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      HeapRegOk mabi prog ms → prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
@@ -209,7 +209,8 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (world : native.world = process.world)
     (bins : BinsInMem (x86BootState mabi prog g native.cpu proc lo top) ∧
       BinsSeparated mabi (x86BootState mabi prog g native.cpu proc lo top))
-    (ahead : X86Ahead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top)) :
+    (ahead : X86Ahead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top))
+    (heapAhead : X86HeapAhead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top)) :
     (x86FirstHopNative quiet pcOf hreds D P F hthunk noExit leaSym land
       noSite).related native (x86BootState mabi prog g native.cpu proc lo top) [] := by
   have init := x86BootState_init (prog := prog) (g := g) core limit16 landing lits bins
@@ -218,7 +219,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
   refine x86FirstHopNative_boot quiet pcOf hreds D P F hthunk noExit leaSym land noSite
     (s0 := x86BootState mabi prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
     (xW := x86BootXW mabi native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
-    (fun i _ => by simp only [x86PreMState, x86BootXW, x86BootState]; rw [core.ctx]) ?_ ahead
+    (fun i _ => by simp only [x86PreMState, x86BootXW, x86BootState]; rw [core.ctx]) ?_ ahead heapAhead
   intro y ypc yrel
   refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,
     facts, rfl, ?_⟩⟩
