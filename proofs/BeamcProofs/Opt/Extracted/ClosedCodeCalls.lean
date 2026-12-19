@@ -69,14 +69,14 @@ private theorem invokeResolved_checked {World : Type} {runtime : Runtime World}
       exact ⟨started.frame, started.callers, started.edges⟩
   · exact started.raise _
 
-private theorem enterLocalFun_checked {World : Type} {inside : Point → Prop} {s : State World}
+private theorem enterLocalFun_checked {World : Type} {runtime : Runtime World} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) {source target : FunEntries} {funVal : FullVal}
     {modAtom index arity : Nat} {captures args : List FullVal} {mode : CallMode}
     (lookup : LocalLookup inside source target modAtom index arity captures.length)
     (returned : ReturnAddressInside inside s.frame.point mode) :
-    enterLocalFun source s funVal modAtom index arity captures args mode =
-      enterLocalFun target s funVal modAtom index arity captures args mode ∧
-    Stays inside (enterLocalFun source s funVal modAtom index arity captures args mode) := by
+    enterLocalFun runtime source s funVal modAtom index arity captures args mode =
+      enterLocalFun runtime target s funVal modAtom index arity captures args mode ∧
+    Stays inside (enterLocalFun runtime source s funVal modAtom index arity captures args mode) := by
   simp only [enterLocalFun, ← lookup.agrees]
   refine ⟨trivial, ?_⟩
   split
@@ -86,8 +86,8 @@ private theorem enterLocalFun_checked {World : Type} {inside : Point → Prop} {
       split
       · rename_i signature
         exact started.enterCall (lookup.entry entry found signature) _ mode returned
-      · trivial
-    · trivial
+      · exact started.raise _
+    · exact started.raise _
 
 private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
     {inside : Point → Prop} {s : State World} (started : StateInside inside s)
@@ -104,7 +104,6 @@ private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
   · have all := whole applies
     simp only [invokeExport, applies, ↓reduceIte]
     cases unwrapApply runtime modAtom funAtom args with
-    | stuck => exact ⟨rfl, trivial⟩
     | call m f xs evs cost =>
       have charged : StateInside inside (s.charge runtime cost).2 :=
         ⟨started.frame, started.callers, started.edges⟩
@@ -115,7 +114,7 @@ private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
     | localFun funVal m index arity captures xs evs cost =>
       have charged : StateInside inside (s.charge runtime cost).2 :=
         ⟨started.frame, started.callers, started.edges⟩
-      obtain ⟨agrees, stays⟩ := enterLocalFun_checked (funVal := funVal) (args := xs) charged
+      obtain ⟨agrees, stays⟩ := enterLocalFun_checked (runtime := runtime) (funVal := funVal) (args := xs) charged
         (all.funs m index arity captures.length) returned
       exact ⟨congrArg (fun r => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs r))
         agrees, (stays.prepend _).prepend _⟩
@@ -183,7 +182,7 @@ theorem StateInside.callFun {World : Type} {runtime : Runtime World}
   cases funVal <;> try exact ⟨rfl, (charged.raise _).prepend _⟩
   case fn callee captures =>
     cases callee with
-    | legacy => exact ⟨rfl, trivial⟩
+    | legacy => exact ⟨rfl, ((charged.raise _).prepend _).prepend _⟩
     | «local» m index arity =>
       by_cases arityMatches : args.length = arity
       · subst arity
@@ -195,8 +194,8 @@ theorem StateInside.callFun {World : Type} {runtime : Runtime World}
           split
           · rename_i signature
             exact charged.enterCall (lookup.entry entry found signature) _ mode returned
-          · trivial
-        · trivial
+          · exact charged.raise _
+        · exact charged.raise _
       · simp only [FullMachine.callFun, ite_eq_left arityMatches]
         exact ⟨by trivial, ((charged.raise _).prepend _).prepend _⟩
     | exported m n arity =>

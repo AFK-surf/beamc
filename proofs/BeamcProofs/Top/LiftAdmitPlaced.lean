@@ -70,7 +70,9 @@ def ImmediatesF0 : Prop :=
       site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
 
 /-- **`CALL-RESOLVES` tables on the narrow build**: the folded source's closure table and the
-lifted program's agree on signatures, the lifted closure table is the reference link's (under the
+lifted program's agree on signatures in both directions (the last conjunct, SAFEFROM-ORACLE-STUCK C4:
+a closure the lifted program resolves, the source resolves with the same signature, so the two
+raise `unresolvedLocalExc` on the same calls), the lifted closure table is the reference link's (under the
 run's FunT index table), and the two export tables classify every key alike
 (`LiftB0Resolve.resolution_transfer`'s premises). -/
 def ClosureTablesF0 : Prop :=
@@ -90,7 +92,9 @@ def ClosureTablesF0 : Prop :=
       ctx.modAtom = m → ∃ fe ∈ mod.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some spc ∧
         arity = fe.arity.val - fe.num_free.val ∧ free = fe.num_free.val) ∧
     (∀ (k : Nat) (mod : beamc_core.beam.BeamModule), real.beam.modules.val[k]? = some mod →
-      Frontend.TablesInBounds mod)
+      Frontend.TablesInBounds mod) ∧
+    (∀ m index e', lifted.tables.funs m index = some e' →
+      ∃ e, folded.tables.funs m index = some e ∧ e.signature = e'.signature)
 
 /-- The named inputs the placed cases draw on (assembled in `LiftHopF0Closed`). -/
 structure PlacedInputs : Prop where

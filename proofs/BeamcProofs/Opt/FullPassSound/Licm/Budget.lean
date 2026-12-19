@@ -334,20 +334,21 @@ private theorem observe_charge (runtime : Runtime World) (s : State World) (cost
   rw [erase_charge, same]
   cases observedResult (perform s) <;> simp [TracedStep.prepend]
 
-private theorem enterLocal_budget (funs : FunEntries) (s : State World) (budget : Nat)
+private theorem enterLocal_budget (runtime : Runtime World) (funs : FunEntries) (s : State World) (budget : Nat)
     (funVal : FullVal) (m i a : Nat) (captures args : List FullVal) (mode : CallMode) :
-    observedResult (enterLocalFun funs (withBudget s budget) funVal m i a captures args mode) =
-      observedResult (enterLocalFun funs s funVal m i a captures args mode) := by
+    observedResult (enterLocalFun runtime funs (withBudget s budget) funVal m i a captures args mode) =
+      observedResult (enterLocalFun runtime funs s funVal m i a captures args mode) := by
   unfold enterLocalFun
   by_cases accepted : args.length = a
   · simp only [accepted, ne_eq, not_true_eq_false, ite_false]
     cases funs m i with
-    | none => rfl
+    | none => exact raise_budget s budget _
     | some found =>
       by_cases correct : found.signature = ⟨a, captures.length⟩
       · simp only [correct, ite_true]
         exact enterCall_budget s budget _ _ _
-      · simp [correct]
+      · simp only [correct, ite_false]
+        exact raise_budget s budget _
   · simp only [accepted, ne_eq, not_false_eq_true, ite_true]
     exact raise_budget s budget _
 
@@ -369,14 +370,13 @@ private theorem invokeExport_budget (runtime : Runtime World) (exports : Exports
   unfold invokeExport
   split
   · cases unwrapApply runtime modAtom fn args with
-    | stuck => rfl
     | call m f xs evs cost =>
       exact charged_budget runtime s budget cost
         (fun st => (invokeResolved runtime exports st m f xs mode).prepend evs)
         (fun st b => by simp only [observed_prepend, resolved_budget])
     | localFun funVal m i a captures xs evs cost =>
       exact charged_budget runtime s budget cost
-        (fun st => (enterLocalFun funs st funVal m i a captures xs mode).prepend evs)
+        (fun st => (enterLocalFun runtime funs st funVal m i a captures xs mode).prepend evs)
         (fun st b => by simp only [observed_prepend, enterLocal_budget])
     | raise exc evs cost =>
       exact charged_budget runtime s budget cost
@@ -435,12 +435,12 @@ private def closureWithoutCharge (runtime : Runtime World) (exports : Exports) (
         | some entry =>
           if entry.signature = ⟨arity, captures.length⟩ then
             enterCall s ⟨modAtom, entry.pc⟩ (args ++ captures) mode
-          else .stuck
-        | none => .stuck
+          else s.raise (unresolvedLocalExc runtime funVal modAtom args captures)
+        | none => s.raise (unresolvedLocalExc runtime funVal modAtom args captures)
     | .exported modAtom funAtom arity =>
       if args.length = arity then invokeExport runtime exports funs s modAtom funAtom args mode
       else badArity
-    | .legacy _ => .stuck
+    | .legacy _ => s.raise (legacyFunExc funVal)
   | _ => s.raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
 
 private theorem closureWithoutCharge_budget (runtime : Runtime World) (exports : Exports)
@@ -459,12 +459,12 @@ private theorem closureWithoutCharge_budget (runtime : Runtime World) (exports :
       by_cases accepted : args.length = a
       · rw [ite_eq_right (not_not_intro accepted), ite_eq_right (not_not_intro accepted)]
         cases funs m i with
-        | none => rfl
+        | none => exact raise_budget s budget _
         | some found =>
           by_cases correct : found.signature = ⟨a, captures.length⟩
           · simp only [correct, ite_true]
             exact enterCall_budget s budget _ _ _
-          · simp [correct]
+          · simp only [correct, ite_false]; exact raise_budget s budget _
       · simp only [ite_eq_left accepted]
         exact raise_budget s budget _
     case exported m n a =>
@@ -473,7 +473,7 @@ private theorem closureWithoutCharge_budget (runtime : Runtime World) (exports :
       · simp only [accepted, ite_true, invokeExport_budget]
       · simp only [accepted, ite_false]
         exact raise_budget s budget _
-    case legacy => rfl
+    case legacy => exact raise_budget s budget _
 
 private theorem closure_observed (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (funVal : FullVal) (args : List FullVal) (mode : CallMode) :

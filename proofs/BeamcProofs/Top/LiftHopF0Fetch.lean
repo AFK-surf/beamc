@@ -326,9 +326,9 @@ theorem invokeResolved_suspends {World : Type} (runtime : Runtime World) (export
     · exact raise_suspends _ _
   · exact raise_suspends _ _
 
-theorem enterLocalFun_suspends {World : Type} (funs : FullMachine.FunEntries) (s : State World)
+theorem enterLocalFun_suspends {World : Type} (runtime : Runtime World) (funs : FullMachine.FunEntries) (s : State World)
     (funVal : FullVal) (m index arity : Nat) (captures args : List FullVal) (mode : FullMachine.CallMode) :
-    Suspends (FullMachine.enterLocalFun funs s funVal m index arity captures args mode) = false := by
+    Suspends (FullMachine.enterLocalFun runtime funs s funVal m index arity captures args mode) = false := by
   unfold FullMachine.enterLocalFun
   split
   · exact raise_suspends _ _
@@ -336,8 +336,8 @@ theorem enterLocalFun_suspends {World : Type} (funs : FullMachine.FunEntries) (s
     · split
       · unfold FullMachine.enterCall
         rfl
-      · rfl
-    · rfl
+      · exact raise_suspends _ _
+    · exact raise_suspends _ _
 
 theorem invokeExport_suspends {World : Type} (runtime : Runtime World) (exports : FullMachine.Exports)
     (funs : FullMachine.FunEntries) (s : State World) (modAtom funAtom : Nat) (args : List FullVal)
@@ -346,7 +346,6 @@ theorem invokeExport_suspends {World : Type} (runtime : Runtime World) (exports 
   unfold FullMachine.invokeExport
   split
   · cases FullMachine.unwrapApply runtime modAtom funAtom args with
-    | stuck => rfl
     | call m f xs evs cost =>
       generalize s.charge runtime cost = c
       obtain ⟨tr, next⟩ := c
@@ -356,7 +355,7 @@ theorem invokeExport_suspends {World : Type} (runtime : Runtime World) (exports 
       generalize s.charge runtime cost = c
       obtain ⟨tr, next⟩ := c
       simp only [suspends_prepend]
-      exact enterLocalFun_suspends _ _ _ _ _ _ _ _ _
+      exact enterLocalFun_suspends _ _ _ _ _ _ _ _ _ _
     | raise exc evs cost =>
       generalize s.charge runtime cost = c
       obtain ⟨tr, next⟩ := c
@@ -386,12 +385,12 @@ theorem callFun_suspends {World : Type} (runtime : Runtime World) (exports : Ful
       · split
         · split
           · unfold FullMachine.enterCall; rfl
-          · rfl
-        · rfl
+          · exact raise_suspends _ _
+        · exact raise_suspends _ _
     · split
       · exact invokeExport_suspends _ _ _ _ _ _ _ _
       · exact raise_suspends _ _
-    · rfl
+    · exact raise_suspends _ _
   · exact raise_suspends _ _
 
 theorem exec_callFun_suspends {World : Type} (runtime : Runtime World) (p : FullBeam.Program)
@@ -762,10 +761,10 @@ theorem invokeResolved_unhandled {World : Type} {runtime : Runtime World} {expor
     · exact (raise_unhandled after _ h).elim
   · exact (raise_unhandled clear _ h).elim
 
-theorem enterLocalFun_unhandled {World : Type} {funs : FullMachine.FunEntries} {next t : State World}
+theorem enterLocalFun_unhandled {World : Type} {runtime : Runtime World} {funs : FullMachine.FunEntries} {next t : State World}
     {funVal : FullVal} {m index arity : Nat} {captures values : List FullVal} {mode : FullMachine.CallMode}
     {tr : Trace} (nextClear : Unhandled next)
-    (h : FullMachine.enterLocalFun funs next funVal m index arity captures values mode = .next tr t) :
+    (h : FullMachine.enterLocalFun runtime funs next funVal m index arity captures values mode = .next tr t) :
     Unhandled t := by
   unfold FullMachine.enterLocalFun at h
   split at h
@@ -773,8 +772,8 @@ theorem enterLocalFun_unhandled {World : Type} {funs : FullMachine.FunEntries} {
   · split at h
     · split at h
       · exact enterCall_unhandled nextClear h
-      · cases h
-    · cases h
+      · exact (raise_unhandled nextClear _ h).elim
+    · exact (raise_unhandled nextClear _ h).elim
 
 theorem invokeExport_unhandled {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
     {funs : FullMachine.FunEntries} {next t : State World} {m f : Nat} {values : List FullVal}
@@ -784,7 +783,6 @@ theorem invokeExport_unhandled {World : Type} {runtime : Runtime World} {exports
   split at h
   · revert h
     cases FullMachine.unwrapApply runtime m f values with
-    | stuck => intro h; cases h
     | call m' f' xs evs cost =>
       intro h
       have clear' : Unhandled (next.charge runtime cost).2 := nextClear.of_same rfl rfl
@@ -843,12 +841,12 @@ theorem callFun_unhandled {World : Type} {runtime : Runtime World} {exports : Fu
       · split at h
         · split at h
           · exact enterCall_unhandled nextClear h
-          · cases h
-        · cases h
+          · exact (raise_unhandled nextClear _ h).elim
+        · exact (raise_unhandled nextClear _ h).elim
     · split at h
       · exact invokeExport_unhandled nextClear h
       · exact (raise_unhandled nextClear _ h).elim
-    · cases h
+    · exact (raise_unhandled nextClear _ h).elim
   · exact (raise_unhandled nextClear _ h).elim
 
 /-- A local call keeps the state unhandled: the callee frame has no handler, and a kept caller is

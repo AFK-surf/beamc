@@ -325,17 +325,17 @@ theorem pushW_invokeResolved {runtime : Runtime World} {exports : Exports} {s : 
     · exact pushW_unwind _ _ _
   · exact pushW_unwind _ _ _
 
-theorem pushW_enterLocalFun {funs : FunEntries} {s : State World} {funVal : FullVal}
+theorem pushW_enterLocalFun {runtime : Runtime World} {funs : FunEntries} {s : State World} {funVal : FullVal}
     {m index arity : Nat} {captures args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
-    PushW W (fEnterLocalFun funs s funVal m index arity captures args mode) := by
+    PushW W (fEnterLocalFun runtime funs s funVal m index arity captures args mode) := by
   unfold fEnterLocalFun
   split
   · exact pushW_unwind _ _ _
   · split
     · split
       · exact pushW_enterCall hw
-      · exact pushW_of_nil rfl
-    · exact pushW_of_nil rfl
+      · exact pushW_unwind _ _ _
+    · exact pushW_unwind _ _ _
 
 theorem pushW_invokeExport {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {s : State World} {ma fa : Nat} {args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
@@ -349,7 +349,6 @@ theorem pushW_invokeExport {runtime : Runtime World} {exports : Exports} {funs :
       exact pushW_prepend _ (pushW_prepend _ (pushW_enterLocalFun hw))
     · dsimp only
       exact pushW_prepend _ (pushW_prepend _ (pushW_unwind _ _ _))
-    · exact pushW_of_nil rfl
   · exact pushW_invokeResolved hw
 
 theorem pushW_callLocal {runtime : Runtime World} {s : State World} {pc : Nat} {args : List FullVal}
@@ -389,12 +388,12 @@ theorem pushW_callFun {runtime : Runtime World} {exports : Exports} {funs : FunE
       · split
         · split
           · exact pushW_enterCall hw
-          · exact pushW_of_nil rfl
-        · exact pushW_of_nil rfl
+          · exact pushW_unwind _ _ _
+        · exact pushW_unwind _ _ _
     · split
       · exact pushW_invokeExport hw
       · exact pushW_unwind _ _ _
-    · exact pushW_of_nil rfl
+    · exact pushW_unwind _ _ _
   · exact pushW_unwind _ _ _
 
 theorem pushW_waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (v : FullVal) :

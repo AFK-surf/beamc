@@ -436,20 +436,22 @@ private theorem localFun_matches {runtime : Runtime World} {source : LiftGuard.S
     (related : States source raw folded) (funVal : FullVal) (module index arity : Nat)
     (captures values : List FullVal)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
-      (enterLocalFun funs raw funVal module index arity captures values rawMode).prepend events) :
+      (enterLocalFun runtime funs raw funVal module index arity captures values rawMode).prepend events) :
     Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
-      ((enterLocalFun funs folded funVal module index arity captures values foldedMode).prepend events) := by
+      ((enterLocalFun runtime funs folded funVal module index arity captures values foldedMode).prepend events) := by
   simp only [enterLocalFun] at origin ⊢
   by_cases arityOk : values.length = arity
   · simp only [arityOk, ne_eq, not_true_eq_false, ite_false] at origin ⊢
     cases resolved : funs module index with
-    | none => exact Match.of_stuck (by simpa only [resolved, TracedStep.prepend] using origin) rfl
+    | none =>
+      simp only [resolved] at origin ⊢
+      exact Results.matchProgress origin ((related.raise _).prepend events)
     | some entry =>
       by_cases signature : entry.signature = ⟨arity, captures.length⟩
       · simp only [resolved, signature, ite_true] at origin ⊢
         exact Results.matchProgress origin ((modes.enter related ⟨module, entry.pc⟩ (values ++ captures)).prepend events)
-      · simp only [resolved, signature, ↓reduceIte, TracedStep.prepend] at origin ⊢
-        exact Match.of_stuck origin rfl
+      · simp only [resolved, signature, ↓reduceIte] at origin ⊢
+        exact Results.matchProgress origin ((related.raise _).prepend events)
   · simp only [arityOk, ne_eq, not_false_eq_true, ↓reduceIte] at origin ⊢
     exact Results.matchProgress origin ((related.raise _).prepend events)
 
@@ -470,9 +472,6 @@ private theorem export_matches {runtime : Runtime World} {source : LiftGuard.Sou
   · simp only [applies, ↓reduceIte] at origin ⊢
     revert origin
     cases unwrapApply runtime module function values with
-    | stuck =>
-      intro origin
-      exact Match.of_stuck (by simpa only [TracedStep.prepend] using origin) rfl
     | call m f xs evs cost =>
       intro origin
       obtain ⟨same, charged⟩ := related.charge runtime cost
@@ -510,19 +509,22 @@ private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.So
     exact Results.matchProgress origin ((charged.raise _).prepend _)
   case fn ref captures =>
     cases ref with
-    | legacy => exact Match.of_stuck origin rfl
+    | legacy =>
+      exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
     | «local» module index arity =>
       by_cases arityOk : values.length = arity
       · simp only [arityOk, ne_eq, not_true_eq_false, ite_false] at origin ⊢
         cases resolved : source.tables.funs module index with
-        | none => exact Match.of_stuck (by simpa only [resolved, TracedStep.prepend] using origin) rfl
+        | none =>
+          simp only [resolved] at origin ⊢
+          exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
         | some entry =>
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
           · simp only [resolved, signature, ite_true] at origin ⊢
             exact Results.matchProgress origin
               (((chargedModes.enter charged ⟨module, entry.pc⟩ (values ++ captures)).prepend _).prepend _)
-          · simp only [resolved, signature, ↓reduceIte, TracedStep.prepend] at origin ⊢
-            exact Match.of_stuck origin rfl
+          · simp only [resolved, signature, ↓reduceIte] at origin ⊢
+            exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
       · simp only [ite_eq_left arityOk] at origin ⊢
         exact Results.matchProgress origin (((charged.raise _).prepend _).prepend _)
     | exported module function arity =>

@@ -621,6 +621,9 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
           (modAtom := before.mod_atom.val) (baseBefore := rep.baseBefore) (baseAfter := rep.baseBefore)
           (lenBefore := rep.arrS.size) (lenAfter := rep.arrT.size) m se.pc hdisj
         simpa only [hoistRelocPc, ← hpcT] using hpts
+    funsRelSrc := fun m idx se hse => by
+      obtain ⟨te, hte, hsig, _⟩ := rep.funsRelS m idx se hse
+      exact ⟨te, hte, hsig⟩
     extBlockRel := fun pS pT hp => by
       have hmodEq : pS.modAtom = pT.modAtom := hp.1
       have hpcT : pT.pc = hoistRelocPc before.mod_atom.val rep.baseBefore rep.baseBefore

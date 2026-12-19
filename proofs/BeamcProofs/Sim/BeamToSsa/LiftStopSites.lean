@@ -627,15 +627,17 @@ private theorem resolved_without_blocking (runtime : Runtime World) (exports : E
     · exact raise_without_blocking _ _ _ _
   · exact raise_without_blocking _ _ _ _
 
-private theorem localFun_without_blocking (funs : FunEntries) (s : State World) (funVal : FullVal)
+private theorem localFun_without_blocking {runtime : Runtime World} (funs : FunEntries) (s : State World) (funVal : FullVal)
     (m index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
-    RunsWithoutBlocking (enterLocalFun funs s funVal m index arity captures args mode) := by
+    RunsWithoutBlocking (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
   unfold enterLocalFun
   split
   · exact raise_without_blocking _ _ _ _
   · split
-    · split <;> trivial
-    · trivial
+    · split
+      · trivial
+      · exact raise_without_blocking _ _ _ _
+    · exact raise_without_blocking _ _ _ _
 
 private theorem export_without_blocking (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
@@ -643,7 +645,6 @@ private theorem export_without_blocking (runtime : Runtime World) (exports : Exp
   unfold invokeExport
   split
   · cases unwrapApply runtime m f args with
-    | stuck => trivial
     | call m' f' xs evs cost =>
       exact prepend_without_blocking _ (prepend_without_blocking _ (resolved_without_blocking _ _ _ _ _ _ _))
     | localFun funVal m' i a captures xs evs cost =>
@@ -680,12 +681,14 @@ theorem calls_never_suspend (runtime : Runtime World) (exports : Exports) (funs 
       · split
         · exact raise_without_blocking _ _ _ _
         · split
-          · split <;> trivial
-          · trivial
+          · split
+            · trivial
+            · exact raise_without_blocking _ _ _ _
+          · exact raise_without_blocking _ _ _ _
       · split
         · exact export_without_blocking _ _ _ _ _ _ _ _
         · exact raise_without_blocking _ _ _ _
-      · trivial
+      · exact raise_without_blocking _ _ _ _
     · exact raise_without_blocking _ _ _ _
 
 /-- Type tests and multiway selection take a jump, while data instructions

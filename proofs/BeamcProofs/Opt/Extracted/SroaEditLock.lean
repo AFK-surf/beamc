@@ -40,7 +40,7 @@ theorem CallEdit.edit_tables (entries : ReferenceExternalEntries { p0 with funct
       target.atomTable = source.atomTable ∧ target.exports = (edit.layout p0).exports source.exports ∧
       target.funs = (edit.layout p0).closures source.funs := by
   obtain ⟨exports, funs, atoms⟩ := (edit.functionEdit p0).reference_tables (edit.linked_closures p0) lowS lowT
-  refine ⟨fun m n a => ⟨fun pc' found => ?_, fun found => ?_, fun found => ?_⟩, fun m i entry' found => ?_, atoms,
+  refine ⟨fun m n a => ⟨fun pc' found => ?_, fun found => ?_, fun found => ?_⟩, ⟨fun m i entry' found => ?_, by rw [funs]; exact PcLayout.closure_signatures _ _⟩, atoms,
     exports, funs⟩
   · rw [exports] at found
     unfold PcLayout.exports at found

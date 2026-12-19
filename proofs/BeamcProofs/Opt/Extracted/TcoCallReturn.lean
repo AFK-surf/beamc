@@ -470,7 +470,7 @@ private theorem invokeExport_localFun_eq {World : Type} {runtime : Runtime World
     (h : runtime.isApply m f args.length = true)
     (hu : unwrapApply runtime m f args = .localFun funVal m' index arity captures xs evs cost) :
     invokeExport runtime exports funs s m f args mode =
-      (enterLocalFun funs (s.charge runtime cost).2 funVal m' index arity captures xs mode).prepend
+      (enterLocalFun runtime funs (s.charge runtime cost).2 funVal m' index arity captures xs mode).prepend
         ((s.charge runtime cost).1 ++ evs) := by
   simp only [invokeExport, h, ↓reduceIte, hu]
   rw [tracedStep_prepend_prepend]
@@ -489,9 +489,9 @@ theorem tco_enterLocalFun_step {World : Type} (runtime : Runtime World)
     {preS preT : Trace} {funVal : FullVal} {modA idx arity : Nat} {captures vals : List FullVal}
     {modeS modeT : CallMode}
     (hstepS : FullSsa.step runtime source s =
-      (enterLocalFun source.funs s1 funVal modA idx arity captures vals modeS).prepend preS)
+      (enterLocalFun runtime source.funs s1 funVal modA idx arity captures vals modeS).prepend preS)
     (hstepT : FullSsa.step runtime target t =
-      (enterLocalFun target.funs t1 funVal modA idx arity captures vals modeT).prepend preT)
+      (enterLocalFun runtime target.funs t1 funVal modA idx arity captures vals modeT).prepend preT)
     (hpre : eraseInternalEvents preS = eraseInternalEvents preT)
     (hfrEqS : s1.frame = s.frame) (hfrEqT : t1.frame = t.frame)
     (hstkEqS : s1.stack = s.stack) (hstkEqT : t1.stack = t.stack)
@@ -507,8 +507,18 @@ theorem tco_enterLocalFun_step {World : Type} (runtime : Runtime World)
       hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT) (by rw [hstkEqS, hstkEqT]; exact hstack)
   · cases hft : target.funs modA idx with
     | none =>
-      exact TcoStepResult.of_stuck
-        (by rw [hstepT]; rw [enterLocalFun, if_neg har]; simp only [hft, TracedStep.prepend])
+      have hfs : source.funs modA idx = none := by
+        cases found : source.funs modA idx with
+        | none => rfl
+        | some se =>
+          obtain ⟨te, hte, _⟩ := env.info.funsRelS modA idx se found
+          rw [hft] at hte
+          cases hte
+      exact env.tco_raise_step runtime (s1 := s1) (t1 := t1)
+        (exc := unresolvedLocalExc runtime funVal modA vals captures)
+        (by rw [hstepS, enterLocalFun, if_neg har]; simp only [hfs])
+        (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft])
+        hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT) (by rw [hstkEqS, hstkEqT]; exact hstack)
     | some te =>
       obtain ⟨se, hfs, hsig, hrel⟩ := env.info.funsRelT modA idx te hft
       by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
@@ -522,8 +532,12 @@ theorem tco_enterLocalFun_step {World : Type} (runtime : Runtime World)
           (by rw [hstepS, enterLocalFun, if_neg har]; simp only [hfs, hsigOkS, ↓reduceIte]; try rfl)
           (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft, hsigOk, ↓reduceIte]; try rfl)
           hpre hfrEqS hfrEqT hstkEqS hstkEqT hmode hstack hproc htgtPt
-      · exact TcoStepResult.of_stuck
-          (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft, hsigOk, ↓reduceIte, TracedStep.prepend])
+      · have hsigBadS : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hsigOk (hsig.symm.trans h)
+        exact env.tco_raise_step runtime (s1 := s1) (t1 := t1)
+          (exc := unresolvedLocalExc runtime funVal modA vals captures)
+          (by rw [hstepS, enterLocalFun, if_neg har]; simp only [hfs, hsigBadS, ↓reduceIte])
+          (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft, hsigOk, ↓reduceIte])
+          hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT) (by rw [hstkEqS, hstkEqT]; exact hstack)
 
 /-- An external call, `erlang:apply/2,3` unwrapping included: both programs unwrap alike, then
 resolve or enter the local fun in step. -/
@@ -554,8 +568,6 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
       have eT : eraseInternalEvents (t1.charge runtime cost).1 = [] := charge_erase_eq runtime t1.process.reds cost
       simp only [eraseInternalEvents_append, hpre, eS, eT]
     cases hu : unwrapApply runtime modA funA vals with
-    | stuck =>
-      exact TcoStepResult.of_stuck (by rw [hstepT]; simp only [invokeExport, hap, ↓reduceIte, hu, TracedStep.prepend])
     | call m f xs evs cost =>
       rw [invokeExport_call_eq hap hu, tracedStep_prepend_prepend] at hstepS hstepT
       exact env.tco_invokeResolved_step runtime hstepS hstepT (hpre' cost evs) hmod hfrEqS hfrEqT hstkEqS
@@ -643,8 +655,17 @@ theorem tco_callFun_step {World : Type} (runtime : Runtime World)
           hpreEv hhS hhT hstack
       · cases hft : target.funs modA idx with
         | none =>
-          exact TcoStepResult.of_stuck
-            (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, TracedStep.prepend])
+          have hfs : source.funs modA idx = none := by
+            cases found : source.funs modA idx with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := env.info.funsRelS modA idx se found
+              rw [hft] at hte
+              cases hte
+          exact env.tco_raise_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
+            (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, tracedStep_prepend_prepend]; rfl)
+            (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, tracedStep_prepend_prepend])
+            hpreEv hhS hhT hstack
         | some te =>
           obtain ⟨se, hfs, hsig, hrel⟩ := env.info.funsRelT modA idx te hft
           by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
@@ -658,8 +679,11 @@ theorem tco_callFun_step {World : Type} (runtime : Runtime World)
               (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, hsigOkS, tracedStep_prepend_prepend]; rfl)
               (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, tracedStep_prepend_prepend])
               hpreEv rfl rfl rfl rfl hmode hstack (sameProcess_charge runtime hproc 1 1) htgtPt
-          · exact TcoStepResult.of_stuck
-              (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, TracedStep.prepend])
+          · have hsigBadS : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hsigOk (hsig.symm.trans h)
+            exact env.tco_raise_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
+              (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, hsigBadS, tracedStep_prepend_prepend]; rfl)
+              (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, tracedStep_prepend_prepend])
+              hpreEv hhS hhT hstack
     | exported modA funA arity =>
       by_cases har : vals.length = arity
       · exact env.tco_invokeExport_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
@@ -671,7 +695,10 @@ theorem tco_callFun_step {World : Type} (runtime : Runtime World)
           (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, tracedStep_prepend_prepend])
           hpreEv hhS hhT hstack
     | legacy _ =>
-      exact TcoStepResult.of_stuck (by rw [hstepT]; simp [callFun, TracedStep.prepend])
+      exact env.tco_raise_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
+        (by rw [hstepS]; simp only [callFun, tracedStep_prepend_prepend]; rfl)
+        (by rw [hstepT]; simp only [callFun, tracedStep_prepend_prepend])
+        hpreEv hhS hhT hstack
   | _ =>
     exact env.tco_raise_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
       (by rw [hstepS]; rfl) (by rw [hstepT]; rfl) hchPre hhS hhT hstack

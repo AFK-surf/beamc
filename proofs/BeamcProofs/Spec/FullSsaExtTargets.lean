@@ -152,11 +152,12 @@ theorem nifCall_shrinks {runtime : Runtime World} {s t : State World} {modAtom f
       unfold enterLocalFun at run
       split at run
       · exact shrinks_charged (unwind_changes run)
-      · simp [nifFuns] at run
+      · all_goals first
+          | exact shrinks_charged (unwind_changes run)
+          | (split at run <;> first | exact shrinks_charged (unwind_changes run) | simp_all [nifFuns])
     · obtain ⟨_, run⟩ := prepend_next run
       obtain ⟨_, run⟩ := prepend_next run
       exact shrinks_charged (unwind_changes run)
-    · cases run
   · exact nifResolved_shrinks run
 
 /-- The outcome of a protected call run from an empty call stack under one
@@ -242,10 +243,10 @@ theorem charged_handlers {runtime : Runtime World} {s next : State World} {cost 
   rw [heq] at same
   rw [same.1]
 
-theorem enterLocalFun_out {funs : FunEntries} {s t : State World} {funVal : FullVal}
+theorem enterLocalFun_out {runtime : Runtime World} {funs : FunEntries} {s t : State World} {funVal : FullVal}
     {modAtom index arity : Nat} {captures args : List FullVal} {mode : CallMode} {trace : Trace}
     (handler : Handler) (handlers : s.frame.handlers = [handler]) (keep : Returns mode)
-    (run : enterLocalFun funs s funVal modAtom index arity captures args mode = .next trace t) :
+    (run : enterLocalFun runtime funs s funVal modAtom index arity captures args mode = .next trace t) :
     CallOut s.frame s.stack mode.writes handler t := by
   unfold enterLocalFun at run
   split at run
@@ -253,8 +254,8 @@ theorem enterLocalFun_out {funs : FunEntries} {s t : State World} {funVal : Full
   · split at run
     · split at run
       · exact enterCall_out handler keep run
-      · cases run
-    · cases run
+      · exact raise_single handlers run
+    · exact raise_single handlers run
 
 theorem invokeExport_out {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {s t : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
@@ -280,7 +281,6 @@ theorem invokeExport_out {runtime : Runtime World} {exports : Exports} {funs : F
       obtain ⟨_, run⟩ := prepend_next run
       obtain ⟨_, run⟩ := prepend_next run
       exact charged_out heq (raise_single ((charged_handlers heq).trans handlers) run)
-    · cases run
   · exact invokeResolved_out handler handlers keep run
 
 theorem callExt_out {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
@@ -342,12 +342,12 @@ theorem callFun_out {runtime : Runtime World} {exports : Exports} {funs : FunEnt
       · split at run
         · split at run
           · exact enterCall_out handler keep run
-          · cases run
-        · cases run
+          · exact raise_single handlers' run
+        · exact raise_single handlers' run
     · split at run
       · exact invokeExport_out handler handlers' keep run
       · exact raise_single handlers' run
-    · cases run
+    · exact raise_single handlers' run
   · exact raise_single handlers' run
 
 /-- A protected call run from an empty call stack under one handler. -/

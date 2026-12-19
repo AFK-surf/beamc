@@ -120,6 +120,17 @@ structure Runtime (World : Type) where
   `on_load` still runs. The default (no NIF anywhere) is the runtime of a program without
   `-nifs` stubs, for which `nif_start` is inert. -/
   nifLoaded : World → Nat → Nat → Nat → Bool := fun _ _ _ _ => false
+  /-- R-RT-MODLOADED (`TCB-ORACLE`). Whether module `M` is loaded: `code:module_loaded/1`'s answer,
+  beamrt's `code_reg::is_available` of `fe.module` (`crates/beamrt/src/code_reg.rs`): the image's
+  modules past their `on_load` hook, and the runtime's native modules. Read only where a local fun has
+  no code in the image (`unresolvedLocalExc`), to choose `{badfun, F}` (loaded) or `error:undef` (not
+  loaded), as OTP 29 `error_handler:undefined_lambda/3`. It does not depend on the world: a certified
+  build refuses a module with an `on_load` hook (`beamc_core::certified_no_on_load`), so every image
+  module is loaded from the start, and the native modules are fixed (no code loading). beamrt answers
+  `undef` for a module still behind its hook, where OTP waits for the hook: a simplification no
+  certified image reaches. The default (every module loaded) serves programs that build no fun of a
+  module outside the image. -/
+  moduleLoaded : Nat → Bool := fun _ => true
   /-- R-RT-BifCmp (`TCB-ORACLE`). The word `beamrt_bif_cmp(ctx, a, b, exact)` returns, as a
   function of `exact`, the raw memory (byte map) and the two operand words: `cmp_impl`
   (`exports.rs:1181-1186`) only reads the terms reachable from the two words and the names of the

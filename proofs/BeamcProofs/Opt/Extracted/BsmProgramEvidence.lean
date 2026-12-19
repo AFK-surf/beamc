@@ -464,6 +464,10 @@ structure HoistExtProgramLayout (source target : Program)
       HoistCallTargetRel proj.modAtom proj.baseBefore proj.baseAfter
         proj.arrS.size proj.arrT.size proj.entryBlkS.params.val.length
         m se.pc te.pc (te.signature.arity + te.signature.captures)
+  /-- The converse lookup: a source lambda is a target lambda of the same signature (so a call the
+  target cannot resolve, which raises, raises the same exception in the source). -/
+  funsRelSrc : ∀ (m idx : Nat) (se : LocalFunEntry),
+    source.funs m idx = some se → ∃ te : LocalFunEntry, target.funs m idx = some te ∧ te.signature = se.signature
   extBlockRel : ∀ (pS pT : Point),
     (hoistExtRelocation proj.modAtom proj.baseBefore proj.baseAfter
       proj.arrS.size proj.arrT.size).points pS pT →
@@ -581,7 +585,7 @@ theorem hoistProgram_callCompatAll {source target : Program}
     (hadv : mode ≠ .tail → lay.extLayout.points s.advance.frame.point t.advance.frame.point) :
     HoistCallCompatAll source target edit lay.proj.baseBefore lay.proj.baseAfter
       lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t mode mode := by
-  refine ⟨fun m n args => hoistProgram_invokeExportCompat lay hframe hadv, ?_⟩
+  refine ⟨fun m n args => hoistProgram_invokeExportCompat lay hframe hadv, ?_, lay.funsRelSrc⟩
   intro m i a vals captures te htgtFun hts harity
   obtain ⟨se, hsrcFun, hss, hcallRel⟩ := lay.funsRel m i te htgtFun
   have hlenApp : (vals ++ captures).length = te.signature.arity + te.signature.captures := by

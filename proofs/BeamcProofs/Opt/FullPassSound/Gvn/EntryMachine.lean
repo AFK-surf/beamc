@@ -135,12 +135,12 @@ private theorem fills_invokeResolved {runtime : Runtime World} {exports : Export
         · exact (fills_raise (state := { state with process }) empty _).prepend _
   · exact fills_raise empty _
 
-private theorem fills_enterLocalFun {funs : FunEntries} {state : State World}
+private theorem fills_enterLocalFun {runtime : Runtime World} {funs : FunEntries} {state : State World}
     (empty : NoReferenceHandlers state) (saved : ∀ c ∈ state.stack, c.frame.point ≠ point)
     {mode : CallMode} (resumes : mode ≠ .tail → state.advance.frame.point ≠ point)
     (closures : ClosuresFill point arity funs) (funVal : FullVal) (m index count : Nat)
     (captures args : List FullVal) :
-    EntryFilledResult point arity (enterLocalFun funs state funVal m index count captures args mode) := by
+    EntryFilledResult point arity (enterLocalFun runtime funs state funVal m index count captures args mode) := by
   unfold enterLocalFun
   split
   · exact fills_raise empty _
@@ -155,8 +155,8 @@ private theorem fills_enterLocalFun {funs : FunEntries} {state : State World}
         simp only [List.length_append] at bound ⊢
         have : args.length = count := not_not.mp counted
         omega
-      · trivial
-    · trivial
+      · exact fills_raise empty _
+    · exact fills_raise empty _
 
 private theorem fills_invoke {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {state : State World}
@@ -168,7 +168,6 @@ private theorem fills_invoke {runtime : Runtime World} {exports : Exports} {funs
   unfold invokeExport
   split
   · cases unwrapApply runtime m n args with
-    | stuck => trivial
     | call m' f' xs evs cost =>
       exact ((fills_invokeResolved (state := (state.charge runtime cost).2) empty saved resumes
         exported _ _ _).prepend _).prepend _
@@ -206,12 +205,12 @@ private theorem fills_callFun {runtime : Runtime World} {exports : Exports} {fun
             simp only [List.length_append] at bound ⊢
             have : args.length = count := not_not.mp counted
             omega
-          · trivial
-        · trivial
+          · exact fills_raise (state := (state.charge runtime 1).2) empty _
+        · exact fills_raise (state := (state.charge runtime 1).2) empty _
     · split
       · exact fills_invoke (state := (state.charge runtime 1).2) empty saved resumes exported closures _ _ _
       · exact fills_raise (state := (state.charge runtime 1).2) empty _
-    · trivial
+    · exact fills_raise (state := (state.charge runtime 1).2) empty _
   · exact fills_raise (state := (state.charge runtime 1).2) empty _
 
 private theorem fills_apply {runtime : Runtime World} {exports : Exports} {funs : FunEntries}

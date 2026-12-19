@@ -219,6 +219,7 @@ private theorem Cfg.exportsRel : ViewLock.ExportsRel (relocated cfg.layout) cfg.
   · simp
 
 private theorem Cfg.funsRel : ViewLock.FunsRel (relocated cfg.layout) cfg.view source.funs target.funs := by
+  refine ⟨?_, by rw [cfg.funs]; exact PcLayout.closure_signatures _ _⟩
   intro m i entry found
   rw [cfg.funs] at found
   simp only [PcLayout.closures, Option.map_eq_some_iff] at found

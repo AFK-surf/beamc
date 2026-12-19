@@ -864,10 +864,6 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
       rw [← hch cost] at hT
       simp only [TracedStep.prepend] at hS hT
       exact retained_done runtime env hS hT rfl
-    | stuck =>
-      rw [hu] at hT
-      simp only [TracedStep.prepend] at hT
-      exact retained_stuck runtime env hT
     | localFun funVal m' index arity captures xs evs cost =>
       rw [hu] at hS hT
       dsimp only at hS hT
@@ -883,8 +879,19 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
       · rw [if_neg har] at hS hT
         cases hft : target.funs m' index with
         | none =>
-          apply retained_stuck runtime env
-          simp only [hft, TracedStep.prepend] at hT; exact hT
+          have hfsNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := env.info.funsRelS m' index se found
+              rw [hft] at hte
+              cases hte
+          simp only [hft] at hT
+          simp only [hfsNone] at hS
+          rw [raise_eq_done (s := (s1.charge runtime cost).2) hhS hsS] at hS
+          rw [raise_eq_done (s := (t1.charge runtime cost).2) hhT hsT] at hT
+          simp only [TracedStep.prepend] at hS hT
+          exact retained_done runtime env hS hT rfl
         | some te =>
           obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m' index te hft
           simp only [hfs, hsig] at hS
@@ -905,8 +912,11 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
                   (lenBefore := env.lenS) (lenAfter := env.lenT) m' se.pc hdisj
                 exact unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
             exact unbox_enterCall_step runtime env (hrelC cost) (by cases mode <;> exact hcont) hS hT hfnFrame
-          · apply retained_stuck runtime env
-            simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hT; exact hT
+          · simp only [hsigOk, ↓reduceIte] at hS hT
+            rw [raise_eq_done (s := (s1.charge runtime cost).2) hhS hsS] at hS
+            rw [raise_eq_done (s := (t1.charge runtime cost).2) hhT hsT] at hT
+            simp only [TracedStep.prepend] at hS hT
+            exact retained_done runtime env hS hT rfl
 
 /-- Any destination `d ∈ verifierDestinations ins` of a `copied` instruction in `orig`
 (whose `opt.ir.instr_defs` succeeds) is in bounds and is either NOT `Known edit.certain`

@@ -1402,7 +1402,21 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
               simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
             · simp only [har, ↓reduceIte] at hstepS hstepT
               cases hft : target.funs m idx with
-              | none => apply intStep_stuck runtime env; simp only [hft, TracedStep.prepend] at hstepT; exact hstepT
+              | none =>
+                have hfsNone : source.funs m idx = none := by
+                  cases found : source.funs m idx with
+                  | none => rfl
+                  | some se =>
+                    obtain ⟨te, hte, _⟩ := env.info.funsRelS m idx se found
+                    rw [hft] at hte
+                    cases hte
+                simp only [hft] at hstepT
+                simp only [hfsNone] at hstepS
+                have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                simp only [TracedStep.prepend] at hstepS hstepT
+                exact intStep_done runtime env hstepS hstepT rfl
               | some te =>
                 obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m idx te hft
                 simp only [hfs, hsig] at hstepS; simp only [hft] at hstepT
@@ -1424,7 +1438,12 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
                         (lenBefore := env.lenS) (lenAfter := env.lenT) m se.pc hdisj
                       exact unboxInts_entry_ext_frame env (by simpa only [UnboxIntsEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
                   exact intStep_one runtime env hstepS hstepT rfl ⟨hfnFrame, hrel.stack, rfl, hrel.sReach.next hstepS⟩
-                · apply intStep_stuck runtime env; simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
+                · simp only [hsigOk, ↓reduceIte] at hstepS hstepT
+                  have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                  rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                  rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                  simp only [TracedStep.prepend] at hstepS hstepT
+                  exact intStep_done runtime env hstepS hstepT rfl
           | exported m n arity =>
             by_cases har : vals.length = arity
             · simp only [har, ↓reduceIte] at hstepS hstepT
@@ -1441,7 +1460,13 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
               rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
               rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
               simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
-          | legacy _ => apply intStep_stuck runtime env; simp only [TracedStep.prepend] at hstepT; exact hstepT
+          | legacy _ =>
+            dsimp only at hstepS hstepT
+            have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+            rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+            rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+            simp only [TracedStep.prepend] at hstepS hstepT
+            exact intStep_done runtime env hstepS hstepT rfl
         | _ =>
           have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
           dsimp only at hstepS hstepT
@@ -1882,7 +1907,21 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                 simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
               · simp only [har, ↓reduceIte] at hstepS hstepT
                 cases hft : target.funs m idx with
-                | none => apply intStep_stuck runtime env; simp only [hft, TracedStep.prepend] at hstepT; exact hstepT
+                | none =>
+                  have hfsNone : source.funs m idx = none := by
+                    cases found : source.funs m idx with
+                    | none => rfl
+                    | some se =>
+                      obtain ⟨te, hte, _⟩ := env.info.funsRelS m idx se found
+                      rw [hft] at hte
+                      cases hte
+                  simp only [hft] at hstepT
+                  simp only [hfsNone] at hstepS
+                  have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                  rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                  rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                  simp only [TracedStep.prepend] at hstepS hstepT
+                  exact intStep_done runtime env hstepS hstepT rfl
                 | some te =>
                   obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m idx te hft
                   simp only [hfs, hsig] at hstepS; simp only [hft] at hstepT
@@ -1902,7 +1941,12 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                     have hc := hmkExtCont _ _ mode rfl rfl hadv
                     refine intStep_one runtime env hstepS hstepT rfl ⟨hfnFrame, ?_, rfl, hrel.sReach.next hstepS⟩
                     cases mode with | tail => exact hrel.stack | keep _ => exact .cons hc hrel.stack | keepMany _ => exact .cons hc hrel.stack
-                  · apply intStep_stuck runtime env; simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
+                  · simp only [hsigOk, ↓reduceIte] at hstepS hstepT
+                    have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                    rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                    rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                    simp only [TracedStep.prepend] at hstepS hstepT
+                    exact intStep_done runtime env hstepS hstepT rfl
             | exported m n arity =>
               by_cases har : vals.length = arity
               · simp only [har, ↓reduceIte] at hstepS hstepT
@@ -1925,7 +1969,13 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                 rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
                 rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
                 simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
-            | legacy _ => apply intStep_stuck runtime env; simp only [TracedStep.prepend] at hstepT; exact hstepT
+            | legacy _ =>
+              dsimp only at hstepS hstepT
+              have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+              rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+              rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+              simp only [TracedStep.prepend] at hstepS hstepT
+              exact intStep_done runtime env hstepS hstepT rfl
           | _ =>
             have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
             dsimp only at hstepS hstepT

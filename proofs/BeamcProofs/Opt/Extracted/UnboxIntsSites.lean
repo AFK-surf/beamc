@@ -721,10 +721,6 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       rw [← hch cost] at hT
       simp only [TracedStep.prepend] at hS hT
       exact intStep_done runtime env hS hT rfl
-    | stuck =>
-      rw [hu] at hT
-      apply intStep_stuck runtime env
-      simp only [hT, TracedStep.prepend]
     | localFun funVal m' index arity captures xs evs cost =>
       rw [hu] at hS hT
       dsimp only at hS hT
@@ -740,8 +736,19 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       · rw [if_neg har] at hS hT
         cases hft : target.funs m' index with
         | none =>
-          apply intStep_stuck runtime env
-          simp only [hft, TracedStep.prepend] at hT; exact hT
+          have hfsNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := env.info.funsRelS m' index se found
+              rw [hft] at hte
+              cases hte
+          simp only [hft] at hT
+          simp only [hfsNone] at hS
+          rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+          rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+          simp only [TracedStep.prepend] at hS hT
+          exact intStep_done runtime env hS hT rfl
         | some te =>
           obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m' index te hft
           simp only [hfs, hsig] at hS
@@ -769,8 +776,11 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
             | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hstk1, hprocC cost, hsReach.next hS⟩
             | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hprocC cost, hsReach.next hS⟩
             | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hprocC cost, hsReach.next hS⟩
-          · apply intStep_stuck runtime env
-            simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hT; exact hT
+          · simp only [hsigOk, ↓reduceIte] at hS hT
+            rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+            rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+            simp only [TracedStep.prepend] at hS hT
+            exact intStep_done runtime env hS hT rfl
 
 theorem unboxInts_parameterless_block_frame (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {fb : Nat} {oldFb : ssa.SsaBlock} {rS rT : RegFile}

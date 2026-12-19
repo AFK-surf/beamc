@@ -798,7 +798,6 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
       exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
-    | stuck => rw [hu] at he; cases he
     | localFun funVal m' index arity captures xs evs cost =>
       rw [hu] at he
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
@@ -808,13 +807,14 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
       · exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
       · have harityEq : xs.length = arity := Classical.not_not.mp hne
         cases hfe : source.funs m' index with
-        | none => rw [hfe] at he; cases he
+        | none => rw [hfe] at he; exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
         | some fe =>
           rw [hfe] at he
           by_cases hsig : fe.signature = ⟨arity, captures.length⟩
           · simp only [hsig, ↓reduceIte] at he
             exact bsm_enterCall_stackPres lay (hfr' cost) (hst' cost) hhS hstkS hadv he
-          · simp only [hsig, ↓reduceIte] at he; cases he
+          · simp only [hsig, ↓reduceIte] at he
+            exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
 
 /-- `CoreToFullSsa.program` + `ProgramReplaceInfo` discharges `HoistSourceStaticWf.externalStackPres`
 automatically (ZERO extra assumptions)! -/
@@ -921,12 +921,12 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
                 · split at h2
                   · split at h2
                     · exact bsm_enterCall_stackPres lay hchFr hchSt hhS hstkS (fun _ => hadvOut) h2
-                    · cases h2
-                  · cases h2
+                    · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
+                  · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
               · split at h2
                 · exact bsm_invokeExport_stackPres lay hchFr hchSt hhS hstkS (fun _ => hadvOut) h2
                 · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
-              · cases h2
+              · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
             · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h1)
           · cases hstep
         · simp only [execTerm] at hstep
@@ -1016,12 +1016,12 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
               · split at h2
                 · split at h2
                   · exact bsm_enterCall_stackPres lay hchFr hchSt hhS hstkS (fun hc => absurd rfl hc) h2
-                  · cases h2
-                · cases h2
+                  · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
+                · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
             · split at h2
               · exact bsm_invokeExport_stackPres lay hchFr hchSt hhS hstkS (fun hc => absurd rfl hc) h2
               · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
-            · cases h2
+            · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
           · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h1)
         · cases hstep
       · simp only [execTerm] at hstep
@@ -1164,7 +1164,6 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
       exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
-    | stuck => rw [hu] at he; cases he
     | localFun funVal m' index arity captures xs evs cost =>
       rw [hu] at he
       obtain ⟨_, he⟩ := bsm_prepend_next_eq he
@@ -1174,7 +1173,7 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
       · exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
       · have harityEq : xs.length = arity := Classical.not_not.mp hne
         cases hfe : source.funs m' index with
-        | none => rw [hfe] at he; cases he
+        | none => rw [hfe] at he; exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
         | some fe =>
           rw [hfe] at he
           by_cases hsig : fe.signature = ⟨arity, captures.length⟩
@@ -1189,7 +1188,8 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
               have h2' : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
               omega
             exact Or.inl (bsm_enterCall_entry lay (hfr' cost) (hst' cost) hhS hadv he hpc hlen)
-          · simp only [hsig, ↓reduceIte] at he; cases he
+          · simp only [hsig, ↓reduceIte] at he
+            exact False.elim (bsm_raise_empty_not_next (s := (s0.charge runtime cost).2) hh0 hstk0 he)
 
 /-- `CoreToFullSsa.program` + `HoistProgramWf` + `ProgramReplaceInfo` discharges
 `HoistSourceStaticWf.externalEntry` automatically (ZERO extra assumptions)! -/
@@ -1358,7 +1358,7 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
                   · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
                   · have harityEq : values.length = arity := Classical.not_not.mp hne
                     cases hfe : source.funs modAtom index with
-                    | none => rw [hfe] at h2; cases h2
+                    | none => rw [hfe] at h2; exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
                     | some fe =>
                       rw [hfe] at h2
                       by_cases hsig : fe.signature = ⟨arity, captures.length⟩
@@ -1373,14 +1373,14 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
                           have h2' : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
                           omega
                         exact Or.inl (bsm_enterCall_entry lay hchFr hchSt hhS (fun _ => hadvOut) h2 hpc hlen)
-                      · simp only [hsig, ↓reduceIte] at h2; cases h2
+                      · simp only [hsig, ↓reduceIte] at h2; exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
                 | exported modAtom funAtom arity =>
                   by_cases heqA : values.length = arity
                   · simp only [heqA, ↓reduceIte] at h2
                     exact bsm_invokeExport_entry lay hselfExp hselfFun hchFr hchSt hinS' hhS hstkS (fun _ => hadvOut) h2
                   · simp only [heqA, ↓reduceIte] at h2
                     exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
-                | legacy _ => cases h2
+                | legacy _ => exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
               | _ => exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h1)
         · simp only [execTerm] at hstep
           split at hstep
@@ -1506,7 +1506,7 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
                 · exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
                 · have harityEq : values.length = arity := Classical.not_not.mp hne
                   cases hfe : source.funs modAtom index with
-                  | none => rw [hfe] at h2; cases h2
+                  | none => rw [hfe] at h2; exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
                   | some fe =>
                     rw [hfe] at h2
                     by_cases hsig : fe.signature = ⟨arity, captures.length⟩
@@ -1521,14 +1521,14 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
                         have h2' : fe.signature.captures = captures.length := congrArg FunSignature.captures hsig
                         omega
                       exact Or.inl (bsm_enterCall_entry lay hchFr hchSt hhS (fun hc => absurd rfl hc) h2 hpc hlen)
-                    · simp only [hsig, ↓reduceIte] at h2; cases h2
+                    · simp only [hsig, ↓reduceIte] at h2; exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
               | exported modAtom funAtom arity =>
                 by_cases heqA : values.length = arity
                 · simp only [heqA, ↓reduceIte] at h2
                   exact bsm_invokeExport_entry lay hselfExp hselfFun hchFr hchSt hinS' hhS hstkS (fun hc => absurd rfl hc) h2
                 · simp only [heqA, ↓reduceIte] at h2
                   exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
-              | legacy _ => cases h2
+              | legacy _ => exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h2)
             | _ => exact False.elim (bsm_raise_empty_not_next hhCh hstkCh h1)
       · simp only [execTerm] at hstep
         split at hstep

@@ -396,6 +396,13 @@ inductive Unwraps (runtime : Runtime World) (exports : Exports) (funs : FunEntri
   | raise {exc : Exception} {cost : Nat} {evs : Trace} :
       unwrapApply runtime m f values = .raise exc evs cost →
       Unwraps runtime exports funs m f values cost evs (.fault exc)
+  /-- `apply(Fun, As)` of a local fun the image has no entry of its signature for
+  (SAFEFROM-ORACLE-STUCK C4). -/
+  | localUnresolved {funVal : FullVal} {m' index arity cost : Nat} {captures xs : List FullVal}
+      {evs : Trace} :
+      unwrapApply runtime m f values = .localFun funVal m' index arity captures xs evs cost →
+      xs.length = arity → (∀ pc, funs m' index ≠ some ⟨pc, ⟨arity, captures.length⟩⟩) →
+      Unwraps runtime exports funs m f values cost evs (.fault (unresolvedLocalExc runtime funVal m' xs captures))
 
 /-- **`invokeExport` of `erlang:apply/2,3`** runs its unwrapped outcome behind the unwrapped
 levels' charge and events. -/
@@ -418,38 +425,40 @@ theorem Unwraps.invokeExport {runtime : Runtime World} {exports : Exports} {funs
     simp only [enterLocalFun, arity, ne_eq, not_false_eq_true, ↓reduceIte]
   | raise unwrapped =>
     simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
+  | @localUnresolved funVal m' index arity' cost' captures xs evs' unwrapped arity missing =>
+    simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
+    simp only [enterLocalFun, arity, ne_eq, not_true_eq_false, ↓reduceIte]
+    split
+    · rename_i entry found
+      have differ : entry.signature ≠ ⟨arity', captures.length⟩ := by
+        intro same
+        apply missing entry.pc
+        rw [found]
+        cases entry
+        simp only at same
+        rw [same]
+      simp only [differ, ↓reduceIte]
+    · rfl
 
-/-- **Every `erlang:apply/2,3` unwraps or is stuck**: `invokeExport` of an apply key either has an
-`Unwraps` outcome or takes no step. -/
-theorem Unwraps.cases_or_stuck (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
-    (m f : Nat) (values : List FullVal) (s : State World) (mode : CallMode)
-    (isApply : runtime.isApply m f values.length = true) :
-    (∃ cost evs inner, Unwraps runtime exports funs m f values cost evs inner) ∨
-    FullMachine.invokeExport runtime exports funs s m f values mode = .stuck := by
+/-- **Every `erlang:apply/2,3` unwraps**: `invokeExport` of an apply key has an `Unwraps`
+outcome (an unresolved local fun raises, SAFEFROM-ORACLE-STUCK C4). -/
+theorem Unwraps.cases (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (m f : Nat) (values : List FullVal) :
+    ∃ cost evs inner, Unwraps runtime exports funs m f values cost evs inner := by
   cases unwrapped : unwrapApply runtime m f values with
   | call m' f' xs evs cost =>
     cases found : exports m' f' xs.length with
-    | function pc => exact .inl ⟨_, _, _, .function unwrapped found⟩
-    | builtin => exact .inl ⟨_, _, _, .builtin unwrapped found⟩
-    | undefined => exact .inl ⟨_, _, _, .undefined unwrapped found⟩
+    | function pc => exact ⟨_, _, _, .function unwrapped found⟩
+    | builtin => exact ⟨_, _, _, .builtin unwrapped found⟩
+    | undefined => exact ⟨_, _, _, .undefined unwrapped found⟩
   | localFun funVal m' index arity captures xs evs cost =>
     by_cases arity' : xs.length = arity
-    · cases entryAt : funs m' index with
-      | none =>
-        refine .inr ?_
-        simp [FullMachine.invokeExport, isApply, unwrapped, enterLocalFun, arity', entryAt,
-          TracedStep.prepend]
-      | some entry =>
-        by_cases sig : entry.signature = ⟨arity, captures.length⟩
-        · exact .inl ⟨_, _, _, .localEntry unwrapped arity' entryAt sig⟩
-        · refine .inr ?_
-          simp [FullMachine.invokeExport, isApply, unwrapped, enterLocalFun, arity', entryAt, sig,
-            TracedStep.prepend]
-    · exact .inl ⟨_, _, _, .localBadArity unwrapped arity'⟩
-  | raise exc evs cost => exact .inl ⟨_, _, _, .raise unwrapped⟩
-  | stuck =>
-    refine .inr ?_
-    simp [FullMachine.invokeExport, isApply, unwrapped, TracedStep.prepend]
+    · by_cases resolved : ∃ pc, funs m' index = some ⟨pc, ⟨arity, captures.length⟩⟩
+      · obtain ⟨pc, entryAt⟩ := resolved
+        exact ⟨_, _, _, .localEntry unwrapped arity' entryAt rfl⟩
+      · exact ⟨_, _, _, .localUnresolved unwrapped arity' fun pc found => resolved ⟨pc, found⟩⟩
+    · exact ⟨_, _, _, .localBadArity unwrapped arity'⟩
+  | raise exc evs cost => exact ⟨_, _, _, .raise unwrapped⟩
 
 /-- Resolved code and immediate call faults. Signature checks retain the
 original explicit-argument and captured-environment lengths. -/
@@ -481,6 +490,15 @@ inductive Resolution (runtime : Runtime World) (exports : Exports) (funs : FunEn
         | .legacy _ => False) →
       Resolution runtime exports funs values (.closure (.fn target captures))
         (.fault ⟨.error, .tuple [.atom atomBadarity, .tuple [.fn target captures, values.foldr FullVal.cons .nil]], .nil⟩)
+  /-- A local fun the image has no entry of its signature for (SAFEFROM-ORACLE-STUCK C4). -/
+  | unresolvedLocal {m index : Nat} {captures : List FullVal} :
+      (∀ pc, funs m index ≠ some ⟨pc, ⟨values.length, captures.length⟩⟩) →
+      Resolution runtime exports funs values (.closure (.fn (.local m index values.length) captures))
+        (.fault (unresolvedLocalExc runtime (.fn (.local m index values.length) captures) m values captures))
+  /-- A legacy fun (SAFEFROM-ORACLE-STUCK C4). -/
+  | legacyFun {old : Nat} {captures : List FullVal} :
+      Resolution runtime exports funs values (.closure (.fn (.legacy old) captures))
+        (.fault (legacyFunExc (.fn (.legacy old) captures)))
   /-- `apply(erlang, apply, Args)` (`APPLY-VIA-CALLFUN`): unwrapped first. -/
   | appliedUnwrap {m f cost : Nat} {evs : Trace} {inner : Outcome} :
       runtime.isApply m f values.length = true → Unwraps runtime exports funs m f values cost evs inner →
@@ -523,6 +541,21 @@ theorem Resolution.execute {runtime : Runtime World} {exports : Exports} {funs :
   | closureUnwrap isApply unwraps =>
     simp only [Callee.call, Callee.events, callFun, ↓reduceIte]
     rw [unwraps.invokeExport isApply]
+  | unresolvedLocal missing =>
+    rename_i m index captures
+    simp only [Callee.call, Callee.events, callFun, ne_eq, not_true_eq_false, ↓reduceIte]
+    split
+    · rename_i entry found
+      have differ : entry.signature ≠ ⟨values.length, captures.length⟩ := by
+        intro same
+        apply missing entry.pc
+        rw [found]
+        cases entry
+        simp only at same
+        rw [same]
+      simp [differ, Outcome.exec]
+    · simp [Outcome.exec]
+  | legacyFun => simp [Callee.call, Callee.events, callFun, Outcome.exec]
 
 
 theorem prepend_twice (left right : Trace) (result : TracedStep (State World)) :
@@ -572,7 +605,7 @@ theorem CallPair.tailBuiltinReturns_of_unwrapped {runtime : Runtime World} {sour
     | function unwrapped resolved | undefined unwrapped resolved =>
       cases pair <;> cases targetMode <;>
         simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns, LiftSsaExt.resolvedReturns]
-    | localEntry unwrapped | localBadArity unwrapped | raise unwrapped =>
+    | localEntry unwrapped | localBadArity unwrapped | raise unwrapped | localUnresolved unwrapped =>
       cases pair <;> cases targetMode <;>
         simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns]
 

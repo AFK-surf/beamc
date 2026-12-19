@@ -264,17 +264,17 @@ theorem grow_resolved (q : NoReferenceHandlers s) (runtime : Runtime World) (exp
     · exact grow_raise' q _ _
   · exact grow_raise q _
 
-theorem grow_localFun (q : NoReferenceHandlers s) (funs : FunEntries) (funVal : FullVal)
+theorem grow_localFun {runtime : Runtime World} (q : NoReferenceHandlers s) (funs : FunEntries) (funVal : FullVal)
     (m index arity : Nat) (captures args : List FullVal) :
-    GrowResult s mode (enterLocalFun funs s funVal m index arity captures args mode) := by
+    GrowResult s mode (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
   unfold enterLocalFun
   split
   · exact grow_raise q _
   · split
     · split
       · exact grow_enter _ _
-      · trivial
-    · trivial
+      · exact grow_raise q _
+    · exact grow_raise q _
 
 /-- An external call, `erlang:apply/2,3` unwrapping included. -/
 theorem grow_invoke (q : NoReferenceHandlers s) (runtime : Runtime World) (exports : Exports)
@@ -283,7 +283,6 @@ theorem grow_invoke (q : NoReferenceHandlers s) (runtime : Runtime World) (expor
   unfold invokeExport
   split
   · cases unwrapApply runtime ma fa args with
-    | stuck => trivial
     | call m f xs evs cost =>
       dsimp only
       rw [charge_eq]
@@ -346,12 +345,12 @@ theorem grow_callFun (q : NoReferenceHandlers s) (runtime : Runtime World) (expo
       · split
         · split
           · exact (grow_enter (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) _ _).transfer rfl rfl
-          · trivial
-        · trivial
+          · exact grow_raise' q _ _
+        · exact grow_raise' q _ _
     · split
       · exact (grow_invoke (s := { s with process := { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 } }) q runtime exports funs _ _ args).transfer rfl rfl
       · exact grow_raise' q _ _
-    · trivial
+    · exact grow_raise' q _ _
   · exact grow_raise' q _ _
 
 /-- Every control term: only a kept call (with its own mode) pushes. -/

@@ -614,7 +614,6 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
       rw [hcharge2 t 1 cost]
       exact hoistInFunc_raise_gen runtime edit hmeta
         (by simp only [eraseInternalEvents_append, hsilent]) hleft
-    | stuck => simp [TracedStep.prepend, StrictMatchStep]
     | localFun funVal m' index arity captures xs evs cost =>
       simp only [hu] at hleft ⊢
       simp only [zc_prepend_assoc] at hleft ⊢
@@ -634,7 +633,16 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         rw [if_neg harity]
         have harity' : xs.length = arity := by simpa using harity
         cases htgtFun : target.funs m' index with
-        | none => simp [TracedStep.prepend, StrictMatchStep]
+        | none =>
+          have hsrcNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := lay.funsRelSrc m' index se found
+              rw [htgtFun] at hte
+              cases hte
+          simp only [hsrcNone] at hleft
+          exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
         | some te =>
           by_cases hts : te.signature = ⟨arity, captures.length⟩
           · obtain ⟨se, hsrcFun, hss, hcallRel⟩ := lay.funsRel m' index te htgtFun
@@ -649,7 +657,11 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
               (s0 := { s with process := { s.process with reds := ((s.charge runtime 1).2.charge runtime cost).2.process.reds } })
               (t0 := { t with process := { t.process with reds := ((t.charge runtime 1).2.charge runtime cost).2.process.reds } })
               ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ hproc0 (hoistProgram_calleeEntry lay (hlenApp ▸ hcallRel)) hsaved hpre hleft
-          · simp [htgtFun, hts, TracedStep.prepend, StrictMatchStep]
+          · obtain ⟨se, hsrcFun, hsig, _⟩ := lay.funsRel m' index te htgtFun
+            have hss : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hts (hsig.symm.trans h)
+            simp only [hsrcFun, hss, ↓reduceIte] at hleft
+            simp only [htgtFun, hts, ↓reduceIte]
+            exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
 
 /-- Constructive `callLocal` discharge for in-function calls (`.tail` and `.keepMany`). -/
 theorem hoistInFunc_callLocal_match (runtime : Runtime World)
@@ -816,7 +828,17 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
     | «local» m i a =>
       by_cases harity : vals.length = a
       · cases htgtFun : target.funs m i with
-        | none => simp [callFun, harity, htgtFun, TracedStep.prepend, StrictMatchStep]
+        | none =>
+          have hsrcNone : source.funs m i = none := by
+            cases found : source.funs m i with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := lay.funsRelSrc m i se found
+              rw [htgtFun] at hte
+              cases hte
+          simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, hsrcNone] at hleft
+          simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun]
+          exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
         | some te =>
           by_cases hts : te.signature = ⟨a, captures.length⟩
           · obtain ⟨se, hsrcFun, hsig, hrel⟩ := lay.funsRel m i te htgtFun
@@ -848,7 +870,11 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
               simpa only [hts, harity, List.length_append] using hrel
             exact hoistStateRel_callFun_match runtime edit hproc harity hsrcFun htgtFun hss hts
               (hoistProgram_calleeEntry lay hrel') hsaved hleft
-          · simp [callFun, harity, htgtFun, hts, TracedStep.prepend, StrictMatchStep]
+          · obtain ⟨se, hsrcFun, hsig, _⟩ := lay.funsRel m i te htgtFun
+            have hss : ¬ se.signature = ⟨a, captures.length⟩ := fun h => hts (hsig.symm.trans h)
+            simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, hsrcFun, hss] at hleft
+            simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun, hts]
+            exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
       · simp only [callFun, harity, ne_eq, not_false_eq_true, ↓reduceIte] at hleft ⊢
         exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
     | exported m n a =>
@@ -859,7 +885,9 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
           (by cases sm <;> cases tm <;> first | exact hmode | exact False.elim hmode) hleft
       · simp only [callFun, harity, ↓reduceIte] at hleft ⊢
         exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
-    | legacy _ => simp [callFun, TracedStep.prepend, StrictMatchStep]
+    | legacy _ =>
+      simp only [callFun] at hleft ⊢
+      exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
   | _ =>
     simp only [callFun] at hleft ⊢
     rw [← hprependNil ((t.charge runtime 1).2.raise _)]

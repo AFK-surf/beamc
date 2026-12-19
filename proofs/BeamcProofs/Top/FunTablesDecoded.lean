@@ -267,4 +267,17 @@ theorem funs_func_info_of_decoded {bytes : Slice U8} {m : BeamModule}
   obtain ⟨ea, table, _, entries⟩ := funs_entry_of_decoded decoded
   exact entry_func_info_of_is_entry table (entries fe mem)
 
+
+/-- **A FunT entry of a decoded module has arity at most 255** (its `func_info`'s arity byte,
+`entry_func_info_of_is_entry_small`). A local fun of the image therefore takes at most 255 arguments
+and captures together (its signature is `(arity - num_free, num_free)`), so beamrt's
+`resolve_local_fun` never raises `system_limit` for one it resolves; the reference semantics checks
+the 256 bound only on the unresolved branch (`FullMachine.unresolvedLocalExc`). -/
+theorem funs_arity_small_of_decoded {bytes : Slice U8} {m : BeamModule}
+    (decoded : beam.decode_module bytes = ok (.Ok m)) {fe : FunEntry} (mem : fe ∈ m.funs.val) :
+    fe.arity.val ≤ 255 := by
+  obtain ⟨ea, table, _, entries⟩ := funs_entry_of_decoded decoded
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, same, small⟩ := entry_func_info_of_is_entry_small table (entries fe mem)
+  omega
+
 end BeamcProofs.Top.DecodeProj

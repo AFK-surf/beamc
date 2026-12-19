@@ -232,6 +232,7 @@ theorem calleeEntry_of_unwraps (exports : ExportEntryF0) (unique : UniqueIds)
     | undefined _ _ => cases hOut'
     | localBadArity _ _ => cases hOut'
     | raise _ => cases hOut'
+    | localUnresolved _ _ _ => cases hOut'
   | @localEntry funVal m' index ar c captures xs ev e us arity es sig =>
     cases hOut
     cases ht with
@@ -251,10 +252,12 @@ theorem calleeEntry_of_unwraps (exports : ExportEntryF0) (unique : UniqueIds)
     | undefined _ _ => cases hOut'
     | localBadArity _ _ => cases hOut'
     | raise _ => cases hOut'
+    | localUnresolved _ _ _ => cases hOut'
   | builtin _ _ => cases hOut
   | undefined _ _ => cases hOut
   | localBadArity _ _ => cases hOut
   | raise _ => cases hOut
+  | localUnresolved _ _ _ => cases hOut
 
 /-- `calleeEntry_of_unwraps` on the two resolutions. -/
 theorem calleeEntry_of_unwrapped (exports : ExportEntryF0) (unique : UniqueIds)
