@@ -486,12 +486,13 @@ theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.
   rw [e, Option.map_eq_some_iff] at h
   obtain ⟨i, hi, rfl⟩ := h
   unfold lowerNifStart at hi
-  simp only [Bind.bind, Option.bind, Pure.pure] at hi
-  repeat' split at hi
-  all_goals first
-    | (cases hi; exact ⟨_, _, _, rfl⟩)
-    | (simp at hi)
-    | (cases hi)
+  simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff] at hi
+  obtain ⟨_, _, info, _, hi⟩ := hi
+  split at hi
+  · try simp only [Option.bind_eq_some_iff, Option.some.injEq] at hi
+    obtain ⟨_, _, _, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl⟩
+  · cases hi
 
 /-- The `lowers` field of `nif_start` (`LiftAdmit.specNifStart`, outside the table): the extended
 decoders never decode 179, so `lowerSource` is the reference lowering, one `nifStart`. -/
