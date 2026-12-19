@@ -48,6 +48,9 @@ theorem pendFree_iterRun (R : Reads) {s : opt_verify.seg.Segment} {choices : Sli
   refine ⟨cov_step_run R s choices stp h' hstp (fun _ => ba) pf.1 swf bmt, fun p hp => ?_⟩
   exact (pf.2 p hp).mono ⟨g.1, g.2⟩
 
+/-- Any `Reads` will do here: `R` occurs in no statement of `cov_step_run` / `iter_grows` /
+`sstep_resolveAll`; they only pass it down to `substS`, whose second conjunct (`Good R`, unused
+here) is the one that speaks about read values. So this dummy is not a missing real read. -/
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 
 /-- **`CutWalk.PendFreeIter` holds** (LV, PEND-FREE under CUT-P-STEP-HOP): the hop's `StepPrem`
