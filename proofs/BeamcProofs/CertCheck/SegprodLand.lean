@@ -243,4 +243,41 @@ theorem mev_frameEnter {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl :
   | frameExit _ h2 _ _ => rw [hop] at h2; cases h2
   | trap _ h2 => rw [hop] at h2; cases h2
 
+/-- **A `MachEv` step at `FrameExit f` (`f ≠ 0`)**: no event, same function and call stack, the pc
+to the next op, SP up by `f`, every register other than SP, the saved CSRs and the link register
+kept. -/
+theorem mev_frameExit {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    {f : U32} (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hop : prog.opAt s.func s.m.pc = some (.FrameExit f)) (hf : f.val ≠ 0) :
+    tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 ∧
+      s'.m.regs arch.spReg = s.m.regs arch.spReg + BitVec.ofNat 64 f.val ∧
+      ∀ r, r ≠ arch.spReg → r ∉ prog.saved arch s.func →
+        (∀ lr slot, arch.lr = some (lr, slot) → r ≠ lr) → s'.m.regs r = s.m.regs r := by
+  cases h with
+  | localOp _ hfun st _ =>
+    exfalso
+    refine BeamcProofs.RouteB.E2.machStep_not_frame st (frame := f) (.inr ?_)
+    rw [Prog.opAt, hfun] at hop
+    exact hop
+  | rtCall _ hc _ _ =>
+    unfold AbiTable.calleeAt at hc; rw [hop] at hc; simp at hc
+  | callFunc _ h2 => rw [hop] at h2; cases h2
+  | callInd _ h2 => rw [hop] at h2; cases h2
+  | ret _ h2 => rw [hop] at h2; cases h2
+  | retTop _ h2 => rw [hop] at h2; cases h2
+  | tailFunc _ h2 => rw [hop] at h2; cases h2
+  | tailInd _ h2 => rw [hop] at h2; cases h2
+  | xret _ h2 => rw [hop] at h2; cases h2
+  | xretTop _ h2 => rw [hop] at h2; cases h2
+  | frameNop _ h2 h0 =>
+    rcases h2 with h2 | h2 <;> rw [hop] at h2 <;> cases h2
+    exact absurd h0 hf
+  | frameEnter _ h2 _ _ _ => rw [hop] at h2; cases h2
+  | frameExit _ h2 _ post =>
+    rw [hop] at h2; cases h2
+    obtain ⟨hsp, -, -, hr, -, hpc, -⟩ := post
+    exact ⟨rfl, rfl, rfl, hpc, hsp, hr⟩
+  | trap _ h2 => rw [hop] at h2; cases h2
+
 end BeamcProofs.CertCheck.SegprodLand
