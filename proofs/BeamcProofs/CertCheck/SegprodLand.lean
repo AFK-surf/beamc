@@ -20,7 +20,7 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.CertCheck.SegprodLand
 
-open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcCore.CertCheck beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 /-- **A local step off the jumps moves the pc to the next op.** -/
 theorem machStep_pc_succ {ops : List beamc_core.mach.MachOp} {m m' : MState}
