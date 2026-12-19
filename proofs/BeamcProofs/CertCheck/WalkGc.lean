@@ -184,8 +184,12 @@ theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
 
 /-- **A collection keeps the pins of pending `Val` leaves** (BAR-RES-REPR, LV 12-19 17:05): a
 paired `Val` result of a later barrier (`Pend`, a leaf of the arena before) keeps its word when the
-collection's leaf words keep it (`pendKeep`: a value node the collection does not move keeps its
-word), since `collectVal` reads a `Val` leaf's word from `fv`. Liveness is not needed. -/
+collection's leaf words keep it (`pendKeep`), since `collectVal` reads a `Val` leaf's word from
+`fv`. `pendKeep` is not automatic (B on #1988): a `Term`-lane `Val` the collection treats as live
+(`live'`, a root) has its relocated word in `fv`; the composer can take `fv y = ρ y` only for a node
+not live at the collection (then `hval` says nothing of `fv y`), or of a non-`Term` lane
+(`UnbKeep`). At the walk, `WalkGcStep.GcMachK` gives it from `PendOK` (the pending results are not
+named by the states nor reached by a literal; BAR-RES-NEW). -/
 theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (pre : ar.nodes.val <+: ar'.nodes.val)
