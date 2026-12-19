@@ -33031,7 +33031,7 @@ def ssa.program.refused_instr
     else ok true
   | ssa.SsaInstr.MakeFun _ _ _ => ok false
   | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok true
 
 /-- [beamc_core::ssa::program::ids_below]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -36316,7 +36316,7 @@ def ssa.program.check_narrow
             then
               let ce ←
                 ssa.program.lerr (toStr
-                  "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+                  "fallback apply, apply builtin, caught send, non-Term constant or primitive row in the certified build")
               ok (core.result.Result.Err ce)
             else
               let t ← ssa.program.first_untabled_module prog
