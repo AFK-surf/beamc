@@ -240,7 +240,8 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
       inv_step hI' gcG pfI hhop sil evt⟩
     by_cases hjk : j ≤ k.1
     · exact htv.2.2 j h1 hjk
-    · rcases hm with ⟨-, rfl, -, -⟩ | ⟨-, -, hm⟩
+    · unfold MTrace.hop at hm
+      rcases hm with ⟨-, rfl, -, -⟩ | ⟨-, -, hm⟩
       · exact absurd (by simpa using h2) hjk
       · rcases Nat.lt_or_eq_of_le h2 with hj | rfl
         · exact fun hc => hm.2.2.1 j (by omega) hj (hCB j hc)

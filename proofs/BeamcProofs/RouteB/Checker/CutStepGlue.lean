@@ -79,8 +79,9 @@ theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E cm ma pw Exit) := by
   intro σs σt ev σt' hx hs
   apply stopped _ _ hx
-  unfold BeamcProofs.CertCheck.CutChecked.MTrace.hop at hs
-  rcases hs with ⟨-, -, -, hrun⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
+  have hs' : T.hop B E σt ev σt' := hs
+  unfold BeamcProofs.CertCheck.CutChecked.MTrace.hop at hs'
+  rcases hs' with ⟨-, -, -, hrun⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
   · exact hrun
   have running : ∀ {a : BeamcProofs.Sim.MachEv.State World} {e b},
       (semOf X mabi).tgtStep a e b → a.outcome = .running := by
