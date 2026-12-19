@@ -12,7 +12,7 @@ interfaces, and here they are the hop's premises:
   the common structural check `check_func_struct` both modes call, `CUT_STRUCT` = 74; until its
   Lean side `selFactsX86_of_struct` lands, a named premise; `nparams` also carries `CUT-NPARAMS`,
   extra parameters in ctx x words); `pinned` asks only that no local op write SP or `ctx`
-  (`pinnedX86Cut`, `cert.rs` `pinned_safe_cut`);
+  (`pinnedX86Cut`; the cut form of `PINNED-SAFE` V1b plans, `CUT-STRUCT-UNCHECKED`);
 * `ahead : AheadX86 …`: the boot guard (`CUT-AHEAD`: Route B's boot relation `bootAt_cut`, kept along
   steps, with `GuardOb`);
 * `heapAhead : HeapAheadX86 …` (`CUT-HEAP-BUMP`, P3): along every `MachEv` path from a boot state,

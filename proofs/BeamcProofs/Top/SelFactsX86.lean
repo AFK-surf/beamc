@@ -61,7 +61,8 @@ structure SelFactsX86 (mach : BeamcCore.Mach.mach.PhysMachProgram) : Prop where
     mach.functions.val[i]? = some f → f.ops.val[k]? = some (.LeaSym d sym) → d.val < 16
   /-- Frame depth along the program's ops. -/
   depth : ∀ {P : Prog}, P.funcs = mach.functions.val.map (·.ops.val) → ∃ dep, FrameDepth P dep
-  /-- No local op writes SP or `ctx` (`pinnedX86Cut`, the cut route's `pinned_safe_cut`). The heap
+  /-- No local op writes SP or `ctx` (`pinnedX86Cut`; the cut form of `PINNED-SAFE` V1b plans,
+  `CUT-STRUCT-UNCHECKED`). The heap
   register is not here (`CUT-HEAP-BUMP`): a CUT program bumps it after an inline allocation; the
   first hop asks only that every local step keep it at most the heap limit (`X86HeapAhead`, from
   the heap check's room, `heap_bump_ok`). -/
