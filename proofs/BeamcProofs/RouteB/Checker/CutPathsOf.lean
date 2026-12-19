@@ -68,13 +68,13 @@ def PathsOf (X : CutCtx World) (paths : List CPath) : Prop :=
 
 /-- **Rule 3 (a)(b)(c) for the cut hop**: the listed paths are prefix-determined. -/
 theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths) (good : ∀ ci, ci < X.segs.val.length → CutGood X.segs X.cert.cut ci) :
-    CutCompose.DeterminedOb (cutChecked X mabi paths M cutRank T B cm ma pw Exit) := by
+    CutCompose.DeterminedOb (cutChecked X mabi paths M cutRank T B Cut cm ma pw Exit) := by
   intro c π i b p q hp hq ep eq hpb hqb
   obtain ⟨x1, c1, hx1, hs1, t1, po1, r1, rfl⟩ := (hP p).mp hp
   obtain ⟨x2, c2, hx2, hs2, t2, po2, r2, rfl⟩ := (hP q).mp hq
@@ -165,7 +165,7 @@ run (`CHECKMACH-ALL-PATHS`: `CheckMachAll.acc_of_checkMach`, from `check_mach_li
 composition's choice). The end cut is the checker's own (`find_cut` of the walk's end label, which
 `walk_end` ties to the trace's last step), so no uniqueness of a src block's cut is needed. -/
 theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
+    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
@@ -175,7 +175,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (lenM : ∀ p ∈ paths, p.shape.len < M) :
-    CutCompose.RankOb (cutChecked X mabi paths M (cutRankOf X) T B cm ma pw Exit) := by
+    CutCompose.RankOb (cutChecked X mabi paths M (cutRankOf X) T B Cut cm ma pw Exit) := by
   intro p hp
   refine ⟨lenM p hp, fun hsrc => ?_⟩
   obtain ⟨x, ci, hx, hs, t, po, r, rfl⟩ := (hP p).mp hp
