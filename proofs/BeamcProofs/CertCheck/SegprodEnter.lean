@@ -783,4 +783,20 @@ theorem call_offset {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U
     refine ⟨hsp, ?_⟩
     rw [iadd_val hadd, ← eg, BeamcProofs.RouteB.E2.hcast_u32_i64_val, efr]
 
+/-- **`FrameEnter` leaves a nonzero offset** (`Unent`'s `frE`): only the function's own frame,
+which is nonzero (`one_op_frameEnter_paired`). -/
+theorem call_frameEnter_ne {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
+    (hr : c.r = .Ok o) {f : U32} (hf : c.op = .FrameEnter f) : c.sp'.val ≠ 0 := by
+  have h := c.eq
+  rw [hr, hf] at h
+  obtain ⟨efr, hne, -, hv⟩ := BeamcProofs.RouteB.E2.one_op_frameEnter_paired h
+  rw [hv]
+  intro h0
+  apply hne
+  rw [efr]
+  apply UScalar.eq_of_val_eq
+  simp only [UScalar.ofNat_val_eq]
+  omega
+
 end BeamcProofs.CertCheck.SegprodTrace
