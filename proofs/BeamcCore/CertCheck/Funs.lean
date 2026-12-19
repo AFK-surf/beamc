@@ -56947,6 +56947,24 @@ def certcheck_mach.path_check.CUT_ABI : Std.U8 := 72#u8
 @[global_simps, irreducible]
 def certcheck_mach.path_check.CUT_LITERAL_LEA : Std.U8 := 73#u8
 
+/-- [beamc_core::certcheck_mach::path_check::CUT_HEADER]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_HEADER : Std.U8 := 74#u8
+
+/-- [beamc_core::certcheck_mach::path_check::CUT_EXPORT_ARITY]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_EXPORT_ARITY : Std.U8 := 75#u8
+
+/-- [beamc_core::certcheck_mach::path_check::CUT_MAX_FUNCS]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_MAX_FUNCS : Std.Usize := 4294967271#usize
+
 /-- [beamc_core::certcheck_mach::path_check::cut_args_fit]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -66549,6 +66567,151 @@ def certcheck_mach.path_check.check_function_cut
         ok certcheck_mach.path_check.CUT_NO_SEGMENTS
     else ok certcheck_mach.path_check.CUT_LITERAL_LEA
 
+/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::FuncId> for beamc_core::ssa::FuncId}::eq]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq
+  (self : BeamcCore.Opt.ssa.FuncId) (other : BeamcCore.Opt.ssa.FuncId) : Result Bool := do
+  ok (self = other)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header_fn_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.cut_header_fn_ok
+  (f : BeamcCore.Opt.ssa.SsaFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction) : Result Bool := do
+  let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq mf.id f.id
+  if b
+  then ok (mf.arity = f.arity)
+  else ok false
+
+/-- [beamc_core::certcheck_mach::path_check::export_arity_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.export_arity_ok
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (n : Std.Usize) (k : Std.Usize) (a : Std.U32) :
+  Result Bool
+  := do
+  if k < n
+  then
+    let i := alloc.vec.Vec.len low.functions
+    if k < i
+    then
+      let i1 ← lift (UScalar.cast .Usize a)
+      let lf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Mach.lower_rt.LowFunction) low.functions k
+      let i2 ← certcheck_mach.path_check.entry_params lf.ssa
+      ok (i1 = i2)
+    else ok false
+  else ok false
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.cut_header_loop0.body
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (n : Std.Usize) (fi : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) (BeamcCore.Mach.lower_rt.LowProgram × Std.Usize ×
+    Bool))
+  := do
+  if fi < n
+  then
+    let i := alloc.vec.Vec.len low.functions
+    if fi < i
+    then
+      if ok1
+      then
+        let lf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Mach.lower_rt.LowFunction) low.functions fi
+        let pmf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Mach.mach.PhysMachFunction) v fi
+        let ok2 ← certcheck_mach.path_check.cut_header_fn_ok lf.ssa pmf
+        if ok2
+        then let fi1 ← fi + 1#usize
+             ok (cont (fi1, ok2))
+        else ok (cont (fi, ok2))
+      else ok (done (low, fi, ok1))
+    else ok (done (low, fi, ok1))
+  else ok (done (low, fi, ok1))
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.cut_header_loop0
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (n : Std.Usize) (fi : Std.Usize) (ok1 : Bool) :
+  Result (BeamcCore.Mach.lower_rt.LowProgram × Std.Usize × Bool)
+  := do
+  loop
+    (fun (fi1, ok2) => certcheck_mach.path_check.cut_header_loop0.body low v n
+      fi1 ok2)
+    (fi, ok1)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.cut_header_loop1.body
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (n : Std.Usize) (e : Std.Usize)
+  («at» : Std.Usize) (good : Bool) :
+  Result (ControlFlow (Std.Usize × Std.Usize × Bool) (Std.Usize × Bool))
+  := do
+  let i := alloc.vec.Vec.len low.exports
+  if e < i
+  then
+    if good
+    then
+      let (_, _, a, fid) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)) low.exports e
+      let at1 ← lift (UScalar.cast .Usize fid)
+      let good1 ← certcheck_mach.path_check.export_arity_ok low n at1 a
+      let e1 ← e + 1#usize
+      ok (cont (e1, at1, good1))
+    else ok (done («at», good))
+  else ok (done («at», good))
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.cut_header_loop1
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (n : Std.Usize) (e : Std.Usize)
+  («at» : Std.Usize) (good : Bool) :
+  Result (Std.Usize × Bool)
+  := do
+  loop
+    (fun (e1, at1, good1) => certcheck_mach.path_check.cut_header_loop1.body
+      low n e1 at1 good1)
+    (e, «at», good)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_header]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.cut_header
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (mach : BeamcCore.Mach.mach.PhysMachProgram) :
+  Result (Std.Usize × Std.U8)
+  := do
+  let n := alloc.vec.Vec.len mach.functions
+  if n >= certcheck_mach.path_check.CUT_MAX_FUNCS
+  then ok (0#usize, certcheck_mach.path_check.CUT_HEADER)
+  else
+    let (low1, fi, ok1) ←
+      certcheck_mach.path_check.cut_header_loop0 low mach.functions n 0#usize
+        true
+    if ok1
+    then
+      let («at», good) ←
+        certcheck_mach.path_check.cut_header_loop1 low1 n 0#usize 0#usize true
+      if good
+      then ok (0#usize, opt_verify.VALID)
+      else ok («at», certcheck_mach.path_check.CUT_EXPORT_ARITY)
+    else ok (fi, certcheck_mach.path_check.CUT_HEADER)
+
 /-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -66693,9 +66856,13 @@ def certcheck_mach.path_check.check_program_cut
     if bad < n
     then ok (bad, certcheck_mach.path_check.CUT_ABI)
     else
-      certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
-        low.functions low.exports low.literals low.on_load low.records target
-        mach.atom_table mach.functions mach.exports mach.literals mach.on_load
-        mach.records certs n sigs 0#usize opt_verify.VALID
+      let (i1, i2) ← certcheck_mach.path_check.cut_header low mach
+      if i2 != opt_verify.VALID
+      then ok (i1, i2)
+      else
+        certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
+          low.functions low.exports low.literals low.on_load low.records target
+          mach.atom_table mach.functions mach.exports mach.literals
+          mach.on_load mach.records certs n sigs 0#usize opt_verify.VALID
 
 end BeamcCore.CertCheck
