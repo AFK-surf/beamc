@@ -20873,7 +20873,9 @@ def encode.verify.objlits.area_symbol_kind
       encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
         encode.SymSection.Rodata
     if b1
-    then ok 1#u8
+    then if s.global
+         then ok 4#u8
+         else ok 1#u8
     else ok 4#u8
   else
     let b1 ←
@@ -20899,9 +20901,12 @@ def encode.verify.objlits.area_symbol_kind
         if b3
         then
           if s.offset = 0#u32
-          then if s.size = bss_size
-               then ok 3#u8
-               else ok 4#u8
+          then
+            if s.size = bss_size
+            then if s.global
+                 then ok 4#u8
+                 else ok 3#u8
+            else ok 4#u8
           else ok 4#u8
         else ok 4#u8
       else
