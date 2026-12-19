@@ -37,6 +37,9 @@ SOURCES = [
     ("Abi", ("Types.lean",), "beamc_core"),
     ("Verify", ("Types.lean", "TypesExternal.lean"), "BeamcCore.Verify"),
     ("Attach", ("Types.lean",), "BeamcCore.Attach"),
+    # `mach_verify::cert` types: the certcheck slice reaches them through `check_func_struct`;
+    # a second translation would clash on Aeneas' global `instDiscriminant*` names (`VLoc`).
+    ("MachVerify", ("Types.lean",), "BeamcCore.MachVerify"),
 ]
 
 
@@ -64,6 +67,7 @@ IMPORTS = {
     "Abi": "BeamcCore.Abi.Funs",
     "Verify": "BeamcCore.Verify.Funs",
     "Attach": "BeamcCore.Attach.Funs",
+    "MachVerify": "BeamcCore.MachVerify.Funs",
 }
 
 canonical = {}  # name -> (namespace, shape)
