@@ -410,6 +410,7 @@ macro_rules | `(tactic| gstep4) => `(tactic| (
     | refine (ret_words_grows hx).trans ?_
     | refine (call_bif_direct_grows hx).trans ?_
     | refine (jcc_grows hx).trans ?_
+    | refine (rt_row_call_grows hx).trans ?_
     | (refine Grows.trans (b := x.1) ?_ ?_
        · have h := hx
          clear hx
@@ -445,7 +446,8 @@ macro_rules | `(tactic| gtail4) => `(tactic| (
     | exact arg_words_grows h
     | exact ret_words_grows h
     | exact call_bif_direct_grows h
-    | exact jcc_grows h))
+    | exact jcc_grows h
+    | exact rt_row_call_grows' h))
 
 set_option hygiene false in
 macro_rules | `(tactic| grows_auto4) => `(tactic| (
@@ -504,10 +506,10 @@ theorem xreg_words_grows {ar ar' : XA} {n : U32} {r : core.result.Result (alloc.
   grows_auto2
 
 set_option maxHeartbeats 1000000 in
-theorem arg_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {v8 : alloc.vec.Vec U32} {n : U32} {sp : I64} {out : alloc.vec.Vec U32} {i9 : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
-    (h : mach_verify.segprod.arg_words_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 ar n sp out i9 = ok (ar', out')) : Grows ar ar' := by
+theorem arg_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {rp lc : Usize} {v8 : alloc.vec.Vec U32} {n : U32} {sp : I64} {out : alloc.vec.Vec U32} {i9 : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.arg_words_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 ar n sp out i9 = ok (ar', out')) : Grows ar ar' := by
   unfold mach_verify.segprod.arg_words_loop at h
-  refine loop_grows (body := fun x => mach_verify.segprod.arg_words_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 n sp x.1 x.2.1 x.2.2) ?_ ?_ h
+  refine loop_grows (body := fun x => mach_verify.segprod.arg_words_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 n sp x.1 x.2.1 x.2.2) ?_ ?_ h
   · intro x x' hb
     have h := hb
     clear hb
@@ -520,10 +522,10 @@ theorem arg_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Ve
     grows_auto1
 
 set_option maxHeartbeats 1000000 in
-theorem ret_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {v8 : alloc.vec.Vec U32} {n : U32} {sp : I64} {out : alloc.vec.Vec U32} {i9 : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
-    (h : mach_verify.segprod.ret_words_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 ar n sp out i9 = ok (ar', out')) : Grows ar ar' := by
+theorem ret_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {rp lc : Usize} {v8 : alloc.vec.Vec U32} {n : U32} {sp : I64} {out : alloc.vec.Vec U32} {i9 : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.ret_words_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 ar n sp out i9 = ok (ar', out')) : Grows ar ar' := by
   unfold mach_verify.segprod.ret_words_loop at h
-  refine loop_grows (body := fun x => mach_verify.segprod.ret_words_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 n sp x.1 x.2.1 x.2.2) ?_ ?_ h
+  refine loop_grows (body := fun x => mach_verify.segprod.ret_words_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 n sp x.1 x.2.1 x.2.2) ?_ ?_ h
   · intro x x' hb
     have h := hb
     clear hb
@@ -536,10 +538,10 @@ theorem ret_words_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Ve
     grows_auto1
 
 set_option maxHeartbeats 1000000 in
-theorem call_bif_direct_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {v8 : alloc.vec.Vec U32} {s : I64} {n : U8} {args : alloc.vec.Vec U32} {j : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
-    (h : mach_verify.segprod.call_bif_direct_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 ar s n args j = ok (ar', out')) : Grows ar ar' := by
+theorem call_bif_direct_loop_grows {ar : XA} {v : alloc.vec.Vec U8} {v1 : alloc.vec.Vec U8} {v2 : alloc.vec.Vec U8} {v3 : alloc.vec.Vec U8} {i : U8} {i1 : U8} {i2 : U8} {i3 : U8} {i4 : U8} {i5 : U8} {i6 : U8} {i7 : U8} {i8 : U8} {v4 : alloc.vec.Vec Usize} {v5 : alloc.vec.Vec U32} {o : Option U32} {v6 : alloc.vec.Vec opt_verify.seg.SymStep} {v7 : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {o1 : Option (U32 × U32 × U32)} {rp lc : Usize} {v8 : alloc.vec.Vec U32} {s : I64} {n : U8} {args : alloc.vec.Vec U32} {j : Usize} {ar' : XA} {out' : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.call_bif_direct_loop v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 ar s n args j = ok (ar', out')) : Grows ar ar' := by
   unfold mach_verify.segprod.call_bif_direct_loop at h
-  refine loop_grows (body := fun x => mach_verify.segprod.call_bif_direct_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 v8 s n x.1 x.2.1 x.2.2) ?_ ?_ h
+  refine loop_grows (body := fun x => mach_verify.segprod.call_bif_direct_loop.body v v1 v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 rp lc v8 s n x.1 x.2.1 x.2.2) ?_ ?_ h
   · intro x x' hb
     have h := hb
     clear hb
@@ -630,6 +632,22 @@ theorem call_bif_direct_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     (h : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok (r, ar')) : Grows ar ar' := by
   unfold mach_verify.segprod.call_bif_direct at h
   grows_auto2
+
+set_option maxHeartbeats 2000000 in
+/-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) only grows the arena. -/
+theorem rt_row_call_grows' {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar ar' : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok (r, p', ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.rt_row_call at h
+  grows_auto2
+
+theorem rt_row_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Grows ar x.2.2 := by
+  obtain ⟨r, p', ar'⟩ := x
+  exact rt_row_call_grows' hx
 
 set_option maxHeartbeats 1000000 in
 theorem float_un_grows {p : mach_verify.segprod.Prod} {ar ar' : XA} {code : U32} {dst src : U8}
