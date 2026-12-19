@@ -23,8 +23,8 @@ structure FoldRemoveUnreachableRegion (input output : ssa.SsaProgram) (fi : Usiz
   fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts)
   foldChecks : OptFold.LiteralChecks input folded fi initialFacts
   /-- No export of the input is named `erlang:apply/2,3` in the linked atom table (the lifter's
-  `visible_exports` drops it: `Top.LiftedNoApply.exportsNotApplyNamed_lowered` gives it for a region
-  run on the lifter's output). -/
+  `visible_exports` drops it: `Top.LiftedNoApply.foldRemoveUnreachableRegion` builds a region on the
+  lifter's output with it from the lift). -/
   exportsNotApply : FullPassSound.Fold.ExportsNotApplyNamed source.atomTable input
   selected : ssa.SsaFunction
   compacted : ssa.SsaFunction

@@ -1,6 +1,7 @@
 import BeamcProofs.Top.ExportOrigin
 import BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApplyNames
 import BeamcProofs.Opt.FullPassSound.TypedCalls
+import BeamcProofs.Opt.Extracted.FoldRemoveUnreachableRegion
 
 /-! # No export or builtin key of the lifted program is `erlang:apply/2,3`
 
@@ -79,5 +80,68 @@ theorem f1TailBifsNotApply {World : Type} {prog : BeamcCore.Lift.beam.BeamProgra
   apply Runtime.isApply_false_of_names agree
   have off := NarrowFacts.noApplyBif_of_narrow narrow f (List.mem_of_getElem? found) blk mem m n xs term
   simpa only [BeamcProofs.Ssa.deref_val] using off
+
+/-- **F1 register typing for a narrow-checked program** (`SsaSym.typed_reachable_f1` with its
+`F1TailBifsNotApply` premise discharged by `f1TailBifsNotApply`). -/
+theorem typed_reachable_f1_narrow {World : Type} {prog : BeamcCore.Lift.beam.BeamProgram}
+    {core : ssa.SsaProgram} {runtime : Runtime World} {program : FullSsa.Program}
+    {external : Exports} {state : State World}
+    (built : Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
+    (closed : Fold.FoldExternalEntries core external)
+    (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
+    (shapes : Fold.FoldEntryShapes core) (checks : BeamcProofs.SsaSym.F1Program core)
+    (boxed : BeamcProofs.SsaSym.BoxedSigs core) (tails : BeamcProofs.SsaSym.DynamicTailsBoxed core)
+    (bifs : BeamcProofs.SsaSym.BifResultsTerm runtime)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ()))
+    (agree : runtime.atomNames = core.atom_table.val)
+    (reached : ProgramReachable runtime program state) :
+    BeamcProofs.SsaSym.TypedState core program state :=
+  BeamcProofs.SsaSym.typed_reachable_f1 built closed indexed shapes checks boxed tails bifs
+    (f1TailBifsNotApply narrow agree) reached
+
+open Opt.Extracted.RemoveUnreachableConcrete (RuEnv RuProgramWf) in
+/-- **A fold / remove-unreachable region on the lifter's output**: its `exportsNotApply` field
+comes from the lift (`exportsNotApplyNamed_lowered`). -/
+def foldRemoveUnreachableRegion {beam : BeamcCore.Lift.beam.BeamProgram}
+    {input output : ssa.SsaProgram} {fi : Usize} {external : Exports}
+    {source target : FullSsa.Program}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok input))
+    {folded : ssa.SsaProgram} {initialFacts finalFacts : opt.facts.Facts}
+    (fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts))
+    (foldChecks : Opt.Extracted.OptFold.LiteralChecks input folded fi initialFacts)
+    {selected compacted : ssa.SsaFunction}
+    (selectedAt : folded.functions.val[fi.val]? = some selected)
+    (removal : opt.rewrite.remove_unreachable selected = ok compacted)
+    (installed : output = {folded with functions := folded.functions.set fi compacted})
+    {foldedCode : FullSsa.Program}
+    (sourceLowered : Opt.Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (foldedLowered : Opt.Extracted.CoreToFullSsa.program (funIndex := none) folded external = some foldedCode)
+    (targetLowered : Opt.Extracted.CoreToFullSsa.program (funIndex := none) output external = some target)
+    (externalOutside : ∀ m n a pc, external m n a ≠ .function pc)
+    (wellFormed : RuProgramWf folded fi external)
+    (closed : Opt.Extracted.ClosedCodeRegion foldedCode foldedCode)
+    (sites : ∀ (layout : Opt.Extracted.RemoveUnreachable.Layout selected compacted)
+      (env : RuEnv layout wellFormed selectedAt installed foldedLowered targetLowered),
+      Opt.Extracted.RemoveUnreachable.RegionInput env closed) :
+    Opt.Extracted.FoldRemoveUnreachableRegion input output fi external source target where
+  folded := folded
+  initialFacts := initialFacts
+  finalFacts := finalFacts
+  fold := fold
+  foldChecks := foldChecks
+  exportsNotApply := exportsNotApplyNamed_lowered lifts sourceLowered
+  selected := selected
+  compacted := compacted
+  selectedAt := selectedAt
+  removal := removal
+  installed := installed
+  foldedCode := foldedCode
+  sourceLowered := sourceLowered
+  foldedLowered := foldedLowered
+  targetLowered := targetLowered
+  externalOutside := externalOutside
+  wellFormed := wellFormed
+  closed := closed
+  sites := sites
 
 end BeamcProofs.Top.LiftedNoApply
