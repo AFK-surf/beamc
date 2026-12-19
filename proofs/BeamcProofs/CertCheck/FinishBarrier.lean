@@ -130,7 +130,7 @@ theorem loop1_spec {v : alloc.vec.Vec U32} {tg : alloc.vec.Vec (U32 × U64)} {te
           omega
         refine ⟨?_, hu⟩
         rw [← hi, this, List.drop_length, List.append_nil])
-  exact post _ _ ⟨ht, rfl, pre⟩ h
+  exact post _ _ ⟨ht, rfl, fun ho => ⟨ho, pre ho⟩⟩ h
 
 /-- With `t = 0`, `ok0 = true` and the old terms as `L0`: the result is `v ++ terms`, and when the
 flag stays set no new term has a tag fact. -/
@@ -141,7 +141,7 @@ theorem loop1_zero {v : alloc.vec.Vec U32} {tg : alloc.vec.Vec (U32 × U64)} {te
       ∀ x ∈ terms.val, x ∉ v.val →
         certcheck_mach.fact_of (alloc.vec.Vec.deref tg) x = ok core.num.U64.MAX) := by
   obtain ⟨e, u⟩ := loop1_spec (L0 := v.val) (by simp) (fun _ y hy hy0 => absurd hy hy0) h
-  simp only [Usize.ofNat_val_eq, List.drop_zero] at e
+  try simp only [List.drop_zero] at e
   first
     | refine ⟨e, fun ho => ?_⟩
     | refine ⟨by simpa using e, fun ho => ?_⟩
