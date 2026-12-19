@@ -280,4 +280,42 @@ theorem mev_frameExit {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : 
     exact ⟨rfl, rfl, rfl, hpc, hsp, hr⟩
   | trap _ h2 => rw [hop] at h2; cases h2
 
+/-- `sp_shift` for SP going down by `n`. -/
+theorem sp_shift_sub (P : BitVec 64) (y z : I64) (n : Nat) (hz : z.val = y.val - n) :
+    P + y.bv - BitVec.ofNat 64 n = P + z.bv := by
+  rw [BitVec.sub_eq_add_neg, BitVec.neg_ofNat_eq_ofInt_neg]
+  exact sp_shift P y z _ (by rw [hz]; omega)
+
+/-- **A `FrameEnter` call lands at its exit with the pins moved**: one `MachEv` step at call `c`'s
+`FrameEnter f` (the producer's: `f` the frame size, offset `0` to `-f`) emits nothing, keeps the
+function, moves the pc to the next op and SP from `P + c.sp` to `P + c.sp'`, and keeps `ctx`. -/
+theorem land_frameEnter {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameEnter f)
+    {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hf : prog.funcs[s.func]? = some mf.ops.val) (hpc : s.m.pc = c.pos.val)
+    (hsp : c.pB.ri.sp.val = arch.spReg) (hctx : c.pB.ri.ctx.val ≠ arch.spReg) {P : BitVec 64}
+    (hpin : s.m.regs c.pB.ri.sp.val = P + c.sp.bv) :
+    tr = [] ∧ s'.func = s.func ∧ s'.m.pc = c.pos.val + 1 ∧
+      s'.m.regs c.pB.ri.sp.val = P + c.sp'.bv ∧
+      s'.m.regs c.pB.ri.ctx.val = s.m.regs c.pB.ri.ctx.val := by
+  have e := c.eq
+  rw [hr, hc] at e
+  obtain ⟨hfr, hne, hsp0, hsp'⟩ := BeamcProofs.RouteB.E2.one_op_frameEnter_paired e
+  have hop : prog.opAt s.func s.m.pc = some (.FrameEnter f) := by
+    rw [← hc]; exact SegprodTrace.call_opAt c hf hpc
+  have hf0 : f.val ≠ 0 := fun h0 => hne (UScalar.eq_of_val_eq (by simpa using h0))
+  obtain ⟨h1, h2, -, h4, h5, h6⟩ := mev_frameEnter h hop hf0
+  refine ⟨h1, h2, by rw [h4, hpc], ?_, h6 _ hctx⟩
+  rw [hsp] at hpin ⊢
+  rw [h5, hpin]
+  apply sp_shift_sub
+  have h0 : c.sp.val = 0 := by rw [hsp0]; rfl
+  have hfv : f.val = mf.frame_size.val := by rw [hfr]
+  rw [hsp', h0, hfv]
+  omega
+
 end BeamcProofs.CertCheck.SegprodLand
