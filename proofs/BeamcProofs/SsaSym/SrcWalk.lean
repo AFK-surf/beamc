@@ -2581,14 +2581,18 @@ theorem rowsNext_prefix {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.
     exact (src_row_prefix row noPair just (Nat.lt_of_le_of_lt pmid.length_le bound)).1.trans pmid
 
 /-- **The run invariant along a row** (the owner of `Ok`, B3 / V2): a `Next` row keeps `Ok`,
-for the row's input `ps` (where `justifies` runs) and its output. -/
-def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) (f : ssa.SsaFunction)
+for the row's input `ps` (where `justifies` runs) and its output, given `Fin` of the arena after
+the row. `Fin` is what holds of every prefix of the segment's final arena (`src_rows_sound`'s
+`finPre`): for B3's `Ok`, `KidsIn ∧ ArenaWF`, which `justifies` does not keep step by step
+(`Arena::intern` does not check that a child is earlier; DECIDE, 12-19). -/
+def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop)
+    (Fin : ssa_sym.sym.Arena → Prop) (f : ssa.SsaFunction)
     (px : BeamcCore.CertCheck.certfmt.PathExt) (b : Usize) : Prop :=
   ∀ a1 q1 kk w1 a2 q2 w2, BeamcCore.CertCheck.certcheck_mach.path_check.src_row a1 f px q1 b kk false w1 = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, a2, q2, w2) →
     q2.next_pair = q1.next_pair → (absArena a1).WF →
     (∀ (v : ssa.ValId) (i : Nat), (envOf q1)[v.val]? = some i → i ≠ NONE →
       i < (absArena a1).length ∧ (laneOf f (absArena a1) i).map valTypeCode = (valType f v).map valTypeCode) →
-    a2.overflow = false → (absArena a2).length + 4 < NONE →
+    a2.overflow = false → (absArena a2).length + 4 < NONE → Fin a2 →
     Ok a1 q1 → Ok a2 q1 ∧ Ok a2 q2
 
 /-- `Ok` reads only the walk's literals (`lits`, `lit_at`). -/
@@ -2612,7 +2616,8 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       NoCaughtEdge f base ins)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok)
-    (okLits : OkLits Ok) (okStep : OkStep Ok f px b) (ok0 : Ok ar ps)
+    {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
+    (okLits : OkLits Ok) (okStep : OkStep Ok Fin f px b) (ok0 : Ok ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) :
     ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
@@ -2624,25 +2629,27 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s →
       Ok st.1 st.2.1 → BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k) →
       st'.1.overflow = false → (absArena st'.1).length + 4 < NONE →
+      (∀ a : ssa_sym.sym.Arena, a.nodes.val <+: st'.1.nodes.val → Fin a) →
       ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
         EnvDenote (absArena st'.1) E f entry st'.2.1 s'.frame.regs (b.val, k') ∧ (absArena st'.1).WF ∧
         BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') from
-    H run s at_.1 at_.2 env wf safe ok0 reach nov bound
+    H run s at_.1 at_.2 env wf safe ok0 reach nov bound finPre
   intro k st k' st' run
   induction run with
   | refl k st =>
-    intro s md pc env wf _ _ rc _ _
+    intro s md pc env wf _ _ rc _ _ _
     exact ⟨s, [], .refl s, rfl, md, pc, env, wf, rc⟩
   | @step k k2 ar1 ar2 ps1 ps2 ps3 w1 w2 st kk hk row keep noPair rest ih =>
-    intro s md pc env wf safe oks rc nov bound
+    intro s md pc env wf safe oks rc nov bound fin
     have pmid := rowsNext_prefix just rest nov (by omega)
     have bmid : (absArena ar2).length + 4 < NONE := by
       have := pmid.length_le; simp only at this; omega
     have novmid := (src_row_prefix row noPair just (by omega)).2
     subst hk
     have okS := okStep _ _ _ _ _ _ _ row noPair wf
-      (fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2 v i hv ne⟩) novmid bmid oks
+      (fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2 v i hv ne⟩) novmid bmid
+      (fin _ (BeamcProofs.SsaSym.Ext.ext_prefix pmid)) oks
     obtain ⟨s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1⟩ :=
       src_row_step runtime code names rows row noPair ⟨md, pc⟩ env wf novmid bmid literals hnames
         noCaught uniq pscope rc just
@@ -2650,7 +2657,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     have env1' := envDenote_keep env1 (by simp [envOf, keep.1]) keep.2.1
     have ok1 := okLits _ _ _ keep.2.2.1 keep.2.2.2 okS.2
     obtain ⟨s2, tr2, steps, er2, md2, pc2, env2, wf2, rc2⟩ :=
-      ih s1 md1 (by rw [pc1]) env1' wf1 (safeFrom_next safe hstep) ok1 rc1 nov bound
+      ih s1 md1 (by rw [pc1]) env1' wf1 (safeFrom_next safe hstep) ok1 rc1 nov bound fin
     exact ⟨s2, tr1 ++ tr2, .step hstep steps, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2⟩
 
