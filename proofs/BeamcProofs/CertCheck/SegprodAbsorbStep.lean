@@ -153,3 +153,47 @@ theorem absorb_run {x y : Pt} (a : Absorb mf sigs atoms x y)
       rfl
 
 end BeamcProofs.CertCheck.SegprodTrace
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+
+variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+  {runtime : Runtime W}
+variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+  {atoms : Slice String}
+
+/-- **A non-empty macro step, machine side** (S1): from a state whose op reaches call `c`'s op over
+absorbed calls (`Absorb (pc, d) c.entry`), the trajectory runs the absorbed prefix silently and
+then `c`'s op; the producer's offset goes from `d = c.sp` to `c.sp'` and both directions of
+`entered` hold after it (`EnterInv`, `Unent`), for an op that does not end the path. -/
+theorem macro_run {d : I64} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
+    (hr : c.r = .Ok o)
+    (good : ∀ (c : Call mf sigs atoms) q, c.r = .Ok (.Goto q) → GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → BeamcProofs.Sim.MachEv.State W) (ev : Nat → Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : Absorb mf sigs atoms ((st k).m.pc, d) c.entry)
+    (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
+    {saved : List Nat} (un : BeamcProofs.RouteB.E2.Unent saved (st k) d.val)
+    (nX : ∀ f, c.op ≠ .FrameExit f) (nRet : c.op ≠ .Ret) (nT : ∀ r, c.op ≠ .TailJmpInd r)
+    (cont : ∀ n, (st (k + n + 1)).outcome = .running ∧
+      ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
+    ∃ n, (∀ j < n, ev (k + j) = []) ∧ d = c.sp ∧
+      (st (k + n)).m.pc = c.pos.val ∧ (st (k + n)).func = (st k).func ∧
+      BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n + 1)) c.sp'.val ∧
+      BeamcProofs.RouteB.E2.Unent saved (st (k + n + 1)) c.sp'.val := by
+  obtain ⟨n, hn, hd, hst⟩ := absorb_run a good st ev step k hfun rfl
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  have hop := call_opAt c hfunN hpcN
+  have inv' : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n)) c.sp.val := by
+    rw [hst]; exact (show d = c.sp from hd) ▸ inv
+  have un' : BeamcProofs.RouteB.E2.Unent saved (st (k + n)) c.sp.val := by
+    rw [hst]; exact (show d = c.sp from hd) ▸ un
+  refine ⟨n, hn, hd, hpcN, by rw [hst], ?_, ?_⟩
+  · exact call_enterInv_step c hr (step (k + n)) hop inv' (cont n)
+  · exact call_unent_step c hr (step (k + n)) hop un' nX nRet nT
+
+end BeamcProofs.CertCheck.SegprodTrace
