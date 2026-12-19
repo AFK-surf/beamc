@@ -1501,8 +1501,19 @@ private theorem op_vals : beam.opcodes.OP_FUNC_INFO.val = 2 ∧ beam.opcodes.OP_
   · unfold beam.opcodes.OP_LABEL; rfl
   · unfold beam.opcodes.OP_LINE; rfl
 
-/-- An instruction of the prologue (`label` / `line`). -/
-abbrev Prologue (x : BeamInstr) : Prop := x.opcode.val = 1 ∨ x.opcode.val = 153
+/-- An instruction of the prologue (`label` and the line annotations `line` / `executable_line` /
+`debug_line`). -/
+abbrev Prologue (x : BeamInstr) : Prop :=
+  x.opcode = beam.opcodes.OP_LABEL ∨ x.opcode = beam.opcodes.OP_LINE ∨
+    x.opcode = beam.opcodes.OP_EXECUTABLE_LINE ∨ x.opcode = beam.opcodes.OP_DEBUG_LINE
+
+theorem prologue_val {x : BeamInstr} (h : Prologue x) :
+    x.opcode.val = 1 ∨ x.opcode.val = 153 ∨ x.opcode.val = 183 ∨ x.opcode.val = 184 := by
+  rcases h with e | e | e | e <;> rw [e]
+  · left; unfold beam.opcodes.OP_LABEL; rfl
+  · right; left; unfold beam.opcodes.OP_LINE; rfl
+  · right; right; left; rfl
+  · right; right; right; rfl
 
 /-- What the prologue loop has seen from index `i` on, with `done` its stop flag: when not done,
 every earlier instruction is a prologue one; when done, a `func_info` before `i` follows only
@@ -1595,29 +1606,18 @@ theorem check_prologue_loop_spec {m : BeamModule} :
         have inv' : PrologueInv m.code.val i2.val true :=
           ⟨fun e => absurd e (by decide), fun _ => ⟨i.val, by omega, bi, hget, fi, before⟩⟩
         exact ih i2 ok0 true (by omega) h inv'
-      · split at hstep
-        · split at hstep
-          · -- neither `label` nor `line`: the loop stops with `false`
-            have e := Result.ok_injective hstep
-            simp only [Prod.mk.injEq] at e
-            obtain ⟨rfl, rfl⟩ := e
-            exfalso
-            unfold beam.validate.check_prologue_loop at h
-            split at h <;> simp_all
-          · -- `line`
-            rename_i hline
-            have e := Result.ok_injective hstep
-            simp only [Prod.mk.injEq] at e
-            obtain ⟨rfl, rfl⟩ := e
-            have eqv : bi.opcode.val = beam.opcodes.OP_LINE.val := by simpa using hline
-            exact ih i2 ok0 false (by omega) h (keep (.inr (by rw [eqv, vline])))
-        · -- `label`
-          rename_i hlab
+      · -- not a `func_info`: a prologue instruction goes on, any other stops with `false`
+        repeat' split at hstep
+        all_goals
           have e := Result.ok_injective hstep
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl⟩ := e
-          have eqv : bi.opcode.val = beam.opcodes.OP_LABEL.val := by simpa using hlab
-          exact ih i2 ok0 false (by omega) h (keep (.inl (by rw [eqv, vlab])))
+        all_goals first
+          | (exfalso
+             unfold beam.validate.check_prologue_loop at h
+             split at h <;> simp_all
+             done)
+          | exact ih i2 ok0 false (by omega) h (keep (by simp_all))
 
 /-- **The module prologue of a decoded module** (`check_prologue`): an instruction that is
 neither `label`, `line` nor `func_info` has a `func_info` before it. -/
@@ -2153,7 +2153,7 @@ theorem proj_nifStart : ProjRefOk LiftAdmit.specNifStart := by
     rw [hoff]; exact offsets_findIdx (by rw [← hoff]; exact hpc)
   -- a `func_info` before `i`
   obtain ⟨k, hk, y, hy, fiy⟩ := decode_prologue hd i ins insAtD
-    (by rintro (e | e) <;> omega) (by omega)
+    (fun hp => by rcases prologue_val hp with e | e | e | e <;> omega) (by omega)
   have hkLen : k < (m.code.val.take i).length := by
     have := (List.getElem?_eq_some_iff.mp hy).1
     simp only [List.length_take]; exact Nat.lt_min.mpr ⟨hk, this⟩

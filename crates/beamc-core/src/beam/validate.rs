@@ -1167,8 +1167,9 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     check_prologue(m)
 }
 
-/// The module prologue: before the first `func_info` only `label` and `line` occur (as `erlc`
-/// emits them), so every other instruction lies inside a function. `nif_start` reads its `M:F/A`
+/// The module prologue: before the first `func_info` only `label` and the line annotations
+/// (`line`, `executable_line`, `debug_line`, as a function head admits them: `preceded_by_label`)
+/// occur, so every other instruction lies inside a function. `nif_start` reads its `M:F/A`
 /// from the nearest earlier `func_info` (`lift_nif_start`, the reference `lowerNifStart`).
 fn check_prologue(m: &BeamModule) -> Result<(), CompileError> {
     let mut i = 0;
@@ -1178,7 +1179,11 @@ fn check_prologue(m: &BeamModule) -> Result<(), CompileError> {
         let op = m.code[i].opcode;
         if op == OP_FUNC_INFO {
             done = true;
-        } else if op != OP_LABEL && op != OP_LINE {
+        } else if op != OP_LABEL
+            && op != OP_LINE
+            && op != opcodes::OP_EXECUTABLE_LINE
+            && op != opcodes::OP_DEBUG_LINE
+        {
             ok = false;
             done = true;
         }
