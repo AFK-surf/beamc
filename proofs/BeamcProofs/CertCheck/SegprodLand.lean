@@ -887,4 +887,43 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   refine ⟨by rw [h2, hfx], h3, h4, h5, h6, ?_⟩
   rw [← hfx]; exact h7
 
+/-- **P4's selection `TgtSel` from the producer's table**: below `E k` the walk's next step is
+one more of the current call's (`staySel_of`), at `E k` it is another call's, reached from where
+the current call leaves the walk (`moveSel_of`), and the machine lands there (`callLand_of`). `E`'s
+truth to the walk (`same` / `diff`) and `callLand_of`'s premises are named premises, fixed with `E`
+/ `W` / `B` at the top. -/
+theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
+    {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {E : Nat → Nat}
+    {k k' : Nat × Nat} {evs} {ci : Usize} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {P : List Nat}
+    (hop : T.hop B E k evs k')
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y')
+    (hnx : y'.2.2.2.2 = true → y'.2.2.1.step ≠ opt_verify.seg.NONE)
+    (same : k.2 < E k.1 → ∀ c c', W.C ci y.2.2.1.step.val = some c →
+      W.C ci y'.2.2.1.step.val = some c' → c' = c)
+    (diff : k.2 = E k.1 → ∀ c c', W.C ci y.2.2.1.step.val = some c →
+      W.C ci y'.2.2.1.step.val = some c' → c' ≠ c)
+    (ri : RiConst W ci)
+    (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → LandPrem X P c)
+    (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
+    (good : ∀ (c : SegprodTrace.Call W.mf W.sigs W.atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep X.arch mabi X.prog X.tbl X.runtime c q)
+    (brun : ∀ c d n, W.C ci y.2.2.1.step.val = some c →
+      AbsorbN W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →
+      (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
+    (cont : ∀ c, W.C ci y.2.2.1.step.val = some c →
+      (T.st k'.1).outcome = .running ∧ ((T.st k'.1).m.pc = 0 → c.sp'.val = 0))
+    (pin : CutWalk.EntryPin) :
+    CutWalk.TgtSel X W T E pin ci k k' y y' := by
+  intro hr
+  refine ⟨fun hlt => CutWalk.staySel_of I hi hr (hnx hr) (same hlt), fun heq => ?_⟩
+  have ms := CutWalk.moveSel_of I hi hr (hnx hr) (diff heq)
+  refine ⟨ms, ?_⟩
+  rcases hop with ⟨hlt, -⟩ | ⟨-, -, hm⟩
+  · omega
+  · exact callLand_of hm ri prem ok good ms brun cont
+
 end BeamcProofs.CertCheck.SegprodLand
