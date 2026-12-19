@@ -523,6 +523,11 @@ emits them; they only occur in hand-built `.beam` files:
 | Two FunT entries with the same `index` | loads; both funs become the last one | `duplicate lambda index` |
 | Two native records (`Recs`) with the same name | loads; the first definition is used | `duplicate record name` |
 
+Before the module's first `func_info` only `label` and `line` may occur (the module prologue
+`erlc` emits); any other instruction there is rejected (`instruction before the first func_info`).
+Such an instruction belongs to no function: `nif_start` (179), for one, reads its `M:F/A` from the
+nearest earlier `func_info`. The OTP compiler never emits it.
+
 Atom names are compared as names: an AtU8 table that repeats a name is accepted, as by the
 loader. The unit tests in `beam/validate.rs` build one counterexample for each row.
 

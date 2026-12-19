@@ -915,7 +915,16 @@ fn define_labels(m: &BeamModule, defined: &mut [bool]) -> Result<(), CompileErro
     }
 }
 
+/// Is `op` allowed before the module's first `func_info` (the module prologue: `label` and
+/// `line` only, as `erlc` emits it)?
+fn prologue_op(op: u16) -> bool {
+    op == OP_LABEL || op == OP_LINE || op == OP_FUNC_INFO
+}
+
 /// Pass 2: operands and function structure; returns the number of `func_info`s.
+/// Before the first `func_info` only `label` and `line` occur (the module prologue), so every
+/// other instruction lies inside a function: `nif_start` reads its `M:F/A` from the nearest
+/// earlier `func_info` (`lift_nif_start`, the reference `lowerNifStart`).
 fn check_instrs(
     m: &BeamModule,
     defined: &[bool],
@@ -925,16 +934,21 @@ fn check_instrs(
     let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < m.code.len() {
-        match check_instr(m, defined, i, entry_arity) {
-            Ok(is_func) => {
-                if is_func {
-                    func_count += 1;
+        if func_count == 0 && !prologue_op(m.code[i].opcode) {
+            err = Some(derr("instruction before the first func_info"));
+            i = m.code.len();
+        } else {
+            match check_instr(m, defined, i, entry_arity) {
+                Ok(is_func) => {
+                    if is_func {
+                        func_count += 1;
+                    }
+                    i += 1;
                 }
-                i += 1;
-            }
-            Err(e) => {
-                err = Some(e);
-                i = m.code.len();
+                Err(e) => {
+                    err = Some(e);
+                    i = m.code.len();
+                }
             }
         }
     }
@@ -1817,6 +1831,21 @@ mod tests {
             args: Vec::new(),
         };
         assert!(rejected_with(&m, "not loadable by OTP 29"));
+    }
+
+    /// Module prologue: only `label` / `line` before the first `func_info`; a `nif_start` (or any
+    /// other instruction) there is outside every function.
+    #[test]
+    fn instruction_before_first_func_info_is_rejected() {
+        let mut m = lambdas();
+        m.code.insert(
+            1,
+            super::super::BeamInstr {
+                opcode: opcodes::OP_NIF_START,
+                args: Vec::new(),
+            },
+        );
+        assert!(rejected_with(&m, "instruction before the first func_info"));
     }
 
     #[test]
