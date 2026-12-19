@@ -209,11 +209,11 @@ theorem valSelf_mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {x r : U32} (g :
   rw [hk] at e
   rw [List.getElem?_eq_getElem lt, e]
 
-theorem rowSound_valSelf (lits : certcheck_word.Lits) (epoch : U32) :
-    RowSound lits epoch ValSelf := by
+theorem rowSound_valSelf (lits : certcheck_word.Lits) (alive : Slice U32) (epoch : U32) :
+    RowSound lits alive epoch ValSelf := by
   intro ar memo top r ar' h
   have gr := row_grows h
-  refine ⟨gr, fun _ _ _ => ?_⟩
+  refine ⟨gr, fun hr _ _ => ?_⟩
   unfold certcheck_word.row at h
   obtain ⟨n1, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hg' := BeamcProofs.CertCheck.ArenaOk.get_ok hg
@@ -223,17 +223,22 @@ theorem rowSound_valSelf (lits : certcheck_word.Lits) (epoch : U32) :
   rw [hk] at e
   cases e
   try dsimp only at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   ok_inj h
-  exact h.1.symm
+  obtain ⟨hir, -⟩ := h
+  subst hir
+  rcases BeamcProofs.RouteB.Cut.Wexpand.alive_leaf_cases hi with e | e
+  · exact e
+  · exact absurd e hr
 
 /-- **`wexpand` of a `Val` node** returns the node itself (when it returns a node). -/
 theorem wexpand_val {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : certcheck_word.Lits}
-    {x w ep : U32} {work work' : U64} {k : U32}
-    (h : certcheck_word.wexpand ar lits x ep work = ok (w, ar', work'))
+    {alive : Slice U32} {x w ep : U32} {work work' : U64} {k : U32}
+    (h : certcheck_word.wexpand ar lits alive x ep work = ok (w, ar', work'))
     (hx : ar.nodes.val[x.val]? = some (.Val k)) (hw : w ≠ ssa_sym.sym.NONE) :
     w = x ∧ Grows ar ar' := by
   obtain ⟨g, hg⟩ := wexpand_sound_of (Good := ValSelf) (fun _ _ _ _ g v => valSelf_mono g v)
-    (rowSound_valSelf _ _) h
+    (rowSound_valSelf _ _ _) h
   exact ⟨(hg hw).2 k (BeamcProofs.RouteB.Cut.Wexpand.prefix_get g.1 hx), g⟩
 
 /-! ## The start-contract loop at the entry -/
@@ -353,9 +358,9 @@ overflow). -/
 theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : certcheck_mach.MState}
-    {work work' : U64} {code : U8}
+    {work work' : U64} {code : U8} {alive : Slice U32}
     (he : EntryLocR ps al e) (hs : Sorted st.regs.val)
-    (h : certcheck_mach.path_check.start_loc ar f e st work = ok (code, ar', st', work')) :
+    (h : certcheck_mach.path_check.start_loc ar f e st alive work = ok (code, ar', st', work')) :
     Grows ar ar' ∧ Sorted st'.regs.val ∧ st' = { st with regs := st'.regs, terms := st'.terms } ∧
       (∀ r x, RegHolds st' r x → RegHolds st r x ∨ (ar'.overflow = false → EntryReg ar' ps al r x)) ∧
       (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ ∃ u : U32, (∃ j : Nat, ps[j]? = some u) ∧
@@ -377,12 +382,12 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
     · obtain ⟨lits0, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work1, w⟩, hwx, h⟩ := (bind_eq_ok _ _ _).mp h
       try dsimp only at hwx
-      change Std.bind (certcheck_word.wexpand _ _ _ _ _) _ = _ at hwx
+      change Std.bind (certcheck_word.wexpand _ _ _ _ _ _) _ = _ at hwx
       obtain ⟨⟨w1, ar3, work2⟩, hwe, hwx⟩ := (bind_eq_ok _ _ _).mp hwx
       change ok _ = ok _ at hwx
       ok_inj hwx; obtain ⟨rfl, rfl, rfl⟩ := hwx
       have g2 := (wexpand_sound_of (Good := ValSelf) (fun _ _ _ _ g v => valSelf_mono g v)
-        (rowSound_valSelf _ _) hwe).1
+        (rowSound_valSelf _ _ _) hwe).1
       have g12 := (show Grows ar ar1 from ⟨p1, s1⟩).trans g2
       change (if _ = ssa_sym.sym.NONE then _ else _) = _ at h
       split at h
@@ -494,14 +499,64 @@ theorem LoopInv.step {f ps al ar0 st0 ar st ar' st'} (h : LoopInv f ps al ar0 st
       exact ⟨u, hj, hty, fun ov => BeamcProofs.RouteB.Cut.Wexpand.prefix_get g.1 (hn (ovm ov))⟩
     · exact e
 
+/-- `start_val` of an entry location only grows the arena. -/
+theorem start_val_entry_grows {ps : List U32} {al : List certfmt.MachLoc}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {e : certfmt.MachLoc × certfmt.LocMeaning} {v : U32}
+    (he : EntryLocR ps al e) (h : certcheck_mach.path_check.start_val ar f e.2 = ok (v, ar')) :
+    Grows ar ar' := by
+  rcases he with ⟨lane, u, he2, -⟩ | ⟨reg, he2, -⟩
+  · rw [he2] at h
+    simp only [certcheck_mach.path_check.start_val, certcheck_mach.path_check.val_expr,
+      ssa_sym.sym.Arena.val] at h
+    obtain ⟨p1, -, s1⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok h
+    exact ⟨p1, s1⟩
+  · rw [he2] at h
+    simp only [certcheck_mach.path_check.start_val] at h
+    ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+
+/-- **`start_alive` at the entry only grows the arena** (WORD-ALIVE, #1818: the start contract's
+leaves, interned as `start_loc` interns them). -/
+theorem start_alive_entry_grows {ps : List U32} {al : List certfmt.MachLoc}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {out : alloc.vec.Vec U32}
+    (hk : ∀ x ∈ k.mach_locs.val, EntryLocR ps al x)
+    (h : certcheck_mach.path_check.start_alive ar f k = ok (out, ar')) : Grows ar ar' := by
+  simp only [certcheck_mach.path_check.start_alive] at h
+  unfold certcheck_mach.path_check.start_alive_loop at h
+  refine loop_success _ (fun x => Grows ar x.1) (fun y => Grows ar y.2) ?_ ?_ _ _ (Grows.refl _) h
+  · rintro ⟨ar1, out1, j⟩ x' inv step
+    unfold certcheck_mach.path_check.start_alive_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨pr, hp, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨v, ar2⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step; subst step
+      obtain ⟨hl, hp'⟩ := vidx_ok _ _ _ hp
+      have hpm : pr ∈ k.mach_locs.val := by rw [hp']; exact List.getElem_mem hl
+      exact inv.trans (start_val_entry_grows (hk pr hpm) hv)
+    · ok_inj step
+  · rintro ⟨ar1, out1, j⟩ y inv step
+    unfold certcheck_mach.path_check.start_alive_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+    · ok_inj step; subst step; exact inv
+
 /-- **The start-contract loop at the entry** (`path_loop0`, R3 `207ee2fa`): from a state with no
 registers and no terms, the arena grows, only the register table and the terms change, every
 binding is an `EntryReg` and every term a parameter's `Val` node (without overflow). -/
 theorem path_loop0_entry {ps : List U32} {al : List certfmt.MachLoc}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 work st0 code i3 res}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 work st0 alive0 code i3 res}
     (hk : ∀ x ∈ k.mach_locs.val, EntryLocR ps al x) (h0 : st0.regs.val = [])
     (ht0 : st0.terms.val = [])
-    (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 code i3 = ok res) :
+    (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 alive0 code i3 = ok res) :
     LoopInv f ps al ar0 st0 res.1 res.2.2.2.2.2.2.2.2.2.1 := by
   unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success _ (fun x => LoopInv f ps al ar0 st0 x.1 x.2.2.1)

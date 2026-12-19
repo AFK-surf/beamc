@@ -479,6 +479,8 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
+    peel_bind h as prev
+    change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨b, ar2, st1, cur1⟩
@@ -486,9 +488,20 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h as b1
-      peel_bind h as ⟨st2, l1⟩
-      peel_bind h as v9
-      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h as l1
+        peel_bind h as v11
+        peel_bind h as now
+        peel_bind h as v12
+        peel_bind h as v13
+        ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+      · peel_bind h as now
+        peel_bind h as now1
+        peel_bind h as v11
+        peel_bind h as v12
+        ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
     · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Branch step cond taken =>
     simp only at h
@@ -505,11 +518,13 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     try simp only at h
     peel_bind h as l
     peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
-    · peel_bind h as v
-      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as s2
+    peel_bind h as now
+    peel_bind h as v1
+    ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
 

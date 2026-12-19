@@ -53,6 +53,11 @@ theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
   rw [eh] at eh'
   simp only [Result.ok.injEq, Prod.mk.injEq] at eh'
   obtain ⟨rfl, rfl⟩ := eh'
+  obtain ⟨a0, arA, ea, e2⟩ := e2
+  obtain ⟨a0', arA', ea', e2'⟩ := e2'
+  rw [ea] at ea'
+  simp only [Result.ok.injEq, Prod.mk.injEq] at ea'
+  obtain ⟨rfl, rfl⟩ := ea'
   rw [e2] at e2'
   simp only [Result.ok.injEq, Prod.mk.injEq, true_and, and_true] at e2'
   obtain ⟨rfl, rfl, rfl⟩ := e2'
@@ -119,7 +124,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
@@ -134,9 +139,10 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
+  obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
