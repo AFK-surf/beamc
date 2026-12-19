@@ -150,7 +150,11 @@ named premises:
   homes are `SpEntry`-relative);
 A register or carried CSR home slot holding `Csr(k)` then holds `E`'s entry word of `k`
 (CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` (the register
-is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`. -/
+is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`.
+Named premise `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the path's
+prophecy `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory after the
+collection. `E0` keeps `E.memAt` (the prophecy), so a load of a later epoch another path left in the
+shared arena keeps its word. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
     {ar : Arena} {st : Coh.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32}
     {en : Bool} {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
@@ -169,10 +173,11 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
+    {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st2.epoch.val = some R'.mem)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
-    GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
+    GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 := by
   classical
-  intro fa ba rb E ρ φ hc opq cv lt ll vw
+  intro fa ba rb E ρ φ hc ema opq cv lt ll vw
   obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
@@ -212,15 +217,12 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
   let live' : Nat → Prop := fun i => i < ar1.nodes.val.length ∧ E.live i ∧
     (TermNode (wArena ar1) E i → HeldW R (wArena ar1) E ρ roots (ρ i))
   let E0 : WEnv :=
-    { E with view := view', epoch := ep.val,
-             memAt := fun e => if e = ep.val then some R'.mem else E.memAt e }
+    { E with view := view', epoch := ep.val }
   have fv_old : ∀ {i : Nat}, i < ar1.nodes.val.length → fv i = relocW (wArena ar1) E g ρ i :=
     fun hi => if_pos hi
   have ag : EnvAgree (wArena ar1) ep.val E E0 := by
     refine ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-      fun _ _ h => h, fun _ _ h => h, rfl, fun i a e hi hlt => ?_⟩
-    show (if u e = ep.val then _ else _) = _
-    rw [if_neg (by omega)]
+      fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ _ _ _ => rfl⟩
   have hle : st1.epoch.val ≤ ep.val := by omega
   have hfv : ∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i := by
     intro i w hw hnv
@@ -412,7 +414,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     intro x k hk hs
     obtain ⟨w, hw, -, -, -, hc'⟩ := hs x .refl
     rw [hk] at hw; cases hw; simp [isCsr] at hc'
-  refine ⟨E0, fv, live', ag, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩
@@ -523,8 +525,8 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · obtain ⟨w, hw, -⟩ := hs _ .refl
         exact absurd (lt1 hw) (by omega)
     · exact unbOld _ (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩))))
-  · show (if ep.val = ep.val then some R'.mem else E.memAt ep.val) = some R'.mem
-    rw [if_pos rfl]
+  · show E.memAt _ = _
+    rw [ema]; exact memOpen
   · -- the carried words hold their values' new words
     intro e he
     have hs := addrStable e he

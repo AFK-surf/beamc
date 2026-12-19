@@ -38,14 +38,6 @@ def CohAtK (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (lits : certche
 
 variable {lits : certcheck_word.Lits}
 
-/-- `CohAtK` is `CohAt` at any machine view above the frame's (VIEW-PIN, #1780): the kept frame
-fixes the environment's view to `K.view`. -/
-theorem CohAtK.cohAt {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {a : Arena × MState}
-    {K : WEnv} {hv : BeamcProofs.Sim.HeapView} (h : CohAtK Zn R lits a K) (vle : K.view.Le hv) :
-    CohAt Zn R hv lits a :=
-  let ⟨b, bm, rb, lb, E, ρ, φ, hk, hc, opq, cv, lt, ll⟩ := h
-  ⟨b, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, hk.2.1 ▸ vle⟩
-
 theorem cohAtK_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32} {K : WEnv}
     (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAtK Zn R lits (ar, st) K)
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
@@ -65,7 +57,7 @@ theorem cohAtK_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
   obtain ⟨-, E', ρ', φ', hc', opq', -, -, ρold, hl, hk'⟩ := cohSubst R hc ba bm rb h wf fu opq no sm nnv
   obtain ⟨cv', rr⟩ := BeamcProofs.CertCheck.LiveWalk.cov_subst R (fun _ => ba) h cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
-    fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hk.trans hk', hc', opq',
+    fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hk.trans hk'.1, hc', opq',
     cv'.monoL hl, lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl,
     fun hr T g no sm wf mt y hy hv => hl y (rr hr T g no sm wf mt y hy hv)⟩
 
@@ -209,7 +201,7 @@ theorem cohAtK_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sl
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
-    hk.trans hk', hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
+    hk.trans hk'.1, hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
       (fun k hk an wd hl => (mta k hk an wd hl).1)).monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl⟩
 
@@ -416,7 +408,8 @@ theorem cohAtK_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice
     {x x' : BeamcProofs.RouteB.Checker.Walk.WState} {stp : opt_verify.seg.SymStep} {K : WEnv}
     (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices x x')
     {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {hv hv' : BeamcProofs.Sim.HeapView}
-    (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R R' hv hv' lits s x x' stp) (fa : Facts x'.1)
+    {ma : Nat → Option BeamcProofs.Sim.Memory} {pin pin' : Nat → Option (BitVec 64)}
+    (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (fa : Facts x'.1)
     (gcK : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
       CohAtK Zn' R' lits (BeamcProofs.RouteB.Checker.Walk.pair x') K)
     (bifK : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
