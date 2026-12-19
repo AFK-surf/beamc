@@ -1512,8 +1512,8 @@ theorem prologue_val {x : BeamInstr} (h : Prologue x) :
   rcases h with e | e | e | e <;> rw [e]
   · left; unfold beam.opcodes.OP_LABEL; rfl
   · right; left; unfold beam.opcodes.OP_LINE; rfl
-  · right; right; left; rfl
-  · right; right; right; rfl
+  · right; right; left; unfold beam.opcodes.OP_EXECUTABLE_LINE; rfl
+  · right; right; right; unfold beam.opcodes.OP_DEBUG_LINE; rfl
 
 /-- What the prologue loop has seen from index `i` on, with `done` its stop flag: when not done,
 every earlier instruction is a prologue one; when done, a `func_info` before `i` follows only
@@ -1615,9 +1615,17 @@ theorem check_prologue_loop_spec {m : BeamModule} :
         all_goals first
           | (exfalso
              unfold beam.validate.check_prologue_loop at h
-             split at h <;> simp_all
-             done)
-          | exact ih i2 ok0 false (by omega) h (keep (by simp_all))
+             split at h <;> first
+               | (simp at h; done)
+               | (rename_i hn; exact absurd rfl hn)
+               | (split at h <;> first | (simp at h; done) | (rename_i hn; exact absurd rfl hn)))
+          | exact ih i2 ok0 false (by omega) h (keep (by
+              simp only [bne_iff_ne, ne_eq, Decidable.not_not, Bool.not_eq_true] at *
+              first
+                | exact .inl ‹_›
+                | exact .inr (.inl ‹_›)
+                | exact .inr (.inr (.inl ‹_›))
+                | exact .inr (.inr (.inr ‹_›))))
 
 /-- **The module prologue of a decoded module** (`check_prologue`): an instruction that is
 neither `label`, `line` nor `func_info` has a `func_info` before it. -/
