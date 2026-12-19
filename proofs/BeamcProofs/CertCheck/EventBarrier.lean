@@ -20,7 +20,7 @@ run's: a premise over every arena would not be provable.
 Named premises (rows of `RULES.md`, owners unchanged): `regsOld` / `freshOne` (BAR-NC-REGS),
 `pairRepr` and `valsVal` (BAR-TERMS-FRESH: the paired source values are `Val` nodes, the pairing
 fact), `memOpen` (MEMAT-PROPHECY at the barrier's epoch opening), `region` (BAR-REGION), `sorted`
-(FINISH-BARRIER-SORTED, collecting), `nnv2` (NO-NEW-VALUE at the barrier: `finish_barrier` adds no value node), `gcPrem` (BAR-GC-MACH with BAR-RES-REPR / BAR-RES-NEW /
+(FINISH-BARRIER-SORTED, collecting), `nnvR` (NO-NEW-VALUE, `RULES.md` NO-NEW-VALUE: R3's `no_value_since` scans the whole round `next_event` + `tgt_event`, `certcheck_mach.rs:4735-4742`, so the event's part of it holds by prefix monotonicity), `gcPrem` (BAR-GC-MACH with BAR-RES-REPR / BAR-RES-NEW /
 BAR-RES-HELD). Facts the event gives are proved here: the results' growth adds only `Fresh`
 nodes (`NoNewVal`), `Facts` of the grown arena, the term facts are results (`termsRes`), and the
 pinned words sit on new `Fresh` nodes.
@@ -172,7 +172,6 @@ def CPrem (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : Beamc
     (∀ stp c ar3 st3 ws, seg.steps.val[step.val]? = some stp →
       certcheck_mach.barrier_gc_step ar1 st stp.kind ws = ok (some c, ar3, st3) →
       BeamcProofs.CertCheck.RegFile.Sorted st3.regs.val) ∧
-    NoNewVal (wArena ar1) (wArena ar2) ∧
     (∀ y ∈ (alloc.vec.Vec.deref res).val, (∃ k, ar1.nodes.val[y.val]? = some (.Fresh k)) ∨
       ∃ k, ar1.nodes.val[y.val]? = some (.Val k)) ∧
     FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (pin x).or (fz x)) vn lits seg
@@ -188,13 +187,15 @@ theorem cohAt_event_barrier_c (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
     (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2) (sia : InArena (ar2, st2))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (fz : Nat → Option (BitVec 64))
+    (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
     (prem : CPrem (Zn := Zn) (hv := hv) R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2) :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, st2) := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
-  obtain ⟨valsVal, fzNew, col, sorted, nnv2, resNodes, gcPrem⟩ := prem vals ar1 res terms bp
+  obtain ⟨valsVal, fzNew, col, sorted, resNodes, gcPrem⟩ := prem vals ar1 res terms bp
   obtain ⟨g01, fa1, nnv, termsRes, hfz⟩ := barParts_grow bgc bp fa valsVal fz fzNew
   have c1 := FinishBarrierWalk.cohAt_grow_pin R c g01 fa1 nnv fz hfz
+  have nnv2 : NoNewVal (wArena ar1) (wArena ar2) :=
+    nnvR.right (by simpa [wArena] using g01.1.length_le)
   exact FinishBarrierCollect.cohAt_finishBarrier_c R R' bp.2.2.2 c1 fa nnv2 sia col sorted resNodes
     termsRes gcPrem
 
