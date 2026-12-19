@@ -915,16 +915,7 @@ fn define_labels(m: &BeamModule, defined: &mut [bool]) -> Result<(), CompileErro
     }
 }
 
-/// Is `op` allowed before the module's first `func_info` (the module prologue: `label` and
-/// `line` only, as `erlc` emits it)?
-fn prologue_op(op: u16) -> bool {
-    op == OP_LABEL || op == OP_LINE || op == OP_FUNC_INFO
-}
-
 /// Pass 2: operands and function structure; returns the number of `func_info`s.
-/// Before the first `func_info` only `label` and `line` occur (the module prologue), so every
-/// other instruction lies inside a function: `nif_start` reads its `M:F/A` from the nearest
-/// earlier `func_info` (`lift_nif_start`, the reference `lowerNifStart`).
 fn check_instrs(
     m: &BeamModule,
     defined: &[bool],
@@ -934,21 +925,16 @@ fn check_instrs(
     let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < m.code.len() {
-        if func_count == 0 && !prologue_op(m.code[i].opcode) {
-            err = Some(derr("instruction before the first func_info"));
-            i = m.code.len();
-        } else {
-            match check_instr(m, defined, i, entry_arity) {
-                Ok(is_func) => {
-                    if is_func {
-                        func_count += 1;
-                    }
-                    i += 1;
+        match check_instr(m, defined, i, entry_arity) {
+            Ok(is_func) => {
+                if is_func {
+                    func_count += 1;
                 }
-                Err(e) => {
-                    err = Some(e);
-                    i = m.code.len();
-                }
+                i += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                i = m.code.len();
             }
         }
     }
@@ -1177,7 +1163,32 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     check_entry_tables(m, &entry_arity)?;
     check_conformance(m)?;
     check_all_record_defaults(m)?;
-    check_literals(m)
+    check_literals(m)?;
+    check_prologue(m)
+}
+
+/// The module prologue: before the first `func_info` only `label` and `line` occur (as `erlc`
+/// emits them), so every other instruction lies inside a function. `nif_start` reads its `M:F/A`
+/// from the nearest earlier `func_info` (`lift_nif_start`, the reference `lowerNifStart`).
+fn check_prologue(m: &BeamModule) -> Result<(), CompileError> {
+    let mut i = 0;
+    let mut ok = true;
+    let mut done = false;
+    while i < m.code.len() && !done {
+        let op = m.code[i].opcode;
+        if op == OP_FUNC_INFO {
+            done = true;
+        } else if op != OP_LABEL && op != OP_LINE {
+            ok = false;
+            done = true;
+        }
+        i += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(derr("instruction before the first func_info"))
+    }
 }
 
 /// Labels, instructions, call arities and function count; returns `entry_arity`
