@@ -235,7 +235,7 @@ theorem produce_label_lp {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1
       rw [List.getElem?_set_self hnlt] at hy
       obtain rfl := Option.some.inj hy
       obtain ⟨l', hl', -⟩ := s1.2 0 i3 (by rw [hi3]; exact List.getElem?_eq_getElem hlt0) hne
-      exact ⟨l', hl', .inr (by rw [List.length_set, s1.1]; omega)⟩
+      exact ⟨l', hl', .inr (by rw [hlen]; omega)⟩
     · rw [List.getElem?_set_ne hl] at hy
       obtain ⟨l', hl', he⟩ := s1.2 l y hy hne
       exact ⟨l', hl', .inl he⟩
