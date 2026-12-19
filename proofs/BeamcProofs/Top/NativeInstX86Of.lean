@@ -72,6 +72,7 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   savedCsrMask := fun _ => rfl
   modAtom := fun _ => rfl
   atomName := fun _ => rfl
+  atomCount := rfl
   stackRoots := fun _ _ => rfl
   consts := fun _ => ⟨rfl, rfl, rfl, rfl⟩
   xretNotEntry := L.xretNotEntry

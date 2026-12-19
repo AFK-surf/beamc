@@ -112,7 +112,7 @@ theorem failStop_satisfiable {World : Type} (step : State World → TracedStep (
     cases ended with
     | exited h => exact (h : False).elim
     | returned h => exact (h : False).elim
-  progress _ _ _ := .inr (.inr trivial)
+  progress _ _ _ := .inr (.inr (.inl trivial))
   diverges _ _ run := (run.2 0).elim
 
 /-- The silent ABI is coherent with any runtime: it has no message events at all. -/

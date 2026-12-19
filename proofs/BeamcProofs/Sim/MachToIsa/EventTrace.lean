@@ -32,6 +32,17 @@ structure EventABI (S World : Type) where
   such a state: that `failStopAt` marks exactly the runtime's fail-stop exits is trusted
   (`META-RT`); its open parts are the `FAILSTOP-*` rows of `top-obligations.sh`. -/
   failStopAt : S → Prop
+  /-- States at a call to the runtime's stack-growth thunk at which the process's stack reservation
+  is exhausted (requester's ruling 12-14 15:13, R-GROW): beamrt ends **that process** with
+  `system_limit` and the instance runs on (`exports.rs` `stack_exhausted`). Like `failStopAt`, it
+  is a place where a run may stop with the events emitted so far; unlike it, only this process
+  ends. That it holds only at a relocated call to the grow thunk is `MarksRuntime`'s Q5
+  (`StackExitScope`, `Top/MarksRuntime.lean`, both targets); that it holds only where the
+  reservation cannot fit the frame (`MachEv.StackExit`) is to be trusted in THUNK-RETURN's grow
+  clause, whose progress gives the other half (K2, follow-up PR; until then `GrowStack` is refused
+  by the certified build). A stack exhaustion is neither an `exitAt`
+  nor a `failStopAt` (`META-RT`). Default: never. -/
+  stackExitAt : S → Prop := fun _ => False
 
 structure EventState (S World : Type) where
   cpu : S

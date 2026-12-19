@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtAgree
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRows
 import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtPrims
 
 /-!
 **The full-form translation on F0 rows with the `func_info` raise** (`REFERENCE-F0-RAISE`, E1).
@@ -44,6 +45,31 @@ theorem RefFunction.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction li
     RefFunctionExt link f :=
   ⟨ok.1, fun b member => ⟨(ok.2 b member).1, .inl (ok.2 b member).2⟩⟩
 
+/-! ### The NifStart link (`OPT_IN_LINK_OPEN` NifStart)
+
+A `-nifs` stub's query `loaded = NifStart [M, F, A]` (`lift.rs` `lift_nif_start`) is no row of
+the reference translation (`RefInstr` rejects it), but `instrExt` translates it to the `nifStart`
+row (`instrExt_nifStart_query`), and so does the lifter's linker (`LiftSsaExt.instr_nifStart_query`).
+`RefFunctionNif` is `RefFunctionExt` with those rows allowed; every `RefFunctionExt` function is one
+(`RefFunctionExt.nif`). -/
+
+/-- The stub's query row: three operands, no exception edge, a destination `boolRep` reads. -/
+def NifStartQuery (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .Prim dsts .NifStart args none => (∃ m fn a, args.val = [m, fn, a]) ∧ (boolRep f dsts.val).isSome
+  | _ => False
+
+/-- A row `programExt` accepts on F0 functions with NifStart stubs. -/
+def RefInstrNif (link : Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
+  RefInstr link f i ∨ NifStartQuery f i
+
+/-- A function of F0 rows and NifStart queries `programExt` accepts. -/
+def RefFunctionNif (link : Link) (f : ssa.SsaFunction) : Prop :=
+  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermExt link f b.term
+
+theorem RefFunctionExt.nif {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionExt link f) :
+    RefFunctionNif link f :=
+  ⟨ok.1, fun b member => ⟨fun ins inside => .inl ((ok.2 b member).1 ins inside), (ok.2 b member).2⟩⟩
+
 theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
   simp [exceptionClass, beamc_core.abi.EXC_ERROR]
 
@@ -63,6 +89,24 @@ theorem noHandler_of_rows {link : Link} {f : ssa.SsaFunction}
       simp [RefInstr] at this
     · have := rows row rowMem _ member
       simp [RefInstr] at this
+
+/-- F0 rows and NifStart queries have no handler block (neither is a landing). -/
+theorem noHandler_of_nif_rows {link : Link} {f : ssa.SsaFunction}
+    (rows : ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val, RefInstrNif link f ins) :
+    ∀ e, handlerAt f e = none := by
+  intro e
+  cases hk : handlerAt f e with
+  | none => rfl
+  | some k =>
+    exfalso
+    obtain ⟨row, rowMem, d, a, landing⟩ := handlerAt_landing hk
+    rcases landing with member | member
+    · rcases rows row rowMem _ member with ref | query
+      · simp [RefInstr] at ref
+      · simp [NifStartQuery] at query
+    · rcases rows row rowMem _ member with ref | query
+      · simp [RefInstr] at ref
+      · simp [NifStartQuery] at query
 
 theorem blockExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : Link} {b : ssa.SsaBlock} {index : Nat} (noHandler : ∀ e, handlerAt f e = none)

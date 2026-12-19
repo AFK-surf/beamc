@@ -147,6 +147,8 @@ structure Boundaries (code : alloc.vec.Vec beam.BeamInstr) (info : ssa.program.F
   after_info : ∀ (k : Nat) (p : Usize), 1 ≤ k → starts.val[k]? = some p → info.info_idx.val < p.val
   ends_inside : ∀ (k : Nat) (p : Usize), ends.val[k]? = some p → p.val ≤ info.end.val
   entry : EntryLabeled code info.info_idx.val labels
+  /-- Every block starts at or after the function's leading label. -/
+  starts_low : ∀ (k : Nat) (p : Usize), starts.val[k]? = some p → info.start.val ≤ p.val
 
 /-- The opcode at a code position. -/
 def opAt (code : alloc.vec.Vec beam.BeamInstr) (p : Nat) : Option U16 := (code.val[p]?).map (·.opcode)
@@ -162,6 +164,7 @@ private structure SplitInv (code : alloc.vec.Vec beam.BeamInstr) (info : ssa.pro
   ends_inside : ∀ (k : Nat) (p : Usize), state.2.1.val[k]? = some p → p.val ≤ info.end.val
   width : state.2.2.1.val.length = width
   entry : info.info_idx.val + 1 < state.2.2.2.val → EntryLabeled code info.info_idx.val state.2.2.1
+  starts_low : ∀ (k : Nat) (p : Usize), state.1.val[k]? = some p → info.start.val ≤ p.val
 
 private theorem entry_set {code : alloc.vec.Vec beam.BeamInstr} {infoIdx : Nat} {labels : alloc.vec.Vec U32}
     (held : EntryLabeled code infoIdx labels) (i : Usize) {x : U32} (nonzero : x ≠ 0#u32) :
@@ -219,10 +222,11 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
     · intro k p _ found; simp [empty] at found
     · intro k p found; simp [empty] at found
     · intro h; omega
+    · intro k p found; simp [empty] at found
   case step =>
     rintro ⟨cur, ends', labels', i⟩ next held step
-    obtain ⟨low, high, sameLength, count, started, afterInfo, endsInside, width, entry⟩ := held
-    simp only at low high sameLength count started afterInfo endsInside width entry
+    obtain ⟨low, high, sameLength, count, started, afterInfo, endsInside, width, entry, startsLow⟩ := held
+    simp only at low high sameLength count started afterInfo endsInside width entry startsLow
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
     · rename_i inside
@@ -278,7 +282,7 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
           refine cast_nonzero ?_ ?_
           · rw [curLen]; exact started later
           · rw [curLen]; omega
-        refine ⟨?_, ?_, ?_, ?_, fun _ => ?_, ?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, fun _ => ?_, ?_, ?_, ?_, ?_, ?_⟩
         · dsimp only; omega
         · dsimp only; omega
         · simp [startsEq, endsEq, endsLength, sameLength]
@@ -324,6 +328,16 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
             refine ⟨_, ?_, nonzero later⟩
             rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_self labInside]
           · exact entry_set (entry (by omega)) _ (nonzero (by omega))
+        · intro k p found
+          rw [startsEq] at found
+          obtain ⟨hk, hp⟩ := List.getElem?_eq_some_iff.mp found
+          by_cases before : k < cur.val.length
+          · rw [List.getElem_append_left before] at hp
+            exact startsLow k p (by rw [← hp]; exact List.getElem?_eq_getElem before)
+          · rw [List.getElem_append_right (by omega)] at hp
+            simp at hp
+            obtain rfl := hp
+            exact low
       · rename_i notLabel
         obtain ⟨empty?, emptyRun, step⟩ := (bind_eq_ok _ _ _).mp step
         simp only [alloc.vec.Vec.is_empty] at emptyRun
@@ -339,7 +353,7 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
             rcases Nat.eq_zero_or_pos cur.val.length with zero | pos
             · exact absurd (by simp [alloc.vec.Vec.length, zero]) nonEmpty
             · exact pos
-          refine ⟨?_, ?_, sameLength, ?_, fun _ => curPos, afterInfo, endsInside, width, ?_⟩
+          refine ⟨?_, ?_, sameLength, ?_, fun _ => curPos, afterInfo, endsInside, width, ?_, startsLow⟩
           · dsimp only; omega
           · dsimp only; omega
           · dsimp only; omega
@@ -352,8 +366,8 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
     · cases Result.ok_injective step
   case finish =>
     rintro ⟨cur, ends', labels', i⟩ out held step
-    obtain ⟨low, high, sameLength, count, started, afterInfo, endsInside, width, entry⟩ := held
-    simp only at low high sameLength count started afterInfo endsInside width entry
+    obtain ⟨low, high, sameLength, count, started, afterInfo, endsInside, width, entry, startsLow⟩ := held
+    simp only at low high sameLength count started afterInfo endsInside width entry startsLow
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
     · obtain ⟨bi, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -383,7 +397,7 @@ theorem split_boundaries {self after : FnLift} {input : LiftInput}
         have : self.fi.end.val ≤ i.val := by scalar_tac
         omega
       intro _
-      refine ⟨width, ⟨sameLength, ?_, afterInfo, endsInside, entry (by omega)⟩⟩
+      refine ⟨width, ⟨sameLength, ?_, afterInfo, endsInside, entry (by omega), startsLow⟩⟩
       dsimp only
       omega
 

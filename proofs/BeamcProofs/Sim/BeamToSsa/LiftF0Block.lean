@@ -58,6 +58,18 @@ theorem terminate_good {avoid rows : Nat} (t : FnLift) (term : ssa.SsaTerm) (goo
   obtain rfl := Result.ok_injective run
   exact ⟨(close_steps good term allowed finRun).1, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
+/-- A line annotation (`ssa.program.line_op`): `line`, `executable_line` or `debug_line`. -/
+def LineOp (op : U16) : Prop :=
+  op = beam.opcodes.OP_LINE ∨ op = beam.opcodes.OP_EXECUTABLE_LINE ∨ op = beam.opcodes.OP_DEBUG_LINE
+
+theorem line_op_true {op : U16} (h : ssa.program.line_op op = ok true) : LineOp op := by
+  unfold ssa.program.line_op at h
+  split at h
+  · rename_i e; exact .inl e
+  · split at h
+    · rename_i e; exact .inr (.inl e)
+    · exact .inr (.inr (by simpa using Result.ok_injective h))
+
 /-- The block-0 facts the lifter's block loop needs. -/
 structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
   code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins
@@ -69,12 +81,28 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
     ins.opcode ≠ 2#u16
   /-- The handler analysis recorded no handler at any block entry (F0 code has no `try`/`catch`). -/
   noHandlers : ∀ (k : Nat) st, state.entry_state.val[k]? = some (some st) → st.val = []
+  /-- Block 0 holds only line annotations before `func_info` (at `n`), and `func_info` only at `n`
+  (`F0Function.headLines` / `infoOnly`): the open row stays at the block start until it raises. -/
+  head : ∃ n : Nat, b.val = 0 → ∀ (i : Nat) (p q : Usize) ins, state.bstart.val[0]? = some p →
+    state.bend.val[0]? = some q → p.val < i → i < q.val → input.m.code.val[i]? = some ins →
+    (i < n → LineOp ins.opcode) ∧ (ins.opcode = 2#u16 → i ≤ n)
 
 /-- No admitted opcode opens or closes a handler (`try` / `catch` and their ends): an opcode-only
 fact, `decide` on each admitted opcode. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+
+/-- The only admitted line annotation is `line` (153). -/
+theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) (line : LineOp ins.opcode) :
+    ins.opcode = 153#u16 := by
+  simp only [LineOp, beam.opcodes.OP_LINE, beam.opcodes.OP_EXECUTABLE_LINE, beam.opcodes.OP_DEBUG_LINE] at line
+  rcases line with l | l | l
+  · exact l
+  all_goals
+    have member := h.opcode_mem
+    rw [LiftAdmit.opcodes_eq, l] at member
+    exact absurd member (by decide)
 
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
@@ -165,12 +193,16 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
     · exact absurd isInfo (facts.noInfo (by omega) i i4 q ins
         (by rw [i4Eq]; exact List.getElem?_eq_getElem i4Inside) atQ low high atIns)
   have others := facts.others
+  obtain ⟨n, headFacts⟩ := facts.head
+  have atStart : b.val = 0 → self.bstart.val[0]? = some i4 := fun first => by
+    rw [← first, i4Eq]; exact List.getElem?_eq_getElem i4Inside
   unfold FnLift.lift_block_loop2 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (cursor : FnLift × Usize) => Good direct made avoid rows cursor.1 ∧ Frame self cursor.1 ∧
-      (cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val ∧ cursor.1.hstack.val = [])
+      (b.val = 0 → cursor.2.val ≤ n → cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val ∧
+      cursor.1.hstack.val = [])
     (fun (out : core.result.Result Unit CompileError × FnLift) => Good direct made avoid rows out.2 ∧ Frame self out.2)
-    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inr rfl, by show i4.val < i5.val; omega, stEmpty⟩ run
+    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => .inr rfl, by show i4.val < i5.val; omega, stEmpty⟩ run
   · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low, noHandler⟩ step
     change i4.val < i.val at low
     simp only [FnLift.lift_block_loop2.body] at step
@@ -180,13 +212,19 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
     · rename_i high
       split at step
       · obtain ⟨⟨r, t1⟩, instrRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have atQ : self.bend.val[b.val]? = some q := by
+          rw [← frame.2.2.1, qEq]; exact List.getElem?_eq_getElem qInside
+        have inBlock : i.val < q.val := by scalar_tac
         have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept noHandler (fun ins atIns isInfo c isOpen => by
-          rcases opened with closed | atI3
-          · rw [closed] at isOpen; cases isOpen
-          · rw [atI3] at isOpen
-            obtain rfl := Option.some.inj isOpen
-            exact raiseOk i.val q ins (by rw [← frame.2.2.1, qEq]; exact List.getElem?_eq_getElem qInside)
-              low (by scalar_tac) atIns isInfo) _ instrRun
+          by_cases first : b.val = 0
+          · have le := (headFacts first i.val i4 q ins (atStart first) (by rw [← first]; exact atQ) low inBlock atIns).2 isInfo
+            rcases opened first le with closed | atI3
+            · rw [closed] at isOpen; cases isOpen
+            · rw [atI3] at isOpen
+              obtain rfl := Option.some.inj isOpen
+              exact raiseOk i.val q ins atQ low inBlock atIns isInfo
+          · exact absurd isInfo (facts.noInfo (by omega) i.val i4 q ins
+              (by rw [i4Eq]; exact List.getElem?_eq_getElem i4Inside) atQ low inBlock atIns)) _ instrRun
         obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
         rcases r with consumed | _
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
@@ -196,10 +234,19 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
           obtain ⟨i3', i3Run', step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           have grow := usize_add_val i3Run'
-          refine ⟨lifted.1, frame.trans lifted.2.1, ?_, by show i4.val < i3'.val; omega, ?_⟩
-          · rcases lifted.2.2 with closed | same
-            · exact .inl closed
-            · rw [same]; exact opened
+          have consumedVal := usize_add_val i2Run
+          refine ⟨lifted.1, frame.trans lifted.2.1, fun first before => ?_, by show i4.val < i3'.val; omega, ?_⟩
+          · -- before `func_info` block 0 holds only `line`, which keeps the cursor
+            have one : (1#usize).val = 1 := by simp
+            have iLt : i.val < n := by
+              change i3'.val ≤ n at before
+              omega
+            have still := lift_instr_line_steps current input i b (fun ins atIns =>
+              admitted_line (facts.code ins (List.mem_of_getElem? atIns))
+                ((headFacts first i.val i4 q ins (atStart first) (by rw [← first]; exact atQ) low inBlock atIns).1
+                  iLt)) kept _ instrRun
+            rw [still.2.2]
+            exact opened first (by show i.val ≤ n; omega)
           · rw [f0_keeps_stack facts.code instrRun]; exact noHandler
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
           obtain rfl := Result.ok_injective cfRun
@@ -234,13 +281,19 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
       · obtain ⟨⟨r, t1⟩, instrRun, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨qInside, qEq⟩ := vidx_ok _ _ _ qRun
         rename_i high _
+        have atQ : self.bend.val[b.val]? = some q := by
+          rw [← frame.2.2.1, qEq]; exact List.getElem?_eq_getElem qInside
+        have inBlock : i.val < q.val := by scalar_tac
         have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept noHandler (fun ins atIns isInfo c isOpen => by
-          rcases opened with closed | atI3
-          · rw [closed] at isOpen; cases isOpen
-          · rw [atI3] at isOpen
-            obtain rfl := Option.some.inj isOpen
-            exact raiseOk i.val q ins (by rw [← frame.2.2.1, qEq]; exact List.getElem?_eq_getElem qInside)
-              low (by scalar_tac) atIns isInfo) _ instrRun
+          by_cases first : b.val = 0
+          · have le := (headFacts first i.val i4 q ins (atStart first) (by rw [← first]; exact atQ) low inBlock atIns).2 isInfo
+            rcases opened first le with closed | atI3
+            · rw [closed] at isOpen; cases isOpen
+            · rw [atI3] at isOpen
+              obtain rfl := Option.some.inj isOpen
+              exact raiseOk i.val q ins atQ low inBlock atIns isInfo
+          · exact absurd isInfo (facts.noInfo (by omega) i.val i4 q ins
+              (by rw [i4Eq]; exact List.getElem?_eq_getElem i4Inside) atQ low inBlock atIns)) _ instrRun
         obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
         rcases r with consumed | _
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun

@@ -120,6 +120,25 @@ structure Runtime (World : Type) where
   `on_load` still runs. The default (no NIF anywhere) is the runtime of a program without
   `-nifs` stubs, for which `nif_start` is inert. -/
   nifLoaded : World → Nat → Nat → Nat → Bool := fun _ _ _ _ => false
+  /-- R-RT-BifCmp (`TCB-ORACLE`). The word `beamrt_bif_cmp(ctx, a, b, exact)` returns, as a
+  function of `exact`, the raw memory (byte map) and the two operand words: `cmp_impl`
+  (`exports.rs:1181-1186`) only reads the terms reachable from the two words and the names of the
+  atoms in them, and allocates or writes nothing. The atom table is not an argument, on two
+  trusted facts (neither follows from the row's premises): (1) the table only grows, an existing
+  atom's name never changes; (2) every atom word in a term a process can pass to the comparison
+  names an atom already in the table (`cmp_atoms`, `term.rs:1019-1030`, compares an unknown id
+  by the empty name, so a dangling id would change result once it is created; `FullRepr` admits
+  any id below 2^32, so the row cannot exclude it). A third trusted fact makes the order clause
+  true of bignums: (3) every bignum a process can pass is normalised, its top limb non-zero
+  (beamrt compares limb counts first, `bignum.rs:466-469` `cmp_mag`, and `=:=` compares header and
+  payload, while `FullRepr`'s bignum rule, `Spec/Value.lean:288-292`, does not ask for a non-zero
+  top limb). Map operands rest on `MapWF` (`U-RT-MAP`, V5's HeapWF clause). Its values where the term order is defined
+  are `MachEv.termCmpCanon`'s (`RowSem.termCmp`). The default (constant 0) is not beamrt's: with
+  the canonical-value clause it leaves every unequal comparison without behaviour, so it serves
+  only programs that never reach the thunk or whose comparisons are all equal; a `Runtime` built
+  for a real image must set it. -/
+  termCmpWord : BitVec 64 → (BitVec 64 → BitVec 8) → BitVec 64 → BitVec 64 → BitVec 64 :=
+    fun _ _ _ _ => 0
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
 `inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
