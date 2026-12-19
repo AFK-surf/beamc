@@ -259,6 +259,7 @@ theorem hop_tgt {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {T : CutC
     (hop : T.hop B E k ev k') (sel : ∀ pin, TgtSel X T E pin k k' y y') (pin : EntryPin) :
     TgtPc X pin ci (T.st k.1) y → TgtPc X pin ci (T.st k'.1) y' := by
   intro ht
+  unfold CutChecked.MTrace.hop at hop
   rcases hop with ⟨hlt, rfl, -, -⟩ | ⟨heq, -, -⟩
   · exact tgtPc_stay ht ((sel pin).1 hlt)
   · obtain ⟨ms, land⟩ := (sel pin).2 heq
