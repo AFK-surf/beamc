@@ -56,7 +56,7 @@ theorem literalNode_some (records : List ssa.SsaRecordDef) {values : Array (Opti
     obtain ⟨lengths, keysBelow, valuesBelow⟩ := ok
     dsimp only [literalNode]
     rw [ite_cond_eq_false _ _ (by simp [lengths])]
-    refine bind_mapM_some _ FullVal.map (fun kv mem => ?_)
+    refine bind_mapM_some _ (fun l => FullVal.map (FullVal.canonPairs l)) (fun kv mem => ?_)
     obtain ⟨a, b⟩ := kv
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (child_some all (keysBelow _ (List.of_mem_zip mem).1))
     obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (child_some all (valuesBelow _ (List.of_mem_zip mem).2))

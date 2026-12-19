@@ -18,7 +18,8 @@ Node kinds, side by side (`Frontend.etfValue` / `CoreToFullSsa.literalNode`):
 * `BigInt`, `Binary`: the bytes are cloned, the magnitude / bit slice read the same way;
 * `Atom`: the lifter's atom-table id; the reference's index in the linked names, the same id
   when the linked names are the table's duplicate-free names;
-* `Tuple`, `Cons`, `Map`: children rebased by `start`, maps in ETF order on both sides;
+* `Tuple`, `Cons`, `Map`: children rebased by `start`; a map's bindings, read in ETF order on both
+  sides, become the canonical list `FullVal.canonPairs` on both sides;
 * `Export`: both sides resolve the module and function atom nodes directly;
 * `NativeRecord`: excluded (`RecordFreeLiterals`; `SPEC_MISMATCH LIT-NATIVE-RECORD-VIS`).
 -/
@@ -741,7 +742,7 @@ theorem etfValue_total {link : Frontend.Linkage} {atoms : BeamcCore.Lift.ssa.ato
               (child vv (by simp [decodedChildren, List.of_mem_zip mem |>.2]))
             simp [ha, hb]))
       have bindSome : ∀ o : Option (List (FullVal × FullVal)), o = some xs →
-          (o.bind fun a => some (FullVal.map a)).isSome = true := by
+          (o.bind fun a => some (FullVal.map (FullVal.canonPairs a))).isSome = true := by
         rintro _ rfl; rfl
       exact bindSome _ hxs
     | @exported m f m' f' arity mText fText mAt mNamed fAt fNamed =>
