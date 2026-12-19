@@ -131,7 +131,11 @@ theorem build_module_atoms {mi : Usize} {m : beam.BeamModule}
         obtain ⟨made, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
         obtain rfl := core.result.Result.Ok.inj made
         simp only [BuiltAtoms] at rows
-        exact rows
+        dsimp only
+        intro info mem
+        rcases rows info mem with old | fresh
+        · exact .inl old
+        · exact .inr fresh
 
 /-- Every row names its module's atom-map entry of its `func_info`'s name operand. -/
 def FuncAtoms (modules : List beam.BeamModule) (mods : List ssa.program.ModCtx)
