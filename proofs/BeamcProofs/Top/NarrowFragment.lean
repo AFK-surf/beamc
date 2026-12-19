@@ -7,8 +7,8 @@ import BeamcProofs.Top.NarrowLiteralsTotal
 
 `InFragmentRest` (the `InFragment` fields `check_fragment` does not decide) holds on every module a
 certified run compiles:
-* the five opcode groups (`F7` metadata, `S4` `bs_create_bin`, `S5` `bs_match`, `S6` `put_record`,
-  `S7` field lists) are disjoint from the narrow build's allowlist (`LiftAdmit.admittedSpecs`), and
+* the three opcode groups (`F7` metadata, `S6` `put_record`, `S7` field lists) are disjoint
+  from the narrow build's allowlist (`LiftAdmit.admittedSpecs`), and
   `check_narrow` admits only allowlisted instructions (`Narrow.CompileSpec.f0Instr`), so each
   `GroupLowers` holds with no instruction to lower;
 * `atomsUnique` (`U1`): `check_narrow` refuses a module whose atom table repeats a name
@@ -41,8 +41,6 @@ theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : 
   have mem := List.mem_of_getElem? hm
   have f0 := Narrow.CompileSpec.f0Instr compiled m mem
   exact { metadata := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
-          createBin := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
-          bsMatch := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
           putRecord := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
           fieldLists := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
           atomsUnique := Narrow.CompileSpec.atomsUnique compiled m mem }
