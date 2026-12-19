@@ -1878,20 +1878,20 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
 (`check_narrow`, `first_repeated_atoms_module`). -/
 theorem CompileSpec.atomsUnique {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, m.atoms.val.Nodup := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   exact (check_narrow_all h).2
 
 /-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
 admitted (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
 theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, Admitted ins := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   intro m mem ins insMem
   exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.1 ins insMem)
 
@@ -1899,10 +1899,10 @@ theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
 keeps every function (`KeptProgram`). -/
 theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     KeptProgram st.core := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   exact (check_narrow_ok h).2.1
 
 /-- **No fallback-`apply` tail call** (E1; was `F0TailBifOnly`, C3 ruling 12-12, before the
@@ -1911,7 +1911,7 @@ program ends in a fallback-`apply` tail call, so a `call_ext_only` import resolv
 (`TailCallBif`) or to a function of the program (`TailCallDirect`). -/
 theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
   fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).1
 
@@ -1920,10 +1920,10 @@ build every module has at most `u32::MAX` instructions — the body of `LiftHopF
 for a `real` with `real.beam = st.beam`. -/
 theorem CompileSpec.codeFits {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, m.code.val.length ≤ U32.max := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   intro m mem
   exact ((check_narrow_ok h).1 m mem).2
 
@@ -1931,26 +1931,26 @@ theorem CompileSpec.codeFits {raw : List (Slice Std.U8)} {target : BeamcCore.Opt
 module, cut from its scan the way `build_module` cuts it, meets `RangeOk`. -/
 theorem CompileSpec.functionRanges {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.FunctionRanges m := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   exact fun m mem => ((check_narrow_ok h).2.2.2 m mem).1
 
 /-- In the certified build there are at most `u32::MAX` modules. -/
 theorem CompileSpec.modulesFit {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     st.beam.modules.val.length ≤ 2 ^ 32 - 1 := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   exact (check_narrow_ok h).2.2.1
 
 /-- **`constTyped` (E1, C3 12-13)**: in the certified build every `ConstSmall` of the lifted
 program writes a `Term` value. -/
 theorem CompileSpec.constTyped {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n,
       BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term := by
@@ -1962,7 +1962,7 @@ theorem CompileSpec.constTyped {raw : List (Slice Std.U8)} {target : BeamcCore.O
 build no block of the lifted program ends in a builtin tail call of `erlang:apply/2` or `/3`. -/
 theorem CompileSpec.noApplyBif {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
       ¬ ((alloc.vec.Vec.deref st.core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref st.core.atom_table).val[fn.val]? = some "apply" ∧

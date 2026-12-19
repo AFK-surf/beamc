@@ -722,7 +722,12 @@ mod certified_build_tests {
     #[test]
     fn cut_switch_is_test_only_and_fails_closed() {
         assert_eq!(build_mode::CERTIFIED_BUILD & build_mode::CUT_SWITCH, 0);
-        assert_ne!(build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD) & build_mode::CUT_SWITCH, 0);
+        let cut_mode = build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD);
+        assert_ne!(cut_mode & build_mode::CUT_SWITCH, 0);
+        // The CUT build lifts as the certified build does: the same names are shadowed.
+        for (m, f, a) in [("prim_inet", "send", 2), ("prim_inet", "send", 3), ("code", "ensure_loaded", 1)] {
+            assert!(ssa::bifs::export_shadowed_mode(cut_mode, m, f, a), "{m}:{f}/{a}");
+        }
         let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
         let cut = compile_program_certified_cut(&raws, Target::LinuxX86_64, &w);

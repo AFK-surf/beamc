@@ -12,7 +12,7 @@ namespace BeamcProofs.Top.General
 
 /-- **`DECODE-LIT-TOTAL` for every certified run** (narrow build). -/
 theorem literalsTotal_all : Stmt.literalsTotal := by
-  intro World isa model prod raw target witness st img run names m mem values hv v vm
+  intro World isa model prod raw target witness st img bm _ run names m mem values hv v vm
   obtain ⟨_, _, _, cs, -, -⟩ := run
   exact Narrow.CompileSpec.literalsTotal cs model.link names m mem values hv v vm
 

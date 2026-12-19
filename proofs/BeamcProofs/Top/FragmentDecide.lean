@@ -56,10 +56,10 @@ theorem CompileSpec.tables_unique {mode : Std.U64} {raw : List (Slice Std.U8)} {
 /-- In the certified build every compiled module passed `validate::check_fragment`. -/
 theorem CompileSpec.fragment_checked {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, beamc_core.beam.validate.check_fragment m = ok (.Ok ()) := by
   have h := compiled.fragment
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   have all := Frontend.FragmentCheck.check_fragment_all h
   intro m hm
   exact all m (by rw [Frontend.KeysUnique.deref_val]; exact hm)
@@ -70,7 +70,7 @@ record field names (`U2`–`U5`), and under the premises of
 `CompileSpec.loaderShape` its `F1`, `F2`, `F6` and `S1` instructions lower. -/
 theorem CompileSpec.inFragment_decided {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) {link : Frontend.Linkage}
     (linked : link.names = st.core.atom_table.val)
     (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome) :
@@ -103,7 +103,7 @@ operand kinds and ranges `validate_module` checks, those shapes lower
 (`Loader.batch2_of_decoded`). Same premises as `CompileSpec.loaderShape`. -/
 theorem CompileSpec.inFragment_decided2 {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) {link : Frontend.Linkage}
     (linked : link.names = st.core.atom_table.val)
     (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome) :
@@ -151,7 +151,7 @@ command lists (`segments_ok`, `match_commands_ok`), and with the operand kinds a
 `CompileSpec.loaderShape`. -/
 theorem CompileSpec.inFragment_decided3 {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) {link : Frontend.Linkage}
     (linked : link.names = st.core.atom_table.val)
     (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome) :
@@ -204,7 +204,7 @@ premises of `CompileSpec.loaderShape`: the other fields are `inFragment_decided`
 `inFragment_decided2` and `inFragment_decided3`. -/
 theorem CompileSpec.inFragment_of_rest {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec certifiedMode raw target witness extra st) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) {link : Frontend.Linkage}
     (linked : link.names = st.core.atom_table.val)
     (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome)

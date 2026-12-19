@@ -306,7 +306,7 @@ theorem bifFirst_of_export_shadowed_mode {mode : Std.U64} {m f : Str} {a : U32}
   unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+  · simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
     split at h
     · unfold BeamcCore.Lift.abi_names.is_certified_shadowed at h
       obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -327,7 +327,7 @@ theorem export_shadowed_mode_false_of_boot {mode : Std.U64} {m f : Str} {a : U32
     BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a = ok false := by
   unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode
   rw [export_shadowed_false_of_boot h, bind_ok]
-  simp only [Bool.false_eq_true, ↓reduceIte]
+  simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok]
   split
   · obtain ⟨s, hs⟩ := certified_module_total m
     obtain ⟨c, hc⟩ := override_total m f a
@@ -335,5 +335,45 @@ theorem export_shadowed_mode_false_of_boot {mode : Std.U64} {m f : Str} {a : U32
     unfold BeamcCore.Lift.abi_names.is_certified_shadowed
     cases s <;> cases c <;> cases o <;> simp [hs, hc, ho, h]
   · rfl
+
+/-! ## Every certified mode lifts alike (`mode & CERTIFIED_BUILD == CERTIFIED_BUILD`) -/
+
+theorem liftCertified_self : liftCertified &&& liftCertified = liftCertified := by
+  unfold liftCertified BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+    BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
+  decide
+
+/-- A mode with every bit of `CERTIFIED_BUILD` (the certified build, with or without CUT-SWITCH)
+shadows what the certified build shadows. -/
+theorem export_shadowed_mode_certified {mode : Std.U64} (h : mode &&& liftCertified = liftCertified)
+    (m f : Str) (a : U32) :
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a =
+      BeamcCore.Lift.ssa.bifs.export_shadowed_mode liftCertified m f a := by
+  have self := liftCertified_self
+  unfold liftCertified at h self ⊢
+  unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode
+  simp only [lift, bind_ok, h, self]
+
+theorem visible_exports_certified {mode : Std.U64} (h : mode &&& liftCertified = liftCertified)
+    (names : Slice String) (rows) :
+    BeamcCore.Lift.ssa.program.visible_exports names rows mode =
+      BeamcCore.Lift.ssa.program.visible_exports names rows liftCertified := by
+  have body : BeamcCore.Lift.ssa.program.visible_exports_loop.body names rows mode =
+      BeamcCore.Lift.ssa.program.visible_exports_loop.body names rows liftCertified := by
+    funext out e
+    unfold BeamcCore.Lift.ssa.program.visible_exports_loop.body
+    simp only [export_shadowed_mode_certified h]
+  unfold BeamcCore.Lift.ssa.program.visible_exports BeamcCore.Lift.ssa.program.visible_exports_loop
+  rw [body]
+
+/-- **The lifter's output is the certified build's at every mode with the bits of
+`CERTIFIED_BUILD`** (`lift_program_mode`: the mode is read only by `visible_exports`). The CUT build's
+lift is the certified build's. -/
+theorem lift_program_mode_certified {mode : Std.U64} (h : mode &&& liftCertified = liftCertified)
+    (prog : BeamcCore.Lift.beam.BeamProgram) :
+    BeamcCore.Lift.ssa.program.lift_program_mode prog mode =
+      BeamcCore.Lift.ssa.program.lift_program_mode prog liftCertified := by
+  unfold BeamcCore.Lift.ssa.program.lift_program_mode BeamcCore.Lift.ssa.program.program_tables
+  simp only [visible_exports_certified h]
 
 end BeamcProofs.Sim.BeamToSsa.LiftExportShadowed
