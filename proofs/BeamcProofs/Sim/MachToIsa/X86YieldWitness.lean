@@ -221,7 +221,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       simp only [rowY, osBodyRow, ite_true]
       exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl⟩
     · unfold Separated at h ⊢
-      obtain ⟨h1, h2, h3⟩ := h
+      obtain ⟨h1, h2, h3, h4⟩ := h
       have hctx : ∀ f, CtxReal abiReal f →
           ctxWord abiReal ({ ms1 with m := x86GrowM ms1.m tW', proc := ms1.proc } : State Unit) f =
             ctxWord abiReal ms1 f := by
@@ -231,7 +231,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
         show memSwitch.read64 _ = Memory.read64 M0 _
         rw [switch_read _ (by simp only [ms1, procW] at *; omega) (by simp only [ms1, procW] at *; omega)]
         exact read_keep _ (by simp only [ms1, procW] at *; omega) (by simp only [ms1, procW] at *; omega)
-      refine ⟨?_, ?_, fun f hf => ?_⟩
+      refine ⟨?_, ?_, fun f hf => ?_, h4⟩
       · rw [hctx .heapLimit trivial]; exact h1
       · rw [hctx .heapLimit trivial]; exact h2
       · obtain ⟨a1, a2, a3⟩ := h3 f hf

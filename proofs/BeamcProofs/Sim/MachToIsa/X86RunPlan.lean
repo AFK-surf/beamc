@@ -447,7 +447,7 @@ theorem apart_ctx {ms : State W} {g : CtxField} {bs : BitVec 64}
     (sep : Separated Arch.x86 mabi ms) (real : CtxReal mabi g)
     (lo : ms.stackLo.toNat ≤ bs.toNat) (hi : bs.toNat + 8 ≤ ms.stackTop.toNat) :
     Far bs (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff g)) := by
-  obtain ⟨wrap, -, stk⟩ := (sep.2.2 g real)
+  obtain ⟨wrap, -, stk⟩ := (sep.2.2.1 g real)
   have := ms.stackTop.isLt
   exact far_of_sep (by omega) (by omega) wrap
 

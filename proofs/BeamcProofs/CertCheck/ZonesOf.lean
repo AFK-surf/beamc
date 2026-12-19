@@ -66,7 +66,7 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
   alloc := allocZ abi s top
   stack_ctx := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, f, rf, l2, u2⟩
-    have := (sep.2.2 f rf).2.2
+    have := (sep.2.2.1 f rf).2.2
     unfold Region.Sep; unfold ctxA at l2 u2; omega
   stack_heap := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
@@ -76,7 +76,7 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
       unfold Region.Sep; omega
   ctx_heap := by
     rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
-    · have := (sep.2.2 f rf).2.1
+    · have := (sep.2.2.1 f rf).2.1
       unfold Region.Sep; unfold ctxA at l1 u1; omega
     · have := (osep a0 ha0).2.2.2 f rf
       unfold Region.Sep; unfold ctxA at l1 u1; omega
@@ -86,7 +86,7 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
     unfold Region.Sep; omega
   ctx_alloc := by
     rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, l2, u2⟩
-    have := (sep.2.2 f rf).2.1
+    have := (sep.2.2.1 f rf).2.1
     unfold Region.Sep; unfold ctxA at l1 u1; omega
   alloc_heap := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
