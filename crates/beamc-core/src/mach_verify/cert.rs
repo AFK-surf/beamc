@@ -1582,6 +1582,8 @@ fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
 /// (`ctx` implicit: the native thunk reads the pinned register), `CallRt MakeFun` naming a safepoint, and the next row
 /// right after the call, where `dst` is in `CRET` and every other value it locates survives the
 /// call (`CallSafe`: a root CSR or slot, or a stable immediate) where the moves read it from here.
+// Not yet called: MakeFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then MakeFun has no row and the certified build refuses it.
+#[allow(dead_code)]
 fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, free: &[ValId]) -> Result<(), u16> {
     let ci = callee as usize;
     if ci >= prog.functions.len() || !fx.ty_is(dst, ValType::Term) || free.len() > CTX_X_REG_COUNT {
@@ -1679,6 +1681,8 @@ fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, f
 /// `TailMfaRowOk`'s continuation): the arguments into `X(i)`, `A(1) ~ fun`, `A(2) = n`
 /// (`ctx` implicit: the native thunk reads the pinned register), `CallRt ApplyFun`, `CmpRI CRET, 0`, `Jcc Eq` to the
 /// propagation fragment, the frame left, `TailJmpInd CRET`.
+// Not yet called: TailCallFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then the certified build refuses it.
+#[allow(dead_code)]
 fn tail_fun_row(fx: &Fx, i: usize, fun: ValId, args: &[ValId]) -> Result<(), u16> {
     if !fx.ty_is(fun, ValType::Term) || args.len() > CTX_X_REG_COUNT {
         return Err(75);
@@ -1868,6 +1872,8 @@ pub(crate) fn lit_admitted(lits: &[LitNode], n: u32) -> u16 {
 /// `LeaSym d (Literal lit)` into a general register that is not pinned, and the next row right
 /// after it, where `dst` is in `d` and every other value it locates is where the moves put it
 /// from this row's location, not in `d`.
+// Not yet called: ConstLiteral's row: checked by `check_row` together with lifting reason 69 (#1895's second layer, on B3's LIT-VALUE); until then reason 69 refuses every literal address first.
+#[allow(dead_code)]
 fn lit_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, lit: u32) -> Result<(), u16> {
     if !fx.ty_is(dst, ValType::Term) {
         return Err(78);
@@ -1950,10 +1956,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
     if k < blk.instrs.len() {
         let ins = &blk.instrs[k];
         // `flowInstr`: values other than the row's destination live at the next row are live here.
-        let dst = match ins {
-            SsaInstr::MakeFun { dst, .. } | SsaInstr::ConstLiteral { dst, .. } => Some(*dst),
-            _ => const_dst(ins),
-        };
+        let dst = const_dst(ins);
         let r2 = match fx.row(i + 1) {
             Some(r2) => r2,
             None => return Err(45),
@@ -1975,8 +1978,6 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
         }
         match ins {
             SsaInstr::RedsCheck { .. } => reds_row(fx, i),
-            SsaInstr::MakeFun { dst, callee, free } => make_fun_row(fx, prog, i, *dst, callee.0, free),
-            SsaInstr::ConstLiteral { dst, lit } => lit_row(fx, prog, i, *dst, *lit),
             _ => silent_row(fx, i, ins),
         }
     } else {
@@ -2018,7 +2019,6 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
                 args,
             } => tail_mfa_row(fx, prog, i, *mod_atom, *fun_atom, args),
             SsaTerm::TailCallDirect { callee, args } => tail_direct_row(fx, prog, i, callee.0, args),
-            SsaTerm::TailCallFun { fun_val, args } => tail_fun_row(fx, i, *fun_val, args),
             _ => Err(50),
         }
     }
