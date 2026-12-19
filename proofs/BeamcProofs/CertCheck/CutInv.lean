@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.CutStart
 import BeamcProofs.CertCheck.SrcTrace
 import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
+import BeamcProofs.CertCheck.PendPin
 
 /-! # The cut walk invariant (LV, CUT-SWITCH `Checked.Inv`)
 
@@ -176,10 +177,13 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`, literals `lits`) of path `pi`:
 P1's `CohAtF` (the full `CohAt` of #1806, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
-hop), the src side reading the same `vn`, and the machine position (`TgtPc`, last). -/
+hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,
+BAR-RES-REPR, LV / P1), the src side reading the same `vn`, and the machine position (`TgtPc`,
+last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Std.Usize → Nat → Option (BitVec 64))
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
@@ -190,6 +194,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
       pin.sp pin.ctx (y.1, y.2.1) ∧
+    BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧
     TgtPc X pin ci σt y
 
@@ -199,15 +204,16 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
   ci.val = c ∧ Accepted X pi ci ar0 w0 ∧ PathTrace X pi ci tr ∧ i < tr.length ∧
     ∀ j < i, choiceAt tr j = π j
 
-/-- **The cut walk invariant**, for the run's prophecies `cm` / `ma` (per path). -/
+/-- **The cut walk invariant**, for the run's prophecies `cm` / `ma` / `pw` (per path). -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory) (c : Nat) (π : Nat → Nat) (i : Nat)
+    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Std.Usize → Nat → Option (BitVec 64)) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
-      InvBody X entryCsr pin c cm ma σs σt pi ci ar0 w0 y psT lits
+      InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits
 
 end BeamcProofs.CertCheck.CutWalk
