@@ -1839,7 +1839,7 @@ theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
     emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs emit_swap emit_nifStart
+    emit_initYregs emit_swap
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

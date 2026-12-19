@@ -4,8 +4,8 @@
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::resolves_to_bif;
 use super::{
-    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
-    ValType,
+    lift, verify, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef,
+    SsaTerm, ValId, ValType,
 };
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
@@ -1220,13 +1220,10 @@ fn assemble_program(
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
 /// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
-/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), `swap` 169 between two x registers
-/// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `nif_start` 179 with no
-/// operand (the `-nifs` stub check; its lifted `Prim NifStart [M, F, A]` row is `ADMITTED_PRIMS`'s,
-/// and the loaded branch's `TailCallApply` stays refused by `refused_block` until the dynamic-apply
-/// admission).
+/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
+/// (`LiftAdmit.specSwap`; a y operand waits for the frame family).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178, 179];
+pub const CERTIFIED_OPCODES: [u16; 20] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1305,7 +1302,6 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
 /// stay outside). The Y area is bounded by
 /// `NarrowStackY` (`ny <= 1024`).
-#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
@@ -1322,9 +1318,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             }
     } else if !narrow_args(&ins.args) {
         false
-    } else if ins.opcode == 179 {
-        // `nif_start`: no operand (`lift_nif_start`).
-        ins.args.len() == 0
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
         // `validate` already bounds call arities by 255, restated here for the narrow scope).
@@ -1532,7 +1525,32 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
+        SsaInstr::Prim {
+            dsts,
+            op,
+            args,
+            fail,
+        } => !nif_start_query(val_types, dsts, op, args, fail.is_some()),
         _ => false,
+    }
+}
+
+/// A `-nifs` stub's query `loaded = Prim NifStart [M, F, A]` (`lift_nif_start`): one `Bool`
+/// destination, three operands, no failure edge (`CoreToFullSsa.NifStartQuery`, the row
+/// `instrExt_nifStart_query` translates). Every other primitive row is refused in the certified
+/// build, the legacy `prim0 NifStart` marker included.
+fn nif_start_query(
+    val_types: &[ValType],
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    has_fail: bool,
+) -> bool {
+    if !matches!(op, PrimOp::NifStart) || has_fail || args.len() != 3 || dsts.len() != 1 {
+        false
+    } else {
+        let d = dsts[0].0 as usize;
+        d < val_types.len() && matches!(val_types[d], ValType::Bool)
     }
 }
 
@@ -2592,7 +2610,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, non-Term constant or primitive row other than a nif_start query in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -3242,9 +3260,6 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
-        // `nif_start` with no operand only.
-        assert!(narrow_instr(&ins(179, alloc::vec![])));
-        assert!(!narrow_instr(&ins(179, alloc::vec![BeamArg::Unsigned(0)])));
     }
 }
 
