@@ -589,4 +589,99 @@ theorem land_frameExitT {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl 
     · exact h1
   · rw [hri, h6, hst]; exact hctx
 
+/-- A call at an op ending the activation does not return `Goto` (`Ret` / `TailJmpFunc`: `Done`;
+`TailJmpInd`: refused by `one_op`). -/
+theorem call_endOp_not_goto {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) (he : CutWalk.EndOp c.op) {q : Usize}
+    (hr : c.r = .Ok (.Goto q)) : False := by
+  have e := c.eq
+  rw [hr] at e
+  generalize hop : c.op = op at e he
+  cases op <;> simp only [CutWalk.EndOp] at he
+  · exact absurd (BeamcProofs.RouteB.E2.one_op_ret e).1 (by simp)
+  · exact absurd (BeamcProofs.RouteB.E2.one_op_tailJmpFunc e).1 (by simp)
+  · unfold mach_verify.segprod.one_op at e
+    simp at e
+
+/-- **Nothing is absorbed at an op ending the activation**: an absorption from such a point to a
+call's entry is the identity. -/
+theorem absorb_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {x : SegprodTrace.Pt}
+    {op : beamc_core.mach.MachOp} (hx : mf.ops.val[x.1]? = some op) (he : CutWalk.EndOp op)
+    {y : SegprodTrace.Pt} (a : SegprodTrace.Absorb mf sigs atoms x y) : y = x := by
+  cases a with
+  | refl => rfl
+  | goto c0 hx0 hr0 _ _ _ =>
+    exfalso
+    have hp : c0.pos.val = x.1 := by rw [← hx0]; rfl
+    have hop : c0.op = op := by
+      have := c0.atOp
+      rw [hp, hx] at this
+      exact (Option.some.inj this).symm
+    exact call_endOp_not_goto c0 (hop ▸ he) hr0
+
+/-- After a `FrameExit` call `c`, the walk's next call `c'` (reached from `c`'s exit over
+absorbed ops) is at the op ending the activation: `EndOp c'.op`. -/
+theorem frameExit_next_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c c' : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) {e : SegprodTrace.Pt} (hx : e.1 = c.pos.val + 1)
+    (a : SegprodTrace.Absorb mf sigs atoms e c'.entry) : CutWalk.EndOp c'.op := by
+  obtain ⟨op, hop, he⟩ := frameExit_endOp c hr hc
+  have hy := absorb_endOp (hx ▸ hop) he a
+  have hp : c'.pos.val = c.pos.val + 1 := by
+    have := congrArg Prod.fst hy; simpa [SegprodTrace.Call.entry, hx] using this
+  have := c'.atOp
+  rw [hp, hop] at this
+  exact (Option.some.inj this) ▸ he
+
+/-- **The producer's register roles are one** (named premise, P4): every call in `W`'s table of
+segment `ci` sees the same `ri` (`segprod.rs`: `ri` is set once by `Prod::new` from the target and
+no primitive changes it, `SegprodTrace.Rest.ri`). Discharged where `W` is fixed from
+`produce_link`. -/
+def RiConst (W : CutWalk.SegCalls) (ci : Usize) : Prop :=
+  ∀ j j' c c', W.C ci j = some c → W.C ci j' = some c' → c'.pB.ri = c.pB.ri
+
+/-- **`land_local` for a `FrameExit 0` call** (`frameNop`: every register kept, `c.sp' = c.sp`). -/
+theorem land_frameExit0T {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64}
+    {pin : CutWalk.EntryPin}
+    (c c' : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) (hf0 : f.val = 0)
+    (hri : c'.pB.ri = c.pB.ri)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry)
+    (hctx : (st k).m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : (st k).m.regs c.pB.ri.sp.val = pin.sp + d.bv)
+    (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
+    (cont : ∀ n, (st (k + n + 1)).outcome = .running ∧
+      ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ (st (k + n + 1)).func = (st k).func ∧
+      (st (k + n + 1)).m.pc = c.pos.val + 1 ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.ctx.val = pin.ctx ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.sp.val = pin.sp + c.sp'.bv ∧
+      BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n + 1)) c.sp'.val ∧
+      ∃ op, mf.ops.val[c.pos.val + 1]? = some op ∧ CutWalk.EndOp op := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hd' : d = c.sp := hd
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  have hop := SegprodTrace.call_opAt c hfunN hpcN
+  obtain ⟨h1, h2, h4, hbv, h6⟩ := land_frameExit0 c hr hc hf0 (step (k + n)) hfunN hpcN
+  have inv' : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n)) c.sp.val := by
+    rw [hst]; exact hd' ▸ inv
+  refine ⟨n, fun j hj => ?_, by rw [h2, hst], h4, ?_, ?_,
+    SegprodTrace.call_enterInv_step c hr (step (k + n)) hop inv' (cont n),
+    frameExit_endOp c hr hc⟩
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+    · exact hn j hj
+    · exact h1
+  · rw [hri, h6, hst]; exact hctx
+  · rw [hri, h6, hst, hbv, ← hd']; exact hsp
+
 end BeamcProofs.CertCheck.SegprodLand
