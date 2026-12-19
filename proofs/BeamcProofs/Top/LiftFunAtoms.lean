@@ -89,7 +89,10 @@ theorem module_functions_atoms {mi : Usize} {m : beam.BeamModule} {modAtom : U32
         intro x mem
         rcases register_atoms registered x mem with old | fresh
         · exact inv x old
-        · exact .inr fresh
+        · first
+          | exact .inr fresh
+          | exact .inr (by simpa [alloc.vec.Vec.deref] using fresh)
+          | exact .inr (by simpa using fresh)
 
 private theorem branch_ok {α E : Type} (value : α) :
     core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok value : core.result.Result α E) =
