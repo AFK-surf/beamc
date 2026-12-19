@@ -422,13 +422,9 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 1] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 0] = [
     // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
     //   // PrimOp::IsFunctionArity (example row, not admitted)
-    // PrimOp::NifStart (RC): `beamrt_prim` answers it before anything else, with no allocation, no
-    // collection and no raise (`crates/beamrt/src/prim.rs:1690`-`1697`, `nif_loaded` :1651: the NIF
-    // table lookup `nif::lookup_export`); its value is `Runtime.nifLoaded` (TCB-ORACLE).
-    AdmittedPrim { code: 49, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
 ];
 
 /// Row `i` of `ADMITTED_PRIMS` (by value, as `rt_entry_at`).

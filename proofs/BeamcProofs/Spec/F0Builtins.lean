@@ -125,7 +125,6 @@ per-opcode differential classes, linked from R-RT-ROW-DATA); a primitive outside
 convention is at `ADMITTED_PRIMS`. -/
 def primAdmitted : List Nat := [
   -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
-  49, -- PrimOp::NifStart (RC)
 ]
 
 end BeamcProofs.Spec
