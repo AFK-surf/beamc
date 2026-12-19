@@ -1578,48 +1578,46 @@ theorem check_prologue_loop_spec {m : BeamModule} :
       obtain ⟨i2, hi2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       have next := add_one_val hi2
       have before := inv.1 rfl
-      by_cases efi : bi.opcode = beam.opcodes.OP_FUNC_INFO
-      · simp only [efi, ↓reduceIte] at hstep
+      have keep : ∀ (pl : Prologue bi), PrologueInv m.code.val i2.val false := fun pl =>
+        ⟨fun _ j hj x hx => by
+          rcases Nat.lt_or_ge j i.val with lt | ge
+          · exact before j lt x hx
+          · have : j = i.val := by omega
+            subst this; rw [hget] at hx; cases hx; exact pl,
+         fun e => absurd e (by decide)⟩
+      split at hstep
+      · -- `func_info`: done, with every earlier instruction a prologue one
+        rename_i efi
         have e := Result.ok_injective hstep
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         have fi : bi.opcode.val = 2 := by rw [efi, vfi]
-        exact ih i2 ok0 true (by omega) h
-          ⟨fun e => by cases e, fun _ => ⟨i.val, by omega, bi, hget, fi, before⟩⟩
-      · simp only [efi, ↓reduceIte] at hstep
-        by_cases hlab : bi.opcode = beam.opcodes.OP_LABEL
-        · simp only [hlab, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hstep
+        have inv' : PrologueInv m.code.val i2.val true :=
+          ⟨fun e => absurd e (by decide), fun _ => ⟨i.val, by omega, bi, hget, fi, before⟩⟩
+        exact ih i2 ok0 true (by omega) h inv'
+      · split at hstep
+        · split at hstep
+          · -- neither `label` nor `line`: the loop stops with `false`
+            have e := Result.ok_injective hstep
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            exfalso
+            unfold beam.validate.check_prologue_loop at h
+            split at h <;> simp_all
+          · -- `line`
+            rename_i hline
+            have e := Result.ok_injective hstep
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            have eqv : bi.opcode.val = beam.opcodes.OP_LINE.val := by simpa using hline
+            exact ih i2 ok0 false (by omega) h (keep (.inr (by rw [eqv, vline])))
+        · -- `label`
+          rename_i hlab
           have e := Result.ok_injective hstep
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl⟩ := e
-          have pl : Prologue bi := .inl (by rw [hlab, vlab])
-          refine ih i2 ok0 false (by omega) h ⟨fun _ j hj x hx => ?_, fun e => by cases e⟩
-          rcases Nat.lt_or_ge j i.val with lt | ge
-          · exact before j lt x hx
-          · have : j = i.val := by omega
-            subst this; rw [hget] at hx; cases hx; exact pl
-        · have nl : (bi.opcode != beam.opcodes.OP_LABEL) = true := by simpa using hlab
-          simp only [nl, ↓reduceIte] at hstep
-          by_cases hline : bi.opcode = beam.opcodes.OP_LINE
-          · simp only [hline, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hstep
-            have e := Result.ok_injective hstep
-            simp only [Prod.mk.injEq] at e
-            obtain ⟨rfl, rfl⟩ := e
-            have pl : Prologue bi := .inr (by rw [hline, vline])
-            refine ih i2 ok0 false (by omega) h ⟨fun _ j hj x hx => ?_, fun e => by cases e⟩
-            rcases Nat.lt_or_ge j i.val with lt | ge
-            · exact before j lt x hx
-            · have : j = i.val := by omega
-              subst this; rw [hget] at hx; cases hx; exact pl
-          · have nli : (bi.opcode != beam.opcodes.OP_LINE) = true := by simpa using hline
-            simp only [nli, ↓reduceIte] at hstep
-            have e := Result.ok_injective hstep
-            simp only [Prod.mk.injEq] at e
-            obtain ⟨rfl, rfl⟩ := e
-            -- a non-prologue instruction before any `func_info`: the loop stops with `false`
-            exfalso
-            unfold beam.validate.check_prologue_loop at h
-            split at h <;> simp at h
+          have eqv : bi.opcode.val = beam.opcodes.OP_LABEL.val := by simpa using hlab
+          exact ih i2 ok0 false (by omega) h (keep (.inl (by rw [eqv, vlab])))
 
 /-- **The module prologue of a decoded module** (`check_prologue`): an instruction that is
 neither `label`, `line` nor `func_info` has a `func_info` before it. -/
@@ -1655,13 +1653,20 @@ theorem check_instr_func_info_small {m : BeamModule} {defined : Slice Bool} {i :
       | (rw [bind_ok_iff] at h; obtain ⟨_, _, h⟩ := h)
       | split at h
       | dsimp only at h)
+    all_goals (try (exfalso; apply from_residual_ne_ok _ _ _; assumption; done))
+    all_goals (try (rename_i hres; exact absurd hres (from_residual_ne_ok _ _ _)))
+    all_goals (try (exfalso; simp only [ne_eq, from_residual_ne_ok, not_false_eq_true] at *; done))
+    all_goals (try (exfalso; simp_all [from_residual_ne_ok]; done))
+    all_goals (try (exfalso; rename_i hres _; exact from_residual_ne_ok _ _ _ hres))
     all_goals first
       | exact absurd h (from_residual_ne_ok _ _ _)
       | (rename_i hres; exact absurd hres (from_residual_ne_ok _ _ _))
+      | (exfalso; exact absurd ‹core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ _ _ = _›
+          (from_residual_ne_ok _ _ _))
       | (have e := Result.ok_injective h; cases e; done)
       | (simp_all; done)
       | (simp only [lift, Result.ok.injEq] at *; subst_vars; exact ⟨_, by assumption, by assumption⟩)
-      | (exfalso; simp_all [bne_iff_ne])
+      | (exfalso; simp_all [bne_iff_ne]; done)
   · rw [hins] at hins'
     cases Result.ok_injective hins'
     exact ⟨n, harg, small⟩
@@ -2174,7 +2179,7 @@ theorem proj_nifStart : ProjRefOk LiftAdmit.specNifStart := by
   have e : lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
     simp only [lowerInstruction, op179, args, lowerSingle]
   rw [e]
-  simp [lowerNifStart, hidx, hmod, hfi, fiArgs, hfa, arguments, small]
+  simp [lowerNifStart, hidx, hmod, hfi, fiArgs, hlink, hfa, arguments, small]
 
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
