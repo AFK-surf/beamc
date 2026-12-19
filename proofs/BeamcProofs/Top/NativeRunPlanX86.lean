@@ -1053,7 +1053,7 @@ theorem callXretGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
     · subst h4; simp
     · by_cases h0 : q = 0
       · subst h0; simp
-      · simp [Function.update_of_ne h4, Function.update_of_ne h0, h4, h0]
+      · simp [h4, h0]
   have retPc : (x₂.mem.read64 (x₂.r 4)).toNat = opAddrOf prog ms.func (ms.m.pc + 1) := by
     rw [mem₂, sp₂]
     simp only [m₁, callMState]
