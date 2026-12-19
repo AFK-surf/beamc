@@ -1,5 +1,7 @@
 import BeamcProofs.Top.LiftNifStart
 import BeamcProofs.Top.LiftB0BifCaught
+import BeamcProofs.Sim.BeamToSsa.LiftFiFields
+import Batteries.Tactic.OpenPrivate
 
 /-! # The placed `nif_start` site facts (NIFSTART-ADMIT, `NifStartSiteF0`)
 
@@ -11,10 +13,12 @@ namespace BeamcProofs.Top.LiftNifStartSite
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Spec
 open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open BeamcProofs.Top.LiftNifStart
+open private lowerSingle arguments lowerNifStart from BeamcProofs.Frontend.DecodeInstructions
 
 /-! ## The dispatch's growth, without a width bound -/
 
@@ -230,5 +234,61 @@ theorem offsets_findIdx (m : beam.BeamModule) {k pc : Nat} (at_ : (Frontend.inst
   have lt := offsets_strict m hk hj
   simp only [decide_eq_true_eq] at same
   omega
+
+/-! ## The placement's function header -/
+
+/-- Emission keeps the function header: a placement's `fi` is the prepared one (`LiftFiFields`, along
+the rest of the block, the block's finish, the rest of the schedule, and `lift_all`). -/
+theorem placement_fi {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
+    (site : LiftMixed.FramePlacement core s t) : site.state.fi = site.lifted.ready.fi := by
+  obtain ⟨_, _, blockOut, _, finish, _, _, _, suffix, _, _, remaining, last⟩ := site.emission
+  have f2 := LiftFiFields.emission_bounds remaining
+  have f3 : LiftFiFields.effectTable blockOut = LiftFiFields.effectTable finish.1 :=
+    LiftFiFields.Worker.lift_block_loop2.body site.lifted.input.atoms site.lifted.input.extra
+      site.lifted.input.m site.lifted.input.mc site.lifted.input.lits _ finish.1 finish.2 (.done (.Ok (), blockOut))
+      last
+  have f4 := LiftFiFields.function_bounds suffix
+  have f5 : LiftFiFields.effectTable site.lifted.emitted = LiftFiFields.effectTable site.lifted.ready :=
+    LiftFiFields.Worker.lift_all site.lifted.ready site.lifted.input _ site.lifted.liftAll
+  have chain := f5.symm.trans (f4.trans (f3.trans f2))
+  simp only [LiftFiFields.effectTable] at chain
+  exact chain.symm
+
+/-! ## The reference lowering of `nif_start` -/
+
+/-- **`nif_start` lowers to the stub of the nearest `func_info` before it**: the instruction's index
+at `pc`, the last `func_info` before it with operands `[atom, atom F, unsigned A]`, `F`'s atom id,
+the module's own atom, and `A ≤ 255` arguments. -/
+theorem lowered_nif_start_at {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {m f : Nat}
+    {args : List FullBeam.Src} (op : ins.opcode.val = 179) (noArgs : ins.args.val = [])
+    (h : Frontend.lowerInstruction ctx pc ins = some [.nifStart m f args]) :
+    ∃ (index : Nat) (info : beam.BeamInstr) (a0 funArg : U32) (arity : U64),
+      ctx.offsets.findIdx? (· = pc) = some index ∧
+      (ctx.module.code.val.take index).reverse.find? (·.opcode.val = 2) = some info ∧
+      info.args.val = [.Atom a0, .Atom funArg, .Unsigned arity] ∧
+      Frontend.atomId ctx.link ctx.module funArg.val = some f ∧ m = ctx.modAtom ∧
+      arity.val ≤ 255 ∧ args.length = arity.val := by
+  have e : Frontend.lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
+    simp only [Frontend.lowerInstruction, op, noArgs, lowerSingle]
+  rw [e, Option.map_eq_some_iff] at h
+  obtain ⟨i, hi, hi'⟩ := h
+  have iEq : i = .nifStart m f args := by simpa using hi'
+  subst iEq
+  unfold lowerNifStart at hi
+  simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff] at hi
+  obtain ⟨index, hindex, info, hinfo, hi⟩ := hi
+  split at hi
+  · rename_i a0 funArg arity hargs
+    try simp only [Option.bind_eq_some_iff] at hi
+    obtain ⟨funAtom, hfun, a, harg, hnif⟩ := hi
+    simp only [Option.some.injEq, FullBeam.Instr.nifStart.injEq] at hnif
+    obtain ⟨rfl, rfl, rfl⟩ := hnif
+    unfold arguments at harg
+    split at harg
+    · rename_i small
+      obtain rfl := Option.some.inj harg
+      exact ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, rfl, small, by simp⟩
+    · cases harg
+  · cases hi
 
 end BeamcProofs.Top.LiftNifStartSite
