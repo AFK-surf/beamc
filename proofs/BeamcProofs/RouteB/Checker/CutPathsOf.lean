@@ -71,9 +71,10 @@ theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.
     {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths) (good : ∀ ci, ci < X.segs.val.length → CutGood X.segs X.cert.cut ci) :
-    CutCompose.DeterminedOb (cutChecked X mabi paths M cutRank T B cm ma Exit) := by
+    CutCompose.DeterminedOb (cutChecked X mabi paths M cutRank T B cm ma pw Exit) := by
   intro c π i b p q hp hq ep eq hpb hqb
   obtain ⟨x1, c1, hx1, hs1, t1, po1, r1, rfl⟩ := (hP p).mp hp
   obtain ⟨x2, c2, hx2, hs2, t2, po2, r2, rfl⟩ := (hP q).mp hq
@@ -167,13 +168,14 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (lenM : ∀ p ∈ paths, p.shape.len < M) :
-    CutCompose.RankOb (cutChecked X mabi paths M (cutRankOf X) T B cm ma Exit) := by
+    CutCompose.RankOb (cutChecked X mabi paths M (cutRankOf X) T B cm ma pw Exit) := by
   intro p hp
   refine ⟨lenM p hp, fun hsrc => ?_⟩
   obtain ⟨x, ci, hx, hs, t, po, r, rfl⟩ := (hP p).mp hp
