@@ -73,7 +73,7 @@ def BarParts (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState)
   (∀ t ∈ (alloc.vec.Vec.deref terms).val, t ∈ (alloc.vec.Vec.deref res).val) ∧
   certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
     (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st2, cur2) ∧
-  ∃ (i : Std.Usize) (ss : opt_verify.seg.SymStep) (nres : Std.Usize) t0,
+  ∃ (i : Std.Usize) (ss : opt_verify.seg.SymStep) (nres : Std.Usize) (t0 : _),
     lift (UScalar.cast .Usize step) = ok i ∧
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice opt_verify.seg.SymStep)
       seg.steps i = ok ss ∧
