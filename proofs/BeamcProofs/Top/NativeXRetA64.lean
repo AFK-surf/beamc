@@ -230,4 +230,126 @@ theorem xretNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
       qrun qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
   exact ⟨2, ⟨u, world⟩, ex⟩
 
+/-- **`CallInd r` to `beamc_xret`** (`callXret`, E2-APPLYMFA-RESTATE; AArch64): `blr r` links `x30`
+to the next op and lands on the stub, whose `ldr x0, [x28, #X_REGS]; ret` loads `x_regs[0]` and
+returns to the next op: the same activation, SP and frames, `x0` the x register, `x30` the link. -/
+theorem callXretGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState A64St W} {ms : State W} {r : Std.U8} {n : Std.U32} {w : BitVec 32}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
+    (rel : A64Rel mabi prog ms t.cpu) (top : TopRetA64 mabi dep prog ms)
+    (facts : TopFactsA64 dep prog ms) (allStart : ∀ f k, start f k = true)
+    (flagless : (prog.consts ms.func).logicFlags = false ∧ (prog.consts ms.func).shiftFlags = false)
+    (hop : prog.opAt ms.func ms.m.pc = some (.CallInd r n)) (hrA : A64Reg r.val)
+    (hx : ms.m.regs r.val = prog.xret) (hnone : prog.funcAt prog.xret = none)
+    (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc)
+    (hc : CodeAt code t.cpu.pc [w]) (hd : decodeA64 w = some (.blr (r.bv.setWidth 5)))
+    (zone : A64PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 4))
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) = t.cpu.pc + 4)
+    (stub : XRetStubA64 code relocs costs mabi prog.xret.toNat) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hc zone next
+  have regs := rel.match_.2
+  obtain ⟨wl, imm, hcs, hdl, himm, xzone⟩ := stub
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (by omega)
+  have hv : x.rz (r.bv.setWidth 5) = ms.m.regs r.val := rel_reg regs hrA
+  -- `blr r`
+  let x₁ : A64St := a64Linked x (ms.m.regs r.val).toNat
+  have step0 : (a64LTS code).step x none x₁ := by
+    have h := a64_step (codeAt_head hc) hd (ExecA64.blr (s := x) (rn := r.bv.setWidth 5))
+    rw [hv] at h
+    convert h using 2
+    simp only [x₁, a64Linked, A64St.wz, if_neg (show (30 : Reg) ≠ 31 by decide)]
+    all_goals rfl
+  have step₀ : (a64LTSR code relocs).step x none x₁ := a64LTSR_step_of notExtern noReloc step0
+  have qp₀ := quietPointA64 (reds := reds) (abi := abi) quiet pcOf zone (s := x) (Nat.le_refl _)
+    (by omega) (codeAt_head hc) hd (by rintro t ⟨_, _, h, _⟩; cases h)
+  have pc₁ : x₁.pc = prog.xret.toNat := by simp only [x₁, a64Linked]; rw [hx]
+  -- `ldr x0, [x28, #X_REGS]`
+  let v := ctxWord mabi ms (.xReg 0)
+  let x₂ : A64St := { x₁ with pc := prog.xret.toNat + 4, x := Function.update x₁.x 0 v }
+  have hf₁ : fetch32 code x₁.pc = some wl := by rw [pc₁]; exact codeAt_head hcs
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.2 x₁.pc (by rw [pc₁]) (by rw [pc₁]; omega)
+  have h28 : x₁.rsp 28 = ms.proc.ctxAddr := by
+    simp only [A64St.rsp, show (28 : Reg) ≠ 31 by decide, ite_false, x₁, a64Linked]
+    rw [show (28 : Reg).toNat = 28 from rfl, Function.update_of_ne (by decide),
+      regs.tracked 28 (.inl ⟨by decide, by decide, by decide⟩)]
+    exact rel.ctx
+  have step₁ : (a64LTSR code relocs).step x₁ none x₂ := by
+    have e := ExecA64.ldStImm (s := x₁) (load := true) (rt := 0) (rn := 28) (off := imm)
+    have h := a64_step hf₁ hdl e
+    refine a64LTSR_step_of notExtern₁ noReloc₁ ?_
+    convert h using 1
+    simp only [A64St.transfer64, A64St.wz, A64St.adv, ite_true, show (0 : Reg) ≠ 31 by decide,
+      ite_false, h28, himm, x₂, v, pc₁]
+    simp only [x₁, a64Linked, ctxWord]
+    rw [regs.mem]; rfl
+  have qp₁ := quietPointA64 (reds := reds) (abi := abi) quiet pcOf xzone (s := x₁) (by rw [pc₁])
+    (by rw [pc₁]; omega) hf₁ hdl (by rintro t ⟨_, _, h, _⟩; cases h)
+  -- `ret`
+  have hf₂ : fetch32 code x₂.pc = some encode.aarch64.RET.bv := codeAt_head (codeAt_tail hcs)
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.2 x₂.pc (by simp [x₂]) (by simp [x₂])
+  have ra : prog.retAddr ms.func (ms.m.pc + 1) = BitVec.ofNat 64 (x.pc + 4) := by
+    rw [← next]; simp [opAddrOf]
+  have h30 : x₂.x 30 = prog.retAddr ms.func (ms.m.pc + 1) := by
+    simp only [x₂, x₁, a64Linked]
+    rw [Function.update_of_ne (by decide), Function.update_self, ra]
+  let x₃ : A64St := { x₂ with pc := (prog.retAddr ms.func (ms.m.pc + 1)).toNat }
+  have step₂ : (a64LTSR code relocs).step x₂ none x₃ := by
+    have h := a64_step hf₂ ret_spec (ExecA64.ret (s := x₂))
+    rw [h30] at h
+    exact a64LTSR_step_of notExtern₂ noReloc₂ h
+  have qp₂ := quietPointA64 (reds := reds) (abi := abi) quiet pcOf xzone (s := x₂) (by simp [x₂])
+    (by simp [x₂]) hf₂ ret_spec (by rintro t ⟨_, _, h, _⟩; cases h)
+  -- the machine side
+  let m₁ := a64CallM ms.m (prog.consts ms.func) (prog.retAddr ms.func (ms.m.pc + 1))
+  let m0 : MState := m₁.set Arch.a64.retReg v
+  let m' : MState := a64RetM m0 (prog.consts ms.func) (ms.m.pc + 1)
+  have room' : ms.stackLo.toNat + Arch.a64.raPush ≤ (ms.m.regs Arch.a64.spReg).toNat := by
+    have := rel.stackLo; simpa [Arch.a64] using this
+  have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms [] { ms with m := m' } :=
+    MachEvStep.callXret running hop hx hnone room' (a64CallM_post ms.m _ _) (a64RetM_post m0 _ _)
+  have regs1 : RegsRel m₁ x₁ := by
+    have := a64CallM_rel (env := prog.consts ms.func) (ra := BitVec.ofNat 64 (x.pc + 4))
+      (ms.m.regs r.val).toNat regs flagless
+    simp only [m₁, x₁, a64Linked, ra]; exact this
+  have regs0 : RegsRel m0 { x₁ with x := Function.update x₁.x 0 v } :=
+    rel_write_keep regs1 (d := 0) (.inl ⟨by decide, by decide, by decide⟩) v
+  have regs2 : RegsRel m' x₃ := a64RetM_rel (ms.m.pc + 1) _ regs0 flagless
+  have keep : ∀ q, q ≠ 0 → q ≠ 30 → m'.regs q = ms.m.regs q := fun q h0 h30 => by
+    simp only [m', m0, m₁, a64RetM, a64CallM, MState.set, Arch.a64]
+    rw [Function.update_of_ne h0, Function.update_of_ne h30]
+  have sp2 : m'.regs 31 = ms.m.regs 31 := keep 31 (by decide) (by decide)
+  have rel2 : A64Rel mabi prog { ms with m := m' } x₃ := by
+    refine ⟨⟨?_, regs2⟩, ?_, ?_, ?_, ?_⟩
+    · show (prog.retAddr ms.func (ms.m.pc + 1)).toNat = opAddrOf prog ms.func (ms.m.pc + 1)
+      rfl
+    · show m'.regs 28 = ms.proc.ctxAddr
+      rw [keep 28 (by decide) (by decide)]; exact rel.ctx
+    · show ms.stackLo.toNat ≤ (m'.regs 31).toNat
+      rw [sp2]; exact rel.stackLo
+    · show (m'.regs 31).toNat ≤ ms.stackTop.toNat
+      rw [sp2]; exact rel.stackTop
+    · have h := rel.sep
+      have hwc : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := rfl
+      unfold Separated at h ⊢
+      rw [hwc]
+      refine ⟨?_, h.2.1, h.2.2⟩
+      show (m'.regs 26).toNat ≤ _
+      rw [keep 26 (by decide) (by decide)]; exact h.1
+  have top2 : TopRetA64 mabi dep prog { ms with m := m' } := top.keepSp sp2 depth
+  have facts2 : TopFactsA64 dep prog { ms with m := m' } := facts.keep (by show prog.consts ms.func = _; exact facts.1.symm) sp2 depth
+  have block : A64Block code relocs costs mabi prog ret dep start ⟨x₃, world⟩ { ms with m := m' } [] :=
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
+  have ex := exit_of_quiet (runtime := runtime)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
+      (Block := A64Block code relocs costs mabi prog ret dep start)
+      (.succ qp₀ step₀ (.succ qp₁ step₁ (QuietN.zero (I := a64LTSR code relocs) (abi := abi)
+        (reds := reds) (costs := costs) x₂))) qp₂ step₂ (k := 1) (by omega)
+      (RelSeg.cons edge (.nil _)) rfl world block
+  exact ⟨2, ⟨x₂, world⟩, ex⟩
+
 end BeamcProofs.Top
