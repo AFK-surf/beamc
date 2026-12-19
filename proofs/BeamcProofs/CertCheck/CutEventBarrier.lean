@@ -24,6 +24,8 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.EventBarrier
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.RouteB.Checker.MachInv
 
 variable {World : Type}
 
