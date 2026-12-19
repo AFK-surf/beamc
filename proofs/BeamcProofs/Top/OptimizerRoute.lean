@@ -58,11 +58,14 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
       (∃ code, CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some code) ∧
       (∃ code, CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some code)
   /-- [O] `OPT-FOLD` kind (a): K2 rows 1–4 (`opt_fold` on the lift output, prune / merge / dce
-  of the fold cleanup). A literal row also carries the callee premise of OPEN row
-  `NO-APPLY-FACT-NOT-THREADED`. -/
+  of the fold cleanup). -/
   fold : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
       OptFold.StaticInput contract execution.begun external
+  /-- [O] `NO-APPLY-FACT-NOT-THREADED` (Top half): under the contract no export of the lifted
+  program is named `erlang:apply/2,3` in the runtime's atom table. The stages read it on their own
+  inputs (`Fold.ExportsWithin`: no pass adds an export name). -/
+  callees : Fold.ExportsNotApplyUnder contract p
   /-- [O] `OPT-INLINE-KEYS` kind (b): inline changed nothing (`.unchanged` mode). The changed-output
   theorems `InlineRefinement.semantic_refinement` / `InlineResolve.semantic_refinement` keep the
   open premise `cover`. -/
@@ -113,7 +116,7 @@ theorem OptimizerStaticRoute.refines {World : Type} {runtime : Runtime World}
       route.stagesLink withStats execution
     exact ⟨OptimizerPrefix.StaticInput.mk folded inlined prepared foldLowered inlineLowered
       prepareLowered (route.inlineKeys withStats execution) (route.fold withStats execution)
-      (route.inlineTco withStats execution) (route.specialize withStats execution)
+      route.callees (route.inlineTco withStats execution) (route.specialize withStats execution)
       (route.rounds withStats execution) (route.finish withStats execution)⟩
   have run := VerifiedOptimizerRun.of_optimize_program_plain_static route.valid ran route.before
     route.after route.outside checked
