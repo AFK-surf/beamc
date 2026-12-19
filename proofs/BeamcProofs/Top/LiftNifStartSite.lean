@@ -31,7 +31,7 @@ theorem new_val_loose {state after : FnLift} {ty : ssa.ValType} {id : ssa.ValId}
   obtain ⟨last, minusOne, run⟩ := (bind_eq_ok _ _ _).mp run
   simp only [lift, bind_ok] at run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  exact ⟨fields, push_ok _ _ _ pushed⟩
+  exact ⟨fields, BeamcProofs.Ssa.push_ok _ _ _ pushed⟩
 
 theorem emit_loose {state after : FnLift} {instruction : ssa.SsaInstr}
     (run : FnLift.emit state instruction = ok after) :
@@ -77,7 +77,7 @@ theorem new_block_loose {before fresh : FnLift} {t : U32} (run : FnLift.new_bloc
   · rw [UScalar.cast_val_eq]
     exact Nat.mod_le _ _
   · show blocks.val.length = _
-    rw [push_ok _ _ _ pushed, List.length_append, List.length_singleton]
+    rw [BeamcProofs.Ssa.push_ok _ _ _ pushed, List.length_append, List.length_singleton]
 
 theorem terminate_loose {state out : FnLift} {term : ssa.SsaTerm} {current : U32}
     (run : FnLift.terminate state term = ok out) (active : state.cur = some current)
@@ -190,7 +190,7 @@ theorem lift_nif_start_grows {state after : FnLift} {input : LiftInput} {idx : U
 /-- The last element before `b` that satisfies `p` is what `find?` reads off the reversed prefix. -/
 theorem find_reverse_take {α : Type} (l : List α) (p : α → Bool) {i k : Nat} (hi : i < l.length)
     (hk : i + 1 + k ≤ l.length) (hp : p l[i] = true)
-    (none : ∀ j (hj : j < l.length), i < j → j < i + 1 + k → p l[j] = false) :
+    (clear : ∀ j (hj : j < l.length), i < j → j < i + 1 + k → p l[j] = false) :
     (l.take (i + 1 + k)).reverse.find? p = some l[i] := by
   rw [List.take_add, List.take_add_one, List.getElem?_eq_getElem hi, Option.toList_some,
     List.reverse_append, List.reverse_append, List.find?_append, List.find?_append]
@@ -201,7 +201,7 @@ theorem find_reverse_take {α : Type} (l : List α) (p : α → Bool) {i k : Nat
     obtain ⟨j, hj, rfl⟩ := hx
     simp only [List.length_take, List.length_drop] at hj
     simp only [List.getElem_take, List.getElem_drop]
-    have := none (i + 1 + j) (by omega) (by omega) (by omega)
+    have := clear (i + 1 + j) (by omega) (by omega) (by omega)
     simp [this]
   rw [hnone]
   simp [hp]

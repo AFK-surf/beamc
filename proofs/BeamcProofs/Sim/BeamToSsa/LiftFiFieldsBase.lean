@@ -79,7 +79,7 @@ def stackLoopFields (out : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.Fun
     (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool))) :
     EffectTable :=
   match out with
-  | (_, base, _, _, _, _, starts, ends, labels, _, _, _, _, _, _, _, _, _, _) => (starts, ends, labels, base)
+  | (_, _, fi, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) => fi
 
 def flowTable (cursor : α → EffectTable) (done : β → EffectTable) :
     ControlFlow α β → EffectTable

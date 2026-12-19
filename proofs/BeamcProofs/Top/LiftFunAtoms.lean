@@ -42,7 +42,7 @@ theorem register_atoms {m : beam.BeamModule} {mi start header stop : Usize}
 
 /-- What `module_functions` appends: rows of module `mi` named through its atom map. -/
 def BuiltAtoms (mi : Nat) (m : beam.BeamModule) (atoms : List U32) (tab : ssa.program.Tables)
-    (out : core.result.Result (alloc.vec.Vec U32) CompileError × ssa.program.Tables) : Prop :=
+    (out : core.result.Result (alloc.vec.Vec U32) beamc_core.CompileError × ssa.program.Tables) : Prop :=
   match out.1 with
   | .Ok _ => ∀ info ∈ out.2.funcs.val, info ∈ tab.funcs.val ∨ NewRow mi m atoms info
   | .Err _ => True
@@ -182,7 +182,7 @@ theorem module_tables_atoms {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTab
       obtain ⟨hmi, bmEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbm
       have atModule : prog.modules.val[mi.val]? = some bm := by
         rw [List.getElem?_eq_getElem hmi, bmEq]
-      have appended := push_ok _ _ _ pushed
+      have appended := BeamcProofs.Ssa.push_ok _ _ _ pushed
       have counted := BeamcProofs.Ssa.add1_ok _ _ advanced
       refine ⟨by simp [appended, size, counted], ?_⟩
       intro info mem
@@ -201,6 +201,7 @@ theorem module_tables_atoms {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTab
 /-- **The name atom of every prepared row.** Row `info` of module `k` was registered from the
 `func_info` at `info.info_idx`, whose name operand `x` the module's final atom map sends to
 `info.fun_atom`. -/
+set_option maxHeartbeats 1600000 in
 theorem prepared_fun_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
     {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ info ∈ plan.ctx.funcs.val, ∃ (k : Nat) (m : beam.BeamModule),
