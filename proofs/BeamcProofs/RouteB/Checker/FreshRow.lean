@@ -3,7 +3,7 @@ import BeamcProofs.RouteB.Checker.WexpandRows
 /-!
 # `FRESH-EFFECT`: the `Fresh` row of `wexpand` (V2)
 
-`WexpandSide`'s `RowSem IsFresh` (`WexpandRows.lean`) asks: a `Fresh k` node, which `row` keeps as
+`WexpandSideAt`'s `RowSem IsFresh` (`WexpandRows.lean`) asks: a `Fresh k` node, which `row` keeps as
 its own word, has a word that represents its value-layer meaning. The word is `E.fresh k`
 (`PathVal.fresh`); the meaning is `V.fresh k` (`denote` of `absArena`'s `.fresh k`). So the row is
 exactly the **effect correspondence** `FreshEffect T E V`: for every `Fresh` key of the arena that
@@ -81,10 +81,19 @@ theorem freshEffect_of_srcFreshNone {T : Arena} {E : WEnv} {V : BeamcProofs.SsaS
   rw [h k.val] at hv
   cases hv
 
-/-- **`WexpandSide`'s `Fresh` row on a run of the cut route.** -/
+/-- **`WexpandSideAt`'s `Fresh` row on a run of the cut route.** -/
 theorem rowSem_fresh_of_run {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
     {ρ : Nat → BitVec 64} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
     {lits : certcheck_word.Lits} {epoch : U32} : @RowSem T E V ρ lits epoch IsFresh :=
   rowSem_fresh_of hp (freshEffect_of_srcFreshNone h)
+
+/-- **A run's `WexpandSideAt` from its other three side facts** (WEXPAND-SIDE-AT): on the cut route
+the `Fresh` row is `rowSem_fresh_of_run`, so only LITC, LOAD and NOOVF stay owed. -/
+theorem wexpandSideAt_of_run {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : Arena} {lits : certcheck_word.Lits} {ep : U32}
+    (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
+    (litc : @RowSem T E V ρ lits ep IsLitC) (load : @RowSem T E V ρ lits ep IsLoadOp)
+    (novf : @NoOvfSem T E ρ lits) : WexpandSideAt f V E ρ T lits ep :=
+  ⟨litc, rowSem_fresh_of_run hp h, load, novf⟩
 
 end BeamcProofs.RouteB.Cut.Wexpand

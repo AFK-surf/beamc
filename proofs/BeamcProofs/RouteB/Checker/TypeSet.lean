@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.WordSays
+import BeamcProofs.RouteB.Checker.VlkLive
 import BeamcProofs.Sim.ReprRules.TypeShape
 
 /-! # `type_set_rule` (rule 9, `W_TYPE_SET`, B3)
@@ -1111,7 +1112,8 @@ def BinaryRuleSound : Prop :=
     (w : U32) (holds : Bool) (ep : U32),
     (code = 8#u16 ∨ code = 9#u16) →
     certcheck_mach.path_check.type_set_rule ar l code w holds ep = ok (true, ar') →
-    Grows ar' T → T.overflow = false → PathVal (wArena T) E ρ → E.epoch = ep.val →
+    Grows ar' T → T.overflow = false → BeamcProofs.RouteB.Cut.Word.ArenaWF T →
+    PathVal (wArena T) E ρ → E.epoch = ep.val →
     BeamcProofs.RouteB.Cut.Word.LitsTrue ρ l →
     Grows ar ar' ∧
     (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) ∧
@@ -1224,6 +1226,47 @@ theorem kept_none' {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2
     · rw [if_neg e3] at h; exact (kept_rej h).elim
   · rw [if_neg e2] at h; exact (kept_rej h).elim
 
+/-- One guard on an accepted run: the guard returned `true`. -/
+theorem kept_leaf_true {α β : Type} {K : Result Bool} {X : Result (Bool × α × β)} {y : α × β} {z : α × β}
+    (h : (do let b1 ← K; if b1 then X else ok (false, y)) = ok (true, z)) : K = ok true := by
+  obtain ⟨b1, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1
+  · simp at h
+  · exact hk
+
+/-- `kept_strip`'s shape on an accepted run: the guard (`value_leaves_kept`) returned `true`. -/
+theorem kept_true {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then (if c3 then ok (false, y) else
+      (do let b1 ← K; if b1 then X else ok (false, y))) else
+      (do let b1 ← K; if b1 then X' else ok (false, y))) = ok (true, z)) : K = ok true := by
+  by_cases e1 : c1
+  · rw [if_pos e1] at h; simp at h
+  rw [if_neg e1] at h
+  by_cases e2 : c2
+  · rw [if_pos e2] at h
+    by_cases e3 : c3
+    · rw [if_pos e3] at h; simp at h
+    · rw [if_neg e3] at h; exact kept_leaf_true h
+  · rw [if_neg e2] at h; exact kept_leaf_true h
+
+/-- `kept_strip'`'s shape on an accepted run: the guard returned `true`. -/
+theorem kept_true' {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then
+      (do let b1 ← K; if b1 then X' else ok (false, y)) else
+      (if c3 then ok (false, y) else (do let b1 ← K; if b1 then X else ok (false, y)))) =
+        ok (true, z)) : K = ok true := by
+  by_cases e1 : c1
+  · rw [if_pos e1] at h; simp at h
+  rw [if_neg e1] at h
+  by_cases e2 : c2
+  · rw [if_pos e2] at h; exact kept_leaf_true h
+  · rw [if_neg e2] at h
+    by_cases e3 : c3
+    · rw [if_pos e3] at h; simp at h
+    · rw [if_neg e3] at h; exact kept_leaf_true h
+
 /-- Past `word_rule`'s `value_leaves_kept` guards on an accepted run (`h : … = ok (true, …)`). -/
 syntax "kept_ok " ident ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max : tactic
 macro_rules
@@ -1252,7 +1295,7 @@ theorem typeSetRun_of {T : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {ρ : Nat
 
 /-- `RuleSound` for one run under a per-run premise `X ar' E ρ`, taken under the same binders and
 run invariants as `RuleSound`: it constrains only the run at hand, never every arena / env. -/
-def RuleSoundIf (r : Std.U16)
+def RuleSoundIf (Side : SideT) (r : Std.U16)
     (X : BeamcCore.Opt.ssa_sym.sym.Arena → WEnv → (Nat → BitVec 64) → Prop) : Prop :=
   ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
     (pre : certcheck_word.Lits) (cond lit : Std.U32) (holds pol : Bool) (ep : Std.U32)
@@ -1270,6 +1313,8 @@ def RuleSoundIf (r : Std.U16)
     LitTrue ρ lit.val pol →
     (E.valNode cond.val).isSome →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
+    ArenaWF ar' →
+    Side f V E ρ ar' ps.lits ep → Side f V E ρ ar' pre ep →
     X ar' E ρ →
     CondIs E cond.val holds
 
@@ -1297,13 +1342,13 @@ theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 20
 
 set_option maxHeartbeats 3000000 in
 /-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
-header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. Modulo `WexpandSoundThm`
-(open, WEXPAND-ADD-LIVE). -/
-theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm)
-    (hside : Wexpand.WexpandSide) (hbinS : Wexpand.BinaryRuleSound) :
-    RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
-  obtain ⟨small, -, -, -, -⟩ := hside f V E ρ ar' pre ep hov hp hep vs hpre
+header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. Given `WexpandSoundThm`
+(`Wexpand.wexpandSoundThm`). -/
+theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm Side)
+    (hbinS : Wexpand.BinaryRuleSound) :
+    RuleSoundIf Side certcheck_word.W_TYPE_SET TypeSetRun := by
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf hsP hsQ hrun
+  have small := hawf.2
   obtain ⟨lo, top, hyo, hol⟩ := hrun
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
@@ -1321,6 +1366,16 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hvk : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true := by
+      first
+      | exact kept_true h
+      | exact kept_true' h
+      | exact absurd (kept_none h) (by simp)
+      | exact absurd (kept_none' h) (by simp)
+      | (change (ite _ _ _) = _ at h
+         first
+         | exact kept_true h
+         | exact kept_true' h)
     kept_ok h ar2 a b wa wb
     have hb2 := second_opnd hwb
     have g12 := second_grows hb2
@@ -1343,7 +1398,7 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
             BeamcProofs.SsaSym.typeTestVal i1.val va = some bb → bb = holds := by
         by_cases hb8 : i1 = 8#u16 ∨ i1 = 9#u16
         · obtain ⟨g2, hl2, hv2⟩ := hbinS ar' ar2 ar' E ρ all2 i1 wa holds ep hb8 hts
-            (Wexpand.Grows.refl _) hov hp hep hlt2
+            (Wexpand.Grows.refl _) hov hawf hp hep hlt2
           exact ⟨g2, hl2, hv2 hview⟩
         obtain ⟨imms, subs, hshape, g2, hlive, htrue, hfalse⟩ :=
           Wexpand.type_set_words hp small hov hlt2 (not_or.mp hb8) hts (Wexpand.Grows.refl _)
@@ -1409,8 +1464,15 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
       have la := lane_of vs fa hva
       have o2 := no_ovf_back g2.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 (hlive hll2) va hva
+      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits hawf hsP
+      have hb0 : b.val = BeamcProofs.SsaSym.NONE := by
+        rcases hcase with ⟨e, -⟩ | ⟨-, vb, -, he⟩
+        · exact e
+        · exact absurd (evalOpX_tt (by omega) (by omega) he).1 (by simp)
+      have lv := vlkLive E ar' ar2 a b wa wb cond.val hvk g2.1 hawf
+        (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 (hlive hll2)
+        (fun e => absurd (wb_none hb2 hb0) e)
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 lv.1 va hva
       rw [la] at ra
       simp only [LaneRepr] at ra
       have hcode : op.val - 100 = i1.val := by omega
@@ -1490,22 +1552,23 @@ theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm
 /-! ## Dispatch with the per-run premise (P3, #1663 chain) -/
 
 /-- A rule sound for every run is sound under any per-run premise. -/
-theorem RuleSound.toIf {r : Std.U16} {X : BeamcCore.Opt.ssa_sym.sym.Arena → WEnv → (Nat → BitVec 64) → Prop}
-    (h : RuleSound r) : RuleSoundIf r X :=
-  fun ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 _ =>
-    h ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
+theorem RuleSound.toIf {Side : SideT} {r : Std.U16}
+    {X : BeamcCore.Opt.ssa_sym.sym.Arena → WEnv → (Nat → BitVec 64) → Prop}
+    (h : RuleSound Side r) : RuleSoundIf Side r X :=
+  fun ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 _ =>
+    h ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
 
 /-- **`word_rule_sound_of` under `TypeSetRun`**: every code's `RuleSoundIf … TypeSetRun`, from the
 eight codes' `RuleSound` and `W_TYPE_SET`'s `RuleSoundIf` (`rule_sound_W_TYPE_SET`). `TypeSetRun`
 (`ViewAgreesYoung` / `ViewAgreesOld` of the run's `WEnv`) is a named premise of the decision
 obligation, discharged where the run's `WEnv` is built (V2 / L1), as for `RowSem IsLoadOp`. -/
-theorem word_rule_sound_ofIf
-    (s1 : RuleSound certcheck_word.W_TERM_ADD) (s6 : RuleSound certcheck_word.W_I64_CMP)
-    (s11 : RuleSound certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound certcheck_word.W_UNBOX)
-    (s20 : RuleSound certcheck_word.W_TERM_ORDER) (s23 : RuleSound certcheck_word.W_I64_ARITH)
-    (s26 : RuleSound certcheck_word.W_HDR_ARITY)
-    (s27 : RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun)
-    (s28 : RuleSound certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSoundIf r TypeSetRun := by
+theorem word_rule_sound_ofIf {Side : SideT}
+    (s1 : RuleSound Side certcheck_word.W_TERM_ADD) (s6 : RuleSound Side certcheck_word.W_I64_CMP)
+    (s11 : RuleSound Side certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound Side certcheck_word.W_UNBOX)
+    (s20 : RuleSound Side certcheck_word.W_TERM_ORDER) (s23 : RuleSound Side certcheck_word.W_I64_ARITH)
+    (s26 : RuleSound Side certcheck_word.W_HDR_ARITY)
+    (s27 : RuleSoundIf Side certcheck_word.W_TYPE_SET TypeSetRun)
+    (s28 : RuleSound Side certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSoundIf Side r TypeSetRun := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
