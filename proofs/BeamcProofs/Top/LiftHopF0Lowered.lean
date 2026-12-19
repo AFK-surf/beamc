@@ -476,7 +476,6 @@ theorem lowers_swap : LowersOk LiftAdmit.specSwap := by
   obtain ⟨_, _, la, lb, _, _, _, rfl⟩ := lowered_swap op lowered
   exact ⟨_, rfl, .data _ .swap⟩
 
-/-- **The `lowers` field of every entry.** -/
 /-- `nif_start` with no operand lowers to one `nifStart` (of the function it opens,
 `Frontend.lowerNifStart`). -/
 theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
@@ -514,6 +513,7 @@ theorem lowers_nifStart : LowersOk LiftAdmit.specNifStart := by
     obtain ⟨m, f, a, rfl⟩ := lowered_nif_start op shape ref
   exact ⟨_, rfl, .nifStart _ _ _⟩
 
+/-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
