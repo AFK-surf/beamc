@@ -4,8 +4,8 @@
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::resolves_to_bif;
 use super::{
-    lift, verify, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef,
-    SsaTerm, ValId, ValType,
+    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
+    ValType,
 };
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
@@ -1525,32 +1525,11 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
-        SsaInstr::Prim {
-            dsts,
-            op,
-            args,
-            fail,
-        } => !nif_start_query(val_types, dsts, op, args, fail.is_some()),
+        // A primitive row (`Prim`): none in the certified build until `nif_start` (179) is
+        // admitted with its query row (NIFSTART-ADMIT; `LiftHopF0Reference.refFunctionExt_of_rows`
+        // reads this).
+        SsaInstr::Prim { .. } => true,
         _ => false,
-    }
-}
-
-/// A `-nifs` stub's query `loaded = Prim NifStart [M, F, A]` (`lift_nif_start`): one `Bool`
-/// destination, three operands, no failure edge (`CoreToFullSsa.NifStartQuery`, the row
-/// `instrExt_nifStart_query` translates). Every other primitive row is refused in the certified
-/// build, the legacy `prim0 NifStart` marker included.
-fn nif_start_query(
-    val_types: &[ValType],
-    dsts: &[ValId],
-    op: &PrimOp,
-    args: &[ValId],
-    has_fail: bool,
-) -> bool {
-    if !matches!(op, PrimOp::NifStart) || has_fail || args.len() != 3 || dsts.len() != 1 {
-        false
-    } else {
-        let d = dsts[0].0 as usize;
-        d < val_types.len() && matches!(val_types[d], ValType::Bool)
     }
 }
 
@@ -2610,7 +2589,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send, non-Term constant or primitive row other than a nif_start query in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, non-Term constant or primitive row in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {

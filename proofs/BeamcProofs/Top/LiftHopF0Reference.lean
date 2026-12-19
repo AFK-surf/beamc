@@ -66,6 +66,12 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
     f.val_types.val[d.val]? = some .Term
 
+/-- No function keeps a primitive row (`check_narrow`'s `refused_instr`, until NIFSTART-ADMIT admits
+the `nif_start` query row and this becomes `CoreToFullSsa.NifStartQuery`). -/
+def NoPrimRows (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+    BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val
+
 /-- Every module literal's constant (`ConstLiteral`, the lift of `move {literal, i}`) writes a
 `Term` value of a literal the program's link resolves. -/
 def LiteralsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
@@ -85,7 +91,7 @@ compaction it is `CoreToFullSsa.program`'s (`programExt_eq_program_of_noRaise`).
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
-    LiteralsLinked core →
+    LiteralsLinked core → NoPrimRows core →
     ∀ f ∈ core.functions.val, CoreToFullSsa.RefFunctionExt (CoreToFullSsa.programLink core real.funTable) f
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -116,7 +122,9 @@ theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term)
     (literals : ∀ b ∈ f.blocks.val, ∀ d id, BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
-      f.val_types.val[d.val]? = some .Term ∧ (link.literal id.val).isSome) :
+      f.val_types.val[d.val]? = some .Term ∧ (link.literal id.val).isSome)
+    (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
     CoreToFullSsa.RefFunctionExt link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
@@ -135,10 +143,7 @@ theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       cases exc
       · trivial
       · simp only [LiftF0Compact.F0Emit] at emit
-    case Prim d op args exc =>
-      -- NIFSTART-LINK: `RefInstr link f (.Prim d .NifStart [m, f, a] none)` is C3's NifStart link
-      -- (`instrExt_nifStart_query`, OPT_IN_LINK_OPEN NifStart; Draft 12-19 12:00). Open until then.
-      sorry
+    case Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1
@@ -160,7 +165,7 @@ theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls makeFuns typed literals f member
+  intro core real shapes direct calls makeFuns typed literals noPrim f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain rfl : plan = real.plan := by
@@ -179,7 +184,7 @@ theorem referenceF0 : ReferenceF0 := by
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunctionExt_of_rows (verify_code_of_function verified) rows (direct f member)
-    (calls f member) (makeFuns f member) (typed f member) (literals f member)
+    (calls f member) (makeFuns f member) (typed f member) (literals f member) (noPrim f member)
 
 end LiftHopGeneric
 
