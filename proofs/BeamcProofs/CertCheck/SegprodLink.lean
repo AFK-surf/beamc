@@ -174,7 +174,13 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (simp at hx; done)
     | (cases Result.ok_injective hx
        dsimp only
-       exact ⟨fun q hq => (by cases hq), fun k ws hk => (by cases hk <;> trivial)⟩)
+       -- the `?` Break leaf: `from_residual` of a `Result Never _` is never `Ok`
+       exact ⟨fun q hq => (by first
+                | exact absurd hq (from_residual_ne ‹_› _)
+                | cases hq),
+              fun k ws hk => (by first
+                | exact absurd hk (from_residual_ne ‹_› _)
+                | (cases hk <;> trivial))⟩)
 
 set_option maxHeartbeats 1000000 in
 /-- **`call_ind`** (#1771: `CallInd` through the resolver): an error with the producer unchanged,
