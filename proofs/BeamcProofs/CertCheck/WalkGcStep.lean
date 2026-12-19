@@ -81,13 +81,9 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
   node a GC-stable node of the new state reaches is live;
 * the new epoch's memory is `R'.mem` and holds each carried word at its address;
 * the regions; the path literals across the collection. -/
-def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
-    (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
-  Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
-    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
+@[reducible] def GcMachAt (Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv' : BeamcProofs.Sim.HeapView)
+    (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
+    (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop :=
     ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
       EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
@@ -113,6 +109,35 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
         (collectEnv (wArena ar2) E0 ρ φ fv live') (collectVal (wArena ar2) E0 ρ φ fv) st' ∧
       (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val) ∧
       BeamcProofs.CertCheck.LiveWalk.LitsRL live' ar2 lits
+
+/-- `GcMach`'s premises on the base's valuation (`GcMachAt` its conclusion). -/
+def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
+    (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
+  Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
+    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
+
+/-- **`GcMach` for a pinned valuation**: `GcMach` with the base's valuation also agreeing with
+the composer's pins (`Pinned pin`). A collecting barrier needs it: a `Fresh` result's returned
+word is its pin, which no other coherent valuation of the base fixes (BAR-GC-MACH). -/
+def GcMachPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
+    (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
+  Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → Pinned pin ar1.nodes.val.length ρ → E.memAt = ma → OpqFree E →
+    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
+
+/-- `GcMach` gives `GcMachPin` for every pin. -/
+theorem GcMach.toPin {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads} {hv hv' : BeamcProofs.Sim.HeapView}
+    {ma : Nat → Option BeamcProofs.Sim.Memory} {lits : certcheck_word.Lits} {roots saved : Slice Loc} {ar1 : Arena}
+    {st1 : MState} {ar2 : Arena} {st' : MState} (h : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st')
+    (pin : Nat → Option (BitVec 64)) : GcMachPin Zn Zn' R R' hv hv' ma pin lits roots saved ar1 st1 ar2 st' :=
+  fun fa ba rb E ρ φ hc _ ema opq cv lt ll vw => h fa ba rb E ρ φ hc ema opq cv lt ll vw
 
 /-- The new heap region after the heap register read `st4` (E2-ROOM), in the collection's zones
 `Zn'` (the machine's after it). -/
