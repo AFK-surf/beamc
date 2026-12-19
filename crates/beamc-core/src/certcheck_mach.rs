@@ -3735,7 +3735,8 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_NO_CERT, CUT_NO_SEGMENTS,
+    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_MAX_FUNCS, CUT_NO_CERT,
+    CUT_NO_SEGMENTS,
 };
 
 mod path_check {
@@ -4237,6 +4238,20 @@ mod path_check {
     /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
     /// (CUT-NO-LITERAL-LEA).
     pub const CUT_LITERAL_LEA: u8 = 73;
+    /// Refusal code of `check_program_cut` when the program header is not the lowered program's:
+    /// a selected function's id or arity is not its source function's (the strict route's reason
+    /// 52), or the program has `CUT_MAX_FUNCS` functions or more.
+    pub const CUT_HEADER: u8 = 75;
+    /// Refusal code of `check_program_cut` when an export names a function out of range or calls
+    /// it with an arity other than its entry block's parameter count (the strict route's reason 68,
+    /// ENTRY-LINK).
+    pub const CUT_EXPORT_ARITY: u8 = 76;
+    /// `check_program_cut` refuses programs of this many functions or more (`CUT_HEADER`): the
+    /// first function id reserved for the native runtime thunks
+    /// (`abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID`), so no program function id is a
+    /// thunk's (the asserted equality below keeps the two together).
+    pub const CUT_MAX_FUNCS: usize = 4294967271;
+    const _: () = assert!(CUT_MAX_FUNCS == crate::abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID as usize);
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
@@ -4291,7 +4306,8 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
+    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
+    /// `CUT_EXPORT_ARITY`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
         target: crate::Target,
@@ -4320,6 +4336,10 @@ mod path_check {
         if bad < n {
             return (bad, CUT_ABI);
         }
+        let hdr = cut_header(low, mach);
+        if hdr.1 != VALID {
+            return hdr;
+        }
         let mut fi = 0;
         let mut code = VALID;
         while fi < n && code == VALID {
@@ -4329,6 +4349,57 @@ mod path_check {
             }
         }
         (fi, code)
+    }
+
+    /// `check_program_cut`'s program header checks, all fail-closed: fewer than `CUT_MAX_FUNCS`
+    /// functions; each selected function has its source function's id and arity (`CUT_HEADER`);
+    /// each export names a function of the program and has its entry block's parameter count as
+    /// arity (`CUT_EXPORT_ARITY`). `(fi, code)` of the first refusal, `(0, VALID)` when all hold.
+    pub fn cut_header(low: &crate::lower_rt::LowProgram, mach: &crate::mach::PhysMachProgram) -> (usize, u8) {
+        let n = mach.functions.len();
+        if n >= CUT_MAX_FUNCS {
+            return (0, CUT_HEADER);
+        }
+        let mut fi = 0;
+        let mut ok = true;
+        while fi < n && fi < low.functions.len() && ok {
+            ok = cut_header_fn_ok(&low.functions[fi].ssa, &mach.functions[fi]);
+            if ok {
+                fi += 1;
+            }
+        }
+        if !ok {
+            return (fi, CUT_HEADER);
+        }
+        let mut e = 0;
+        let mut at = 0;
+        let mut good = true;
+        while e < low.exports.len() && good {
+            let (_, _, a, fid) = low.exports[e];
+            at = fid.0 as usize;
+            good = export_arity_ok(low, n, at, a);
+            e += 1;
+        }
+        if good {
+            (0, VALID)
+        } else {
+            (at, CUT_EXPORT_ARITY)
+        }
+    }
+
+    /// An export of arity `a` naming function `k` of the `n`: `k` is in range and `a` is the
+    /// entry block's parameter count of its source function.
+    pub fn export_arity_ok(low: &crate::lower_rt::LowProgram, n: usize, k: usize, a: u32) -> bool {
+        if k < n && k < low.functions.len() {
+            a as usize == entry_params(&low.functions[k].ssa)
+        } else {
+            false
+        }
+    }
+
+    /// The selected function `mf` has its source function `f`'s id and arity.
+    pub fn cut_header_fn_ok(f: &SsaFunction, mf: &crate::mach::PhysMachFunction) -> bool {
+        mf.id == f.id && mf.arity == f.arity
     }
 
     /// The number of parameters of `f`'s entry block (0 without blocks).
@@ -8743,6 +8814,77 @@ mod cut_tests {
         // The same arity on both sides gets past the check (and stops later: no certificate).
         mach.functions[0].nparams = 0;
         assert_ne!(check_program_cut(&low, crate::Target::LinuxX86_64, &mach, &[]).1, CUT_ABI);
+    }
+
+    /// One lowered function of arity 0 whose entry block takes `nparams` parameters, as the
+    /// selected program `one_fn_mach` (id 0, arity 0) expects.
+    fn one_fn_low(nparams: usize) -> crate::lower_rt::LowProgram {
+        use crate::ssa::{BlockId, CallConv, FuncId as SFuncId, SsaBlock, SsaFunction, SsaTerm, ValId, ValType};
+        let mut params = Vec::new();
+        let mut i = 0;
+        while i < nparams {
+            params.push(ValId(i as u32));
+            i += 1;
+        }
+        let ssa = SsaFunction {
+            id: SFuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock { id: BlockId(0), params, instrs: Vec::new(), term: SsaTerm::Unreachable }],
+            val_types: alloc::vec![ValType::Term; nparams],
+        };
+        crate::lower_rt::LowProgram {
+            atom_table: Vec::new(),
+            functions: alloc::vec![crate::lower_rt::LowFunction { ssa, safepoints: Vec::new() }],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+
+    /// The program header checks (`cut_header`, before any function is checked): a selected
+    /// function's id or arity other than its source's is `CUT_HEADER`; an export out of range or
+    /// of an arity other than its function's entry parameter count is `CUT_EXPORT_ARITY`.
+    #[test]
+    fn program_header_is_the_lowered_programs() {
+        let t = crate::Target::LinuxX86_64;
+        let low = one_fn_low(0);
+        assert_eq!(path_check::cut_header(&low, &one_fn_mach()), (0, crate::opt_verify::VALID));
+        // The header holds, so the check stops later (no certificate).
+        let past = check_program_cut(&low, t, &one_fn_mach(), &[]).1;
+        assert!(past != CUT_HEADER && past != CUT_EXPORT_ARITY);
+
+        let mut mach = one_fn_mach();
+        mach.functions[0].id = FuncId(1);
+        assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
+
+        let mut mach = one_fn_mach();
+        mach.functions[0].arity = 1;
+        assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
+
+        let mut bad_arity = one_fn_low(0);
+        bad_arity.exports.push((0, 1, 1, crate::ssa::FuncId(0)));
+        assert_eq!(check_program_cut(&bad_arity, t, &one_fn_mach(), &[]), (0, CUT_EXPORT_ARITY));
+
+        let mut out_of_range = one_fn_low(0);
+        out_of_range.exports.push((0, 1, 0, crate::ssa::FuncId(1)));
+        assert_eq!(check_program_cut(&out_of_range, t, &one_fn_mach(), &[]), (1, CUT_EXPORT_ARITY));
+
+        let mut good = one_fn_low(0);
+        good.exports.push((0, 1, 0, crate::ssa::FuncId(0)));
+        assert_eq!(path_check::cut_header(&good, &one_fn_mach()), (0, crate::opt_verify::VALID));
+    }
+
+    /// The function count bound: `CUT_MAX_FUNCS` is `u32::MAX - 24`, and the header check
+    /// refuses at it (a program that large cannot be built here; the bound is checked on its own).
+    #[test]
+    fn function_count_bound() {
+        assert_eq!(CUT_MAX_FUNCS as u64, u32::MAX as u64 - 24);
     }
 
     /// The certificate's cut labels must be the producer's exactly and in order; the second

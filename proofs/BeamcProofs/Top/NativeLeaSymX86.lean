@@ -13,7 +13,8 @@ that address, the instruction is the op's `MachStep` (`x86_leaSym_block`), and `
 turns the run into a lane to the step's exit (as `envOp_plan` does for the other env ops).
 
 A literal's `LeaSym` (`X86Pc32` data relocation, ISA-DATA-RELOC) is not run here; the narrow
-certified build refuses it (E1's projection, a premise of the field's assembly).
+certified build refuses it (E1's projection on the strict route, `CUT_LITERAL_LEA` on CUT-SWITCH:
+`Top/NoLiteralLeaCut.lean`; a premise of the field's assembly).
 -/
 
 namespace BeamcProofs.Top

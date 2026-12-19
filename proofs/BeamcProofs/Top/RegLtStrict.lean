@@ -23,6 +23,7 @@ program whose functions are the selected program's ops is below 16 (check 66). -
 theorem regLt_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    (linear : cutSwitch mode = false)
     (x86 : target = .LinuxX86_64) {P : BeamcProofs.Sim.MachEv.Prog}
     (hfuncs : P.funcs = st.mach.functions.val.map (·.ops.val)) :
     ∀ f k r, (∃ n, P.opAt f k = some (.CallInd r n)) ∨ P.opAt f k = some (.TailJmpInd r) →
@@ -40,7 +41,7 @@ theorem regLt_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {targe
   | some mf =>
     have hg : f < st.mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
     have hops : mf.ops.val[k]? = some op := by simpa [hf] using hat
-    obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert
+    obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert linear
     obtain ⟨-, -, -, acc⟩ := check_program_strict_ok strict
     obtain ⟨j, hj⟩ := usize_of_lt hg
     subst hj
