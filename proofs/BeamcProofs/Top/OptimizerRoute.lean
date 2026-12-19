@@ -16,6 +16,7 @@ Because of (b), the route cannot be taken for a production run in which one of t
 changes reachable code. See the interface-mismatch list in the PR.
 -/
 import BeamcProofs.Top.Obligations
+import BeamcProofs.Top.LiftedNoApply
 import BeamcProofs.Sim.EndToEnd.OptimizerStatic
 
 namespace BeamcProofs.Top
@@ -62,10 +63,14 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
   fold : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
       OptFold.StaticInput contract execution.begun external
-  /-- [O] `NO-APPLY-FACT-NOT-THREADED` (Top half): under the contract no export of the lifted
-  program is named `erlang:apply/2,3` in the runtime's atom table. The stages read it on their own
-  inputs (`Fold.ExportsWithin`: no pass adds an export name). -/
-  callees : Fold.ExportsNotApplyUnder contract p
+  /-- [O] `OPT-IN-LINK` (Front K): the optimizer's input is the lifter's output. With `pinned` it
+  gives the stages' callee fact (`LiftedNoApply.exportsNotApplyUnder`: no export of `p` is named
+  `erlang:apply/2,3`; each stage reads it on its own input through `Fold.ExportsWithin`). -/
+  lifted : ∃ beam, BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok p)
+  /-- [O] `OPT-CONTRACT` (Front K): the contract pins the runtime's atom names to the lifted
+  program's atom table (`Fold.BuiltinReturns`). -/
+  pinned : ∀ {World : Type} (runtime : Runtime World), contract runtime →
+    runtime.atomNames = p.atom_table.val
   /-- [O] `OPT-INLINE-KEYS` kind (b): inline changed nothing (`.unchanged` mode). The changed-output
   theorems `InlineRefinement.semantic_refinement` / `InlineResolve.semantic_refinement` keep the
   open premise `cover`. -/
@@ -111,12 +116,15 @@ theorem OptimizerStaticRoute.refines {World : Type} {runtime : Runtime World}
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan q stats,
         Nonempty (OptimizerPrefix.StaticInput route.contract execution external) := by
+    obtain ⟨_, lifts⟩ := route.lifted
+    have callees : Fold.ExportsNotApplyUnder route.contract p :=
+      LiftedNoApply.exportsNotApplyUnder lifts (fun runtime valid => route.pinned runtime valid)
     intro stats withStats execution
     obtain ⟨⟨folded, foldLowered⟩, ⟨inlined, inlineLowered⟩, ⟨prepared, prepareLowered⟩⟩ :=
       route.stagesLink withStats execution
     exact ⟨OptimizerPrefix.StaticInput.mk folded inlined prepared foldLowered inlineLowered
       prepareLowered (route.inlineKeys withStats execution) (route.fold withStats execution)
-      route.callees (route.inlineTco withStats execution) (route.specialize withStats execution)
+      callees (route.inlineTco withStats execution) (route.specialize withStats execution)
       (route.rounds withStats execution) (route.finish withStats execution)⟩
   have run := VerifiedOptimizerRun.of_optimize_program_plain_static route.valid ran route.before
     route.after route.outside checked

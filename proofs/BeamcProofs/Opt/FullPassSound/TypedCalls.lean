@@ -91,10 +91,10 @@ def DynamicTailsBoxed (core : ssa.SsaProgram) : Prop :=
   ∀ {i : Nat} {f : ssa.SsaFunction}, core.functions.val[i]? = some f →
     ∀ blk ∈ f.blocks.val, ∀ m n xs, blk.term = .TailCallBif m n xs → f.ret_types.val = [.Term]
 
-/-- **Named premise (OPEN row `NO-APPLY-FACT-NOT-THREADED`, owner G7).** A builtin tail call of F1 code is
-not `erlang:apply/2,3` to the runtime: the runtime would unwrap it into an arbitrary export or local
-fun, outside the typed frames. Discharge: the certified checker refuses an `erlang:apply/2,3` builtin
-call (`refused_block` `apply_bif`: tail since `26f15fdff`, non-tail `cf634aafc`), so a checked program's `TailCallBif` keys are not apply. -/
+/-- **Named premise.** A builtin tail call of F1 code is not `erlang:apply/2,3` to the runtime: the
+runtime would unwrap it into an arbitrary export or local fun, outside the typed frames. Discharged by
+`Top.LiftedNoApply.f1TailBifsNotApply` for a narrow-checked program whose atom table the runtime
+names (the narrow check refuses an `erlang:apply/2,3` builtin tail call, `noApplyBif_of_narrow`). -/
 def F1TailBifsNotApply (core : ssa.SsaProgram) (runtime : Runtime World) : Prop :=
   ∀ {i : Nat} {f : ssa.SsaFunction}, core.functions.val[i]? = some f →
     ∀ blk ∈ f.blocks.val, ∀ m n xs, blk.term = .TailCallBif m n xs →
