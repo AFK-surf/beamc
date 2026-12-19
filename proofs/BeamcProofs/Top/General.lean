@@ -82,7 +82,8 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
   ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
 
 /-- **`LINK-DATA`** (`TCB-LINK`'s named clause, formerly row `TCB-LINK-DATA`; layout only): the linker
-places each literal symbol of the object at the load address of this object's input data section
+places each data symbol of the object (`beamc_lit_n` and the two literal-area symbols,
+`Image.isDataSym`) at the load address of this object's input data section
 plus the symbol's offset (`obj.dataSyms`, read from the written object). Only the `some` half: a
 name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` is not tied to the
 compiled image: the driver's entry glue moves rodata symbols (OPEN `LIT-SYMS-POST-GLUE`). That the object at that place represents the literal's value is not trusted: the
