@@ -79,7 +79,11 @@ theorem viewMem_of_envSteps {W : Type} {arch : MachEv.Arch} {prog : MachEv.Prog}
 /-- **`TYPESET-RUN` on a run.** The machine run starts at `s0` with `Init` and keeps the writable
 bytes (`MachEv.reach_mem`'s premise `w`); the walk's environment starts with `ViewMem` and moves by
 `EnvStep`, opening epochs only at states of the run. Then every environment of the walk meets
-`TypeSetRun`. -/
+`TypeSetRun`. What the composition supplies: `h0` and the `EnvStep` chain (the walk carrying
+`ViewMem`, DERIVE-VIEW-AGREE, LV; the barrier opening, P1), and `w`, which is `MachEv.reach_mem`'s
+existing premise, not a new one: for the certified narrow build `F0/NarrowWK.narrow_stepWritesKeep`
+gives it for every reachable state; the cut route's composition takes the same `w` it already
+passes to `reach_mem` for `OffInMem`. -/
 theorem typeSetRun_of_run {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
     {tbl : MachEv.AbiTable W} {runtime : BeamcProofs.Spec.Runtime W} {f : Nat} {s0 : MachEv.State W}
     (init : MachEv.Init arch abi prog f s0)
