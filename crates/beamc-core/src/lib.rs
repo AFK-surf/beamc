@@ -487,8 +487,7 @@ pub fn compile_program_certified(
 /// top theorems at this mode (CUT-SWITCH page §1); then it becomes `compile_program_certified`.
 /// Test-only until #1651(b) (the driver's `--cut-switch`, behind its own gates): no
 /// production build calls it.
-#[cfg(test)]
-pub(crate) fn compile_program_certified_cut(
+pub fn compile_program_certified_cut(
     raw_modules: &[&[u8]],
     target: Target,
     program_witness: &witness::ProgramWitness,

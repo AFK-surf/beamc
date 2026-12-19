@@ -1883,6 +1883,15 @@ pub fn set_certified_build(on: bool) {
     CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static CUT_SWITCH_M: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// MEASUREMENT ONLY (CUT-RT-EVIDENCE): not a certified build.
+pub fn set_cut_switch(on: bool) {
+    CUT_SWITCH_M.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn cut_switch() -> bool {
+    CUT_SWITCH_M.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn certified_build() -> bool {
     CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }

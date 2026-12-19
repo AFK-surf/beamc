@@ -270,6 +270,10 @@ fn main() {
                 beamc_driver::set_certified_build(true);
                 i += 1;
             }
+            "--cut-switch" => {
+                beamc_driver::pipeline::set_cut_switch(true);
+                i += 1;
+            }
             "--no-opt" => {
                 use_oracle = false;
                 i += 1;
@@ -1079,6 +1083,17 @@ fn main() {
                     let _ = std::fs::remove_dir_all(dir);
                     fail(e)
                 });
+            }
+            if let Some(dir) = std::env::var_os("MEASURE_KEEP_DIR") {
+                let dir = PathBuf::from(dir);
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::copy(&obj, dir.join("program.o"));
+                for r in &link_opts.runtime_libs {
+                    let _ = std::fs::copy(r, dir.join("libbeamrt.a"));
+                }
+                if let Ok((cmd, _, _)) = beamc_driver::link::configured_command(&link_opts, &link_config) {
+                    let _ = std::fs::write(dir.join("link-cmd.txt"), format!("{cmd:?}\n"));
+                }
             }
             let linked = link_with_config(&link_opts, &link_config);
             // The object is only the linker's input: never leave it next to the executable.

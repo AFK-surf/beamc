@@ -684,7 +684,30 @@ fn compile_certified(
         ProgramWitness::default()
     };
     t.mark("certified.witness");
-    let mut program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let mut program = if pipeline::cut_switch() {
+        let mut witness = witness;
+        let (low, mach) = beamc_core::certified_selection(&inputs, target, &witness)?;
+        let (certs, why) = beamc_oracle::cut_cert::cut_certs_any(&low, &mach);
+        if let Some((i, Some(reason))) = why.iter().enumerate().find(|(_, w)| w.is_some()) {
+            let f = &mach.functions[i];
+            let name = |a: u32| mach.atom_table.get(a as usize).map(|s| s.as_str()).unwrap_or("?");
+            return Err(CompileError::new(
+                "cut_cert",
+                format!(
+                    "--cut-switch: no Route B certificate for {}:{}/{} ({reason}); {} of {} functions lack one",
+                    name(f.mod_atom),
+                    name(f.fun_atom),
+                    f.arity,
+                    why.iter().filter(|w| w.is_some()).count(),
+                    why.len()
+                ),
+            ));
+        }
+        witness.cut_certs = certs;
+        beamc_core::compile_program_certified_cut(&inputs, target, &witness)?
+    } else {
+        beamc_core::compile_program_certified(&inputs, target, &witness)?
+    };
     t.mark("certified.compile_program");
     if defer_on_load {
         otp_boot::mark_otp_boot_empty(&mut program)?;

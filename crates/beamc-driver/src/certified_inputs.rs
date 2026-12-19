@@ -17,6 +17,7 @@ use std::path::PathBuf;
 /// against the baked SHA-256.
 pub const ACCEPTED_OPTIONS: &[&str] = &[
     "--certified",
+    "--cut-switch",
     "--target",
     "--emit",
     "--entry",

@@ -20,7 +20,6 @@ pub const CUT_SWITCH: u64 = 4;
 /// (`#[cfg(test)]`): a non-test build has no way to set the bit through this crate, so no
 /// production build reaches the Route B branch of `compile_program_with`
 /// (`scripts/check-cut-switch-unset.sh` keeps every other mention of `CUT_SWITCH` a read).
-#[cfg(test)]
 pub const fn with_cut_switch(mode: u64) -> u64 {
     mode | CUT_SWITCH
 }

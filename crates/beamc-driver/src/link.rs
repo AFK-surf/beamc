@@ -499,7 +499,7 @@ pub fn linker_command<T: Into<BuildTarget> + Copy>(
 /// The link command, the implicit inputs it reads (WASI startup and libraries), and whether
 /// its program is a C driver that picks the linker it runs itself (`Linker::Cc`, `CcLld`,
 /// `Clang` without an `--ld-path=`).
-fn configured_command<T: Into<BuildTarget> + Copy>(
+pub fn configured_command<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
 ) -> Result<(Command, Vec<PathBuf>, bool), String> {
