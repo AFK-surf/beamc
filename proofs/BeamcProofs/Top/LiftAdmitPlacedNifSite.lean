@@ -165,4 +165,9 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   · rw [hlen, fiEq, arityVal]
   · rw [fiEq, arityVal]; omega
 
+/-- **`nif_start` (179) at a placement, with only the loaded branch open** (NIFSTART-ADMIT, K2 #1773):
+the site facts are `nifStartSiteF0`. -/
+theorem placed_nifStart_of_loaded (loaded : NifStartLoadedF0) : PlacedOk LiftAdmit.specNifStart :=
+  placed_nifStart loaded nifStartSiteF0
+
 end BeamcProofs.Top.LiftF0Sites
