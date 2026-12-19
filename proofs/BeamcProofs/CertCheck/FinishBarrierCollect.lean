@@ -23,7 +23,8 @@ registers as the call returns them. Every register of `st'`:
 A collection keeps no pin (`cohAt_collect`), as at a `Gc` step: the composer re-pins.
 
 Named premises: `BarGcPrem` (the machine's half at the boundary's states: 8-byte root slots,
-`CSR-HOME-STABLE`, `GcMach`; P3's `gcMach_of_site` produces `GcMach` for a collecting barrier),
+`CSR-HOME-STABLE`, `GcMach` at the state after the barrier: not `gcMach_of_site`'s, which stops at
+`reg_keeps`' registers; a barrier variant adds the result registers, **BAR-GC-MACH**),
 `nnv` (the arena gains no value node; as `cohAt_applyGc`) and `sorted` (`FINISH-BARRIER-SORTED`,
 `finish_barrier_spec`'s premise).
 -/
@@ -95,8 +96,13 @@ theorem gcBoundary_some (R : Reads) {ar ar2 : Arena} {st st2 : MState}
 
 /-- **The machine's half of a collecting barrier**, at the boundary's states (`BoundaryOut`) and
 the state after the barrier `(ar', st')`: the barrier's memory roots are 8 bytes wide, the CSR
-home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMach` (P3's
-`gcMach_of_site` from the barrier's `GcSite`), with the registers as the call returns them. -/
+home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMach`, with the registers as
+the call returns them (**BAR-GC-MACH**, open). `gcMach_of_site` does not produce it: it concludes
+`GcMach` at `apply_gc`'s collected state, whose registers come only from `reg_keeps`, and `GcSite`
+speaks only of roots. A barrier variant adds, per result register, that the returned word is `fv` of
+its node (for a `Fresh` result: its pin, the word `cohAt_grow_pin` gave it) and, for a paired `Val`,
+that it is live and represents the paired source value in `hv'` (the pairing fact and the barrier's
+`RowSat`; the collecting form of `cohAt_finishBarrier_nc`'s `pairRepr`). -/
 def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
     (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment) (step : U32) (ar : Arena) (st : MState)
@@ -118,7 +124,10 @@ set_option maxHeartbeats 6000000 in
 * `termsRes`: the term facts it appends are results (`term_subset`);
 * `prem`: the machine's half (`BarGcPrem`).
 
-Pins are dropped, as at every collection. -/
+Pins are dropped, as at every collection. A `Fresh` result's word after the barrier is its pin
+(`hfv`: a non-value node keeps its word across the collection), so the pin `cohAt_grow_pin` gave it
+must be the word the call returns **after** the collection, a prophecy of the run like `cm` / `ma`:
+this theorem relies on it through `BarGcPrem`. -/
 theorem cohAt_finishBarrier_c (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
