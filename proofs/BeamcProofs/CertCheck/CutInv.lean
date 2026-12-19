@@ -146,11 +146,19 @@ structure SegCalls where
   arF : BeamcCore.Opt.ssa_sym.sym.Arena
   C : Std.Usize → Nat → Option (BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms)
 
+/-- The ops that end the activation (`Ret`, a tail jump): the only ops after a `FrameExit`
+(`segprod.rs` `ends_after_exit`), where `Unent` need not hold (the CSRs were restored, `entered`
+stays set). -/
+def EndOp : beamc_core.mach.MachOp → Prop
+  | .Ret | .TailJmpFunc _ | .TailJmpInd _ => True
+  | _ => False
+
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut
 `Label`, a non-splitting `Jmp`, a `Goto`-returning call), the call that produced the walk's
 current step `y`, at the producer's stack offset `d`; the pinned SP / `ctx` hold the entry words
-moved by `d` (`PinInv`), and `d` is related to `entered` both ways (`EnterInv`, `Unent`). The
+moved by `d` (`PinInv`), and `d` is related to `entered` both ways (`EnterInv`, `Unent`, except
+at the op that ends the activation after a `FrameExit`, `EndOp`). The
 segments are the producer's (`segprod.produce` on the function's ops) by `cutChecked`'s
 premise. -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
@@ -163,7 +171,7 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
-    BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val
+    (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op)
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier
 pairs of `psT`, the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its

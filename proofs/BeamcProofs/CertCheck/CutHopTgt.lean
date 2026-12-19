@@ -195,12 +195,12 @@ def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry →
     σt.m.regs c.pB.ri.ctx.val = pin.ctx → σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv →
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val →
-    BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val →
+    (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op) →
     c.exit = some e →
     σt'.func = X.func ∧ σt'.m.pc = e.1 ∧
       σt'.m.regs c'.pB.ri.ctx.val = pin.ctx ∧ σt'.m.regs c'.pB.ri.sp.val = pin.sp + e.2.bv ∧
       BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt' e.2.val ∧
-      BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt' e.2.val
+      (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt' e.2.val ∨ EndOp c'.op)
 
 /-- **The walk's next step after a macro step** (`MoveSel`, part of `HopSel`'s `E`, for the
 producer's table `W` of segment `ci`: at `E k` the walk's next step is not one the current call
