@@ -310,17 +310,17 @@ theorem loc_clone (l : opt_verify.seg.Loc) : opt_verify.seg.Loc.Insts.CoreCloneC
       core.clone.impls.CloneU8.clone, lift] <;> rfl
 
 theorem loop0_spec {results : Slice U32} {stp : opt_verify.seg.SymStep}
-    {sk : opt_verify.seg.StepKind} {nx : U32} {ws : alloc.vec.Vec SegWrite} {k : Usize}
-    (h : certcheck_mach.finish_barrier_loop0 results stp (alloc.vec.Vec.new _) 0#usize 0#usize true =
-      ok (sk, nx, ws, k, true)) :
-    sk = stp.kind ∧ nx = stp.next ∧ BindInv stp results ws.val k.val stp.writes.val.length := by
+    {ws : alloc.vec.Vec SegWrite} {k : Usize}
+    (h : certcheck_mach.finish_barrier_loop0 results stp.writes (alloc.vec.Vec.new _) 0#usize 0#usize true =
+      ok (ws, k, true)) :
+    BindInv stp results ws.val k.val stp.writes.val.length := by
   unfold certcheck_mach.finish_barrier_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec SegWrite × Usize × Usize × Bool) =>
-      certcheck_mach.finish_barrier_loop0.body results stp x.1 x.2.1 x.2.2.1 x.2.2.2)
+      certcheck_mach.finish_barrier_loop0.body results stp.writes x.1 x.2.1 x.2.2.1 x.2.2.2)
     (fun x => x.2.2.2 = true → BindInv stp results x.1.val x.2.1.val x.2.2.1.val)
-    (fun y => y.2.2.2.2 = true →
-      y.1 = stp.kind ∧ y.2.1 = stp.next ∧ BindInv stp results y.2.2.1.val y.2.2.2.1.val stp.writes.val.length)
+    (fun (y : alloc.vec.Vec SegWrite × Usize × Bool) => y.2.2 = true →
+      BindInv stp results y.1.val y.2.1.val stp.writes.val.length)
     ?_ ?_ _ _ ?_ h rfl
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, i2, ok2⟩ I step hok2
     dsimp only at I hok2 ⊢
@@ -394,7 +394,7 @@ theorem loop0_spec {results : Slice U32} {stp : opt_verify.seg.SymStep}
         simp at e
     · have e := Result.ok_injective step
       simp at e
-  · rintro ⟨ws1, k1, i1, ok1⟩ ⟨sk1, nx1, ws2, k2, ok2⟩ I step hok2
+  · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, ok2⟩ I step hok2
     dsimp only at I hok2 ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
     dsimp only at step
@@ -407,17 +407,17 @@ theorem loop0_spec {results : Slice U32} {stp : opt_verify.seg.SymStep}
         simp at e
       · have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-        obtain ⟨-, -, -, -, rfl⟩ := e
+        obtain ⟨-, -, rfl⟩ := e
         simp_all
     · rename_i hge
       have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e
+      obtain ⟨rfl, rfl, rfl⟩ := e
       obtain ⟨len, li, hlk, all⟩ := I hok2
       have : i1.val = stp.writes.val.length := by
         have : ¬ i1.val < stp.writes.val.length := by simpa [alloc.vec.Vec.len] using hge
         omega
-      exact ⟨rfl, rfl, len.trans this, by omega, hlk, all⟩
+      exact ⟨len.trans this, by omega, hlk, all⟩
   · intro _; exact ⟨by simp, by simp, by simp, fun j hj => by simp at hj⟩
 
 /-! ## The whole step -/
@@ -469,7 +469,13 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
-  obtain ⟨⟨sk, nx, ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨bw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases bw with
+  | false => simp at h
+  | true =>
+  try simp only [↓reduceIte] at h
+  obtain ⟨⟨ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if ok1 = true then _ else _) = ok (true, ar', st', cur') at h
   split at h
   · rename_i hok1
@@ -479,7 +485,7 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
     · rename_i hk
       try dsimp only at h
       obtain ⟨⟨o, ar1, st1⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨rfl, rfl, bind⟩ := loop0_spec h0
+      have bind := loop0_spec h0
       cases o with
       | none =>
         have e := Result.ok_injective h

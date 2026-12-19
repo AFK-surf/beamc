@@ -212,7 +212,13 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
-  obtain ⟨⟨sk, nx, ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨bw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases bw with
+  | false => simp at h
+  | true =>
+  try simp only [↓reduceIte] at h
+  obtain ⟨⟨ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if ok1 = true then _ else _) = ok (true, ar', st', cur') at h
   split at h
   · rename_i hok1
@@ -222,7 +228,7 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
     · rename_i hk
       try dsimp only at h
       obtain ⟨⟨o, ar1, st1⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨rfl, rfl, bind⟩ := loop0_spec h0
+      have bind := loop0_spec h0
       cases o with
       | none =>
         have e := Result.ok_injective h
