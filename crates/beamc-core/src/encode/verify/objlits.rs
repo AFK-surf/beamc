@@ -148,7 +148,8 @@ fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
     let mut i = 0;
     while i < view.relro_relocs.len() {
         let at = view.relro_relocs[i].offset as usize;
-        if at >= hb && at < hb + size {
+        // Any relocation whose 8 patched bytes overlap the header, not only those starting in it.
+        if at + 8 > hb && at < hb + size {
             inside.push(i);
         }
         i += 1;

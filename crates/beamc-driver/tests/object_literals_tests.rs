@@ -256,6 +256,32 @@ fn certified_object_literals() {
     m[strtab + 4..strtab + 8].copy_from_slice(&9u32.to_le_bytes());
     cases.push(("unread SHT_REL section", m));
 
+    // 12–15. `.rodata`'s flags: not allocated, mergeable, in a group, excluded.
+    let flags = u64_at(&obj, rodata + 8);
+    for (what, f) in [
+        ("rodata not SHF_ALLOC", flags & !0x2),
+        ("rodata SHF_MERGE", flags | 0x10),
+        ("rodata SHF_GROUP", flags | 0x200),
+        ("rodata SHF_EXCLUDE", flags | 0x8000_0000),
+    ] {
+        let mut m = obj.clone();
+        m[rodata + 8..rodata + 16].copy_from_slice(&f.to_le_bytes());
+        cases.push((what, m));
+    }
+
+    // 16. `.bss.beamc_literals` made mergeable.
+    if let Some(b) = e.sections.iter().find(|s| s.0 == ".bss.beamc_literals").map(|s| s.1) {
+        let mut m = obj.clone();
+        let f = u64_at(&obj, b + 8) | 0x10;
+        m[b + 8..b + 16].copy_from_slice(&f.to_le_bytes());
+        cases.push(("literal bss SHF_MERGE", m));
+    }
+
+    // 17. Not a relocatable object (`e_type` = `ET_EXEC`).
+    let mut m = obj.clone();
+    m[0x10..0x12].copy_from_slice(&2u16.to_le_bytes());
+    cases.push(("ET_EXEC", m));
+
     let rejected: Vec<bool> = cases.iter().map(|(_, m)| verify_object_literals(snap, m).is_err()).collect();
     // A certified write without the snapshot is refused (never a snapshot of a changed image).
     let fallback = beamc_driver::write_object(p);
