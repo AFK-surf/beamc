@@ -108,7 +108,7 @@ theorem loop0_sorted {ar ar' : Arena} {st st' : MState} {ep : U32} {ok1 ok' : Bo
 set_option maxHeartbeats 3000000 in
 /-- **`gc_boundary` keeps the register table sorted.** -/
 theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
-    {roots saved : Slice Loc} {en : Bool} {o : Option (alloc.vec.Vec (U32 × U8 × U32))}
+    {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {o : Option (alloc.vec.Vec (U32 × U8 × U32))}
     (h : certcheck_mach.gc_boundary ar st roots saved en = ok (o, ar2, st2))
     (hs : Sorted st.regs.val) : Sorted st2.regs.val := by
   unfold certcheck_mach.gc_boundary at h
