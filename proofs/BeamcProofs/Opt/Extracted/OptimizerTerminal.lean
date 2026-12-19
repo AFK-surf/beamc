@@ -232,16 +232,14 @@ private theorem wait_terminal (runtime : Runtime World) (s : State World) (resum
   split
   · exact raise_terminal _ _
   · split
-    · exact jump_terminal _ _ _
+    · rfl
     · split
+      rename_i outcome _ _
+      cases outcome
+      · exact prepend_terminal (trace := [.evYield]) rfl (jump_terminal _ _ _)
+      · dsimp only
+        split <;> trivial
       · rfl
-      · split
-        rename_i outcome _ _
-        cases outcome
-        · exact prepend_terminal (trace := [.evYield]) rfl (jump_terminal _ _ _)
-        · dsimp only
-          split <;> trivial
-        · rfl
 
 private theorem term_terminal (runtime : Runtime World) (p : Program) (s : State World)
     (term : Term) : MarksFinal (execTerm runtime p s term) := by

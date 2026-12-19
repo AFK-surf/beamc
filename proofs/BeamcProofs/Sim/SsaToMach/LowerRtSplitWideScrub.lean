@@ -590,20 +590,18 @@ theorem waitTimeout_state (runtime : Runtime World) {s : State World} (inv : Inv
   split
   · exact raise_state inv.frame inv.stack _
   · split
-    · exact jump_state runtime res
-    · split
-      · simp only [step, state, frame, State.advance, State.atPc]
-        rw [regs_same adv]
-      · dsimp only
-        split
-        · rw [step_prepend]
-          congr 1
-          exact J _
-        · split
-          · simp only [step, state, frame, State.advance, State.atPc]
-            rw [regs_same adv]
-          · rfl
+    · simp only [step, state, frame, State.advance, State.atPc]
+      rw [regs_same adv]
+    · dsimp only
+      split
+      · rw [step_prepend]
+        congr 1
+        exact J _
+      · split
+        · simp only [step, state, frame, State.advance, State.atPc]
+          rw [regs_same adv]
         · rfl
+      · rfl
 
 theorem execWait_state (runtime : Runtime World) {s : State World} (inv : Inv (In := In) (F := F) s)
     (adv : Same (In := In) s.frame.point { s.frame.point with pc := s.frame.point.pc + 1 })

@@ -557,62 +557,58 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
       outcomeWith rename worldMap (waitTimeout runtime s resume timeout) := by
   have parsed : timeoutValue runtime (value rename timeout) = timeoutValue runtime timeout := by
     cases timeout <;> rfl
-  have mailReady : (stateWith rename worldMap s).process.mailbox.peek.isSome = s.process.mailbox.peek.isSome := by
-    simp only [stateWith, processWith, mailbox_peek, Option.isSome_map]
-  simp only [waitTimeout, parsed, mailReady]
+  simp only [waitTimeout, parsed]
   cases timeoutValue runtime timeout with
   | none =>
     exact raise_renamed rename s ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
   | some duration =>
-    by_cases hasMail : s.process.mailbox.peek.isSome = true
-    · simp only [hasMail, ite_true, jump_renamed]
-    · simp only [ite_eq_right hasMail]
-      by_cases noWait : duration = some 0
-      · rw [ite_eq_left noWait, ite_eq_left noWait]
-        rfl
-      · rw [ite_eq_right noWait, ite_eq_right noWait]
-        let resolve (u : State World) (reply : WaitOutcome × World) : TracedStep (State World) :=
-          let (result, world) := reply
-          let next := { u with process := { u.process with world } }
-          match result with
-          | .arrived messages =>
-            let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
-            (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
-          | .timedOut => if duration.isSome then .next [.evYield] {
-              next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .blocked [.evYield] next
-          | .blocked => .blocked [.evYield] next
-        change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
-          outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
-        rw [compat.wait_eq]
-        generalize runtime.wait s.process.world s.process.pid duration = observed
-        obtain ⟨result, world⟩ := observed
-        cases result with
-        | arrived messages =>
-          simp only [resolve, waitOutcome, prepend]
-          let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
-          let encoded := messages.map fun (priority, term) => (priority, value rename term)
-          let sourceInbox := messages.foldl enqueue s.process.mailbox
-          let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
-          let nextSource : State World := { s with process := { s.process with
-            world := world, mailbox := sourceInbox } }
-          let nextTarget : State World := { stateWith rename worldMap s with
-            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
-          change (jump runtime nextTarget resume).prepend [.evYield] = _
-          have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
-          have next : nextTarget = stateWith rename worldMap nextSource := by
-            change { stateWith rename worldMap s with
-              process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
-            rw [inbox]
-            rfl
-          rw [next]
-          exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
-        | timedOut =>
-          simp only [resolve, waitOutcome]
-          by_cases finite : duration.isSome = true
-          · simp only [ite_eq_left finite]
-            rfl
-          · simp only [ite_eq_right finite]
-            rfl
-        | blocked => rfl
+    dsimp only
+    by_cases noWait : duration = some 0
+    · rw [ite_eq_left noWait, ite_eq_left noWait]
+      rfl
+    · rw [ite_eq_right noWait, ite_eq_right noWait]
+      let resolve (u : State World) (reply : WaitOutcome × World) : TracedStep (State World) :=
+        let (result, world) := reply
+        let next := { u with process := { u.process with world } }
+        match result with
+        | .arrived messages =>
+          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
+          (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
+        | .timedOut => if duration.isSome then .next [.evYield] {
+            next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .blocked [.evYield] next
+        | .blocked => .blocked [.evYield] next
+      change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
+        outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
+      rw [compat.wait_eq]
+      generalize runtime.wait s.process.world s.process.pid duration = observed
+      obtain ⟨result, world⟩ := observed
+      cases result with
+      | arrived messages =>
+        simp only [resolve, waitOutcome, prepend]
+        let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
+        let encoded := messages.map fun (priority, term) => (priority, value rename term)
+        let sourceInbox := messages.foldl enqueue s.process.mailbox
+        let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
+        let nextSource : State World := { s with process := { s.process with
+          world := world, mailbox := sourceInbox } }
+        let nextTarget : State World := { stateWith rename worldMap s with
+          process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
+        change (jump runtime nextTarget resume).prepend [.evYield] = _
+        have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
+        have next : nextTarget = stateWith rename worldMap nextSource := by
+          change { stateWith rename worldMap s with
+            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
+          rw [inbox]
+          rfl
+        rw [next]
+        exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
+      | timedOut =>
+        simp only [resolve, waitOutcome]
+        by_cases finite : duration.isSome = true
+        · simp only [ite_eq_left finite]
+          rfl
+        · simp only [ite_eq_right finite]
+          rfl
+      | blocked => rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

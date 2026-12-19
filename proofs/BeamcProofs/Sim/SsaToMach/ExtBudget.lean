@@ -38,23 +38,19 @@ theorem waitTimeout_budget (runtime : Runtime World) (s : State World) (budget r
   split
   · exact raise_budget s budget _
   · rename_i duration _
-    by_cases hp : s.process.mailbox.peek.isSome = true
-    · simp only [hp, ite_true]
-      exact jump_budget runtime s budget resume
-    · simp only [hp, Bool.false_eq_true, ite_false]
-      by_cases hz : duration = some 0
-      · simp only [hz, ite_true]
-        rfl
-      · simp only [hz, ite_false]
-        split
-        · rename_i messages _
-          simp only [observed_prepend]
-          exact congrArg (fun r : TracedStep (State World) => r.prepend _)
-            (jump_budget runtime { s with process := { s.process with
-              mailbox := List.foldl (fun mb x => mb.enqueue x.1 x.2) s.process.mailbox messages,
-              world := (runtime.wait s.process.world s.process.pid duration).2 } } budget resume)
-        · split <;> rfl
-        · rfl
+    by_cases hz : duration = some 0
+    · simp only [hz, ite_true]
+      rfl
+    · simp only [hz, ite_false]
+      split
+      · rename_i messages _
+        simp only [observed_prepend]
+        exact congrArg (fun r : TracedStep (State World) => r.prepend _)
+          (jump_budget runtime { s with process := { s.process with
+            mailbox := List.foldl (fun mb x => mb.enqueue x.1 x.2) s.process.mailbox messages,
+            world := (runtime.wait s.process.world s.process.pid duration).2 } } budget resume)
+      · split <;> rfl
+      · rfl
 
 /-- **Every terminator**: the budget is unobservable. -/
 theorem execTerm_budget_all (runtime : Runtime World) (p : FullSsa.Program) (s : State World)

@@ -572,13 +572,18 @@ def timeoutValue (runtime : Runtime World) : FullVal → Option (Option Nat)
   | .int t => if 0 ≤ t ∧ t ≤ 0xFFFF_FFFF then some (some t.toNat) else none
   | _ => none
 
+/-- `wait_timeout` / `wait` (OTP 29.1.2 `beam_emu` `i_wait_timeout` + `wait`): arm the timer and
+suspend until a new message or the timeout. Messages already in the mailbox do not end the wait,
+whether examined or not: a `receive` with clauses only reaches it after `loop_rec` found no
+unexamined message, and a clauseless `receive after T` (`{label,L}. {wait_timeout,{f,L},T}`,
+`timer:sleep/1`) waits `T` whatever the mailbox holds (beamrt `recv_wait_body` with
+`ignore_msgs`). -/
 def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
     TracedStep (State World) :=
   match timeoutValue runtime timeout with
   | none => s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
   | some duration =>
-    if s.process.mailbox.peek.isSome then jump runtime s resume
-    else if duration = some 0 then
+    if duration = some 0 then
       .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
     else
       let (outcome, world) := runtime.wait s.process.world s.process.pid duration
@@ -951,16 +956,14 @@ theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : 
   split
   · exact plain_raise s _ plain
   · split
-    · exact plain_jump runtime s resume plain
+    · exact plain
     · split
-      · exact plain
+      split
+      · rw [PlainResult.prepend]
+        exact plain_jump runtime _ resume plain
       · split
-        split
-        · rw [PlainResult.prepend]
-          exact plain_jump runtime _ resume plain
-        · split
-          · exact plain
-          · trivial
         · exact plain
+        · trivial
+      · exact plain
 
 end BeamcProofs.Spec.FullMachine

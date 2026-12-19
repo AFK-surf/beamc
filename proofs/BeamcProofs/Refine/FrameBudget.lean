@@ -228,17 +228,15 @@ theorem fWaitTimeout_budget (runtime : Runtime World) (s : State World) (b resum
   fsplit
   · exact unwindFrame_same (by rfl) _ _
   · fsplit
-    · exact fJump_budget runtime s b resume
+    · rfl
     · fsplit
+      · simp only [observed_prepend]
+        exact congrArg (fun o => FrameOut.prepend _ o)
+          (fJump_budget runtime { s with process := { s.process with
+            world := (runtime.wait s.process.world s.process.pid _).2,
+            mailbox := _ } } b resume)
+      · fsplit <;> rfl
       · rfl
-      · fsplit
-        · simp only [observed_prepend]
-          exact congrArg (fun o => FrameOut.prepend _ o)
-            (fJump_budget runtime { s with process := { s.process with
-              world := (runtime.wait s.process.world s.process.pid _).2,
-              mailbox := _ } } b resume)
-        · fsplit <;> rfl
-        · rfl
 
 /-- `ExtPrim.eval` does not read the budget either. -/
 theorem extPrim_budget (runtime : Runtime World) (caller : Nat) (process : Process World) (b : Nat) :

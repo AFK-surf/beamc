@@ -360,14 +360,12 @@ theorem waitTimeout_congr {R : Regs} {Rs : List Regs} (runtime : Runtime World)
   · exact raise_congr _ (stateRelS_mk hr hst)
   · refine .same ?_
     split
-    · exact jump_congr runtime _ (stateRelS_mk hr hst)
+    · exact ⟨rfl, stateRelS_mk hr hst⟩
     · split
-      · exact ⟨rfl, stateRelS_mk hr hst⟩
+      · exact prepend_congr _ (jump_congr runtime _ (stateRelS_mk hr hst))
       · split
-        · exact prepend_congr _ (jump_congr runtime _ (stateRelS_mk hr hst))
-        · split
-          · exact ⟨rfl, stateRelS_mk hr hst⟩
-          · trivial
         · exact ⟨rfl, stateRelS_mk hr hst⟩
+        · trivial
+      · exact ⟨rfl, stateRelS_mk hr hst⟩
 
 end BeamcProofs.SsaSym
