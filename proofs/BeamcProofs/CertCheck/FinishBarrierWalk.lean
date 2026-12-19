@@ -195,13 +195,13 @@ and `Forced` words; Fable P1 on #1806 `82bb3418`). When the arena grows with the
 (`tgt_event`'s result nodes, the src side's shared ones), the new `Fresh` nodes' words are free:
 the composer gives them words `fz` (the words the barrier's call returns, taken from the run like
 `cm` / `ma`) and pins them. -/
-theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
-    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
+theorem cohAtP_grow_pin {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar ar' : Arena} {st : MState}
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
     (nnv : NoNewVal (wArena ar) (wArena ar')) (fz : Nat → Option (BitVec 64))
     (hfz : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧
       ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) :
-    CohAt Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar', st) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
+    CohAtP P Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar', st) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   have stp := BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g
   have ss : SStep (ar, st) (ar', st) := sstep_same stp rfl
@@ -219,7 +219,7 @@ theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
     fun x hx => ((cv x hx).mono g).monoL hl, lt.extend lb ρold,
     fun p hp => ((ll p hp).mono g).monoL hl, vw,
     BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix g.1) (by simp [wArena]) ci,
-    ecm, ema, evn, fun x w hx => ?_⟩
+    ecm, ema, evn, fun x w hx => ?_, hP _ _ FrameAgree.ex hp⟩
   change (pin x).or (fz x) = some w at hx
   cases hp : pin x with
   | some w0 =>
@@ -236,6 +236,15 @@ theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
     show (fz x).getD 0 = w
     simp only [Option.or] at hx
     rw [hx]; rfl
+
+/-- `cohAtP_grow_pin` at `True`. -/
+theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
+    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
+    (nnv : NoNewVal (wArena ar) (wArena ar')) (fz : Nat → Option (BitVec 64))
+    (hfz : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧
+      ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) :
+    CohAt Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar', st) :=
+  (cohAtP_grow_pin frameStable_true R c.toP g fa nnv fz hfz).toCohAt
 
 /-- A lane representation survives a growing view. -/
 theorem laneRepr_mono {h h' : BeamcProofs.Sim.HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.ValType}
@@ -296,10 +305,10 @@ set_option maxHeartbeats 3000000 in
   so after an earlier collection it is not live (`WEnv.live`), though its source value is defined
   from this barrier on (LV 04:30). The view after the barrier is `hv'`;
 * `region` and `vle`: the new state's region facts and the view's growth (as at a write step). -/
-theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
-    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
     (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
     (memOpen : ma (st.epoch.val + 1) = some R'.mem)
@@ -321,8 +330,8 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
     (pairRepr : ∀ (y : Nat) k, ar.nodes.val[y]? = some (.Val k) →
       ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
       ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
-    CohAt Zn' R' hv' cm ma vn pin lits (ar', st') := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
+    CohAtP P Zn' R' hv' cm ma vn pin lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   have out := FinishBarrier.finish_barrier_spec h (fun stp c1 ar1 st1 ws hs hg => by
     obtain ⟨-, -, rfl⟩ := barrierGc_nc hg (nc stp hs)
@@ -430,6 +439,39 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
     hc2, fun k a b hk => opq k a b hk, cov', lt.extend lb ρold,
     fun p hp => ((ll p hp).mono g).monoL hl, ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩,
     BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix pre) (by simp [wArena]) ci,
-    ecm, ema, evn, pn.mono pre.length_le ρold⟩
+    ecm, ema, evn, pn.mono pre.length_le ρold,
+    hP E _ ((FrameAgree.ex (A := wArena ar') (n0 := ar.nodes.val.length) (ρ := ρ) (φ := φ)
+      (fv := moveWord R' ar.nodes.val.length st') (flv := fun _ => (none, none))).trans
+      ⟨rfl, rfl, fun _ _ h => h⟩) hp⟩
+
+/-- `cohAtP_finishBarrier_nc` at `True`. -/
+theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
+    (memOpen : ma (st.epoch.val + 1) = some R'.mem)
+    (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length →
+      (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
+      (pin y = some (R'.reg r) ∧ ((∃ k, ar.nodes.val[y]? = some (.Fresh k)) ∨
+        ∃ k, ar.nodes.val[y]? = some (.Val k))))
+    (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
+    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn'
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none)))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))) st')
+    (vle : hv.Le hv')
+    (pairRepr : ∀ (y : Nat) k, ar.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
+      ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
+    CohAt Zn' R' hv' cm ma vn pin lits (ar', st') :=
+  (cohAtP_finishBarrier_nc frameStable_true R R' h c.toP fa sia nc memOpen regsOld freshOne termsRes
+    region vle pairRepr).toCohAt
 
 end BeamcProofs.CertCheck.FinishBarrierWalk

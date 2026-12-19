@@ -82,8 +82,64 @@ theorem cov_collect {ar ar' : Arena} {st' : MState} {live' : Nat → Prop} {ep :
     exact reachL_leaf (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix g.1) hw)
       (by simp [isValueNode]) (by simp [kidsW])
 
-/-- **A collection keeps `CohAt`**: `cohCollect`'s premises, the new state's bookkeeping, and
+/-- `EnvAgree` keeps the frame fields. -/
+theorem _root_.BeamcProofs.CertCheck.Walk.FrameAgree.of_envAgree {A : WArena} {ep : Nat} {E E' : WEnv} (h : EnvAgree A ep E E') :
+    FrameAgree E E' :=
+  ⟨h.spEntry, h.ctx, h.csr⟩
+
+/-- **A collection keeps `CohAtP P`** (`P` of the environment before, `FrameStable`: the frame
+fields reach `collectEnv` through `EnvAgree` and `Ex`): `cohCollect`'s premises, the new state's bookkeeping, and
 what each node the new state names is (stable, a live root value node, or a `Fresh`). -/
+theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar'))
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    {ep : Nat} (E0 : WEnv) (ag : EnvAgree (wArena ar) ep E E0) (opq : OpqFree E0)
+    (fv : Nat → BitVec 64) (live' : Nat → Prop)
+    (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (hub : UnbKeep (wArena ar) ub fv ρ)
+    (hval : ∀ i w, (wArena ar')[i]? = some w → isValueNode w = true → live' i →
+      ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v)
+    (regs : ∀ r x, RegHolds st' r x →
+      (Stable (wArena ar) ep ub x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
+      (R'.reg r = fv x ∧ ∃ w, (wArena ar')[x]? = some w ∧
+        (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
+      (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
+    (flags : st'.flags = ssa_sym.sym.NONE)
+    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
+      R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
+        collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
+    {Zn' : BeamcProofs.CertCheck.Region.Zones}
+    (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
+      (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
+    (sia : InArena (ar', st'))
+    (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
+      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
+        ∃ k, w = .Csr k))
+    {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
+    (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
+    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P E) :
+    CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
+  ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
+    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region factsLen,
+    fun k a b hk => opq k a b hk, cov_collect pre live,
+    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw,
+    -- CMPMEM-COH: the collection evaluates the whole arena afresh (`collectVal` is `ρx` from `0`),
+    -- so `TermCmpVal` holds of every node; `collectEnv` keeps `E0`'s comparison fields.
+    (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_whole wf
+      (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm, ema, evn,
+    -- `TERMCMP-OPERAND-WORDS`: a collection keeps no pin (the composer re-pins forced words).
+    fun _ _ h => (by cases h),
+    hP _ _ ((FrameAgree.of_envAgree ag).trans
+      (show FrameAgree E0 (collectEnv (wArena ar') E0 ρ φ fv live') from
+        ⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [hk]; rfl⟩)) hp⟩
+
+/-- `cohAtP_collect` at `True`. -/
 theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (pre : ar.nodes.val <+: ar'.nodes.val)
@@ -119,16 +175,8 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
     (ema : E0.memAt = ma) (evn : E0.valNode = vn) :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
-  ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
-    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region factsLen,
-    fun k a b hk => opq k a b hk, cov_collect pre live,
-    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw,
-    -- CMPMEM-COH: the collection evaluates the whole arena afresh (`collectVal` is `ρx` from `0`),
-    -- so `TermCmpVal` holds of every node; `collectEnv` keeps `E0`'s comparison fields.
-    (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_whole wf
-      (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm, ema, evn,
-    -- `TERMCMP-OPERAND-WORDS`: a collection keeps no pin (the composer re-pins forced words).
-    fun _ _ h => by cases h⟩
+  (cohAtP_collect frameStable_true hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags
+    memEnv mem region factsLen sia live lb hlt kept litsLive vw opf ecm ema evn trivial).toCohAt
 
 /-- **`CohAt` at the walk's start**: before any collection every node is live, so the cover and
 the literals' cover hold for free; the literals are true and in the arena; the valuation's view is
