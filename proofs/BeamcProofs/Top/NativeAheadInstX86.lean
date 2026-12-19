@@ -39,6 +39,8 @@ No named premise: `ExitStacktraceErased` went with ERASED-STRIP (P2, #1468).
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
 open beamc_core BeamcProofs BeamcProofs.Spec FullMachine FullSsa
@@ -82,7 +84,7 @@ the certified validator accepted (`hv`) and whose image `final` the object agree
 by a runtime whose BIF table is `R-RT-BIFTABLE` over its own names: exactly the `ahead` field of
 `nativeMachEv_x86`. -/
 theorem ahead_instX86 {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {final out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : Mem}
@@ -91,7 +93,8 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
     (loads : model.link.names = obj.atoms)
     (bifTable : OtpBifTableN model.link model.link.names)
-    (interned : model.InternedAtomsAgree) :
+    (interned : model.InternedAtomsAgree)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
@@ -136,6 +139,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
+    (by rw [BeamcProofs.Sim.MachEv.Prog.f0Adm_eq_link (names := model.link.names) (fun n => by rw [names]; rfl)]; exact arr)
     safe init entryLink boot.argsRepr_reg boot.world boot.mailbox
 
 end BeamcProofs.Top.General

@@ -556,13 +556,14 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (X86StOf obj.text obj.relocs) World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
+    "arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -601,7 +602,7 @@ E2E_SPLITS = {
             "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
             "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
-            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
+            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
             # BootStart is BootEntry.bootStart_of_native of its native side (F0-BOOT's lowered side is proved)
             "bootNative": "bootNative : BootEntry.BootNative entryRet firstHop",
             "firstLocal": "firstLocal : FirstHopLocal firstHop",
@@ -696,8 +697,8 @@ E2E_IMPORT_BASIS = {
 E2E_NONEMPTY = {"redsSites": "have redsSitesNonempty : ∃ pc c, obj.redsSites pc = some c :="}
 # The conclusion of f0_end_to_end (whitespace normalized) and the head of its proof.
 E2E_CONCLUSION = ("∃ source, SourceProgramOf model.link stF0.beam source ∧ "
-                  "EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source")
-E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace"
+                  "EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source")
+E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block trace"
 # Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
 # runtime: each counts as one open item of the headline until it is replaced.
 E2E_OPEN_PREMISES = {
@@ -706,6 +707,14 @@ E2E_OPEN_PREMISES = {
                     "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
                     "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
                     "same binder as #1191's SourceWitness",
+    "arrivals": "arrivals : model.runtime.ArrivalsOk (linkF0Adm model.link.names): the general "
+                "statement's LoadsImage.arrivals (SIGNAL-FETCH-COMMUTE, message half; since F2 step 5, "
+                "lead 12-15 16:36, it replaced F0-ONE-PROCESS here too): the admitted BIFs answer the "
+                "same after an early drain (R-RT-FETCH-LOCAL, TCB-ORACLE); messages and exit signals may "
+                "arrive (NO-EXIT-SIGNAL left it on x86-64: a certified call ends the process inside it on "
+                "a fetched exit, THUNK-RETURN-EXIT). Strictly weaker than the OneProcess it replaced "
+                "(Runtime.OneProcess.arrivalsOk, Runtime.arrivalWitness_not_oneProcess, "
+                "Runtime.exitWitness_arrivalsOk)",
 }
 
 

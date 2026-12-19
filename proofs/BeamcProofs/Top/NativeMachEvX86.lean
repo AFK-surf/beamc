@@ -23,6 +23,8 @@ What is left for `Stmt.nativeMachEv` is to discharge these from the fixed premis
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Spec FullMachine
@@ -60,7 +62,7 @@ validated image's text), with the pad transfer's invariant (`PrefixX86.Good`) at
 instruction of `code`, an external branch, a reduction site whose two instructions are in `code`,
 or past `qtext` (`x86_related_starts`). -/
 theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U8} {relocs : List Reloc}
-    {model : NativeModel (x86LTSR code relocs).St World} {st : Stages} {img : Image}
+    {model : NativeModel (X86StOf code relocs) World} {st : Stages} {img : Image}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem} {i : MachEvInst}
     {dep : Nat → Nat → Bool} {mask : Nat → Nat} {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
@@ -76,16 +78,15 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86 i.prog)
     (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
       (i.tbl World).thunkOf sym envOk symName xsym)
-    (hthunk : ThunkReturnX86 code relocs model.abi model.runtime (x86RedsBackend code)
+    (hthunk : ThunkReturnX86 code relocs dataAddr model.abi model.runtime (x86RedsBackend code)
       obj.redsSites i.abi i.prog (i.tbl World) sym x86Scratch (objRows Arch.x86 obj))
-    (noExit : ∀ w msgs e w', (i.tbl World).signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 i.abi i.prog ms t.cpu →
       TopRet i.abi dep i.prog ms → TopFacts dep i.prog ms → Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
       i.prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs model.abi model.runtime (x86RedsBackend code)
+      ∃ n u, Lane (X86Edge code relocs dataAddr model.abi model.runtime (x86RedsBackend code)
           obj.redsSites) (EventFinal model.abi) n t u ∧
-        X86Exit code relocs model.abi model.runtime (x86RedsBackend code) obj.redsSites
+        X86Exit code relocs dataAddr model.abi model.runtime (x86RedsBackend code) obj.redsSites
           i.abi i.prog (i.tbl World) bootRet.toNat dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code model.abi i.abi i.prog bootRet.toNat)
     (noSite : obj.redsSites bootRet.toNat = none)
@@ -113,7 +114,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
-    PrefixX86.NativeMachEvConclX86In code relocs qtext.length model .LinuxX86_64
+    PrefixX86.NativeMachEvConclX86In code relocs dataAddr qtext.length model .LinuxX86_64
       st img obj bootRet literals := by
   have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
   have harch : i.arch = Arch.x86 := inst.arch
@@ -123,7 +124,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   subst harch habi
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
-    (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land noSite
+    (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite
   refine ⟨_, inst, landingRet, lits, progOf, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
@@ -139,13 +140,13 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
-    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land
+    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk leaSym land
         noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
       exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _
-    rcases x86FirstHopNative_live quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land noSite
+    rcases x86FirstHopNative_live quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite
       rel guarded noFault with ⟨out, v, e⟩ | h | h
     · exact Or.inl ⟨out, v, e⟩
     · exact Or.inr (Or.inl h)
@@ -155,7 +156,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     exact PrefixX86.good_of_related_starts hcode
       (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
         (fun ha e => X86Inv.step ha e)
-        (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk noExit (x86Restart D) leaSym)
+        (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk (x86Restart D) leaSym)
         quiet land (fun c => c.2.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
         rel guarded)
 end BeamcProofs.Top.General

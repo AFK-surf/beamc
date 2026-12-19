@@ -155,9 +155,10 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
   reaches a fail-stop state (`FAILSTOP-SCOPE`). `MarksRuntime` (Q4 `FailStopScope`) confines
-  fail-stop marks to relocated runtime thunks, and (Q5 `StackExitScope`) stack-exhaustion marks
-  (`stackExitAt`, where `progress` likewise holds trivially and nothing bounds when) to relocated
-  calls to the grow thunk, and (Q2 `ReturnLanding`) makes `bootRet` mark
+  fail-stop marks to relocated runtime thunks, and (Q5 `EnvEndScope`) process-end marks (`envEndAt`, where
+  `progress` likewise holds trivially and nothing bounds when) to relocated calls to the grow
+  thunk (stack exhaustion) or to a thunk whose row may exit while the runtime holds a pending
+  exit for the process (a kill by a fetched exit signal, ENV-END), and (Q2 `ReturnLanding`) makes `bootRet` mark
   exactly the process's result or exit;
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
@@ -200,6 +201,8 @@ import BeamcProofs.Top.MarksRuntime
 import BeamcProofs.Top.FragmentDecide
 
 namespace BeamcProofs.Top
+
+variable {dataAddr : String → Option (BitVec 64)}
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
@@ -335,7 +338,7 @@ instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime 
 source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSignatures}
     {bootRet : BitVec 64} {literals : Mem}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
@@ -346,7 +349,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (_marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
       obj.text.length bootRet.toNat)
-    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -356,13 +359,13 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
+          NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
   ⟨fun _ process _ covered found => by
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
       exact b.boot_nonempty covered found,
-    compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
+    compile_program_sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block prod ran
       coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64

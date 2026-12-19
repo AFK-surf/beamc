@@ -22,13 +22,48 @@ mask and machine fields (`collects`, `ctxWrites`, `suspends`, `mayExit`). `abiTa
 below are unchanged. A new row is a new table entry plus its cells here.
 
 Scope clauses used below (not gaps of a row, recorded once):
-* **S1 single process** — the concrete `signals` is `msgs = [] ∧ exit = none ∧ w' = w`
-  (`abiTable`): no message, no exit signal arrives during a row. F2 (`Runtime.fetch`,
-  SIGNAL-FETCH-COMMUTE) replaces it; until then every `mayExhaust` row is modelled only for runs
-  where no other process signals this one.
+* **S1 arrivals** — since F2 step 4 the concrete `signals` is `Runtime.Fetches` (R-RT-FETCH:
+  zero or more `Runtime.fetch` requests, each kept message on its lane, the first exit); the receive
+  rows fetch inside their `holds`, and RowSat's `mbox.ctl` clause moves the mailbox's bookkeeping
+  only by those arrivals. Until F2 step 5 every cell was checked under `F0-ONE-PROCESS` (nothing
+  arrives), which left three `RowSat` clauses vacuous. Step 5 replaced that premise by
+  `LoadsImage.arrivals` (then `NO-EXIT-SIGNAL` + `FETCH-LOCAL`; since #1947 only `FETCH-LOCAL`, exits handled by the per-row exit clause), so
+  messages may arrive in a row and the three clauses carry the proof. **Re-audit with messages
+  arriving (Front C, 12-15, beamrt @ `ecfa93b0`'s tree):**
+  * **Where beamrt fetches on the five F0 rows.** Only at Yield's resume: `prepare_slice`
+    (`scheduler.rs:2319`) calls `fetch_signals` when the scheduler resumes the process, after the
+    suspend (and its `collect_at_suspend`, `gc.rs:1398`) and before compiled code runs again. No
+    other F0 row path calls `fetch_signals` (the 57 call sites, `grep -rn fetch_signals
+    crates/beamrt/src`): not `raise_impl` (`exports.rs:1049`), `grow_stack_impl` (`:952`),
+    `call_direct` / `dispatch_direct` (`bif_fast.rs:157-215`), `resolve_mfa_impl` (`exports.rs:1534`),
+    `run_bif_xregs` (`:1451`), `bif::call`, `collect_at_call` (`gc.rs:1352`), nor the five admitted
+    BIF bodies (`b_display` writes stdout directly, `bif.rs:2996`; `b_halt`, `b_load_nif`,
+    `b_get_module_info`, `bif.rs:2951-3330`; the Fable seat read the same bodies). The boot entry
+    fetches once (`call_xentry`, `exports.rs:1021`), which `BootOk.ahead` carries.
+  * **Clause 1, arrivals come after the row's own effect** (`signals runtime w₁ …`,
+    `MachEv.lean:929`). On Yield the fetch is after the suspend's effect, as the clause orders it;
+    on Raise, GrowStack, bifDirect and applyMfaPacked there are zero fetches (`Fetches.done`), so
+    the order is moot. No row needs FETCH-LOCAL to reorder a fetch around its BIF, so FETCH-LOCAL
+    states only the answer (`Runtime.FetchLocal`), not the worlds after.
+  * **Clause 2, old words stay a prefix, new ones follow in arrival order** (`Rows.Arrived`). On
+    Yield, `handle_signal` (`scheduler.rs:3892`) appends each kept message to the mailbox in drain
+    order (`enqueue_msg` → `mbox.push`, `process.rs:1038`, on its lane; an `InlineMsg` is materialized on the process heap or in a fragment, a
+    `MsgBatch` attaches its fragment), never reorders or drops an existing one (messages are dropped
+    only while an exit is pending, excluded by `NO-EXIT-SIGNAL`). Old words were relocated by the
+    suspend's collection before the fetch; a later collection in the same resume (a system task
+    `Collect` a `garbage_collect/1,2` request queued, run at `scheduler.rs:2336`; a literal sweep,
+    unreachable in a certified image) moves old and new words alike, which Yield (`collects`) allows.
+    The fetch's process requests (`process_request.rs`: `process_info`, `group_leader`,
+    `suspend_process` / `resume_process`, `garbage_collect`, `is_process_alive`) read this process
+    or change fields outside the ctx, stack and heap words (world), except the collection above.
+  * **Clause 3, a non-collecting row keeps every representation with messages arriving.** Raise and
+    GrowStack fetch nothing, so nothing arrives in them; their `ReprKept` cells below are unchanged.
+  * **Result:** every cell below stays as it was; the three clauses are faithful on the five F0
+    rows with messages arriving. Not checked here: the exit half (an exit arriving, S2 / ENV-END),
+    and the Send / receive rows (not on a certified path yet).
 * **S2 ending paths** — a path that ends the process or the instance is not a `RowSat` successor;
   which end it is depends on the path (checked per cell, 12-14 00:40 correction):
-  * a pending exit already set at the call acted on: `MachEv.Ends.exited` (`mayExit`, needs
+  * a pending exit already set at the call acted on: `MachEv.Killed` (ENV-END; was `Ends.exited`; `mayExit`, needs
     `pendingExit = some r` *at the call site*);
   * the instance ends (`halt`, OOM, panic): `MachEv.Halts` (`mayExhaust`), `failStopAt` on the target;
   * an exit the runtime decides *during* the call is neither: the only one on a modelled row is
@@ -39,7 +74,7 @@ Scope clauses used below (not gaps of a row, recorded once):
 |---|---|---|---|---|---|
 | `rt Yield` — osBody(collects, mayExit, writes `[]`, liveX 0), `.yield` | resumed after a reduction yield (`beamrt_yield` → BLOCK → scheduler → resume at pc+1) | yes (S1) | yes (S1) | `exports.rs:881-893`; GC at suspend `gc.rs:1398` (`collect_at_suspend`, stack maps + `exc_reason`/`exc_trace` `gc.rs:1917`); `RowSem.yield` | — |
 | | GC during the suspend | yes | yes | roots = stack map + exc (Yield does not write exc, so they stay roots and the collector moves them: `Relocated` holds); x regs are not roots (liveX 0; x0..: written) | — |
-| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): `Ends.exited` when the exit was pending at the call; one arriving during the call is excluded by S1 and needs an exit-by-signal end with F2 (not `Halts`) | F2 for arrival |
+| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): `MachEv.Killed` (ENV-END) when the exit was pending at the call; one arriving during the call is excluded by S1 and needs an exit-by-signal end with F2 (not `Halts`) | F2 for arrival |
 | `rt Raise` — osBody(no collect, writes exc*), `.raise` | records `(class, reason)`, trace NIL, returns NON_VALUE | yes | yes | `exports.rs:1049-1057` (`raise_impl`, `record_exception` `:58-76`); no allocation (`raw_trace` is a Rust `Vec`) → `ReprKept`, `youngLo` kept | — |
 | | class 0 (keep pending) | yes | yes | `exports.rs:1051-1054`; `RowSem.raise` class-0 branch | — |
 | `thunk bifDirect` — osBody(collects, mayExit, writes exc*, liveX 0), `.bifDirect` | returned `v` | yes | yes | result in `retReg`; GC `collect_at_call` relocates stack roots and exc (`gc.rs:1352`); exc not written on success | — |

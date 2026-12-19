@@ -43,6 +43,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
@@ -79,6 +81,25 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=
   ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
 
+/-- **`LINK-DATA`** (`TCB-LINK`'s named clause, formerly row `TCB-LINK-DATA`; layout only): the linker
+places each literal symbol of the object at the load address of this object's input data section
+plus the symbol's offset (`obj.dataSyms`, read from the written object). Only the `some` half: a
+name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` is not tied to the
+compiled image: the driver's entry glue moves rodata symbols (OPEN `LIT-SYMS-POST-GLUE`). That the object at that place represents the literal's value is not trusted: the
+extracted literal-area check (`encode/verify/lits.rs`) proves it (OPEN `LIT-VALUE-FROM-VERIFY`). -/
+def _root_.BeamcProofs.Top.NativeModel.LinkData {St World : Type} (model : NativeModel St World)
+    (obj : Image) : Prop :=
+  ∀ S p, obj.dataSyms S = some p →
+    model.link.dataAddr S = some (model.link.dataBase p.1 + BitVec.ofNat 64 p.2)
+
+/-- `LinkData` from a link whose data addresses are exactly the object's placements. -/
+theorem _root_.BeamcProofs.Top.NativeModel.LinkData.of_eq {St World : Type}
+    {model : NativeModel St World} {obj : Image}
+    (h : ∀ S, model.link.dataAddr S =
+      (obj.dataSyms S).map fun p => model.link.dataBase p.1 + BitVec.ofNat 64 p.2) :
+    model.LinkData obj :=
+  fun S p hs => by simp [h S, hs]
+
 /-- **The runtime / loader conventions of the headline**, one named clause: what the native model of
 beamrt loading `obj` is assumed to satisfy, the same for every program. Nothing here is about the
 compiler; each field is trusted in the TCB row named on it (the classification of the top
@@ -109,6 +130,19 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
+  /-- **SIGNAL-FETCH-COMMUTE, message half** (named premise; replaces `F0-ONE-PROCESS`): every
+  admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not any process's
+  inbound queue was drained first (`Runtime.FetchLocal`, `FETCH-LOCAL`, R2b-a's column
+  `beamc_core::mach_verify::linear::table::Admitted::fetch_local`). Messages and exits may arrive:
+  the machine may fetch ahead of the source (`MachRel.ahead`), and a fetched exit ends the process
+  inside the call (the per-row exit clause, ENV-END); `NO-EXIT-SIGNAL` is no longer a conjunct here
+  (#1947: it is lifted on x86-64, the A64 half stays open). -/
+  arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)
+  /-- The linker places each literal symbol of the object at its data section's load address plus
+  the symbol's offset (`TCB-LINK`'s clause `LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
+  there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to
+  `dataAddr S` (`x86LTSR`'s data step). -/
+  linkData : model.LinkData obj
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/
@@ -124,16 +158,16 @@ theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : T
 
 /-- `THUNK-RETURN` on linux-x86_64 for every program the object describes (`ProgOfImage`). -/
 def ThunkReturnAllX86 {World : Type} {obj : Image}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (bootRet : BitVec 64)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World) (bootRet : BitVec 64)
     (literals : Mem) : Prop :=
   ∀ (prog : Sim.MachEv.Prog) (tbl : Sim.MachEv.AbiTable World),
     ProgOfImage Sim.MachEv.Arch.x86 obj literals bootRet prog tbl →
-    ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+    ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
       obj.redsSites F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
       (objRows Sim.MachEv.Arch.x86 obj)
 
 /-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
-abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
     (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
@@ -411,7 +445,8 @@ def Stmt.backendPartsAt (target : Target) (isaOf : Image → Spec.Mach.LTS)
 /-- Closed statement of `backendParts_general`: the backend interface on linux-x86_64, the only
 target the certified build accepts (`Stmt.certifiedX86Only`, SCOPE `CERT-X86-ONLY`). -/
 def Stmt.backendParts : Prop :=
-  Stmt.backendPartsAt .LinuxX86_64 (fun obj => x86LTSR obj.text obj.relocs)
+  ∀ dataAddr : String → Option (BitVec 64),
+  Stmt.backendPartsAt .LinuxX86_64 (fun obj => x86LTSR obj.text obj.relocs dataAddr)
     (fun obj => x86RedsBackend obj.text) x86Block
 
 /-- Closed statement of `compose_general`, on linux-x86_64 (as `Stmt.backendParts`): the backend
@@ -420,14 +455,14 @@ composes into a native simulation, under the headline's runtime / loader convent
 def Stmt.compose : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
     ∀ (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
-    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+    (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
     DriverAgrees obj img → model.Coherent →
-      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered
+      BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered
 
 /-- `CERT-X86-ONLY`: the certified orchestration refuses every target but linux-x86_64
 (`compile_program_with` in `CERTIFIED_BUILD` mode returns `CompileError`, fail-stop), so the
@@ -881,7 +916,7 @@ theorem lowHop_all : Stmt.lowHop := by
 /-- **The backend piece for every certified run** (`Stmt.backendParts`): the lowered program, its
 `programExt` translation and `lower_rt`'s resumable refinement (`lowHop_all`). -/
 theorem backendParts_all : Stmt.backendParts := by
-  intro World prod raw witness st img obj model run _agrees input inLinks lowered lowLinks
+  intro _ World prod raw witness st img obj model run _agrees input inLinks lowered lowLinks
   refine ⟨
     { lowered := lowered
       lowLinks := lowLinks
@@ -903,25 +938,25 @@ theorem lowHop_general (_G : GeneralObligations) (run : CertifiedRun prod raw ta
   lowHop_all World isa model prod raw target witness st img run inLinks
 
 /-- The backend piece of a certified run (`backendParts_all`). -/
-theorem backendParts_general {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+theorem backendParts_general {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (agrees : DriverAgrees obj img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input)
     {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) (some st.funIndex) = some lowered) :
-    ∃ parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+    ∃ parts : BackendParts (x86LTSR obj.text obj.relocs dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link), parts.lowered = lowered :=
-  backendParts_all World prod raw witness st img obj model run agrees inLinks lowLinks
+  backendParts_all dataAddr World prod raw witness st img obj model run agrees inLinks lowLinks
 
 /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC): the backend composes into a native simulation. -/
-theorem compose_general (G : GeneralObligations) {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+theorem compose_general (G : GeneralObligations) {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
-    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+    (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)) {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (env : LoadsImageX86 model funs bootRet literals) :
     DriverAgrees obj img → model.Coherent →
-      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered :=
+      BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered :=
   G.compose World prod raw witness st img obj model funs bootRet literals run parts env
 
 end Fields
@@ -981,45 +1016,45 @@ variable {prod : Production} {raw : List (Slice Std.U8)} {witness : witness.Prog
 /-- **The open obligations of any certified compilation on linux-x86_64**, from the stage
 interfaces (the only target the certified build accepts, `Stmt.certifiedX86Only`). -/
 theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
     (names : model.link.names = st.core.atom_table.val) {bootRet : BitVec 64}
     {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals) :
-    Nonempty (OpenObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    Nonempty (OpenObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       certifiedMode st witness img obj) := by
   have interned := env.interned
   have booting : model.Boots (x86RedsBackend obj.text).pc := ⟨_, _, _, _, _, env.booting⟩
-  obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
-  obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
-  obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
-  obtain ⟨linkedStart, entries⟩ := entries_general run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
-  obtain ⟨parts, rfl⟩ := backendParts_general run agrees inputLinks lowLinks
+  obtain ⟨lifted, liftLinks⟩ := liftLinks_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run
+  obtain ⟨input, inputLinks⟩ := inputLinks_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run
+  obtain ⟨lowered, lowLinks⟩ := lowLinks_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run inputLinks
+  obtain ⟨linkedStart, entries⟩ := entries_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
+  obtain ⟨parts, rfl⟩ := backendParts_general (dataAddr := model.link.dataAddr) run agrees inputLinks lowLinks
   exact ⟨{
-    literalsTotal := literalsTotal_general G run names
-    sourceProjects := sourceProjects_general G run names
-    bootExported := bootExported_general G run agrees booting names env.bifTable
-    exportsEntered := exportsEntered_general G run agrees names env.bifTable
+    literalsTotal := literalsTotal_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run names
+    sourceProjects := sourceProjects_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run names
+    bootExported := bootExported_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run agrees booting names env.bifTable
+    exportsEntered := exportsEntered_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run agrees names env.bifTable
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
-    liftHop := liftHop_general G run names interned env.bifTable liftLinks
-      (liftProject_general G run liftLinks inputLinks) entries
+    liftHop := liftHop_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run names interned env.bifTable liftLinks
+      (liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
-    liftProject := liftProject_general G run liftLinks inputLinks
+    liftProject := liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks
     entries := entries
-    optimizer := optimizer_general
+    optimizer := optimizer_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model)
     backend := parts
     compose := compose_general G run parts env }⟩
 
 /-- **Workflow A's theorem**: for every input, a certified driver run on linux-x86_64 meets the
 end-to-end obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} (fixed : FixedModel prod .LinuxX86_64)
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} (fixed : FixedModel prod .LinuxX86_64)
     {bootRet : BitVec 64} {literals : Mem}
     (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
-    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :=
   ⟨{ driver := fixed.driverChecked raw witness obj
      compilation := fun st img run agrees names =>
@@ -1033,11 +1068,11 @@ driver run meets the end-to-end obligations under the fixed premises only. Its r
 def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (obj : Image)
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod .LinuxX86_64 → LoadsImageX86 model obj.funs bootRet literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
-    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj)
 
 theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
@@ -1075,13 +1110,13 @@ section Headline
 open BeamcProofs.Sim.EndToEnd
 
 /-- linux-x86_64: a driver run under the fixed premises refines the source. -/
-theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (G : GeneralObligations) (fixed : FixedModel prod .LinuxX86_64)
     {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source := by
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := fixed.driverChecked raw witness obj ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) .LinuxX86_64 witness img compiledImg
@@ -1090,14 +1125,14 @@ theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR 
     env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_general G run))
   obtain ⟨obligations⟩ := openObligations_general (model := model) G run agrees names env
   obtain ⟨source, sourceOf, refines⟩ :=
-    compilation_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block spec agrees
-    env.coherent (inFragment_general (model := model) G run names)
+    compilation_sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block spec agrees
+    env.coherent (inFragment_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run names)
     env.interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
 def Stmt.endToEnd : Prop :=
-  (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+  (∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
       (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod .LinuxX86_64 →
@@ -1109,7 +1144,7 @@ def Stmt.endToEnd : Prop :=
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source) ∧
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source) ∧
   (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)
       (prod : Production) (raw : List (Slice Std.U8))
       (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})

@@ -29,6 +29,8 @@ import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
@@ -189,7 +191,7 @@ structure Image where
   to when it starts a process there. The first data section `Image` carries (`IMAGE-DATA`). -/
   entries : Nat → Nat → Nat → Option Nat
   /-- The object's own relocation table (`CompiledProgram.relocs`, the written object's text
-  relocations): the native semantics run `text` on `x86LTSR text relocs` / `a64LTSR text relocs`,
+  relocations): the native semantics run `text` on `x86LTSR text relocs dataAddr` / `a64LTSR text relocs`,
   so a branch to an external symbol goes to that symbol (`externPc`) instead of running the
   linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
   from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
@@ -218,6 +220,20 @@ structure Image where
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
+  /-- The object's literal symbols (`beamc_lit_n`, `encode::emit_data_tables`): each one's section
+  index (`Image.secIdx`) and offset in it (`IMAGE-DATA`, `CompiledProgram.symbols`). Read from the object, never chosen by
+  a proof. `DriverAgrees` does not tie it to the compiled image: the driver's entry glue
+  (`obj_startup::replace`) shifts the `.rodata` symbols after a repacked table, so the written
+  object's offsets differ from the image's (OPEN `LIT-SYMS-POST-GLUE`, which gates lifting
+  reason 69). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
+  dataSyms : String → Option (Nat × Nat) := fun _ => none
+
+/-- A section's index in `Image.dataSyms` / `Linkage.dataBase`. -/
+def Image.secIdx : BeamcCore.Verify.encode.SymSection → Nat
+  | .Text => 0
+  | .Rodata => 1
+  | .Relro => 2
+  | .Bss => 3
 
 /-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
 structure CompiledTables where
@@ -229,6 +245,7 @@ structure CompiledTables where
   relocs : List BeamcProofs.Sim.Reloc
   funcs : List (Nat × Nat × Nat) := []
   xret : Option Nat := none
+  dataSyms : String → Option (Nat × Nat) := fun _ => none
 
 /-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
 and the x-entry of an export (`none` where it has none). -/
@@ -243,6 +260,7 @@ def Image.ofCompiled (t : CompiledTables) : Image where
   atoms := t.atoms.getD []
   funcs := t.funcs
   xret := t.xret
+  dataSyms := t.dataSyms
 
 /-- Little-endian `u32` at byte `i` of `bs` (`none` past the end). -/
 def rdLe32 (bs : List Std.U8) (i : Nat) : Option Nat := do
@@ -286,6 +304,9 @@ noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.Compil
   funcs := out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val)
   xret := (out.symbols.val.find? fun s =>
     s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
+  dataSyms S := (out.symbols.val.find? fun s =>
+    s.name == S && "beamc_lit_".isPrefixOf S && (match s.section with | .Text => false | _ => true)).map
+      fun s => (Image.secIdx s.section, s.offset.val)
 
 /-! ## The local fun rows of a compiled program (`IMAGE-DATA`, F-A #1451) -/
 
@@ -539,6 +560,7 @@ def SourceSafe {World : Type} (runtime : Runtime World) (source : LiftGuard.Sour
 /-- The trusted model of everything that is not compiled code: the runtime's event ABI
 (BIF calls, GC, sends and receives, exits), the BIF oracle and scheduler (`runtime`), the atom
 namespace (`link`) and the loader that starts a process at an exported function (`boot`).
+
 Its contract with the compiled code is `R-GC-1` and the `R-RT-*` entries of
 `proofs/README.md` ("Runtime assumptions"). -/
 structure NativeModel (St World : Type) where
@@ -614,9 +636,12 @@ of what some source execution from `start` emits; a native exit
 or return is reached by a source run with the same result and the same events; the native
 machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
 runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
-or a stack exhaustion at a grow call, `EventABI.stackExitAt`, where the runtime ends this process
-with `system_limit` and the instance runs on; both are covered by `prefixes` only: the source has
-no such end, and the theorem says nothing after it); and an infinite native execution
+or an end of this process caused by the environment or a resource, `EventABI.envEndAt` (ENV-END):
+a stack exhaustion at a grow call (`system_limit`) or an exit signal the runtime fetched for this
+process, at a runtime call that may exit; the instance runs on. Both are covered by `prefixes`
+only: the source has no such end, and the theorem says nothing after it. A kill does not change
+`prefixes`: every observable event the native code emitted up to the kill appears, in order, in
+a prefix of a source run's trace); and an infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
 while the source would emit more or terminate.
@@ -636,7 +661,7 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
       eraseInternalEvents events = eraseInternalEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
     (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu ∨ abi.stackExitAt reached.cpu
+        abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e
   diverges : ∀ states events, NativeInfiniteRun edge native states events →
     DivergeMatch step start events
 

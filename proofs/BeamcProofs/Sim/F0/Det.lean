@@ -262,11 +262,9 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     | frameExit _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | trap _ hop => exact (opAt_nonLocal hops h hop trivial).elim
   · cases e with
-    | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A nonzero `FrameExit` has one post-state. -/
 theorem frameExitPost_det {saved : List Nat} {frame : Nat} {m m1 m2 : MState}
@@ -312,11 +310,9 @@ theorem step_frameExit {s : MachEv.State W} {frame : Std.U32} (running : s.outco
       exact ⟨rfl, by rw [frameExitPost_det post post']⟩
     | _ => simp_all
   · cases e with
-    | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A zero `FrameEnter` / `FrameExit` is the only step. -/
 theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcome = .running)
@@ -345,11 +341,9 @@ theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcom
       rcases hop with hop | hop <;> rw [hop] at hop' <;> cases hop'; exact absurd z nz
     | _ => rcases hop with hop | hop <;> simp_all
   · cases e with
-    | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- **A top-level `Ret` is the only step.** -/
 theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
@@ -369,11 +363,9 @@ theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
       rcases hop' with hop' | hop' <;> rw [hop] at hop' <;> cases hop'
     | _ => simp_all
   · cases e with
-    | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- **A top-level tail jump to `beamc_xret` is the only step.** -/
 theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outcome = .running)
@@ -397,11 +389,9 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
       rcases hop' with hop' | hop' <;> rw [hop] at hop' <;> cases hop'
     | _ => simp_all
   · cases e with
-    | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A local step is the only step, under `ProgOk`. -/
 theorem step_local' (pok : ProgOk prog) {s : MachEv.State W} {ops : List mach.MachOp}

@@ -38,6 +38,8 @@ import BeamcProofs.Top.MarksRuntime
 
 namespace BeamcProofs.Top.LoadsImageWitness
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open BeamcProofs.Spec
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (Arch Abi Proc ctxWord theNonValue exitOf CtxReal CtxField xWord
@@ -534,7 +536,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BifFirst
 noncomputable def linkF0 : Frontend.Linkage :=
   ⟨objF0.atoms, fun m f a => by
     classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a),
-    fun _ => none⟩
+    fun _ => none, fun _ => 0⟩
 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN) in
 /-- `bifTable` on the witness: its registry is the BIF-first table by definition. -/
@@ -694,7 +696,7 @@ noncomputable def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF
 theorem marks_f0 :
     modelF0.MarksRuntime x86View (RelocAtX86 objF0.relocs) .x86 abiReal noLiterals
       objF0.text.length bootRetBV.toNat :=
-  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0, fun _ h => False.elim h⟩
+  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0, fun _ _ _ h => False.elim h⟩
 
 /-- The object's text ends below the external addresses. -/
 theorem text_le_extern : objF0.text.length ≤ 2 ^ 64 := by
@@ -716,7 +718,7 @@ theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRe
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,
-    .inr (.inr ⟨off, _, hpc, hrel⟩)⟩
+    .inr (.inr (.inl ⟨off, _, hpc, hrel⟩))⟩
   · exfalso
     cases edge with
     | instruction _ step => exact x86LTSR_stuck_extern text_le_extern off hpc step
@@ -743,7 +745,7 @@ theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRe
 
 /-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, THUNK-RETURN by `thunkReturn_f0`. -/
 theorem loadsImage_f0_x86 :
-    ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
+    ∃ (World : Type) (model : NativeModel (X86StOf objF0.text objF0.relocs) World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
       model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
         (fun _ args process s => BootEnteredX86 abiReal literals args process s)
@@ -756,7 +758,9 @@ theorem loadsImage_f0_x86 :
       marks := marks_f0
       loads := rfl
       bifTable := linkF0_bifTable
-      thunkReturn := thunkReturn_f0 }⟩
+      thunkReturn := thunkReturn_f0
+      arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
+      linkData := NativeModel.LinkData.of_eq fun _ => rfl }⟩
 
 /-! ## Non-vacuity (R10) -/
 

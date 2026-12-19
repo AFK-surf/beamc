@@ -681,6 +681,20 @@ mod certified_build_tests {
         let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
         assert_eq!(hit.len(), 1, "{:?}", r.functions);
         assert!(hit[0] & ssa::NARROW_FN_REGS != 0, "{:?}", r.functions);
+        // A `try_case` that opens no landing (`TRY-CASE-AT-LANDING`, one of
+        // `first_wide_literal_module`'s checks): `NARROW_FN_LITERAL`, on the function holding it.
+        let mut tc = prog.clone();
+        let code = &mut tc.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_MOVE && code[k - 1].opcode != beam::opcodes::OP_LABEL)
+            .expect("a move not after a label");
+        code[k] = beam::BeamInstr { opcode: beam::opcodes::OP_TRY_CASE, args: alloc::vec![beam::BeamArg::YReg(0)] };
+        assert!(ssa::program::check_narrow(&tc, &core_ssa, true).is_err());
+        let r = ssa::narrow_report(&tc, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] & ssa::NARROW_FN_LITERAL != 0, "{:?}", r.functions);
     }
 
     /// The certified build compiles a `test_heap`: `check_narrow` admits it (the lift hop covers

@@ -24,6 +24,8 @@ lowered FullSsa, V2) and the composition lemma (V5) share:
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open BeamcCore.Opt BeamcCore.Mach
 open BeamcProofs.Spec FullMachine
@@ -50,9 +52,9 @@ def archOf : Target → Arch
 
 /-- The native ISA of a target on the loaded object: the object's text under its own
 relocations, with the reduction-check backend of that text. -/
-def IsaOf (target : Target) (obj : Image) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) : Prop :=
+def IsaOf (target : Target) (obj : Image) (dataAddr : String → Option (BitVec 64)) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) : Prop :=
   match target with
-  | .LinuxX86_64 => isa = x86LTSR obj.text obj.relocs ∧ HEq reds (x86RedsBackend obj.text)
+  | .LinuxX86_64 => isa = x86LTSR obj.text obj.relocs dataAddr ∧ HEq reds (x86RedsBackend obj.text)
   | .LinuxAArch64 | .MacOSAArch64 =>
     isa = a64LTSR obj.text obj.relocs ∧ HEq reds (a64RedsBackend obj.text)
 

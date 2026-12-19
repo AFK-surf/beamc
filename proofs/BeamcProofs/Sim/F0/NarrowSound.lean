@@ -181,7 +181,8 @@ theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.Core
     (xretNe : prog.xret ≠ 0) (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
+    (boot : BootOk arch AbiWitness.abiReal prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -193,6 +194,6 @@ theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.Core
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
   machSim_narrow archOk AbiWitness.abiOk_real real xretNotEntry (checked_of_prog built chk) xretNe
-    ⟨e, built⟩ applyFree exportsFree init hfc boot safe
+    ⟨e, built⟩ applyFree exportsFree init hfc boot one safe
 
 end BeamcProofs.Sim.F0.Narrow

@@ -241,17 +241,18 @@ theorem piece_values_step {World : Type} {runtime : Runtime World} {source : Lif
   rw [setup.stack]
   exact saved
 
-/-- `prim1` allocates one value and appends its primitive row to the active row. -/
+/-- `prim1` allocates one value and appends its primitive row (with its failure edge, if any) to the
+active row. -/
 theorem prim1_shape {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {ty : ssa.ValType} {id : ssa.ValId} {current : U32} {row : ssa.SsaBlock}
-    (run : FnLift.prim1 state op args ty none = ok (id, after))
+    {ty : ssa.ValType} {id : ssa.ValId} {current : U32} {row : ssa.SsaBlock} {fail : Option ssa.BlockId}
+    (run : FnLift.prim1 state op args ty fail = ok (id, after))
     (fits : state.val_types.val.length < 2 ^ 32)
     (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
     ∃ (nextRow : ssa.SsaBlock) (dsts : alloc.vec.Vec ssa.ValId),
       after = { state with val_types := after.val_types, blocks := after.blocks } ∧
       after.val_types.val = state.val_types.val ++ [ty] ∧ id.val = state.val_types.val.length ∧
       after.blocks.val[current.val]? = some nextRow ∧ dsts.val = [id] ∧
-      nextRow.instrs.val = row.instrs.val ++ [.Prim dsts op args none] := by
+      nextRow.instrs.val = row.instrs.val ++ [.Prim dsts op args fail] := by
   unfold FnLift.prim1 at run
   obtain ⟨⟨dst, allocated⟩, fresh, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
   obtain ⟨instruction, made, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
