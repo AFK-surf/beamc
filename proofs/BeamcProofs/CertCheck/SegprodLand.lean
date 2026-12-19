@@ -318,4 +318,37 @@ theorem land_frameEnter {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl 
   rw [hsp', h0, hfv]
   omega
 
+/-- **A `FrameExit` call lands at its exit with the pins moved**: one `MachEv` step at call `c`'s
+`FrameExit f` (`f ≠ 0`; the producer's: `f` the frame size, offset `-f` to `0`) emits nothing, keeps the
+function, moves the pc to the next op and SP from `P + c.sp` to `P + c.sp'`, and keeps `ctx` (not SP,
+not a saved CSR, not the link register). -/
+theorem land_frameExit {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
+    {f : U32} (hc : c.op = .FrameExit f) (hf0 : f.val ≠ 0)
+    {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hf : prog.funcs[s.func]? = some mf.ops.val) (hpc : s.m.pc = c.pos.val)
+    (hsp : c.pB.ri.sp.val = arch.spReg) (hctx : c.pB.ri.ctx.val ≠ arch.spReg)
+    (hsv : c.pB.ri.ctx.val ∉ prog.saved arch s.func)
+    (hlr : ∀ lr slot, arch.lr = some (lr, slot) → c.pB.ri.ctx.val ≠ lr) {P : BitVec 64}
+    (hpin : s.m.regs c.pB.ri.sp.val = P + c.sp.bv) :
+    tr = [] ∧ s'.func = s.func ∧ s'.m.pc = c.pos.val + 1 ∧
+      s'.m.regs c.pB.ri.sp.val = P + c.sp'.bv ∧
+      s'.m.regs c.pB.ri.ctx.val = s.m.regs c.pB.ri.ctx.val := by
+  have e := c.eq
+  rw [hr, hc] at e
+  obtain ⟨hfr, -, -, -, -⟩ := BeamcProofs.RouteB.E2.one_op_frameExit_paired e
+  obtain ⟨-, hadd⟩ := (SegprodTrace.call_offset c hr).2.1 f hc
+  have hop : prog.opAt s.func s.m.pc = some (.FrameExit f) := by
+    rw [← hc]; exact SegprodTrace.call_opAt c hf hpc
+  obtain ⟨h1, h2, -, h4, h5, h6⟩ := mev_frameExit h hop hf0
+  refine ⟨h1, h2, by rw [h4, hpc], ?_, h6 _ hctx hsv hlr⟩
+  rw [hsp] at hpin ⊢
+  rw [h5, hpin, ← BitVec.ofInt_natCast]
+  apply sp_shift
+  have hfv : f.val = mf.frame_size.val := by rw [hfr]
+  rw [← hadd, hfv]
+
 end BeamcProofs.CertCheck.SegprodLand
