@@ -122,4 +122,41 @@ theorem macro_land {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : Abi
   · exact hn j hj
   · exact h1
 
+/-- **A `MachEv` step at a falling-through op other than a nonzero frame op keeps every pinned
+register** (`P`), given cert check 62 on the function (`CertPinned.machStep_keeps`: no op writes the
+configuration or names a pinned register as its destination). -/
+theorem mev_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    {op : beamc_core.mach.MachOp} {ops : List beamc_core.mach.MachOp} {P : List Nat}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') (hf : prog.funcs[s.func]? = some ops)
+    (hop : prog.opAt s.func s.m.pc = some op) (ha : AdvOp op = true)
+    (nE : ∀ f, op = .FrameEnter f → f.val = 0) (nX : ∀ f, op = .FrameExit f → f.val = 0)
+    (ok : ∀ (k : Nat) op, ops[k]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P) :
+    ∀ r ∈ P, s'.m.regs r = s.m.regs r := by
+  cases h with
+  | localOp _ hf' st _ =>
+    rw [hf] at hf'
+    cases hf'
+    exact BeamcProofs.Sim.F0.CertCheck.machStep_keeps ok st
+  | rtCall _ hc _ _ =>
+    unfold AbiTable.calleeAt at hc
+    rw [hop] at hc
+    cases op <;> simp_all [AdvOp]
+  | callFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | callInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | ret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | retTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xretTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | frameNop _ _ _ => intro r _; rfl
+  | frameEnter _ h2 hne _ _ =>
+    rw [hop] at h2; cases h2; exact absurd (nE _ rfl) hne
+  | frameExit _ h2 hne _ =>
+    rw [hop] at h2; cases h2; exact absurd (nX _ rfl) hne
+  | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+
 end BeamcProofs.CertCheck.SegprodLand
