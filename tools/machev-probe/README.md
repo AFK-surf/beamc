@@ -86,6 +86,14 @@ C11 on main `d0c0dfa9` (`run.sh`, sfrows): red 16 times on `thunk.bifDirect`, al
 
 C12 on hello88 (main `d0c0dfa9`): 12 exits, all set in `fetch_signals` (11 from `Scheduler::run_loop`, 1 from `recv_wait_body`), none elsewhere. One process is not compiled (a native Rust `Proc`). The prototype run recorded the last runtime entries: of the 11 compiled processes killed, every one was blocked in `beamrt_recv_wait`, none at the yield thunk. Once `RT_ENTRIES` lands, (b) holds only when RecvWait is a `suspends: true` row.
 
+## Certified images (`cutrt.sh`)
+
+`cutrt.sh <in-dir>` runs the row check on certified images (strict and CUT): it relinks each
+certified object with symbols, probes it only when the relinked `.text` equals the certified
+executable's, and lists every runtime entry as linked or absent (a certified image is linked with
+`--gc-sections`; `PROBE_ALLOW_ABSENT=1` lets probe.py record an entry missing from the image instead
+of failing). Readings and what stays unreached are in `cutrt.md` (CUT-RT-EVIDENCE, #1923).
+
 ## x-entry check (`xrun.sh`)
 
 `ExportBoot.entered` (`proofs/BeamcProofs/Top/Boot.lean`) and G1 (`BootEnteredCore`,
