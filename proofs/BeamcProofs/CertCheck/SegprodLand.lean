@@ -206,6 +206,6 @@ theorem sp_shift (P : BitVec 64) (y z : I64) (f : Int)
   have b' := z.hmax
   rw [Int.add_bmod_bmod]
   rw [← hz]
-  exact Int.bmod_eq_self_of_le (by simpa using b) (by simpa using b')
+  exact Int.bmod_eq_of_le (by simp at b b' ⊢; omega) (by simp at b b' ⊢; omega)
 
 end BeamcProofs.CertCheck.SegprodLand
