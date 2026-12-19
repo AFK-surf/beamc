@@ -505,32 +505,8 @@ theorem one_op_sp_Ret {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} 
+    {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar .Ret pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
-
-set_option maxHeartbeats 1000000 in
-theorem one_op_grows_Trap {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
-    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
-    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} 
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar .Trap pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
-
-set_option maxHeartbeats 1000000 in
-theorem one_op_grows_LeaSym {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
-    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
-    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : sp' = sp := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
@@ -541,20 +517,8 @@ theorem one_op_sp_Trap {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} 
+    {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar .Trap pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
-
-set_option maxHeartbeats 1000000 in
-theorem one_op_grows_LeaSym {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
-    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
-    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : sp' = sp := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
