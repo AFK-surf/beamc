@@ -624,24 +624,6 @@ theorem function_ranges_ok_true {m : beam.BeamModule}
         intro _ f' hf'
         exact held f' hf' (by omega)
 
-/-- `erlang_module` answers `false` only off a module whose module atom is `erlang`. -/
-theorem erlang_module_false {m : beam.BeamModule} (h : ssa.program.erlang_module m = ok false) :
-    m.atoms.val[0]? ≠ some "erlang" := by
-  intro named
-  obtain ⟨inside, atZero⟩ := List.getElem?_eq_some_iff.mp named
-  unfold ssa.program.erlang_module at h
-  have pos : (alloc.vec.Vec.len m.atoms) > 0#usize := by
-    show (0#usize : Usize).val < (alloc.vec.Vec.len m.atoms).val
-    rw [vlen']; exact inside
-  rw [if_pos pos] at h
-  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hs
-  unfold alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq at h
-  have e : beamc_core.utf8Bytes "erlang" = (toStr "erlang").val := by first | rfl | decide +kernel
-  have z : m.atoms.val[(0#usize : Usize).val] = "erlang" := atZero
-  rw [z, e] at h
-  simp at h
-
 /-- No export of the module is a closed-world override name (`is_closed_world_override` on its
 module atom, the export's function atom and its arity). -/
 def NoOverrideExport (m : beam.BeamModule) : Prop :=
@@ -749,12 +731,12 @@ theorem exports_override_false {m : beam.BeamModule} (h : ssa.program.exports_ov
       dsimp only [flow]
       intro h; cases h
 
-/-- What `first_unranged_module` accepts of a module: its function ranges, a module atom other
-than `erlang`, and no closed-world override export. -/
+/-- What `first_unranged_module` accepts of a module: its function ranges and no closed-world
+override export. -/
 def ModuleShape (m : beam.BeamModule) : Prop :=
-  FunctionRanges m ∧ m.atoms.val[0]? ≠ some "erlang" ∧ NoOverrideExport m
+  FunctionRanges m ∧ NoOverrideExport m
 
-/-- **Every module passes `function_ranges_ok` and is not named `erlang`** when
+/-- **Every module passes `function_ranges_ok` and exports no closed-world override** when
 `first_unranged_module` finds none. -/
 theorem first_unranged_module_ok {prog : beam.BeamProgram} {r : Usize}
     (h : ssa.program.first_unranged_module prog = ok r) (ge : prog.modules.val.length ≤ r.val) :
@@ -795,24 +777,17 @@ theorem first_unranged_module_ok {prog : beam.BeamProgram} {r : Usize}
           dsimp only [flow]
           exact ⟨by omega, fun e => absurd e (by omega)⟩
         · simp only [↓reduceIte] at hbad1
-          obtain ⟨b1, hb1, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
-          cases b1
+          obtain ⟨b2, hb2, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+          cases b2
           · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
-            obtain ⟨b2, hb2, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
-            cases b2
-            · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
-              obtain rfl := Result.ok_injective hbad1
-              dsimp only [flow]
-              refine ⟨le, fun e i' hi' lt2 => ?_⟩
-              rcases Nat.lt_or_ge i' i.val with l | g
-              · exact held e i' hi' l
-              · have e2 : i' = i.val := by omega
-                subst e2
-                exact ⟨function_ranges_ok_true hb, erlang_module_false hb1, exports_override_false hb2⟩
-            · simp only [↓reduceIte] at hbad1
-              obtain rfl := Result.ok_injective hbad1
-              dsimp only [flow]
-              exact ⟨by omega, fun e => absurd e (by omega)⟩
+            obtain rfl := Result.ok_injective hbad1
+            dsimp only [flow]
+            refine ⟨le, fun e i' hi' lt2 => ?_⟩
+            rcases Nat.lt_or_ge i' i.val with l | g
+            · exact held e i' hi' l
+            · have e2 : i' = i.val := by omega
+              subst e2
+              exact ⟨function_ranges_ok_true hb, exports_override_false hb2⟩
           · simp only [↓reduceIte] at hbad1
             obtain rfl := Result.ok_injective hbad1
             dsimp only [flow]

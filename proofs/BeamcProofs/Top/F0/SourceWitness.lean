@@ -19,6 +19,7 @@ fallback), and the shape facts the F0 `liftHop` instance needs are decided on th
 import BeamcProofs.Top.F0SafeWitness
 import BeamcProofs.Top.F0.SourceFacts
 import BeamcProofs.Top.Fragment
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Top.F0.SourceWitness
 
@@ -226,7 +227,16 @@ theorem facts_with (b : Nat → Nat → Nat → Bool) (d : String → Option (Bi
   obtain ⟨_, ex, _, fetch⟩ := LiftSourceNames.project_module_at proj plan_module
     plan_context (named_with b d e) (projectSource_with b d e)
     (by rw [f0_closureNames]; exact List.nodup_nil) (by rw [f0_closureNames]; exact List.nodup_nil)
-  have ex : raw.tables.exports 31 = (srcWith b d e).tables.exports 31 := ex
+  have ex : ∀ f a, raw.tables.exports 31 f a =
+      if LiftSourceNames.bifShadowed (linkWith b d e) 31 f a then
+        (if (linkWith b d e).builtin 31 f a then .builtin else .undefined)
+      else (srcWith b d e).tables.exports 31 f a := ex
+  have exF : ∀ n a pc, raw.tables.exports 31 n a = .function pc →
+      (srcWith b d e).tables.exports 31 n a = .function pc := fun n a pc h => by
+    rw [ex n a] at h
+    split at h
+    · split at h <;> cases h
+    · exact h
   have fetch : ∀ pc, raw.fetch ⟨31, pc⟩ = ((srcWith b d e).fetch ⟨31, pc⟩).map
       (LiftSourceNames.resolveRecords
         (LiftSourceNames.programRecords (linkWith b d e) F0.RunData.planF0 (fun _ => []))) := fetch
@@ -245,8 +255,7 @@ theorem facts_with (b : Nat → Nat → Nat → Bool) (d : String → Option (Bi
       intro m n a pc h
       by_cases hm : m = 31
       · subst hm
-        rw [ex] at h
-        exact sw.entry _ _ _ _ h
+        exact sw.entry _ _ _ _ (exF _ _ _ h)
       · rw [external hm] at h
         split at h <;> cases h
     builtin := by
@@ -265,8 +274,8 @@ theorem facts_with (b : Nat → Nat → Nat → Bool) (d : String → Option (Bi
     r18 := by rw [fetch, sw.r18]; rfl }
   refine ⟨shape.canonical names, ?_, ?_, ?_⟩
   · intro n a pc h
-    rw [LiftSourceNames.canonical_exports, ex] at h
-    exact srcWith_exportsAgree b d e n a pc h
+    rw [LiftSourceNames.canonical_exports] at h
+    exact srcWith_exportsAgree b d e n a pc (exF _ _ _ h)
   · rw [LiftSourceNames.canonical_exports, external (by decide), b1]; rfl
   · rw [LiftSourceNames.canonical_exports, external (by decide), b2]; rfl
 
@@ -287,9 +296,25 @@ theorem entries_with (b : Nat → Nat → Nat → Bool) (d : String → Option (
   obtain ⟨_, ex, _, _⟩ := LiftSourceNames.project_module_at (projectedWith_some b d e) plan_module
     plan_context (named_with b d e) (projectSource_with b d e)
     (by rw [f0_closureNames]; exact List.nodup_nil) (by rw [f0_closureNames]; exact List.nodup_nil)
-  have ex : (rawWith b d e).tables.exports 31 = (srcWith b d e).tables.exports 31 := ex
+  have ex : ∀ f a, (rawWith b d e).tables.exports 31 f a =
+      if LiftSourceNames.bifShadowed (linkWith b d e) 31 f a then
+        (if (linkWith b d e).builtin 31 f a then .builtin else .undefined)
+      else (srcWith b d e).tables.exports 31 f a := ex
   obtain ⟨e1, e2, e3⟩ := srcWith_entries b d e own
-  refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> rw [LiftSourceNames.canonical_exports, ex] <;> assumption
+  have names : ∀ i : Nat, (linkWith b d e).names[i]? = F0.RunData.stF0.core.atom_table.val[i]? := fun _ => rfl
+  have n31 : (linkWith b d e).names[31]? = some "f0" := by rw [names]; decide
+  have n32 : (linkWith b d e).names[32]? = some "f" := by rw [names]; decide
+  have n33 : (linkWith b d e).names[33]? = some "module_info" := by rw [names]; decide
+  have s1 := LiftSourceShadow.bifShadowed_false (a := 0) n31 n32 (by decide +kernel) (by decide +kernel)
+    (by decide) (by decide +kernel) (by decide +kernel)
+  have s2 := LiftSourceShadow.bifShadowed_false (a := 0) n31 n33 (by decide +kernel) (by decide +kernel)
+    (by decide) (by decide +kernel) (by decide +kernel)
+  have s3 := LiftSourceShadow.bifShadowed_false (a := 1) n31 n33 (by decide +kernel) (by decide +kernel)
+    (by decide) (by decide +kernel) (by decide +kernel)
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> rw [LiftSourceNames.canonical_exports, ex]
+  · rw [s1]; simpa using e1
+  · rw [s2]; simpa using e2
+  · rw [s3]; simpa using e3
 
 /-! ### F0 row 4 -/
 

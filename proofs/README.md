@@ -185,7 +185,11 @@ Reservations, each with its row:
    not covered today. `ExportBoot.entered` (META-LOAD) is the
    state at every entry beamrt makes into compiled code through `call_xentry` (callers
    `apply_entry`, `boot_entry`, `stdio::user_entry`); a dynamic call inside compiled code does not
-   go through it. A run ends when compiled code returns to the runtime, which is not a process
+   go through it. Spawning `erlang:apply/2,3` starts the unwrapped export: the loader enters `M:F/|Args|`, which the
+   model states as one boot of `M:F` (`spawn_common` `exports.rs:2476` → `apply_entry` `:2319` →
+   `resolve_call` `:1593`, unwrapping before any export; OTP 29.1.2 `beam_common.c:1467`). The image
+   has no `erlang:apply/2,3` entry, derived (`bootExported_narrow`, `source_export_not_apply`); the
+   sentence itself is trusted (META-LOAD, untested: `U-LOAD-SPAWN-APPLY`). A run ends when compiled code returns to the runtime, which is not a process
    exit: the same process can be entered again (a restart after `hibernate/3`, `stdio::user_entry`,
    the boot segments below), each entry its own `entered` state. The certified build refuses every module with an
    `-on_load` hook (SCOPE_REJECT CERTIFIED-NO-ON-LOAD, #1546), so no `-on_load` hook runs; the exported

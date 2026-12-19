@@ -157,7 +157,10 @@ theorem prepared_at {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.program
       Frontend.atomId link mod 0 = some mc.mod_atom.val ∧
       LiftGuard.projectSource link mod (literals k) = some src ∧
       raw.tables.funs mc.mod_atom.val = src.tables.funs mc.mod_atom.val ∧
-      raw.tables.exports mc.mod_atom.val = src.tables.exports mc.mod_atom.val ∧
+      (∀ f a, raw.tables.exports mc.mod_atom.val f a =
+        if LiftSourceNames.bifShadowed link mc.mod_atom.val f a then
+          (if link.builtin mc.mod_atom.val f a then .builtin else .undefined)
+        else src.tables.exports mc.mod_atom.val f a) ∧
       names mc.mod_atom.val = LiftIndirect.closureNames mod mc := by
   obtain ⟨⟨atom, src, table⟩, prep⟩ := prepared_of_projects projects inside
   obtain ⟨mod, mc, modAt, mcAt, rfl, named, srcProjected, forward, backward⟩ := prepared_unfold prep
@@ -234,7 +237,9 @@ theorem raw_exports_cases {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.p
     obtain ⟨_, mc', -, mcAt', rfl, -⟩ := prepared_unfold prep
     rw [mcAt] at mcAt'
     obtain rfl := Option.some.inj mcAt'
-    exact .inr ⟨mod, _, src, srcProjected, by rw [rawExports]⟩
+    by_cases shadowed : LiftSourceNames.bifShadowed link mc.mod_atom.val n a = true
+    · exact .inl (by rw [rawExports n a, if_pos shadowed])
+    · exact .inr ⟨mod, _, src, srcProjected, by rw [rawExports n a, if_neg shadowed]⟩
   · refine .inl (LiftSourceNames.project_external_export projects fun k inside src table prep => ?_)
     exact internal ⟨k, inside, src, table, prep⟩
 
@@ -443,19 +448,12 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
             exfalso
             obtain ⟨k, mB, mc, mBAt, mcAt, mcAtom, e, eMem, named, arity⟩ :=
               BootEntryNarrow.source_export_origin real.projects exported
-            have noErlang := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
             have notShadowed : ∀ r : LiftVisibleExports.Row, r.1.val = mc.mod_atom.val → r.2.1.val = f →
                 r.2.2.1.val = e.arity.val →
-                ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := by
-              intro r h1 h2 h3 shadowed
-              by_cases apply : LiftVisibleExports.ApplyName (alloc.vec.Vec.deref core.atom_table) r
-              · have erlang := apply.1
-                rw [h1] at erlang
-                exact noErlang k mc mcAt erlang
-              · have isBuiltin := tailBif.table r shadowed apply
-                rw [h1, h2, h3, mcAtom, arity] at isBuiltin
-                rw [isBuiltin] at builtin
-                cases builtin
+                ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := fun r h1 h2 h3 =>
+              BootEntryNarrow.source_export_not_shadowed real.projects
+                (by rw [real.linkNames, BeamcProofs.Ssa.deref_val]) exported r (h1.trans mcAtom) h2
+                (h3.trans arity)
             rw [planProg] at mBAt
             obtain ⟨row, member, hm, hn, ha⟩ := BootEntryNarrow.export_core_row BootExportNarrow.labelsUniqueF0
               real.lifts real.prepares real.decoded real.projects real.linkNames

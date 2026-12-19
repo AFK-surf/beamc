@@ -5,6 +5,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchInputs
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftEdgeProduction
 import BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
@@ -84,7 +85,9 @@ theorem rawProjection (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (by simp [map]) (by simp [map])
   rw [named] at exports fetched
   refine ⟨raw, ids, projected, ?_, ?_⟩
-  · rw [exports]
+  · rw [exports, (LiftSourceShadow.bifShadowed_false (link := link) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f") (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel)
+      (by decide +kernel))]
     with_unfolding_all rfl
   · intro i lower upper
     interval_cases i <;> exact (fetched _).trans (by with_unfolding_all rfl)

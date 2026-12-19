@@ -1493,10 +1493,11 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 /// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too.
+/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
+        SsaInstr::CallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         SsaInstr::ConstSmall { dst, .. } => {
             let d = dst.0 as usize;
             if d < val_types.len() {
@@ -1526,6 +1527,30 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
         _ => false,
+    }
+}
+
+/// A direct call's callee (`CallDirect`, `TailCallDirect`) whose own name (its module, function and
+/// arity) resolves BIF first (`resolves_to_bif`), or a callee outside the program's functions
+/// (fail-closed). OTP's loader replaces a BIF's stub by the BIF, so a local call to such a function
+/// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`). A cross-module
+/// direct call never names such a function (`visible_exports` drops its export), so this refuses
+/// the local calls to it. Scope narrowing: for the direct-BIF overrides of Erlang wrappers
+/// (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`) OTP runs the module's Erlang code too, so
+/// those local calls are refused without a mismatch (hello88: `binary:bin_to_list/2,3`).
+fn bif_named_callee(lifted: &SsaProgram, callee: FuncId) -> bool {
+    let c = callee.0 as usize;
+    if c < lifted.functions.len() {
+        let f = &lifted.functions[c];
+        let m = f.mod_atom as usize;
+        let n = f.fun_atom as usize;
+        if f.id == callee && m < lifted.atom_table.len() && n < lifted.atom_table.len() {
+            resolves_to_bif(&lifted.atom_table[m], &lifted.atom_table[n], f.arity as u32)
+        } else {
+            true
+        }
+    } else {
+        true
     }
 }
 
@@ -1772,6 +1797,7 @@ fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock
             fun_atom,
             args,
         } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
+        SsaTerm::TailCallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         _ => false,
     };
     let mut k = 0;
@@ -1869,14 +1895,6 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
-/// A module named `erlang` (its module atom, `atoms[0]`): the narrow build leaves a program's own
-/// `erlang` module out, since its exports would shadow builtins the runtime expands itself
-/// (`erlang:apply/2,3`).
-#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
-fn erlang_module(m: &BeamModule) -> bool {
-    m.atoms.len() > 0 && m.atoms[0] == "erlang"
-}
-
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
 /// the export's function atom and arity), or an export whose function atom is out of range: the
 /// narrow build leaves such exports out, since the runtime expands those names itself.
@@ -1897,16 +1915,15 @@ fn exports_override(m: &BeamModule) -> bool {
     found
 }
 
-/// Index of the first module with a function range outside `range_ok`, named `erlang`, or
-/// exporting a closed-world override (`len` if none).
+/// Index of the first module with a function range outside `range_ok` or exporting a closed-world
+/// override (`len` if none). A program's own `erlang` module is accepted: the lifter's
+/// `visible_exports` drops its `apply/2,3` (OTP BIFs), and the runtime and the reference semantics
+/// unwrap `erlang:apply/2,3` before any export lookup.
 fn first_unranged_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
     let mut i = 0;
     while bad == prog.modules.len() && i < prog.modules.len() {
-        if !function_ranges_ok(&prog.modules[i])
-            || erlang_module(&prog.modules[i])
-            || exports_override(&prog.modules[i])
-        {
+        if !function_ranges_ok(&prog.modules[i]) || exports_override(&prog.modules[i]) {
             bad = i;
         }
         i += 1;
@@ -2552,8 +2569,10 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
 ///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no
 ///   native record);
-/// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
-///   module exports a closed-world override name;
+/// - no direct call names a function whose own name resolves BIF first (`bif_named_callee`,
+///   `LOCAL-CALL-BIF-STUB`);
+/// - every function range passes `range_ok` (`F0-FUNCTION`), and no module exports a closed-world
+///   override name (a module named `erlang` is accepted);
 /// - no module's atom table names an atom twice (`U1`);
 /// - every module's tables pass `tables_narrow`: no lambda (`FunT`), native record declarations
 ///   (`Recs`), atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
@@ -2577,7 +2596,7 @@ pub fn check_narrow(
     }
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
-        return Err(lerr("function range, erlang module or override export outside the certified build's shape"));
+        return Err(lerr("function range or override export outside the certified build's shape"));
     }
     let a = first_repeated_atoms_module(prog);
     if a < prog.modules.len() {
@@ -2585,7 +2604,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -2629,7 +2648,7 @@ pub const NARROW_MOD_CODE_LEN: u8 = 1;
 /// An instruction outside every function range outside the narrow fragment, or falling
 /// through into a label there.
 pub const NARROW_MOD_CODE: u8 = 2;
-/// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
+/// Exporting a closed-world override name (`first_unranged_module`).
 pub const NARROW_MOD_NAME: u8 = 4;
 /// An atom named twice in the atom table.
 pub const NARROW_MOD_ATOMS: u8 = 8;
@@ -2656,7 +2675,7 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     if m.code.len() > u32::MAX as usize {
         bits |= NARROW_MOD_CODE_LEN;
     }
-    if erlang_module(m) || exports_override(m) {
+    if exports_override(m) {
         bits |= NARROW_MOD_NAME;
     }
     if atoms_repeat(m) {
@@ -3266,6 +3285,53 @@ mod literal_move_tests {
         assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
         assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
         assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+}
+
+#[cfg(test)]
+mod local_bif_call_tests {
+    use super::*;
+    use crate::ssa::{BlockId, CallConv, SsaBlock, ValId};
+
+    fn function(id: u32, m: u32, f: u32, arity: u16) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(id),
+            mod_atom: m,
+            fun_atom: f,
+            arity,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![],
+            blocks: alloc::vec![],
+            val_types: alloc::vec![],
+        }
+    }
+
+    /// LOCAL-CALL-BIF-STUB: a direct call (and a direct tail call) whose callee's own name resolves
+    /// BIF first (an OTP BIF or a direct-BIF override) is refused; any other callee is kept; a
+    /// callee outside the program's functions is refused (fail-closed).
+    #[test]
+    fn direct_calls_to_bif_named_functions_are_refused() {
+        let names = ["lists", "reverse", "m", "f", "binary", "bin_to_list"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            functions: alloc::vec![function(0, 0, 1, 2), function(1, 2, 3, 1), function(2, 4, 5, 3)],
+            ..SsaProgram::default()
+        };
+        let call = |c: u32| SsaInstr::CallDirect { dsts: alloc::vec![ValId(0)], callee: FuncId(c), args: alloc::vec![], exc: None };
+        assert!(refused_instr(&p, &[], &call(0)));
+        assert!(!refused_instr(&p, &[], &call(1)));
+        assert!(refused_instr(&p, &[], &call(2)));
+        assert!(refused_instr(&p, &[], &call(3)));
+        let tail = |c: u32| SsaBlock {
+            id: BlockId(0),
+            params: alloc::vec![],
+            instrs: alloc::vec![],
+            term: SsaTerm::TailCallDirect { callee: FuncId(c), args: alloc::vec![] },
+        };
+        assert!(refused_block(&p, &[], &tail(0)));
+        assert!(!refused_block(&p, &[], &tail(1)));
+        assert!(refused_block(&p, &[], &tail(2)));
     }
 }
 
