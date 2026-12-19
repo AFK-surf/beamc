@@ -94,7 +94,8 @@ def DynamicTailsBoxed (core : ssa.SsaProgram) : Prop :=
 /-- **Named premise.** A builtin tail call of F1 code is not `erlang:apply/2,3` to the runtime: the
 runtime would unwrap it into an arbitrary export or local fun, outside the typed frames. Discharged by
 `Top.LiftedNoApply.f1TailBifsNotApply` for a narrow-checked program whose atom table the runtime
-names (the narrow check refuses an `erlang:apply/2,3` builtin tail call, `noApplyBif_of_narrow`). -/
+names (the narrow check refuses an `erlang:apply/2,3` builtin tail call, `noApplyBif_of_narrow`);
+`Top.LiftedNoApply.typed_reachable_f1_narrow` is `typed_reachable_f1` with it discharged. -/
 def F1TailBifsNotApply (core : ssa.SsaProgram) (runtime : Runtime World) : Prop :=
   ∀ {i : Nat} {f : ssa.SsaFunction}, core.functions.val[i]? = some f →
     ∀ blk ∈ f.blocks.val, ∀ m n xs, blk.term = .TailCallBif m n xs →
