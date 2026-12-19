@@ -299,20 +299,23 @@ structure encode.verify.inflate.Huffman where
   symbol : alloc.vec.Vec Std.U16
 
 /-- [beamc_core::encode::verify::lits::Place]
-    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs'
+    Visibility: public -/
 structure encode.verify.lits.Place where
   readonly : Bool
   offset : Std.U32
 
 /-- [beamc_core::encode::verify::lits::Word]
-    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs'
+    Visibility: public -/
 @[discriminant isize]
 inductive encode.verify.lits.Word where
 | Imm : Std.U64 → encode.verify.lits.Word
 | Ref : encode.verify.lits.Place → encode.verify.lits.Word
 
 /-- [beamc_core::encode::verify::lits::Areas]
-    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs'
+    Visibility: public -/
 structure encode.verify.lits.Areas where
   ro : alloc.vec.Vec Std.U64
   storage : alloc.vec.Vec encode.verify.lits.Word

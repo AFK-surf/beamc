@@ -10222,7 +10222,8 @@ def encode.verify.lits.relro_relocs_ok
   else ok ok2
 
 /-- [beamc_core::encode::verify::lits::decode]:
-    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs'
+    Visibility: public -/
 def encode.verify.lits.decode
   (out : encode.CompiledProgram) :
   Result (core.result.Result encode.verify.lits.Areas BeamcCore.Opt.CompileError)
