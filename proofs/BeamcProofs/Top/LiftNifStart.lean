@@ -178,7 +178,7 @@ theorem lift_nif_start_query {state after : FnLift} {input : LiftInput} {idx : U
   have arityVal : (UScalar.hcast .I64 state.fi.arity).val = state.fi.arity.val := by
     rw [UScalar.hcast_val_eq]
     apply Int.bmod_eq_of_le
-    all_goals simp [IScalarTy.numBits]
+    all_goals first | (simp [IScalarTy.numBits]; done) | (simp [IScalarTy.numBits]; omega)
   obtain ⟨⟨av, s3⟩, aRun, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold FnLift.const_small at aRun
   rw [small_fits_arity (by rw [arityVal]; omega), bind_ok, if_pos rfl] at aRun
