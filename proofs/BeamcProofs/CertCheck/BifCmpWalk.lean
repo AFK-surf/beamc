@@ -55,13 +55,13 @@ theorem frameKept_loop {ar : Arena} {st : MState} {a : U32} {w : U8} {j0 : Usize
     (fun x => j0.val ≤ x.2.val ∧ (x.1 = true → ∀ j (hj : j < st.mem.val.length), j0.val ≤ j →
       j < x.2.val → certcheck_mach.disjoint_in ar st a w st.mem.val[j].1 st.mem.val[j].2.1 = ok true))
     (fun y => y = true → LaterApart ar st a w j0.val) ?_ ?_ (true, j0) true
-    ⟨le_refl _, fun _ j _ h1 h2 => absurd h2 (by omega)⟩ h rfl
+    ⟨le_refl _, fun _ j _ h1 h2 => absurd h2 (by dsimp only at *; omega)⟩ h rfl
   · rintro ⟨k1, j1⟩ ⟨k2, j2⟩ ⟨hle, I⟩ step
     dsimp only at I hle ⊢
     unfold certcheck_mach.frame_write_kept_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · rename_i hk1
-      split at step
+      (try dsimp only at step) <;> split at step
       · obtain ⟨⟨i1, i2, i3⟩, hx, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hxl, hxe⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
         obtain ⟨d, hd, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -86,9 +86,9 @@ theorem frameKept_loop {ar : Arena} {st : MState} {a : U32} {w : U8} {j0 : Usize
   · rintro ⟨k1, j1⟩ y ⟨hle, I⟩ step hy
     dsimp only at I hle step ⊢
     unfold certcheck_mach.frame_write_kept_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · rename_i hk1
-      split at step
+      (try dsimp only at step) <;> split at step
       · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨d, hd, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j3, hj3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -132,7 +132,7 @@ theorem frameKept_spec {ar : Arena} {st : MState} {i : Usize} {a : U32} {w : U8}
 
 /-- What a carried entry is: a write `k` of the epoch with every later write apart. -/
 def Carried (ar : Arena) (st : MState) (e : U32 × U8 × U32) : Prop :=
-  ∃ k (hk : k < st.mem.val.length), st.mem.val[k] = e ∧ LaterApart ar st e.1 e.2.1 (k + 1)
+  ∃ k, ∃ (hk : k < st.mem.val.length), st.mem.val[k] = e ∧ LaterApart ar st e.1 e.2.1 (k + 1)
 
 theorem frameCarry_loop {ar : Arena} {st : MState} {sk : I64}
     {out res : alloc.vec.Vec (U32 × U8 × U32)} {i : Usize}
@@ -147,7 +147,7 @@ theorem frameCarry_loop {ar : Arena} {st : MState} {sk : I64}
   · rintro ⟨o1, i1⟩ ⟨o2, i2⟩ I step
     dsimp only at I ⊢
     unfold certcheck_mach.noncollect_frame_carry_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · obtain ⟨⟨a, w, v⟩, hx, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨hxl, hxe⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
       obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -173,7 +173,7 @@ theorem frameCarry_loop {ar : Arena} {st : MState} {sk : I64}
   · rintro ⟨o1, i1⟩ y I step
     dsimp only at I ⊢
     unfold certcheck_mach.noncollect_frame_carry_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step

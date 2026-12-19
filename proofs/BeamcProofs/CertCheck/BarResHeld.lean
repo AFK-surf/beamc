@@ -42,8 +42,8 @@ theorem written_before_spec {ws : Slice SegWrite} {i : Usize} {c : U32}
   · rintro ⟨f1, j1⟩ ⟨f2, j2⟩ I step hf2
     dsimp only at I hf2 ⊢
     unfold certcheck_mach.written_before_loop.body at step
-    split at step
-    · split at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
       · rename_i _ hlt
         obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
@@ -77,8 +77,8 @@ theorem written_before_spec {ws : Slice SegWrite} {i : Usize} {c : U32}
   · rintro ⟨f1, j1⟩ y I step hy
     dsimp only at I hy ⊢
     unfold certcheck_mach.written_before_loop.body at step
-    split at step
-    · split at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨f3, hf3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -154,7 +154,7 @@ theorem barrier_writes_ok_spec {writes : Slice SegWrite}
   · rintro ⟨o1, i1⟩ ⟨o2, i2⟩ I step ho2
     dsimp only at I ho2 ⊢
     unfold certcheck_mach.barrier_writes_ok_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -182,7 +182,7 @@ theorem barrier_writes_ok_spec {writes : Slice SegWrite}
   · rintro ⟨o1, i1⟩ y I step hy
     dsimp only at I hy ⊢
     unfold certcheck_mach.barrier_writes_ok_loop.body at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -202,22 +202,22 @@ theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
     (h : certcheck_mach.finish_barrier_loop0 results stp.writes (alloc.vec.Vec.new _) 0#usize 0#usize true =
       ok (ws, k, true)) :
     ∀ m (hm : m < results.val.length), m < k.val →
-      ∃ j (hj : j < ws.val.length), ws.val[j].val = results.val[m] := by
+      ∃ j, ∃ (hj : j < ws.val.length), ws.val[j].val = results.val[m] := by
   unfold certcheck_mach.finish_barrier_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec SegWrite × Usize × Usize × Bool) =>
       certcheck_mach.finish_barrier_loop0.body results stp.writes x.1 x.2.1 x.2.2.1 x.2.2.2)
     (fun x => ∀ m (hm : m < results.val.length), m < x.2.1.val →
-      ∃ j (hj : j < x.1.val.length), x.1.val[j].val = results.val[m])
+      ∃ j, ∃ (hj : j < x.1.val.length), x.1.val[j].val = results.val[m])
     (fun (y : alloc.vec.Vec SegWrite × Usize × Bool) => ∀ m (hm : m < results.val.length), m < y.2.1.val →
-      ∃ j (hj : j < y.1.val.length), y.1.val[j].val = results.val[m])
+      ∃ j, ∃ (hj : j < y.1.val.length), y.1.val[j].val = results.val[m])
     ?_ ?_ _ _ (fun m _ h0 => absurd h0 (by simp)) h
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, i2, ok2⟩ I step
     dsimp only at I ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
     dsimp only at step
-    split at step
-    · split at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ws3, k3, ok3⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -282,8 +282,8 @@ theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
     dsimp only at I ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
     dsimp only at step
-    split at step
-    · split at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ws3, k3, ok3⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -320,10 +320,10 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
     dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · rename_i hlt
       have hlt' : j.val < ws.val.length := by simpa [alloc.vec.Vec.len] using hlt
-      split at step
+      (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -397,9 +397,9 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
     dsimp only at srt I hok ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
-    split at step
+    (try dsimp only at step) <;> split at step
     · rename_i hlt
-      split at step
+      (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -477,9 +477,7 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
           rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         obtain ⟨ie, ve, hie, hve, est2⟩ := FinishBarrier.new_epoch_eq hst2
-        have hs0 : Sorted ({ st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v,
-            mem_facts := alloc.vec.Vec.len c } : MState).regs.val := by
-          show Sorted st2.regs.val
+        have hs0 : Sorted st2.regs.val := by
           rw [est2]; exact srt1
         have wok := barrier_writes_ok_spec hbw
         obtain ⟨len, -, -, all⟩ := bind

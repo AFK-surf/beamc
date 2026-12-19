@@ -411,28 +411,33 @@ theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_s
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i
   peel_bind h as stp
-  peel_bind h as ⟨sk, i1, ws, k, ok1⟩
+  peel_bind h as bw
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
-  · rw [ite_eq_iff] at h
+  · peel_bind h as ⟨ws, k, ok1⟩
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as ⟨o, ar1, st1⟩ with hg
-      have g1 := barrierGcStep_grow bgc hg
-      rcases o with _ | c
-      · have e := Result.ok_injective h
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨-, rfl, -, -⟩ := e
-        exact g1
-      · change (Std.bind _ _) = _ at h
-        peel_bind h as st2
-        peel_bind h as v
-        peel_bind h as ⟨ar2, st3, ok2⟩ with hl
-        peel_bind h as v1
-        ok_inj h
-        obtain ⟨-, rfl, -, -⟩ := h
-        have g2 := finishBarrier_loop2_grow hl
-        exact ⟨g1.1.trans g2.1, fun e => g2.2 (g1.2 e)⟩
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h as ⟨o, ar1, st1⟩ with hg
+        have g1 := barrierGcStep_grow bgc hg
+        rcases o with _ | c
+        · have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, -, -⟩ := e
+          exact g1
+        · change (Std.bind _ _) = _ at h
+          peel_bind h as st2
+          peel_bind h as v
+          peel_bind h as ⟨ar2, st3, ok2⟩ with hl
+          peel_bind h as v1
+          ok_inj h
+          obtain ⟨-, rfl, -, -⟩ := h
+          have g2 := finishBarrier_loop2_grow hl
+          exact ⟨g1.1.trans g2.1, fun e => g2.2 (g1.2 e)⟩
+      · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
     · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
 
