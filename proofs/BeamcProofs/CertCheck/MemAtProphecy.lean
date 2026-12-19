@@ -132,7 +132,8 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
 /-- **`CohAtP P` at the path start, pending paired results pinned** (BAR-RES-REPR, LV 12-19 17:05):
 `cohAt_start_memAt` with `pin := pw` on `Pend`, the paired `Val` results of the path's later
 barriers (leaves of the arena). The start's valuation gives them their prophecy words (`pinStart`:
-the start evaluates the whole arena from leaf words, free at a leaf that is not live), so no
+the start evaluates the whole arena from leaf words; the word is free only at a leaf not live at
+the start, `live'` here, as `hval` constrains a live one; BAR-RES-NEW), so no
 re-pin is needed at the barrier; `cohAtP_collect_keepPend` keeps the pins over collections. -/
 theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
