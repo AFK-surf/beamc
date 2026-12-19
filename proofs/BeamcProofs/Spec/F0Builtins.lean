@@ -114,4 +114,17 @@ instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
 `main() -> erlang:display(hello).`). -/
 theorem f0Builtin_display : F0Builtin "erlang" "display" 1 := by decide
 
+/-- The primitives `CallRt Prim` may run (R-RT-ROW-DATA's `ADMITTED_PRIMS`, the A0 mechanism of the F0 builtins): their
+serialized opcodes (`beamc_core::encode::serialize_prim`'s return value). The Rust table is
+`mach_verify::linear::table::ADMITTED_PRIMS`, compared code by code by
+`admitted_prims_match_the_lean_spec`; its readers are the E2 producer (`segprod::rt_row_call`) and
+the source side of the pairing (`certcheck_mach::path_check::prim_query_key`). beamrt has no
+certified-mode gate on primitives. Admitted in audited batches (SF's
+per-opcode differential classes, linked from R-RT-ROW-DATA); a primitive outside the list has no
+`MachEv` behaviour. One line per opcode, ascending, `code, -- PrimOp::Variant (owner)`; the
+convention is at `ADMITTED_PRIMS`. -/
+def primAdmitted : List Nat := [
+  -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
+]
+
 end BeamcProofs.Spec

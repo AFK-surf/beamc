@@ -3767,6 +3767,19 @@ mod path_check {
             // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
             // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
+            // An admitted query primitive with one result and no failure edge (`B_PRIM`).
+            SsaInstr::Prim { dsts, op, fail: None, .. } => {
+                match prim_query_key(op) {
+                    Some(_) => {
+                        if dsts.len() == 1 {
+                            Some(dsts[0])
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                }
+            }
             _ => None,
         };
         if let Some(d) = dst {
@@ -3784,6 +3797,21 @@ mod path_check {
     pub const B_SEND: u32 = 4;
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
+    pub const B_PRIM: u32 = 7;
+
+    /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
+    /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
+    /// a `CallRt Prim` the E2 producer pairs with a `B_PRIM` barrier of the same key (T14,
+    /// `RtResult::PrimDispatch`).
+    pub fn prim_query_key(op: &crate::ssa::PrimOp) -> Option<Vec<u64>> {
+        let (code, key) = crate::encode::prim_key(op);
+        match crate::mach_verify::linear::table::prim_row(code) {
+            Some(r) => match r.result {
+                crate::mach_verify::linear::table::PrimResult::Query => Some(key),
+            },
+            None => None,
+        }
+    }
 
     /// The entry convention (trusted ABI data, `mach::reg_info`): parameter `i` arrives in
     /// `arg_locs[i]`.
@@ -3950,6 +3978,15 @@ mod path_check {
                 let mut imm = Vec::new();
                 imm.push(callee.0 as u64);
                 Some((B_MAKE_FUN, imm, free.clone()))
+            }
+            SsaInstr::Prim { dsts, op, args, fail: None } => {
+                if dsts.len() != 1 {
+                    return None;
+                }
+                match prim_query_key(op) {
+                    Some(imm) => Some((B_PRIM, imm, args.clone())),
+                    None => None,
+                }
             }
             _ => None,
         }

@@ -2001,9 +2001,51 @@ theorem effect_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {r : ssa_sym.ss
   refine ⟨List.prefix_refl _, Or.inr ⟨rfl, ?_⟩⟩
   simp [absInstrSym, absKind, hv, none_val]
 
+/-- `ADMITTED_PRIMS` is empty: no primitive opcode has a row (`prim_row` finds none). -/
+theorem prim_row_ok_none {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
+    (h : BeamcCore.CertCheck.mach_verify.linear.table.prim_row code = ok o) : o = none := by
+  unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row
+    BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop at h
+  have len0 : (Slice.len (Array.to_slice
+      BeamcCore.CertCheck.mach_verify.linear.table.ADMITTED_PRIMS)).val = 0 := by
+    simp [Slice.len, Array.to_slice]
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True) (fun o => o = none) ?_ ?_ _ _ trivial h
+  · intro i i' _ step
+    unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop.body at step
+    simp only [lift, Std.bind_ok] at step
+    split at step
+    · simp at step
+    · rename_i hlt
+      exfalso; apply hlt
+      show (Slice.len _).val ≤ i.val
+      omega
+  · intro i y _ step
+    unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop.body at step
+    simp only [lift, Std.bind_ok] at step
+    split at step
+    · have e := Result.ok_injective step
+      cases e
+      rfl
+    · rename_i hlt
+      exfalso; apply hlt
+      show (Slice.len _).val ≤ i.val
+      omega
+
+/-- `prim_query_key` keys no primitive today (`ADMITTED_PRIMS` is empty, `prim_row_ok_none`):
+`path_check::instr_sym`'s `B_PRIM` effect arm (#1750, T14) is never taken, so a `Prim` is
+`instr_sym_ext`'s row. Admitting a primitive makes `recipe` grow a `.Prim` effect row. -/
+theorem prim_query_key_none {op : ssa.PrimOp} {o : Option (alloc.vec.Vec Std.U64)}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.prim_query_key op = ok o) : o = none := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_query_key at h
+  obtain ⟨⟨code, key⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨r, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rw [prim_row_ok_none hr] at h
+  exact (Result.ok_injective h).symm
+
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
     (h1 : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
-    (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) :
+    (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a, ins ≠ .Prim d o a none) :
     BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
       BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args := by
   cases ins
@@ -2016,10 +2058,35 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       rfl
   case Send d a b c => exact absurd rfl (h2 d a b c)
   case MakeFun d i fr => exact absurd rfl (h3 d i fr)
+  case Prim d o a fl =>
+    cases fl with
+    | none => exact absurd rfl (h4 d o a)
+    | some e =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
+      simp only [Std.bind_ok]
+      rfl
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
     rfl
+
+/-- `wrap_ext` for a `Prim` with no failure edge: its `B_PRIM` arm is never taken
+(`prim_query_key_none`). -/
+theorem wrap_ext_prim {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32}
+    {d a : alloc.vec.Vec ssa.ValId} {o : ssa.PrimOp} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f (.Prim d o a none) args =
+      ok (r, ar')) :
+    BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d o a none) args = ok (r, ar') := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+  obtain ⟨⟨ins1, dst⟩, hm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at hm
+  obtain ⟨o1, ho1, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+  obtain ⟨q, hq, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+  rw [prim_query_key_none hq] at ho1
+  have e1 : o1 = none := (Result.ok_injective ho1).symm
+  subst e1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hm).symm
+  exact h
 
 /-- **Bridge** (rule 8, instructions): the extracted `path_check::instr_sym` realizes `recipe`. -/
 theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
@@ -2035,7 +2102,7 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
       simp only [Std.bind_ok] at h
       exact effect_ok h
-    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
   case Send dst a b c =>
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
     simp only [Std.bind_ok] at h
@@ -2044,7 +2111,11 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
     simp only [Std.bind_ok] at h
     exact effect_ok h
-  all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+  case Prim dsts op pa fl =>
+    cases fl with
+    | none => exact ext_realizes (wrap_ext_prim h) nov bound
+    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+  all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
 
 /-! ### Constant rows (`const_node`) -/
 
@@ -2172,7 +2243,7 @@ theorem const_sym_pc {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : s
       baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
   cases ins
   all_goals first | (simp [IsConstInstr] at hc; done) | skip
-  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h)
+  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h)
 
 /-! ### Terminators -/
 

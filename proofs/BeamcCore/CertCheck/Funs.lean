@@ -34747,6 +34747,618 @@ def certcheck_mach.finish_barrier
     else ok (false, ar, st, cur)
   else ok (false, ar, st, cur)
 
+/-- [beamc_core::mach_verify::linear::table::ADMITTED_PRIMS]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED_PRIMS
+  : Array mach_verify.linear.table.AdmittedPrim 0#usize :=
+  Std.Array.empty mach_verify.linear.table.AdmittedPrim
+
+/-- [beamc_core::mach_verify::linear::table::admitted_prim_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_prim_at
+  (i : Std.Usize) : Result mach_verify.linear.table.AdmittedPrim := do
+  Array.index_usize mach_verify.linear.table.ADMITTED_PRIMS i
+
+/-- [beamc_core::mach_verify::linear::table::prim_row]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.linear.table.prim_row_loop.body
+  (code : Std.U32) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option mach_verify.linear.table.AdmittedPrim))
+  := do
+  let s ← lift (Array.to_slice mach_verify.linear.table.ADMITTED_PRIMS)
+  let i1 := Slice.len s
+  if i >= i1
+  then ok (done none)
+  else
+    let e ← mach_verify.linear.table.admitted_prim_at i
+    if e.code = code
+    then ok (done (some e))
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+
+/-- [beamc_core::mach_verify::linear::table::prim_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.prim_row_loop
+  (code : Std.U32) (i : Std.Usize) :
+  Result (Option mach_verify.linear.table.AdmittedPrim)
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.prim_row_loop.body code i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::prim_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.linear.table.prim_row
+  (code : Std.U32) :
+  Result (Option mach_verify.linear.table.AdmittedPrim)
+  := do
+  mach_verify.linear.table.prim_row_loop code 0#usize
+
+/-- [beamc_core::encode::PRIM_OP_CORE_ONLY]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def encode.PRIM_OP_CORE_ONLY : Std.U32 := 4294967295#u32
+
+/-- [beamc_core::encode::PRIM_CATCH_VALUE]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.PRIM_CATCH_VALUE : Std.U32 := 19#u32
+
+/-- [beamc_core::encode::PRIM_GET_EXCEPTION]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.PRIM_GET_EXCEPTION : Std.U32 := 18#u32
+
+/-- [beamc_core::encode::bs_kind_code]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.bs_kind_code (k : BeamcCore.Opt.ssa.BsKind) : Result Std.U32 := do
+  match k with
+  | BeamcCore.Opt.ssa.BsKind.Integer => ok 0#u32
+  | BeamcCore.Opt.ssa.BsKind.Float => ok 1#u32
+  | BeamcCore.Opt.ssa.BsKind.Binary => ok 2#u32
+  | BeamcCore.Opt.ssa.BsKind.Utf8 => ok 3#u32
+  | BeamcCore.Opt.ssa.BsKind.Utf16 => ok 4#u32
+  | BeamcCore.Opt.ssa.BsKind.Utf32 => ok 5#u32
+  | BeamcCore.Opt.ssa.BsKind.String => ok 6#u32
+  | BeamcCore.Opt.ssa.BsKind.Append => ok 7#u32
+  | BeamcCore.Opt.ssa.BsKind.PrivateAppend => ok 8#u32
+
+/-- [beamc_core::encode::type_test_code]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.type_test_code (t : BeamcCore.Opt.ssa.TypeTest) : Result Std.U32 := do
+  match t with
+  | BeamcCore.Opt.ssa.TypeTest.Integer => ok 0#u32
+  | BeamcCore.Opt.ssa.TypeTest.Float => ok 1#u32
+  | BeamcCore.Opt.ssa.TypeTest.Number => ok 2#u32
+  | BeamcCore.Opt.ssa.TypeTest.Atom => ok 3#u32
+  | BeamcCore.Opt.ssa.TypeTest.Pid => ok 4#u32
+  | BeamcCore.Opt.ssa.TypeTest.Reference => ok 5#u32
+  | BeamcCore.Opt.ssa.TypeTest.Port => ok 6#u32
+  | BeamcCore.Opt.ssa.TypeTest.Nil => ok 7#u32
+  | BeamcCore.Opt.ssa.TypeTest.Binary => ok 8#u32
+  | BeamcCore.Opt.ssa.TypeTest.Bitstring => ok 9#u32
+  | BeamcCore.Opt.ssa.TypeTest.List => ok 10#u32
+  | BeamcCore.Opt.ssa.TypeTest.NonEmptyList => ok 11#u32
+  | BeamcCore.Opt.ssa.TypeTest.Tuple => ok 12#u32
+  | BeamcCore.Opt.ssa.TypeTest.Map => ok 13#u32
+  | BeamcCore.Opt.ssa.TypeTest.Function => ok 14#u32
+  | BeamcCore.Opt.ssa.TypeTest.Boolean => ok 15#u32
+  | BeamcCore.Opt.ssa.TypeTest.AnyNativeRecord => ok 16#u32
+
+/-- [beamc_core::encode::RECORD_REF_EXTERNAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_EXTERNAL : Std.U32 := 2#u32
+
+/-- [beamc_core::encode::RECORD_REF_LOCAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_LOCAL : Std.U32 := 1#u32
+
+/-- [beamc_core::encode::RECORD_REF_ANY]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_ANY : Std.U32 := 0#u32
+
+/-- [beamc_core::encode::put_u32]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.put_u32_loop.body
+  (v : Std.U32) (buf : alloc.vec.Vec Std.U8) (i : Std.I32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.I32) (alloc.vec.Vec
+    Std.U8))
+  := do
+  if i < 4#i32
+  then
+    let i1 ← 8#i32 * i
+    let i2 ← v >>> i1
+    let i3 ← lift (i2 &&& 255#u32)
+    let i4 ← lift (UScalar.cast .U8 i3)
+    let buf1 ← alloc.vec.Vec.push buf i4
+    let i5 ← i + 1#i32
+    ok (cont (buf1, i5))
+  else ok (done buf)
+
+/-- [beamc_core::encode::put_u32]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.put_u32_loop
+  (buf : alloc.vec.Vec Std.U8) (v : Std.U32) (i : Std.I32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (buf1, i1) => encode.put_u32_loop.body v buf1 i1)
+    (buf, i)
+
+/-- [beamc_core::encode::put_u32]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[reducible]
+def encode.put_u32
+  (buf : alloc.vec.Vec Std.U8) (v : Std.U32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  encode.put_u32_loop buf v 0#i32
+
+/-- [beamc_core::encode::put_record_ref]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_record_ref
+  (out : alloc.vec.Vec Std.U8) (r : BeamcCore.Opt.ssa.RecordRef) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  match r with
+  | BeamcCore.Opt.ssa.RecordRef.Any =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_ANY
+    let out2 ← encode.put_u32 out1 0#u32
+    encode.put_u32 out2 0#u32
+  | BeamcCore.Opt.ssa.RecordRef.Local x =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_LOCAL
+    let out2 ← encode.put_u32 out1 x.mod_atom
+    encode.put_u32 out2 x.name_atom
+  | BeamcCore.Opt.ssa.RecordRef.External x =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_EXTERNAL
+    let out2 ← encode.put_u32 out1 x.mod_atom
+    encode.put_u32 out2 x.name_atom
+
+/-- [beamc_core::encode::RECORD_SCOPE_MODULE]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_SCOPE_MODULE : Std.U32 := 1#u32
+
+/-- [beamc_core::encode::RECORD_SCOPE_EXTERNAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def encode.RECORD_SCOPE_EXTERNAL : Std.U32 := 0#u32
+
+/-- [beamc_core::encode::put_bytes_padded]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_bytes_padded_loop0.body
+  (bs : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := Slice.len bs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bs i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_bytes_padded_loop0
+  (out : alloc.vec.Vec Std.U8) (bs : Slice Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.put_bytes_padded_loop0.body bs out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_bytes_padded_loop1.body
+  (out : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow (alloc.vec.Vec Std.U8) (alloc.vec.Vec Std.U8))
+  := do
+  let i := alloc.vec.Vec.len out
+  let i1 ← i % 4#usize
+  if i1 != 0#usize
+  then let out1 ← alloc.vec.Vec.push out 0#u8
+       ok (cont out1)
+  else ok (done out)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop 1:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_bytes_padded_loop1
+  (out : alloc.vec.Vec Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  loop
+    (fun out1 => encode.put_bytes_padded_loop1.body out1)
+    out
+
+/-- [beamc_core::encode::put_bytes_padded]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_bytes_padded
+  (out : alloc.vec.Vec Std.U8) (bs : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len bs
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out1 ← encode.put_u32 out i1
+  let out2 ← encode.put_bytes_padded_loop0 out1 bs 0#usize
+  encode.put_bytes_padded_loop1 out2
+
+/-- [beamc_core::encode::put_vec_u32]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_vec_u32_loop.body
+  (vs : Slice Std.U32) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := Slice.len vs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize vs i
+    let out1 ← encode.put_u32 out i2
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::put_vec_u32]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_vec_u32_loop
+  (out : alloc.vec.Vec Std.U8) (vs : Slice Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.put_vec_u32_loop.body vs out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::put_vec_u32]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_vec_u32
+  (out : alloc.vec.Vec Std.U8) (vs : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len vs
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out1 ← encode.put_u32 out i1
+  encode.put_vec_u32_loop out1 vs 0#usize
+
+/-- [beamc_core::encode::put_u64]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.put_u64_loop.body
+  (v : Std.U64) (buf : alloc.vec.Vec Std.U8) (i : Std.I32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.I32) (alloc.vec.Vec
+    Std.U8))
+  := do
+  if i < 8#i32
+  then
+    let i1 ← 8#i32 * i
+    let i2 ← v >>> i1
+    let i3 ← lift (i2 &&& 255#u64)
+    let i4 ← lift (UScalar.cast .U8 i3)
+    let buf1 ← alloc.vec.Vec.push buf i4
+    let i5 ← i + 1#i32
+    ok (cont (buf1, i5))
+  else ok (done buf)
+
+/-- [beamc_core::encode::put_u64]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.put_u64_loop
+  (buf : alloc.vec.Vec Std.U8) (v : Std.U64) (i : Std.I32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (buf1, i1) => encode.put_u64_loop.body v buf1 i1)
+    (buf, i)
+
+/-- [beamc_core::encode::put_u64]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[reducible]
+def encode.put_u64
+  (buf : alloc.vec.Vec Std.U8) (v : Std.U64) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  encode.put_u64_loop buf v 0#i32
+
+/-- [beamc_core::encode::serialize_prim]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.serialize_prim_loop.body
+  (segments : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment) (out : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := alloc.vec.Vec.len segments
+  if i < i1
+  then
+    let bs ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.BsSegment)
+        segments i
+    let i2 ← encode.bs_kind_code bs.kind
+    let out1 ← encode.put_u32 out i2
+    let out2 ← encode.put_u32 out1 bs.unit
+    let out3 ← encode.put_u32 out2 bs.flags
+    let s := alloc.vec.Vec.deref bs.bytes
+    let out4 ← encode.put_bytes_padded out3 s
+    let i3 ← i + 1#usize
+    ok (cont (out4, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::serialize_prim]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.serialize_prim_loop
+  (segments : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment) (out : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.serialize_prim_loop.body segments out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::serialize_prim]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.serialize_prim
+  (op : BeamcCore.Opt.ssa.PrimOp) (out : alloc.vec.Vec Std.U8) :
+  Result (Std.U32 × (alloc.vec.Vec Std.U8))
+  := do
+  match op with
+  | BeamcCore.Opt.ssa.PrimOp.TypeTest t =>
+    let i ← encode.type_test_code t
+    let out1 ← encode.put_u32 out i
+    ok (1#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok (2#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.TestArity n =>
+    let out1 ← encode.put_u32 out n
+    ok (3#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple arity tag_atom =>
+    let out1 ← encode.put_u32 out arity
+    let out2 ← encode.put_u32 out1 tag_atom
+    ok (4#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord r =>
+    let out1 ← encode.put_u32 out r.mod_atom
+    let out2 ← encode.put_u32 out1 r.name_atom
+    ok (5#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible scope =>
+    match scope with
+    | BeamcCore.Opt.ssa.RecordScope.External =>
+      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_EXTERNAL
+      let out2 ← encode.put_u32 out1 0#u32
+      ok (6#u32, out2)
+    | BeamcCore.Opt.ssa.RecordScope.Module mod_atom =>
+      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_MODULE
+      let out2 ← encode.put_u32 out1 mod_atom
+      ok (6#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.Cmp c =>
+    let code ←
+      match c with
+      | BeamcCore.Opt.ssa.CmpOp.EqExact => ok 0#u32
+      | BeamcCore.Opt.ssa.CmpOp.NeExact => ok 1#u32
+      | BeamcCore.Opt.ssa.CmpOp.Eq => ok 2#u32
+      | BeamcCore.Opt.ssa.CmpOp.Ne => ok 3#u32
+      | BeamcCore.Opt.ssa.CmpOp.Lt => ok 4#u32
+      | BeamcCore.Opt.ssa.CmpOp.Ge => ok 5#u32
+    let out1 ← encode.put_u32 out code
+    ok (7#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok (8#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.TupleSetElement idx =>
+    let out1 ← encode.put_u32 out idx
+    ok (9#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.UpdateRecord size idxs inplace =>
+    let out1 ← encode.put_u32 out size
+    if inplace
+    then
+      let out2 ← encode.put_u32 out1 1#u32
+      let s := alloc.vec.Vec.deref idxs
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (10#u32, out3)
+    else
+      let out2 ← encode.put_u32 out1 0#u32
+      let s := alloc.vec.Vec.deref idxs
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (10#u32, out3)
+  | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok (11#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok (12#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok (13#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.PutRecord record create keys =>
+    let out1 ← encode.put_record_ref out record
+    if create
+    then
+      let out2 ← encode.put_u32 out1 1#u32
+      let s := alloc.vec.Vec.deref keys
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (14#u32, out3)
+    else
+      let out2 ← encode.put_u32 out1 0#u32
+      let s := alloc.vec.Vec.deref keys
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (14#u32, out3)
+  | BeamcCore.Opt.ssa.PrimOp.GetRecordElements keys =>
+    let s := alloc.vec.Vec.deref keys
+    let out1 ← encode.put_vec_u32 out s
+    ok (15#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.GetRecordField record field =>
+    let out1 ← encode.put_record_ref out record
+    let out2 ← encode.put_u32 out1 field
+    ok (16#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.GetException => ok (encode.PRIM_GET_EXCEPTION, out)
+  | BeamcCore.Opt.ssa.PrimOp.CatchValue => ok (encode.PRIM_CATCH_VALUE, out)
+  | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok (20#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok (21#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok (22#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.Raise «class» =>
+    let out1 ← encode.put_u64 out «class»
+    ok (23#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok (24#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok (25#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok (26#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatArith fo =>
+    match fo with
+    | BeamcCore.Opt.ssa.FloatOp.Add =>
+      let out1 ← encode.put_u32 out 0#u32
+      ok (27#u32, out1)
+    | BeamcCore.Opt.ssa.FloatOp.Sub =>
+      let out1 ← encode.put_u32 out 1#u32
+      ok (27#u32, out1)
+    | BeamcCore.Opt.ssa.FloatOp.Mul =>
+      let out1 ← encode.put_u32 out 2#u32
+      ok (27#u32, out1)
+    | BeamcCore.Opt.ssa.FloatOp.Div =>
+      let out1 ← encode.put_u32 out 3#u32
+      ok (27#u32, out1)
+    | BeamcCore.Opt.ssa.FloatOp.Neg =>
+      let out1 ← encode.put_u32 out 4#u32
+      ok (27#u32, out1)
+    | BeamcCore.Opt.ssa.FloatOp.Sqrt => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok (28#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok (29#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok (30#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok (31#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok (32#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok (33#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok (34#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok (35#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok (36#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok (37#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok (38#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsTestTail bits =>
+    let out1 ← encode.put_u64 out bits
+    ok (39#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.BsTestUnit unit =>
+    let out1 ← encode.put_u32 out unit
+    ok (40#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast bits unit =>
+    let out1 ← encode.put_u64 out bits
+    let out2 ← encode.put_u32 out1 unit
+    ok (41#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly bits =>
+    let out1 ← encode.put_u64 out bits
+    ok (42#u32, out1)
+  | BeamcCore.Opt.ssa.PrimOp.BsMatchString bits bytes =>
+    let out1 ← encode.put_u64 out bits
+    let s := alloc.vec.Vec.deref bytes
+    let out2 ← encode.put_bytes_padded out1 s
+    ok (43#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.BsEqual bits value =>
+    let out1 ← encode.put_u32 out bits
+    let out2 ← encode.put_u64 out1 value
+    ok (44#u32, out2)
+  | BeamcCore.Opt.ssa.PrimOp.BsGet kind unit flags =>
+    let i ← encode.bs_kind_code kind
+    let out1 ← encode.put_u32 out i
+    let out2 ← encode.put_u32 out1 unit
+    let out3 ← encode.put_u32 out2 flags
+    ok (45#u32, out3)
+  | BeamcCore.Opt.ssa.PrimOp.BsSkip kind unit flags =>
+    let i ← encode.bs_kind_code kind
+    let out1 ← encode.put_u32 out i
+    let out2 ← encode.put_u32 out1 unit
+    let out3 ← encode.put_u32 out2 flags
+    ok (46#u32, out3)
+  | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok (47#u32, out)
+  | BeamcCore.Opt.ssa.PrimOp.BsCreateBin unit segments =>
+    let out1 ← encode.put_u32 out unit
+    let i := alloc.vec.Vec.len segments
+    let i1 ← lift (UScalar.cast .U32 i)
+    let out2 ← encode.put_u32 out1 i1
+    let out3 ← encode.serialize_prim_loop segments out2 0#usize
+    ok (48#u32, out3)
+  | BeamcCore.Opt.ssa.PrimOp.NifStart => ok (49#u32, out)
+
+/-- [beamc_core::encode::prim_key]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.prim_key_loop.body
+  (payload : alloc.vec.Vec Std.U8) (key : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) (alloc.vec.Vec
+    Std.U64))
+  := do
+  let i1 := alloc.vec.Vec.len payload
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        payload i
+    let i3 ← lift (UScalar.cast .U64 i2)
+    let key1 ← alloc.vec.Vec.push key i3
+    let i4 ← i + 1#usize
+    ok (cont (key1, i4))
+  else ok (done key)
+
+/-- [beamc_core::encode::prim_key]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.prim_key_loop
+  (payload : alloc.vec.Vec Std.U8) (key : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  loop
+    (fun (key1, i1) => encode.prim_key_loop.body payload key1 i1)
+    (key, i)
+
+/-- [beamc_core::encode::prim_key]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.prim_key
+  (op : BeamcCore.Opt.ssa.PrimOp) : Result (Std.U32 × (alloc.vec.Vec Std.U64)) := do
+  let (code, payload) ← encode.serialize_prim op (alloc.vec.Vec.new Std.U8)
+  let i ← lift (UScalar.cast .U64 code)
+  let key ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i
+  let key1 ← encode.prim_key_loop payload key 0#usize
+  ok (code, key1)
+
+/-- [beamc_core::certcheck_mach::path_check::prim_query_key]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.prim_query_key
+  (op : BeamcCore.Opt.ssa.PrimOp) : Result (Option (alloc.vec.Vec Std.U64)) := do
+  let (code, key) ← encode.prim_key op
+  let o ← mach_verify.linear.table.prim_row code
+  match o with
+  | none => ok none
+  | some _ => ok (some key)
+
 /-- [beamc_core::certcheck_mach::path_check::instr_sym]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -34793,7 +35405,26 @@ def certcheck_mach.path_check.instr_sym
     | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.MakeFun dst1 _ _ => ok (ins, some dst1)
     | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (ins, none)
-    | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok (ins, none)
+    | BeamcCore.Opt.ssa.SsaInstr.Prim dsts op _ o =>
+      do
+      let o1 ←
+        match o with
+        | none =>
+          do
+          let o2 ← certcheck_mach.path_check.prim_query_key op
+          match o2 with
+          | none => ok none
+          | some _ =>
+            let i := alloc.vec.Vec.len dsts
+            if i = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  BeamcCore.Opt.ssa.ValId) dsts 0#usize
+              ok (some vi)
+            else ok none
+        | some _ => ok none
+      ok (ins, o1)
   match dst with
   | none => ssa_sym.ssa.instr_sym_ext ar f ins1 args
   | some d =>
@@ -34843,6 +35474,12 @@ def certcheck_mach.path_check.B_CALL_FUN : Std.U32 := 5#u32
     Visibility: public -/
 @[global_simps, irreducible]
 def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
+
+/-- [beamc_core::certcheck_mach::path_check::B_PRIM]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.B_PRIM : Std.U32 := 7#u32
 
 /-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -35346,7 +35983,21 @@ def certcheck_mach.path_check.barrier_key
     let a1 ← certcheck_mach.path_check.barrier_key_loop1 args a 0#usize
     ok (some (certcheck_mach.path_check.B_CALL_FUN, alloc.vec.Vec.new Std.U64,
       a1))
-  | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok none
+  | BeamcCore.Opt.ssa.SsaInstr.Prim dsts op args o =>
+    match o with
+    | none =>
+      let i := alloc.vec.Vec.len dsts
+      if i != 1#usize
+      then ok none
+      else
+        let o1 ← certcheck_mach.path_check.prim_query_key op
+        match o1 with
+        | none => ok none
+        | some imm =>
+          let v ←
+            alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+          ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+    | some _ => ok none
 
 /-- [beamc_core::certcheck_mach::path_check::loc_node]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -58425,11 +59076,158 @@ def mach_verify.segprod.stub_at
           else ok none
     else ok none
 
-/-- [beamc_core::mach_verify::segprod::THUNK_APPLY_MFA_PACKED]
+/-- [beamc_core::mach_verify::segprod::prim_desc_before]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.prim_desc_before_loop.body
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (r : Std.U8)
+  (out : Option (Std.U32 × (alloc.vec.Vec Std.U64))) (done1 : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow ((Option (Std.U32 × (alloc.vec.Vec Std.U64))) × Bool ×
+    Std.Usize) (Option (Std.U32 × (alloc.vec.Vec Std.U64))))
+  := do
+  if i > 0#usize
+  then
+    if done1
+    then ok (done out)
+    else
+      let i1 ← i - 1#usize
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+          mf.ops i1
+      match mo with
+      | beamc_core.mach.MachOp.Label _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.MovRR dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MovRI dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Load dst _ _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Store _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Lea dst _ _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRR _ dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRI _ dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRI _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.SetCC _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jmp _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.Jcc _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.DivRem _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallFunc _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.CallRt _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.GrowStack _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameEnter _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameExit _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Ret => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Trap => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LeaSym dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.PrimDesc dst «local» =>
+        if dst = r
+        then
+          let i2 ← lift (UScalar.cast .Usize «local»)
+          let i3 := alloc.vec.Vec.len mf.prims
+          if i2 < i3
+          then
+            let i4 ← lift (UScalar.cast .Usize «local»)
+            let po ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                BeamcCore.Opt.ssa.PrimOp) mf.prims i4
+            let p ← encode.prim_key po
+            ok (cont (some p, true, i1))
+          else ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallInd _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Bswap _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.RorRI _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok (cont (out, done1, i1))
+  else ok (done out)
+
+/-- [beamc_core::mach_verify::segprod::prim_desc_before]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.prim_desc_before_loop
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (r : Std.U8)
+  (out : Option (Std.U32 × (alloc.vec.Vec Std.U64))) (done1 : Bool)
+  (i : Std.Usize) :
+  Result (Option (Std.U32 × (alloc.vec.Vec Std.U64)))
+  := do
+  loop
+    (fun (out1, done2, i1) => mach_verify.segprod.prim_desc_before_loop.body mf
+      r out1 done2 i1)
+    (out, done1, i)
+
+/-- [beamc_core::mach_verify::segprod::prim_desc_before]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[reducible]
+def mach_verify.segprod.prim_desc_before
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (r : Std.U8) :
+  Result (Option (Std.U32 × (alloc.vec.Vec Std.U64)))
+  := do
+  mach_verify.segprod.prim_desc_before_loop mf r none false pos
+
+/-- [beamc_core::mach_verify::linear::table::prim_fail_sentinel]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.prim_fail_sentinel
+  (r : mach_verify.linear.table.AdmittedPrim) : Result (Option Std.U64) := do
+  ok none
+
+/-- [beamc_core::mach_verify::segprod::prim_exc_value]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.prim_exc_value
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  («at» : Std.Usize) (k : Std.U64) :
+  Result Bool
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+      p.ri.args 1#usize
+  let o ← mach_verify.segprod.prim_desc_before mf «at» i
+  match o with
+  | none => ok false
+  | some p1 =>
+    let (code, _) := p1
+    let o1 ← mach_verify.linear.table.prim_row code
+    match o1 with
+    | none => ok false
+    | some r =>
+      let o2 ← mach_verify.linear.table.prim_fail_sentinel r
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        o2 (some k)
+
+/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.segprod.THUNK_APPLY_MFA_PACKED : Result Std.U32 :=
-  core.num.U32.MAX - 3#u32
+def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
 
 /-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -58507,7 +59305,7 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 15#usize) := do
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -58516,7 +59314,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 15#usize [
+    (Array.make 16#usize [
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
         kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
@@ -58652,6 +59450,23 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := true,
         fail_sentinel := (some 0#u64),
         barrier := mach_verify.linear.table.BAR_CALL_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.PrimDispatch,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_PRIM
       },
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send,
@@ -58823,6 +59638,37 @@ def mach_verify.linear.table.rt_row
   := do
   mach_verify.linear.table.rt_row_loop k 0#usize
 
+/-- [beamc_core::mach_verify::segprod::rt_exc_value]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.rt_exc_value
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  («at» : Std.Usize) (sym : beamc_core.mach.RtSym) (k : Std.U64) :
+  Result Bool
+  := do
+  let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
+  let o ← mach_verify.linear.table.rt_row nt
+  match o with
+  | none => ok false
+  | some row =>
+    match row.result with
+    | BeamcCore.Verify.mach_verify.linear.table.RtResult.Own =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        row.fail_sentinel (some k)
+    | BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        row.fail_sentinel (some k)
+    | BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh =>
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        row.fail_sentinel (some k)
+    | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
+      mach_verify.segprod.prim_exc_value p mf «at» k
+
+/-- [beamc_core::mach_verify::segprod::THUNK_APPLY_MFA_PACKED]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[global_simps, irreducible]
+def mach_verify.segprod.THUNK_APPLY_MFA_PACKED : Result Std.U32 :=
+  core.num.U32.MAX - 3#u32
+
 /-- [beamc_core::mach_verify::segprod::call_exc_value]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.call_exc_value
@@ -58858,161 +59704,44 @@ def mach_verify.segprod.call_exc_value
   | beamc_core.mach.MachOp.CallRt rs _ =>
     match rs with
     | beamc_core.mach.RtSym.Yield =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Yield
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.Yield k
     | beamc_core.mach.RtSym.GcAlloc =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.GcAlloc
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.GcAlloc k
     | beamc_core.mach.RtSym.GrowStack =>
-      let nt ←
-        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.GrowStack
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.GrowStack k
     | beamc_core.mach.RtSym.Raise =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Raise
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.Raise k
     | beamc_core.mach.RtSym.ApplyMfa =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.ApplyMfa
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.ApplyMfa k
     | beamc_core.mach.RtSym.Send => ok (k = abi.TERM_THE_NON_VALUE)
     | beamc_core.mach.RtSym.RecvPeek =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvPeek
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.RecvPeek k
     | beamc_core.mach.RtSym.RecvWait =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvWait
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.RecvWait k
     | beamc_core.mach.RtSym.RecvRemove =>
-      let nt ←
-        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvRemove
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.RecvRemove k
     | beamc_core.mach.RtSym.BifAdd =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifAdd
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifAdd k
     | beamc_core.mach.RtSym.BifSub =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifSub
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifSub k
     | beamc_core.mach.RtSym.BifMul =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifMul
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifMul k
     | beamc_core.mach.RtSym.BifDiv =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifDiv
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifDiv k
     | beamc_core.mach.RtSym.BifRem =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifRem
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifRem k
     | beamc_core.mach.RtSym.BifCmp =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifCmp
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BifCmp k
     | beamc_core.mach.RtSym.ApplyFun =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.ApplyFun
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.ApplyFun k
     | beamc_core.mach.RtSym.MakeFun =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.MakeFun
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.MakeFun k
     | beamc_core.mach.RtSym.Prim =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Prim
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.Prim k
     | beamc_core.mach.RtSym.BsStartMatch =>
-      let nt ←
-        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BsStartMatch
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BsStartMatch k
     | beamc_core.mach.RtSym.BsMatch =>
-      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BsMatch
-      let o ← mach_verify.linear.table.rt_row nt
-      match o with
-      | none => ok false
-      | some row =>
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+      mach_verify.segprod.rt_exc_value p mf «at» beamc_core.mach.RtSym.BsMatch k
   | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
   | beamc_core.mach.MachOp.GrowStack _ => ok false
   | beamc_core.mach.MachOp.FrameEnter _ => ok false
@@ -61288,6 +62017,35 @@ def mach_verify.segprod.xreg_words
 @[global_simps, irreducible]
 def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
 
+/-- [beamc_core::mach_verify::segprod::prim_query_call]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.prim_query_call
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pos : Std.Usize) (s : Std.I64)
+  (row : mach_verify.linear.table.AdmittedPrim) (key : alloc.vec.Vec Std.U64)
+  (n : Std.U32) :
+  Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
+    BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  if row.barrier = 0#u32
+  then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)
+  else
+    let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let cret ← lift (UScalar.cast .U32 p.ri.cret)
+      let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+      let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
+      let (roots, ar3) ← mach_verify.segprod.call_roots p mf ar2 pos s
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+        (opt_verify.seg.StepKind.Barrier row.barrier key val roots) ws), ar3)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+      ok (r1, ar1)
+
 /-- [beamc_core::mach_verify::segprod::rt_row_call]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.rt_row_call
@@ -61405,6 +62163,42 @@ def mach_verify.segprod.rt_row_call
                   else
                     ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
                       p, ar)
+            | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
+              let i1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) p.ri.args 1#usize
+              let o1 ← mach_verify.segprod.prim_desc_before mf pos i1
+              match o1 with
+              | none =>
+                ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
+                  ar)
+              | some c =>
+                let (code, key) := c
+                let o2 ← mach_verify.linear.table.prim_row code
+                match o2 with
+                | none =>
+                  ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
+                    ar)
+                | some r1 =>
+                  let i2 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) p.ri.args na
+                  let o3 ← mach_verify.segprod.const_before mf pos i2
+                  match o3 with
+                  | none =>
+                    ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
+                      p, ar)
+                  | some k =>
+                    if k <= 65535#u64
+                    then
+                      let n ← lift (UScalar.cast .U32 k)
+                      let (r2, ar1) ←
+                        mach_verify.segprod.prim_query_call p mf ar pos s r1
+                          key n
+                      ok (r2, p, ar1)
+                    else
+                      ok (core.result.Result.Err
+                        mach_verify.segprod.ERR_CALLRT, p, ar)
 
 /-- [beamc_core::mach_verify::segprod::resolver_call_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
