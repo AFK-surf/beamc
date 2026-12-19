@@ -99,7 +99,7 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   obtain ⟨k, kEq⟩ : ∃ k, site.bytecode.val = fi0.info_idx.val + 1 + k :=
     ⟨site.bytecode.val - fi0.info_idx.val - 1, by omega⟩
   have nearest := LiftNifStartSite.find_reverse_take site.lifted.input.m.code.val
-    (fun x => decide (x.opcode.val = 2)) infoIn
+    (fun x => decide (x.opcode.val = 2)) (k := k) infoIn
     (by have := (List.getElem?_eq_some_iff.mp atIns).1; omega)
     (by
       simp only [BeamcProofs.Sim.BeamToSsa.LiftScan.opcodeAt, List.getElem?_eq_getElem infoIn,
