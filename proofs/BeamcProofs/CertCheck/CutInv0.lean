@@ -112,7 +112,7 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
@@ -131,10 +131,15 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
         entryCsr pin.sp pin.ctx a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
     -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X pin ci σt y) :
-    Inv X entryCsr pin cm ma pw c π 0 σs σt := by
+      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
+    -- no node of the start's walk state nor literal reaches a pending result (`PendFree`, LV's
+    -- `pendFree_start`: a parameter is no paired result, the start's literals are live-in)
+    (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+      TgtAt X pi ci ar0 w0 0 y psT lits → BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
+    Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
+  have hpf := pf0 pi ci ar0 w0 y psT lits hci hacc ht
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
@@ -152,7 +157,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' (startP env rd lits bf br tr) hco' hcsrE (hsp'.trans hsp)
     (hctx'.trans hctx) (by rw [hvw', hvw]; exact hview)
-  refine ⟨Zn, E'.valNode, npin, hcoF, hpp, ?_, htpc⟩
+  refine ⟨Zn, E'.valNode, npin, hcoF, hpp, hpf, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,

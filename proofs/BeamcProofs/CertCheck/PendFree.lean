@@ -3,7 +3,7 @@ import BeamcProofs.CertCheck.PendPin
 
 /-! # Pending paired results stay out of the state (LV, BAR-RES-REPR `PendOK`)
 
-`PendFree ps lits a`: no node the state of `a` names, and no literal, reaches a pending paired
+`PendPin.PendFree ps lits a` (P4's definition, `PendPin.lean`): no node the state of `a` names, and no literal, reaches a pending paired
 result (`PendPin.Pend ps`). It is `LiveWalk.Cov` / `LitsRL` at the predicate `¬ Pend ps`: the cover
 lemmas (`cov_subst`, `cov_applyWrites`, `cov_writeVal`, `cov_branchFacts`, `cov_collect`) hold for
 any predicate, so the walk keeps it without tracking the environment's liveness.
@@ -21,12 +21,6 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.PendPin
-
-/-- No node the state names, and no literal, reaches a pending paired result. -/
-def PendFree (ps : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (a : Arena × MState) :
-    Prop :=
-  BeamcProofs.CertCheck.LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧
-    BeamcProofs.CertCheck.LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits
 
 /-- A `Val` leaf is a value node of the word arena. -/
 theorem val_isValue {ar : Arena} {y : Nat} {k : U32}

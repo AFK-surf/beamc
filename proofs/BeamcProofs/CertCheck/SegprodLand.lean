@@ -1,0 +1,211 @@
+import BeamcProofs.CertCheck.CutHopTgt
+import BeamcProofs.CertCheck.SegprodLabelPos
+import BeamcProofs.Sim.F0.CertPinned
+import BeamcProofs.Sim.MachToIsa.Effects
+
+/-!
+# `CallLand` for local and frame ops, machine side (SEGPROD, P4)
+
+`CallLand` (`CutHopTgt`) is needed at silent walk steps only (`Hop.tgt`), whose kinds are `Float`,
+`Stutter` and `Join`: every call op (`CallFunc`, `CallRt`, `CallInd`, `GrowStack`) pushes a
+`Barrier`, an `End` or a `Gc`, all walk events. So the call `c` of a silent step is a local op
+(the `localOp` edge) or a frame op (`frameNop` / `frameEnter` / `frameExit`):
+
+* `machStep_pc_succ`: a local step at an op other than `Jmp` / `Jcc` moves the pc to the next op;
+* `mev_adv`: a `MachEv` step at an op that falls through (`AdvOp`: no jump, call, return, tail
+  jump or trap) emits nothing, stays in the function and moves the pc to the next op.
+-/
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.CertCheck.SegprodLand
+
+open BeamcCore.CertCheck beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+
+/-- **A local step off the jumps moves the pc to the next op.** -/
+theorem machStep_pc_succ {ops : List beamc_core.mach.MachOp} {m m' : MState}
+    (h : MachStep ops m m') (nj : ∀ l, ops[m.pc]? ≠ some (.Jmp l))
+    (nc : ∀ c l, ops[m.pc]? ≠ some (.Jcc c l)) : m'.pc = m.pc + 1 := by
+  cases h with
+  | jmp hop _ => exact absurd hop (nj _)
+  | jccTaken hop _ _ => exact absurd hop (nc _ _)
+  | jccNot hop _ => exact absurd hop (nc _ _)
+  | _ =>
+    simp only [MState.adv, MState.alu_pc, MState.shift_pc, MState.floatNeg_pc, MState.fcmp,
+      MState.setFlags, MState.set, MState.mulOvf, MState.load64, MState.store64, MState.divRem]
+
+/-- The ops that fall through to the next op: no jump, call, return, tail jump or trap. -/
+def AdvOp : beamc_core.mach.MachOp → Bool
+  | .Jmp _ | .Jcc _ _ | .CallFunc _ _ | .CallRt _ _ | .TailJmpFunc _ | .GrowStack _ | .Ret | .Trap
+  | .CallInd _ _ | .TailJmpInd _ => false
+  | _ => true
+
+/-- **A `MachEv` step at a falling-through op** emits nothing, keeps the function and the call
+stack, and moves the pc to the next op. -/
+theorem mev_adv {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace} {op : beamc_core.mach.MachOp}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') (hop : prog.opAt s.func s.m.pc = some op)
+    (ha : AdvOp op = true) :
+    tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1 := by
+  cases h with
+  | localOp _ hf st _ =>
+    refine ⟨rfl, rfl, rfl, machStep_pc_succ st (fun l e => ?_) (fun c l e => ?_)⟩
+    · have h3 : prog.opAt s.func s.m.pc = some (.Jmp l) := by
+        simp only [Prog.opAt, hf]; exact e
+      rw [hop] at h3; cases h3; simp [AdvOp] at ha
+    · have h3 : prog.opAt s.func s.m.pc = some (.Jcc c l) := by
+        simp only [Prog.opAt, hf]; exact e
+      rw [hop] at h3; cases h3; simp [AdvOp] at ha
+  | rtCall _ hc _ _ =>
+    unfold AbiTable.calleeAt at hc
+    rw [hop] at hc
+    cases op <;> simp_all [AdvOp]
+  | callFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | callInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | ret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | retTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xretTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | frameNop _ _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
+  | frameEnter _ _ _ _ post =>
+    obtain ⟨-, -, -, -, -, hpc, -⟩ := post
+    exact ⟨rfl, rfl, rfl, hpc⟩
+  | frameExit _ _ _ post =>
+    obtain ⟨-, -, -, -, -, hpc, -⟩ := post
+    exact ⟨rfl, rfl, rfl, hpc⟩
+  | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+
+/-- **A stepped call at a falling-through op lands at its exit**: from the machine at call `c`'s op,
+one `MachEv` step emits nothing, keeps the function and moves the pc to where `c` leaves the walk
+(`c.exit`, the next op). -/
+theorem land_step {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws))
+    {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (hf : prog.funcs[s.func]? = some mf.ops.val) (hpc : s.m.pc = c.pos.val) (ha : AdvOp c.op = true) :
+    c.exit = some (c.pos.val + 1, c.sp') ∧ tr = [] ∧ s'.func = s.func ∧ s'.frames = s.frames ∧
+      s'.m.pc = c.pos.val + 1 := by
+  have hop := SegprodTrace.call_opAt c hf hpc
+  obtain ⟨h1, h2, h3, h4⟩ := mev_adv h hop ha
+  refine ⟨?_, h1, h2, h3, by rw [h4, hpc]⟩
+  unfold SegprodTrace.Call.exit
+  rw [hr]
+
+/-- **A macro step through a stepped call, machine side**: along a trajectory, from a state whose op
+reaches call `c`'s over absorbed ops at offset `d`, the machine runs the absorbed prefix silently,
+then `c`'s falling-through op, and lands at `c`'s exit (`c.pos + 1`) in the same function, after
+`n + 1` silent steps; the offset was `c.sp` (`d = c.sp`). -/
+theorem macro_land {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (ha : AdvOp c.op = true)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ d = c.sp ∧
+      (st (k + n + 1)).func = (st k).func ∧ (st (k + n + 1)).m.pc = c.pos.val + 1 := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  obtain ⟨-, h1, h2, -, h4⟩ := land_step c hr (step (k + n)) hfunN hpcN ha
+  refine ⟨n, fun j hj => ?_, hd, by rw [h2, hst], h4⟩
+  rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+  · exact hn j hj
+  · exact h1
+
+/-- **A `MachEv` step at a falling-through op other than a nonzero frame op keeps every pinned
+register** (`P`), given cert check 62 on the function (`CertPinned.machStep_keeps`: no op writes the
+configuration or names a pinned register as its destination). -/
+theorem mev_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {s s' : MachEv.State W} {tr : BeamcProofs.Spec.Trace}
+    {op : beamc_core.mach.MachOp} {ops : List beamc_core.mach.MachOp} {P : List Nat}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') (hf : prog.funcs[s.func]? = some ops)
+    (hop : prog.opAt s.func s.m.pc = some op) (ha : AdvOp op = true)
+    (nE : ∀ f, op = .FrameEnter f → f.val = 0) (nX : ∀ f, op = .FrameExit f → f.val = 0)
+    (ok : ∀ (k : Nat) op, ops[k]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P) :
+    ∀ r ∈ P, s'.m.regs r = s.m.regs r := by
+  cases h with
+  | localOp _ hf' st _ =>
+    rw [hf] at hf'
+    cases hf'
+    exact BeamcProofs.Sim.F0.CertCheck.machStep_keeps ok st
+  | rtCall _ hc _ _ =>
+    unfold AbiTable.calleeAt at hc
+    rw [hop] at hc
+    cases op <;> simp_all [AdvOp]
+  | callFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | callInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | ret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | retTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailFunc _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | tailInd _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xret _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | xretTop _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+  | frameNop _ _ _ => intro r _; rfl
+  | frameEnter _ h2 hne _ _ =>
+    rw [hop] at h2; cases h2; exact absurd (nE _ rfl) hne
+  | frameExit _ h2 hne _ =>
+    rw [hop] at h2; cases h2; exact absurd (nX _ rfl) hne
+  | trap _ h2 => rw [hop] at h2; cases h2; simp [AdvOp] at ha
+
+/-- **A macro step through a stepped non-frame call keeps the pinned registers**: `macro_land`
+with the registers of `P` unchanged (the absorbed prefix only moves the pc, the call's op is a
+local step or `FrameEnter 0` / `FrameExit 0`, `mev_keeps`). -/
+theorem macro_land_keeps {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64} {P : List Nat}
+    (c : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (ha : AdvOp c.op = true)
+    (nE : ∀ f, c.op = .FrameEnter f → f.val = 0) (nX : ∀ f, c.op = .FrameExit f → f.val = 0)
+    (ok : ∀ (k : Nat) op, mf.ops.val[k]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ d = c.sp ∧
+      (st (k + n + 1)).func = (st k).func ∧ (st (k + n + 1)).m.pc = c.pos.val + 1 ∧
+      ∀ r ∈ P, (st (k + n + 1)).m.regs r = (st k).m.regs r := by
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  obtain ⟨-, h1, h2, -, h4⟩ := land_step c hr (step (k + n)) hfunN hpcN ha
+  have hk := mev_keeps (step (k + n)) hfunN (SegprodTrace.call_opAt c hfunN hpcN) ha nE nX ok
+  refine ⟨n, fun j hj => ?_, hd, by rw [h2, hst], h4, fun r hr' => ?_⟩
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+    · exact hn j hj
+    · exact h1
+  · rw [hk r hr', hst]
+
+/-- **The pinned SP moved by a frame op** (`FrameEnter` / `FrameExit`): the machine moves SP by the
+frame, the producer its offset by the same amount, so `SP = pin + offset` is kept. -/
+theorem sp_shift (P : BitVec 64) (y z : I64) (f : Int)
+    (hz : z.val = y.val + f) :
+    P + y.bv + BitVec.ofInt 64 f = P + z.bv := by
+  rw [BitVec.add_assoc]
+  congr 1
+  apply BitVec.eq_of_toInt_eq
+  have hy : y.val = y.bv.toInt := rfl
+  have hz' : z.val = z.bv.toInt := rfl
+  rw [BitVec.toInt_add, BitVec.toInt_ofInt, ← hz', ← hy, hz]
+  have b := z.hmin
+  have b' := z.hmax
+  rw [Int.add_bmod_bmod]
+  rw [← hz]
+  exact Int.bmod_eq_of_le (by simp at b b' ⊢; omega) (by simp at b b' ⊢; omega)
+
+end BeamcProofs.CertCheck.SegprodLand

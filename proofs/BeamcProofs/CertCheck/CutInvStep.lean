@@ -81,12 +81,14 @@ theorem WalkRun.succ_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 layer: the machine runs the segment step at the cursor). For a coherent tgt valuation at the state
 before the step, the step's premises (`StepPrem`, with the reads of `σt` and `σt'`); a step that is
 not a collection only grows the machine's heap view; a collection keeps the frame of the valuation
-but its view, which lies below `σt'`'s (**GC-KEEPS**). `prem`'s `ma` / `pin` / `pin'` are chosen
-per hop: nothing ties one hop's `pin'` to the next hop's `pin`, so a consumer that needs pins to
-persist across hops (`TERMCMP-OPERAND-WORDS`) must restate `Hop`. -/
-structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
+but its view, which lies below `σt'`'s (**GC-KEEPS**, carried by `coh`). `prem`'s `ma` / `pin` /
+`pin'` are chosen per hop. `cm` / `ma` are this traversal's prophecies of the path (`cm k0 pi` /
+`ma k0 pi`, from `Inv`; reviewer B on #1994: a collection or a `B_BIFCMP` boundary opens an epoch
+whose memory `ma` must predict, `memOpen`, which no arbitrary `ma` does). -/
+structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (psT : certcheck_mach.path_check.P)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
   prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
@@ -94,18 +96,7 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
       ma pin pin' lits s y y' stp ∧
     ((∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) →
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
-    (∀ k ro ke rm, stp.kind = .Gc k ro ke rm → ∀ E ρ φ,
-      CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) E ρ φ →
-      ∃ E' ρ' φ', CohAtE Zn' (Reads.ofState σt'.m) lits (y'.1, y'.2.1) E' ρ' φ' ∧
-        E'.valNode = E.valNode ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-        (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
-        E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
-    -- BIFCMP-WALK with the frame kept (`StepPrem.bifcmp` keeping `Keeps`; open, owner P1, with
-    -- NONCOLLECT-FRAME-CARRY): the `B_BIFCMP` boundary keeps `CohAtK` for the same frame
-    (∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro → ∀ K,
-      CohAtK Zn (Reads.ofState σt.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y) K →
-      CohAtK Zn (Reads.ofState σt'.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y') K)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
   /-- **The hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
   for the run's prophecies and the frame's entry words, a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
@@ -115,16 +106,19 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
   leaves no state point names and no literal reaches), which holds for the walk's own pairing
   (BAR-RES-NEW, owner LV, RULES.md; the StepHop prover has `psT` from `TgtAt`) and not for an
   arbitrary record. -/
-  coh : ∀ cm ma vn npin entryCsr sp ctx,
+  coh : ∀ vn npin entryCsr sp ctx,
     BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr sp ctx
       (y.1, y.2.1) →
     ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr sp ctx
       (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
-  /-- **The hop moves the machine position** (`TgtPc`, SEGPROD): from the producing call of `y`'s
-  step to that of `y'`'s, over the absorbed ops in between. -/
-  tgt : ∀ pin ci, X.segs.val[ci.val]? = some s → TgtPc X pin ci σt y → TgtPc X pin ci σt' y'
+  /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from
+  the producing call of `y`'s step to that of `y'`'s, over the absorbed ops in between. Required for
+  a **silent step only** (`y'` running): at an event (a barrier, an end) the cursor stays while the
+  machine may have run the call, and the position after it is the restart's, which `StepSrc`'s
+  `event` gives with the whole `InvBody` (reviewer B 12-19 18:00). -/
+  tgt : ∀ pin, y'.2.2.2.2 = true → TgtPc X W pin ci σt y → TgtPc X W pin ci σt' y'
   /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
   direct-BIF call (by the image's table `X.tbl`) passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
   consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
@@ -136,22 +130,45 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     ∃ ma fa : Std.U64, imm.val = [ma, fa] ∧
       X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
+/-- **A silent walk step keeps `PendFree`** (LV's `pendFree_iter`, from the step's `Iter` and the
+hop's `StepPrem`: the cover lemmas read the checker's step only). Stated for **this run's** walk
+record only (reviewer B P1 on #1989): `psT` is the record `TgtAt` gives for an accepted path at walk
+step `i`, so its pending results are the `Val` leaves the pairing interned at the path start, not an
+arbitrary set (for an arbitrary `psT` a silent `MovRI` can hash-share a pending node). A named premise
+of `inv_step` until that lemma lands (owner LV, 12-20 12:00 UTC); it then proves this for every `X`. -/
+def PendFreeIter (X : CutCtx World) : Prop :=
+  ∀ (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (i : Nat)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) (y' : BeamcProofs.RouteB.Checker.Walk.WState),
+    Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 i y psT lits →
+    Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
+    ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (W : SegCalls) (Zn : BeamcProofs.CertCheck.Region.Zones)
+      (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory),
+    Hop X W ci σt σt' Zn lits psT cm ma X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
+    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
+    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)
+
 /-- **A silent step keeps `Inv`'s conclusion** (the same `σs`, the tgt valuation moved by the step). -/
 theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls}
     {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
-    (hseg : X.segs.val[ci.val]? = some s)
-    (hb : InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits)
-    (hop : ∀ Zn, Hop X σt σt' Zn lits psT s choices y y') :
-    InvBody X entryCsr pin c cm ma pw σs σt' pi ci ar0 w0 y' psT lits := by
-  obtain ⟨Zn, vn, npin, hco, hpp, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ _ _ hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, hsrc, (hop Zn).tgt pin ci hseg htp⟩
+    (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
+    (hop : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
+    (pf : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
+      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
+    InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
+  obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
+  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
+  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 
@@ -162,14 +179,14 @@ pairing (**EVENT-STEP**, the `u1raised` layer). -/
 theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls}
     {π : Nat → Nat} {i : Nat} {σs σs' : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World}
-    (hI : Inv X entryCsr pin cm ma pw c π i σs σt) (gcG : GcGrows)
+    (hI : Inv X entryCsr pin cm ma pw W c π i σs σt) (gcG : GcGrows) (pfI : PendFreeIter X)
     (hop : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-      Facts y'.1 → ∀ Zn, Hop X σt σt' Zn lits psT X.segs.val[ci.val]
+      Facts y'.1 → ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y')
     (silent : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
@@ -179,15 +196,15 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     (event : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 cur2,
       TgtAt X pi ci ar0 w0 i y psT lits →
-      InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits →
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits →
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st, cur, ev, false) →
       certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
       Facts ar2 →
-      InvBody X entryCsr pin c cm ma pw σs' σt' pi ci ar0 w0
+      InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' lits) :
-    Inv X entryCsr pin cm ma pw c π (i + 1) σs' σt' := by
+    Inv X entryCsr pin cm ma pw W c π (i + 1) σs' σt' := by
   intro pi ci ar0 w0 tr hci hacc htr hlt hpre y' psT' lits ht' fa' hrun'
   have path : InvPath X c π (i + 1) pi ci ar0 w0 tr := ⟨hci, hacc, htr, hlt, hpre⟩
   have hlt0 : i < tr.length := by omega
@@ -214,8 +231,9 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have fa : Facts y.1 := facts_back' g fa'
     have hb := hI pi ci ar0 w0 tr hci hacc htr hlt0 hpre0 y psT' lits ht fa hy
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
-    exact invBody_silent (List.getElem?_eq_getElem hsg) hb
+    exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' hb
       (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
+      (fun Zn h => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h)
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htrs, hbf, hwy⟩

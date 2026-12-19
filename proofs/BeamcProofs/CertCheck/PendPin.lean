@@ -1,4 +1,5 @@
 import BeamcCore.CertCheck.Types
+import BeamcProofs.CertCheck.LiveWalk
 
 /-! # Pending paired results and their pins (LV, BAR-RES-REPR)
 
@@ -12,6 +13,8 @@ barrier lemmas read (`pairRepr`, `regsOld`).
 * `Pend ps y`: `y` is a paired result of a `bar_res` entry whose step the walk record `ps` has not
   yet passed (no `Bar` of that step in `ps.bars`).
 * `PendPinned pw ps npin`: every pending result is pinned to its prophecy word.
+* `PendFree ps lits a`: no node the walk state `a` names, nor any literal, reaches a pending result
+  (LV; P1's `PendOK` at a collection follows from it, a `Val` leaf not being a state node).
 -/
 
 namespace BeamcProofs.CertCheck.PendPin
@@ -33,6 +36,12 @@ theorem Pend.of_push {ps ps' : certcheck_mach.path_check.P} (hr : ps'.bar_res = 
     (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val) {y : Nat} (h : Pend ps' y) : Pend ps y := by
   obtain ⟨e, he, hn, v, hv, rfl⟩ := h
   exact ⟨e, by rw [← hr]; exact he, fun b hb' => hn b (hb b hb'), v, hv, rfl⟩
+
+/-- **No state node or literal reaches a pending result** (LV, for P1's `PendOK`): `LiveWalk`'s
+cover and literal reach for the value-node predicate `¬ Pend ps`. -/
+def PendFree (ps : certcheck_mach.path_check.P) (lits : certcheck_word.Lits)
+    (a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState) : Prop :=
+  LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧ LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits
 
 /-- `PendPinned` survives passing a barrier, for a pin that agrees on the still-pending results. -/
 theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)} {ps ps' : certcheck_mach.path_check.P}
