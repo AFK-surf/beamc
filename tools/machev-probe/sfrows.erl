@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
+-export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
          relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -29,14 +29,33 @@ main() ->
     FR = fun_rows(),
     RF = relocfn_rows(),
     EX = exit_rows(),
+    BC = bifcmp_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, BC}),
     %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
     %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
     %% the executable still succeeds)
     %% (try without the stacktrace: a catch would build one, whose error_info map has no FullRepr)
     erlang:display({halt_badarg, try erlang:halt(id(not_a_status), []) catch error:R -> R end}),
     erlang:halt(id(0), []).
+%% C26 (R-RT-NC-VIEW): term comparisons the compiler sends to beamrt_bif_cmp (the B_BIFCMP
+%% barrier, a non-collecting row): boxed operands of =:=, ==, < and >, among them a refc binary
+%% (over 64 bytes, so the MSO list holds it during the call) and a float against an integer
+bifcmp_rows() ->
+    Big = id(list_to_binary(lists_seq(1, 200))),
+    T1 = id({a, [1, 2], <<"xy">>, Big}),
+    T2 = id({a, [1, 3], <<"xy">>, Big}),
+    %% in guards (branches), where the compiler calls beamrt_bif_cmp; in a value context the
+    %% comparison is the erlang:'=:='/2 BIF (bifDirect) instead
+    [cmpb(id(T1), id(T2)), cmpb(id(T1), id(T1)), cmpb(id(T2), id(T1)), cmpb(id([1, 2.0]), id([1, 2])),
+     cmpb(id(Big), id(list_to_binary(binary_to_list(Big)))), cmpb(id({1.5}), id({2}))].
+cmpb(A, B) when A =:= B -> exact;
+cmpb(A, B) when A == B -> equal;
+cmpb(A, B) when A < B -> less;
+cmpb(_, _) -> greater.
+lists_seq(N, M) when N > M -> [];
+lists_seq(N, M) -> [N | lists_seq(N + 1, M)].
+
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
