@@ -2801,7 +2801,7 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModC
 /-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts. -/
 theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
     {link : Linkage} (linked : link.names = st.core.atom_table.val)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
@@ -2912,7 +2912,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
 every program the certified build compiles. -/
 theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
     {link : Linkage} (linked : link.names = st.core.atom_table.val)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
@@ -2923,7 +2923,7 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
     ∃ raw names, LiftSourceNames.projectModules link plan
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have h := compiled.narrow
-  rw [certified_certifiedMode] at h
+  rw [(CertMode.certified (mode := bm))] at h
   obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment

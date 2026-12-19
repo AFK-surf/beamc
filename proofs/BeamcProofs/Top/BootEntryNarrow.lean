@@ -45,7 +45,7 @@ open private exportEntries from BeamcProofs.Frontend.DecodeToFullBeam
 `check_function_count`): the core of a certified run is the lifter's output, whose function ids are
 distinct (`LiftFunctionCount.lift_program_ids_nodup`). -/
 theorem coreIdsUnique : CoreIdsUnique := by
-  intro _ _ _ _ _ _ run
+  intro _ _ _ _ _ _ bm _ run
   obtain ⟨_, _, _, compiled, _, _⟩ := run
   exact LiftFunctionCount.lift_program_ids_nodup compiled.lifted
 
@@ -61,7 +61,7 @@ def SourceExportsVisible : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
     (link : Frontend.Linkage),
-    CertifiedRun prod raw target witness st img →
+    ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
     link.names = st.core.atom_table.val →
     LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) →
     ∀ source, SourceProgramOf link st.beam source →
@@ -71,7 +71,7 @@ def SourceExportsVisible : Prop :=
 
 /-- **`EXPORTS-VISIBLE`** on the certified build. -/
 theorem sourceExportsVisible : SourceExportsVisible := by
-  intro prod raw target witness st img link run linkNames bifTable source sourceOf m n a spc
+  intro prod raw target witness st img link bm _ run linkNames bifTable source sourceOf m n a spc
     exported q hm hn ha
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   rw [LiftSourceNames.canonical_exports] at exported
@@ -83,13 +83,13 @@ keyed by the core atom ids the row carries (`machExportsImaged`; counterpart of 
 def MachExportsImaged : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
-    CertifiedRun prod raw target witness st img →
+    ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
     ∀ row ∈ st.mach.exports.val, ∃ x, img.entries row.1.val row.2.1.val row.2.2.1.val = some x
 
 /-- **`MachExportsImaged` (IMAGE-EXPORTS-AGREE, #1397).** `finish_checked` returned the image only
 after `check_exports` matched its export table with `mach.exports` (`finish_checked_exports`). -/
 theorem machExportsImaged : MachExportsImaged := by
-  intro prod raw target witness st img run row member
+  intro prod raw target witness st img bm _ run row member
   obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
   exact Option.isSome_iff_exists.mp
     ((BeamcProofs.Top.finish_checked_exports prod.ends eR e1 st.mach target _ out finished).1 row member)
@@ -101,7 +101,7 @@ theorem exportsEntered_narrow :
     ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (link : Frontend.Linkage),
-      CertifiedRun prod raw target witness st img →
+      ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
       DriverAgrees obj img →
       link.names = st.core.atom_table.val →
       -- the runtime's builtins are exactly the BIF-first table (the headline's `LoadsImage.bifTable`)
@@ -109,7 +109,7 @@ theorem exportsEntered_narrow :
       ∀ source, SourceProgramOf link st.beam source →
         ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
           ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry := by
-  intro World prod raw target witness st img obj link run agrees linkNames exactTable source sourceOf call
+  intro World prod raw target witness st img obj link bm _ run agrees linkNames exactTable source sourceOf call
     process start booted
   have bifTable : LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) := by
     apply LiftVisibleExports.otpBifTable_of_n
@@ -118,7 +118,7 @@ theorem exportsEntered_narrow :
   have run' := run
   obtain ⟨eR, extra, e1, compiled, extraRun, finished⟩ := run'
   obtain ⟨spc, exported, -⟩ := booted
-  have shown := sourceExportsVisible prod raw target witness st img link run linkNames bifTable source sourceOf _ _ _ _
+  have shown := sourceExportsVisible prod raw target witness st img link bm run linkNames bifTable source sourceOf _ _ _ _
     exported
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   rw [LiftSourceNames.canonical_exports] at exported
@@ -132,11 +132,12 @@ theorem exportsEntered_narrow :
     exact planProg
   rw [planProg] at mBAt
   have decoded := decoded_of_compiled compiled
-  obtain ⟨row, member, hm, hn, ha⟩ := export_core_row labelsUniqueF0 compiled.lifted prepares decoded projects linkNames
-    (coreIdsUnique prod raw target witness st img run) mBAt mcAt eMem named
+  obtain ⟨row, member, hm, hn, ha⟩ := export_core_row labelsUniqueF0 compiled.liftedCertified prepares decoded projects
+    linkNames
+    (coreIdsUnique prod raw target witness st img bm run) mBAt mcAt eMem named
     (fun q h1 h2 h3 => shown q (h1.trans mcAtom) h2 (h3.trans arity))
-  rw [← machCoreExports prod raw target witness st img run] at member
-  obtain ⟨x, found⟩ := machExportsImaged prod raw target witness st img run row member
+  rw [← machCoreExports prod raw target witness st img bm run] at member
+  obtain ⟨x, found⟩ := machExportsImaged prod raw target witness st img bm run row member
   rw [hm, mcAtom, hn, ha, arity] at found
   exact ⟨x, by rw [agrees.2.2.1]; exact found⟩
 

@@ -18,16 +18,16 @@ open BeamcProofs.Top
 /-- **`BOOT-EXPORT`** (`Stmt.bootExported`, proved): a process the loader boots from a certified
 object starts in the source. -/
 theorem bootExported_all : Stmt.bootExported := by
-  intro World isa model prod raw target witness st img obj pc run agrees booting names bifTable
+  intro World isa model prod raw target witness st img obj pc bm _ run agrees booting names bifTable
   obtain ⟨_, _, _, _, _, boots⟩ := booting
   exact BootExportNarrow.bootExported_narrow BootEntryNarrow.coreIdsUnique World isa model prod raw
-    target witness st img obj run agrees boots.boot_at_entries names bifTable
+    target witness st img obj bm run agrees boots.boot_at_entries names bifTable
 
 /-- **`BOOT-ENTRY`** (`Stmt.exportsEntered`, proved): every export of the source program of a
 certified run has an entry in the loaded object's export table. -/
 theorem exportsEntered_all : Stmt.exportsEntered := by
-  intro World isa model prod raw target witness st img obj run agrees names bifTable
-  exact BootEntryNarrow.exportsEntered_narrow World prod raw target witness st img obj model.link run
+  intro World isa model prod raw target witness st img obj bm _ run agrees names bifTable
+  exact BootEntryNarrow.exportsEntered_narrow World prod raw target witness st img obj model.link bm run
     agrees names bifTable
 
 end BeamcProofs.Top.General

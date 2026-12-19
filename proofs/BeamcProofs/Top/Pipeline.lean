@@ -25,6 +25,7 @@ import BeamcProofs.Sim.MachToIsa.ExternRelocAgree
 import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Frontend.StripReflection
 import BeamcProofs.Spec.RuntimeAtoms
+import BeamcProofs.Sim.BeamToSsa.LiftExportShadowed
 import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
@@ -116,6 +117,30 @@ theorem certifiedMode_lowerRt :
     BeamcCore.Lift.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
   decide
 
+/-- The certified build mode passes the lifter's certified test (`mode & build_mode::CERTIFIED_BUILD
+== CERTIFIED_BUILD` in `export_shadowed_mode`). -/
+theorem certifiedMode_lifts :
+    certifiedMode &&& BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+      BeamcCore.Lift.build_mode.CERTIFIED_BUILD := by
+  unfold certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+    BeamcCore.Lift.build_mode.OPT_VERIFY
+  decide
+
+/-- **A certified build mode**: the three tests a run's stages make of the mode outside the selection
+check (`compile_program_with`'s `mode & CERTIFIED`, `lower_program_mode`'s `mode & CERTIFIED`, the
+lifter's `mode & CERTIFIED_BUILD == CERTIFIED_BUILD`).
+`certifiedMode` (strict selection check) and the CUT mode (`Top/CutStmt.lean`, Route B's check) are
+both; every front-end fact of a run reads the mode only through these, and the selection facts it
+reads are given at either check (`ImageFuns.sel_header`). -/
+class CertMode (mode : Std.U64) : Prop where
+  certified : certified mode = true
+  lowerRt : mode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64
+  lifts : mode &&& BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+    BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+
+instance : CertMode certifiedMode :=
+  ⟨certified_certifiedMode, certifiedMode_lowerRt, certifiedMode_lifts⟩
+
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
@@ -172,6 +197,17 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- The selected program's export rows are the lifted program's, row by row (the orchestration
   checks it, fail closed, before `finish_checked`; IMAGE-EXPORTS-AGREE). -/
   exports : st.mach.exports.val = st.core.exports.val
+
+/-- **The lift of a certified run, at any certified mode, is the certified build's**: the form the
+reference semantics' lemmas take (`LiftSourceNames.bifShadowed` reads `CERTIFIED_BUILD`'s shadow
+set). -/
+theorem CompileSpec.liftedCertified {bm : Std.U64} [CertMode bm] {raw : List (Slice Std.U8)}
+    {target : Target} {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec bm raw target witness extra st) :
+    BeamcCore.Lift.ssa.program.lift_program_mode st.beam BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+      ok (.Ok st.core) :=
+  (LiftExportShadowed.lift_program_mode_certified (CertMode.lifts (mode := bm)) st.beam).symm.trans
+    compiled.lifted
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
