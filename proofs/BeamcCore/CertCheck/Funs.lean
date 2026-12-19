@@ -20572,6 +20572,66 @@ def ssa_sym.sym.Arena.alu
         let i ← lift (core.num.U64.wrapping_mul x y)
         ssa_sym.sym.Arena.imm self i
 
+/-- [beamc_core::certcheck_word::load_base_atom]:
+    Source: 'crates/beamc-core/src/certcheck_word.rs' -/
+def certcheck_word.load_base_atom
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (a : Std.U32) : Result Bool := do
+  let n ← ssa_sym.sym.Arena.get ar a
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok true
+
+/-- [beamc_core::certcheck_word::load_at]:
+    Source: 'crates/beamc-core/src/certcheck_word.rs' -/
+def certcheck_word.load_at
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (a : Std.U32) (d : Std.U64) (epoch : Std.U32) :
+  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  if a = ssa_sym.sym.NONE
+  then ok (ssa_sym.sym.NONE, ar)
+  else
+    if d = 0#u64
+    then ok (ssa_sym.sym.NONE, ar)
+    else
+      let b ← certcheck_word.load_base_atom ar a
+      if b
+      then
+        let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
+        let (addr, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Add a dd)
+        ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
+      else ok (ssa_sym.sym.NONE, ar)
+
 /-- [beamc_core::certcheck_word::memo_find]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_word.rs' -/
 @[rust_loop_body]
@@ -20806,11 +20866,7 @@ def certcheck_word.row
                           let i2 ← i1 + 1#u64
                           let i3 ← 8#u64 * i2
                           let i4 ← lift (core.num.U64.wrapping_sub i3 2#u64)
-                          let (d, ar1) ← ssa_sym.sym.Arena.imm ar i4
-                          let (addr, ar2) ←
-                            ssa_sym.sym.Arena.add ar1 a d false
-                          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                            addr epoch)
+                          certcheck_word.load_at ar a i4 epoch
                         else ok (ssa_sym.sym.NONE, ar)
                       | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar)
                       | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar)
@@ -20855,11 +20911,7 @@ def certcheck_word.row
                           if op = ssa_sym.ssa.OP_CONS_HEAD
                           then core.num.U64.wrapping_neg 1#u64
                           else ok 7#u64
-                        let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-                        let (addr, ar2) ←
-                          ssa_sym.sym.Arena.add ar1 a dd false
-                        ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                          addr epoch)
+                        certcheck_word.load_at ar a d epoch
                       else
                         if op = ssa_sym.ssa.OP_CONS_TAIL
                         then
@@ -20867,11 +20919,7 @@ def certcheck_word.row
                             if op = ssa_sym.ssa.OP_CONS_HEAD
                             then core.num.U64.wrapping_neg 1#u64
                             else ok 7#u64
-                          let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-                          let (addr, ar2) ←
-                            ssa_sym.sym.Arena.add ar1 a dd false
-                          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                            addr epoch)
+                          certcheck_word.load_at ar a d epoch
                         else
                           if op = ssa_sym.ssa.OP_UNBOX_I64
                           then

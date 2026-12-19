@@ -1176,6 +1176,21 @@ theorem add_grows {ar ar' : Arena} {a b r : U32} {neg : Bool}
     (h : ssa_sym.sym.Arena.add ar a b neg = ok (r, ar')) : Grows ar ar' :=
   let ⟨p, o, _⟩ := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0#64) h; ⟨p, o⟩
 
+/-- `certcheck_word::load_at` (the load rows' word, LOAD-VIEW) only grows the arena. -/
+theorem load_at_grows {ar ar' : Arena} {a r epoch : U32} {d : U64}
+    (h : certcheck_word.load_at ar a d epoch = ok (r, ar')) : Grows ar ar' := by
+  unfold certcheck_word.load_at at h
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨⟨dd, ar1⟩, hd, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨addr, ar2⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+    exact Grows.trans (BeamcProofs.CertCheck.AddSound.imm_grows hd) ((intern_grows ha).trans (intern_grows h))
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+
 /-! ### The `BOX_I64` row -/
 
 /-- **The `BOX_I64` row** once the shift round trip of the operand word is known. -/
@@ -1807,30 +1822,20 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨d, ar1⟩, hd, h⟩ := (bind_eq_ok _ _ _).mp h
-          try dsimp only at h
-          obtain ⟨⟨addr, ar2⟩, had, h⟩ := (bind_eq_ok _ _ _).mp h
-          change ssa_sym.sym.Arena.intern _ _ = _ at h
-          exact (imm_val hp hovT hd).1.trans ((add_grows had).trans (intern_grows h))
+          exact load_at_grows h
         · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
     rw [if_neg (fun e => t7 ((op_iff c7).1 e))] at h
     have consG : ∀ (k : Nat) (dd : Result U64), (k = 8 ∨ k = 9) → o.val = k →
         (do
           let d ← dd
-          let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-          let (addr, ar2) ← ssa_sym.sym.Arena.add ar1 a dd false
-          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
+          certcheck_word.load_at ar a d epoch
           : Result (U32 × Arena)) = ok (r, ar') →
         Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
           KidsDone ar memo top → Good T E V ρ ar' top r) := by
       intro k dd hk ok h
       refine loadG k (by omega) ok ?_
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨d, ar1⟩, hd, h⟩ := (bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨⟨addr, ar2⟩, had, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ssa_sym.sym.Arena.intern _ _ = _ at h
-      exact (imm_val hp hovT hd).1.trans ((add_grows had).trans (intern_grows h))
+      exact load_at_grows h
     by_cases t8 : o.val = 8
     · rw [if_pos ((op_iff c8).2 t8)] at h
       exact consG 8 _ (.inl rfl) t8 h
@@ -2145,16 +2150,11 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {memo : Slice (U
     have loadG : ∀ (dd : Result U64),
         (do
           let d ← dd
-          let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-          let (addr, ar2) ← ssa_sym.sym.Arena.add ar1 a dd false
-          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
+          certcheck_word.load_at ar a d epoch
           : Result (U32 × Arena)) = ok (r, ar') → Grows ar ar' := by
       intro dd h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨d, ar1⟩, hd, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨addr, ar2⟩, had, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ssa_sym.sym.Arena.intern _ _ = _ at h
-      exact (imm_grows' hd).trans ((add_grows had).trans (intern_grows h))
+      exact load_at_grows h
     by_cases e9 : o = ssa_sym.ssa.OP_TUPLE_GET
     · rw [if_pos e9] at h
       obtain ⟨n2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2166,11 +2166,7 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {memo : Slice (U
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨d, ar1⟩, hd, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨addr, ar2⟩, had, h⟩ := (bind_eq_ok _ _ _).mp h
-          change ssa_sym.sym.Arena.intern _ _ = _ at h
-          exact (imm_grows' hd).trans
-            ((add_grows had).trans (intern_grows h))
+          exact load_at_grows h
         · exact none_grows (Grows.refl _) h
     rw [if_neg e9] at h
     by_cases e10 : o = ssa_sym.ssa.OP_CONS_HEAD
@@ -2229,8 +2225,8 @@ rulings), for every run the rules take, with their owners:
   value);
 * `RowSem IsFresh`: V2's effect correspondence (`E.fresh`'s word represents V's effect result;
   paired barrier results are `Val(dst)` since #1616);
-* `RowSem IsLoadOp` (`TUPLE_GET`, `CONS_HEAD`, `CONS_TAIL`): `ViewAgreesYoung` / `ViewAgreesOld`
-  (V2 / L1);
+* `RowSem IsLoadOp` (`TUPLE_GET`, `CONS_HEAD`, `CONS_TAIL`): proved from the run's `ViewMem E`
+  (`LoadRows.rowSem_loadOp`, LOAD-VIEW; `certcheck_word::load_at` takes an atom base only);
 * `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it).
 
 `AddLive` is **not** among them: it is false as stated (cancellation), so `wexpand_sound` /
