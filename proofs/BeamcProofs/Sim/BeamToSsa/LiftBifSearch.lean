@@ -129,6 +129,95 @@ theorem isOtpBifLoop_eq (m f : Str) (a : U32) :
           exact ih lo mid (by omega) (by omega) (by omega)
         · simp only [cl, cg, ite_false, bind_ok]
 
+/-- The same search over `DIRECT_FAST_BIFS` (`is_direct_fast_bif`). -/
+def directSearch : Nat → Nat → Nat → Str → Str → U32 → Bool
+  | 0, _, _, _, _, _ => false
+  | fuel + 1, lo, hi, m, f, a =>
+    if hi ≤ lo then false else
+      let mid := lo + (hi - lo) / 2
+      match ssa.bifs.DIRECT_FAST_BIFS.val[mid]? with
+      | none => false
+      | some e =>
+        let c := rowCmp e m f a
+        if c < 0#i32 then directSearch fuel (mid + 1) hi m f a
+        else if c > 0#i32 then directSearch fuel lo mid m f a
+        else true
+
+theorem directRows_length : ssa.bifs.DIRECT_FAST_BIFS.val.length = 14 := by
+  simpa using ssa.bifs.DIRECT_FAST_BIFS.property
+
+theorem directCount_val : ssa.bifs.DIRECT_FAST_BIF_COUNT.val = 14 := by
+  unfold ssa.bifs.DIRECT_FAST_BIF_COUNT; rfl
+
+/-- **The extracted loop is `directSearch`.** -/
+theorem isDirectLoop_eq (m f : Str) (a : U32) :
+    ∀ (fuel : Nat) (lo hi : Usize), hi.val ≤ 14 → lo.val ≤ hi.val → hi.val - lo.val < 2 ^ fuel →
+      ssa.bifs.is_direct_fast_bif_loop m f a lo hi = ok (directSearch fuel lo.val hi.val m f a) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro lo hi _ hle hlt
+    have e : hi.val = lo.val := by simp at hlt; omega
+    unfold ssa.bifs.is_direct_fast_bif_loop
+    rw [loop.eq_1]
+    have ge : lo ≥ hi := by show hi.val ≤ lo.val; omega
+    simp [ssa.bifs.is_direct_fast_bif_loop.body, ge, directSearch]
+  | succ fuel ih =>
+    intro lo hi hhi hle hlt
+    unfold ssa.bifs.is_direct_fast_bif_loop
+    rw [loop.eq_1]
+    by_cases ge : lo ≥ hi
+    · have ge' : hi.val ≤ lo.val := ge
+      simp [ssa.bifs.is_direct_fast_bif_loop.body, ge, directSearch, ge']
+    · have lt : lo.val < hi.val := by
+        have : ¬ hi.val ≤ lo.val := ge
+        omega
+      obtain ⟨i, hi', iv⟩ := (spec_iff_ok _ _).mp (UScalar.sub_spec (x := hi) (y := lo) hle)
+      obtain ⟨i1, hi1, i1v⟩ := UScalar.div_spec i (y := 2#usize) (by simp)
+      have i1v' : i1.val = (hi.val - lo.val) / 2 := by rw [i1v, iv.1]; simp
+      obtain ⟨mid, hmid, midv⟩ := (spec_iff_ok _ _).mp
+        (UScalar.add_spec (x := lo) (y := i1) (by rw [i1v']; scalar_tac))
+      have midv' : mid.val = lo.val + (hi.val - lo.val) / 2 := by rw [midv, i1v']
+      have midLt : mid.val < 14 := by omega
+      have rowsLen := directRows_length
+      have hrow : ssa.bifs.DIRECT_FAST_BIFS.val[mid.val]? = some ssa.bifs.DIRECT_FAST_BIFS.val[mid.val] :=
+        List.getElem?_eq_getElem (by omega)
+      have hidx : ssa.bifs.DIRECT_FAST_BIFS.index_usize mid = ok ssa.bifs.DIRECT_FAST_BIFS.val[mid.val] := by
+        simp [Array.index_usize, Array.getElem?_Usize_eq, hrow]
+      have hcmp : ssa.bifs.compare_direct_fast_bif mid m f a = ok (rowCmp ssa.bifs.DIRECT_FAST_BIFS.val[mid.val] m f a) := by
+        unfold ssa.bifs.compare_direct_fast_bif
+        rw [hidx, bind_ok, compareBifRow_eq]
+      have hp : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ]; omega
+      simp only [ssa.bifs.is_direct_fast_bif_loop.body, ge, ite_false, hi', hi1, hmid, hcmp, bind_ok]
+      simp only [directSearch, ← midv', hrow]
+      have nle : ¬ hi.val ≤ lo.val := by omega
+      simp only [nle, ite_false]
+      by_cases cl : rowCmp ssa.bifs.DIRECT_FAST_BIFS.val[mid.val] m f a < 0#i32
+      · obtain ⟨lo1, hlo1, lo1v⟩ := (spec_iff_ok _ _).mp
+          (UScalar.add_spec (x := mid) (y := 1#usize) (by scalar_tac))
+        have lo1v' : lo1.val = mid.val + 1 := by simpa using lo1v
+        simp only [cl, ite_true, hlo1, bind_ok]
+        rw [← lo1v']
+        exact ih lo1 hi hhi (by omega) (by omega)
+      · by_cases cg : rowCmp ssa.bifs.DIRECT_FAST_BIFS.val[mid.val] m f a > 0#i32
+        · simp only [cl, cg, ite_false, ite_true, bind_ok]
+          exact ih lo mid (by omega) (by omega) (by omega)
+        · simp only [cl, cg, ite_false, bind_ok]
+
+/-- **A name neither search finds does not resolve BIF first.** -/
+theorem resolves_false_of_search {m f : Str} {a : U32} (h1 : bifSearch 10 0 559 m f a = false)
+    (h2 : directSearch 4 0 14 m f a = false) : ssa.bifs.resolves_to_bif m f a = ok false := by
+  have e1 := isOtpBifLoop_eq m f a 10 0#usize ssa.bifs.BIF_COUNT
+    (by rw [bifCount_val]) (by simp) (by rw [bifCount_val]; decide)
+  have e2 := isDirectLoop_eq m f a 4 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
+    (by rw [directCount_val]) (by simp) (by rw [directCount_val]; decide)
+  rw [bifCount_val] at e1
+  rw [directCount_val] at e2
+  unfold ssa.bifs.resolves_to_bif ssa.bifs.is_otp_bif ssa.bifs.is_direct_fast_bif
+  simp only [show (0#usize : Usize).val = 0 from rfl] at h1 h2 e1 e2
+  rw [e1, bind_ok, h1, e2, h2]
+  rfl
+
 /-- **A name `bifSearch` finds resolves BIF first.** -/
 theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a = true) :
     ssa.bifs.resolves_to_bif m f a = ok true := by

@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftListReverseFixture
 import BeamcProofs.Sim.BeamToSsa.LiftClosureTrace
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.ListReverse
 
@@ -22,6 +23,13 @@ theorem source_projected (table : ssa.atoms.AtomTable) :
   (Option.some_get (source_some table)).symm
 
 theorem source_entry (table : ssa.atoms.AtomTable) : (decoded table).1.tables.exports 31 32 2 = .function 2 := by
+  have sp : (LiftGuard.projectSource ClosureCall.linkage beamModule (ClosureCall.literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 2) (m := beamModule) (mc := moduleContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := ClosureCall.linkage) (m := 31) (f := 32) (a := 2) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
   with_unfolding_all rfl
 
 def sourceCons : LiftGuard.SourceInstruction := .guard ⟨.nonemptyList, .reg 0, 7⟩

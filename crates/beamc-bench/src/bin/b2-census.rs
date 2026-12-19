@@ -81,7 +81,7 @@ fn names_of(b: u8, names: &[(u8, &'static str)]) -> String {
 const MOD_NAMES: [(u8, &str); 7] = [
     (NARROW_MOD_CODE_LEN, "narrow:code_too_long"),
     (NARROW_MOD_CODE, "narrow:code_outside_functions"),
-    (NARROW_MOD_NAME, "narrow:erlang_module_or_override_export"),
+    (NARROW_MOD_NAME, "narrow:override_export"),
     (NARROW_MOD_ATOMS, "narrow:repeated_atom"),
     (NARROW_MOD_TABLES, "narrow:tables"),
     (NARROW_MOD_SCAN, "narrow:function_scan"),

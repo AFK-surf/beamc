@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedFixture
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallSource
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
@@ -20,7 +21,15 @@ def names : LiftSourceNames.ModuleNames := projection.2
 theorem raw_projected : LiftSourceNames.projectModules linkage plan (fun _ => []) = some (raw, names) :=
   (Option.some_get raw_exists).symm
 
-theorem raw_export : raw.tables.exports 31 32 1 = .function 2 := by with_unfolding_all rfl
+theorem raw_export : raw.tables.exports 31 32 1 = .function 2 := by
+  have sp : (LiftGuard.projectSource linkage beamModule []).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 1) (m := beamModule) (mc := moduleContext)
+    (raw_projected) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := linkage) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
+  with_unfolding_all rfl
 
 def sourceMiddle : Continuation := ⟨⟨⟨31, 21⟩, initialRegs .nil, [], none⟩, 0, none, none⟩
 
