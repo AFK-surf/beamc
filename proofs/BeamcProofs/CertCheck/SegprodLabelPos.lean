@@ -67,12 +67,15 @@ theorem produce_loop0_body_lp {v : alloc.vec.Vec beamc_core.mach.MachOp}
         have e := Result.ok_injective hlp1
         subst e
         intro l2 x hx hne
-        rw [hset i, List.getElem?_set] at hx
-        split at hx
-        · rename_i heq
-          cases hx
-          exact ⟨l, by rw [List.getElem?_eq_getElem hlt, hm], by omega⟩
-        · exact inv l2 x hx hne
+        rw [hset i] at hx
+        by_cases heq : j.val = l2
+        · subst heq
+          have hlen : j.val < lp.val.length := by scalar_tac
+          rw [List.getElem?_set_self hlen] at hx
+          obtain rfl := Option.some.inj hx
+          exact ⟨l, by rw [List.getElem?_eq_getElem hlt, hm], hjv.symm⟩
+        · rw [List.getElem?_set_ne heq] at hx
+          exact inv l2 x hx hne
       · rw [if_neg hjl] at hlp1
         cases Result.ok_injective hlp1
         exact inv
@@ -92,6 +95,7 @@ theorem produce_loop0_lp {v : alloc.vec.Vec beamc_core.mach.MachOp}
     exact produce_loop0_body_lp ha hs
   · rintro ⟨a, b⟩ y ha hs
     unfold mach_verify.segprod.produce_loop0.body at hs
+    dsimp only at hs
     split at hs
     · obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
       obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
@@ -109,8 +113,7 @@ theorem labelPosOK_of_lp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
   unfold labelAt at hne ⊢
   split at hne
   · rename_i x hx
-    rw [hx]
-    have hne' : x ≠ mach_verify.segprod.NOPOS := fun e => hne (by rw [e])
+    have hne' : x ≠ mach_verify.segprod.NOPOS := fun e => hne (congrArg _ e)
     obtain ⟨l', hl', hv⟩ := h l.val x hx hne'
     have : l' = l := UScalar.eq_of_val_eq hv
     subst this
