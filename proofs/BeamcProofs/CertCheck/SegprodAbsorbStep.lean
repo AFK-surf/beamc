@@ -133,7 +133,7 @@ theorem absorb_run {x y : Pt} (a : Absorb mf sigs atoms x y)
     refine ⟨0, fun j hj => absurd hj (Nat.not_lt_zero _), rfl, ?_⟩
     rw [← hpc]
     rfl
-  | @goto c x y q hx hr np rest ih =>
+  | @goto c x y q hx hr np lp rest ih =>
     obtain ⟨hsp, gs⟩ := good c q hr
     have hpc' : (st k).m.pc = c.pos.val := by rw [hpc, ← hx]; rfl
     obtain ⟨he, hs⟩ := gs (st k) (st (k + 1)) (ev k) hfun hpc' (step k)
