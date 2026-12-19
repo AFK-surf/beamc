@@ -77,7 +77,7 @@ fi
 export PATH="$BIN:$HOME/.cargo/bin:$PATH"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
+args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::objlits::verify_object_literals --start-from crate::encode::verify::objlits::snapshot)
 for p in "${OPAQUE[@]}"; do args+=(--opaque "$p"); done
 for p in "${INCLUDE[@]}"; do args+=(--include "$p"); done
 

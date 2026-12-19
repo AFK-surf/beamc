@@ -18,6 +18,8 @@ flate2 = "1"
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# `objlits::snapshot_for_test` for the object literal tests (programs the certified build refuses).
+beamc-core = { path = "../beamc-core", features = ["test-snapshot"] }
 # The runtime library, for the tests that call into it.
 beamrt = { path = "../beamrt" }
 # Built for the end-to-end tests, which link standalone executables against `libbeamrt.a`

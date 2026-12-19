@@ -428,6 +428,7 @@ mod tests {
                 .expect("selection stage");
             match beamc_core::compile_program_certified(fixtures, target, &w) {
                 Ok(certified) => {
+                    let certified = certified.program;
                     matched += 1;
                     assert!(
                         selected.verdicts.iter().all(Verdict::accepted),

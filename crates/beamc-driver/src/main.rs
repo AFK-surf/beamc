@@ -19,7 +19,7 @@ use beamc_driver::{
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
     bundle_tree, link_extra_static_nifs, on_load_objects, parse_embed_spec, should_emit_cabi_wrappers,
-    sibling_app_files, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
+    sibling_app_files, write_object_with, CertifiedLiterals, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -883,6 +883,7 @@ fn main() {
                             &mut timings,
                         )
                         .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                        let literals = built.literals;
                         let mut compiled = built.program;
                         print_compile_summary(
                             slices.len(),
@@ -895,7 +896,7 @@ fn main() {
                         if strip_exec_symbols {
                             prune_executable_symbols(&mut compiled);
                         }
-                        let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                        let bytes = write_object_with(&compiled, literals.as_ref().map(CertifiedLiterals::get)).unwrap_or_else(|e| fail(e));
                         // The process exits right after writing: skip the destructor.
                         std::mem::forget(compiled);
                         timings.mark("write_object");
@@ -959,6 +960,7 @@ fn main() {
                     &mut timings,
                 )
                 .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                let literals = built.literals;
                 let mut compiled = built.program;
                 print_compile_summary(
                     slices.len(),
@@ -971,7 +973,7 @@ fn main() {
                 if strip_exec_symbols {
                     prune_executable_symbols(&mut compiled);
                 }
-                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                let bytes = write_object_with(&compiled, literals.as_ref().map(CertifiedLiterals::get)).unwrap_or_else(|e| fail(e));
                 // The process exits right after writing: skip the destructor.
                 std::mem::forget(compiled);
                 timings.mark("write_object");

@@ -144,8 +144,38 @@ fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
     Ok(Cow::Owned(bytes))
 }
 
-/// Serialize a compiled program in the target's native relocatable object format.
+use beamc_core::encode::verify::objlits::LitSnapshot;
+
+/// Serialize a compiled program in the target's native relocatable object format. A certified
+/// build writes with `write_object_with` (the literal snapshot); here it fails.
 pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+    write_object_with(p, None)
+}
+
+/// The literal snapshot core's certified entry returned with the image
+/// (`CertifiedProgram::literals`), kept as returned until `write_object_with` checks the written
+/// object bytes against it. Only `compile_certified` makes one (the field is private).
+#[derive(Clone)]
+pub struct CertifiedLiterals(std::sync::Arc<LitSnapshot>);
+
+impl CertifiedLiterals {
+    /// The snapshot, unchanged.
+    pub fn get(&self) -> &LitSnapshot {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for CertifiedLiterals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CertifiedLiterals")
+    }
+}
+
+/// `write_object` with `snap`, the literal snapshot core's certified entry returned with the
+/// image (`BuildOutput::literals`), which the caller may since have changed (startup glue, pruned
+/// symbols): in a certified build the serialized object bytes this returns, the bytes written to
+/// disk, are checked against `snap`, and the write fails without it.
+pub fn write_object_with(p: &CompiledProgram, snap: Option<&LitSnapshot>) -> Result<Vec<u8>, String> {
     let obj = match p.target {
         Target::LinuxX86_64 | Target::LinuxAArch64 => obj_elf::write_elf(p),
         Target::MacOSAArch64 => obj_macho::write_macho(p),
@@ -160,6 +190,16 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         let what = if pipeline::certified_build() { "certified object-table check" } else { "object-table check" };
         beamc_core::encode::verify::objtab::verify_object_tables(p, &obj)
             .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        // The literal areas and symbols (`LIT-SYMS-POST-GLUE`) of a certified object's bytes,
+        // against the snapshot core's certified entry took of the image it returned, before glue
+        // and pruning: never against a snapshot of an image that may have changed. Only
+        // a certified build writes core's literal stream as encoded (`LiteralStream::compress`
+        // deflates it otherwise), so the check runs there.
+        if pipeline::certified_build() {
+            let snap = snap.ok_or_else(|| format!("{what} ({:?}): no literal snapshot of the image as compiled", p.target))?;
+            beamc_core::encode::verify::objlits::verify_object_literals(snap, &obj)
+                .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        }
         pipeline::note_checked_object();
     }
     Ok(obj)
@@ -429,6 +469,9 @@ pub struct BuildOutput {
     pub backend: backend_cache::BackendCacheStats,
     /// Per-function V3 CAS counts (all 0 without a cache; Track 11B).
     pub v3: V3CacheStats,
+    /// The literal snapshot core's certified entry returned with `program` (`None` outside a
+    /// certified build), for `write_object_with`.
+    pub literals: Option<CertifiedLiterals>,
 }
 
 /// Per-function V3 CAS counts of one build (`v3_cache`).
@@ -684,7 +727,9 @@ fn compile_certified(
         ProgramWitness::default()
     };
     t.mark("certified.witness");
-    let mut program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let certified = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let mut program = certified.program;
+    let literals = Some(CertifiedLiterals(std::sync::Arc::new(certified.literals)));
     t.mark("certified.compile_program");
     if defer_on_load {
         otp_boot::mark_otp_boot_empty(&mut program)?;
@@ -697,6 +742,7 @@ fn compile_certified(
         pruned_functions: 0,
         backend: Default::default(),
         v3: V3CacheStats::default(),
+        literals,
     })
 }
 
@@ -986,6 +1032,7 @@ fn compile_beams_deferred(
             pruned_functions,
             backend,
             v3: v3s,
+            literals: None,
         },
         flushes.into_iter().map(JoinOnDrop::into_inner).collect(),
     ))
@@ -2608,7 +2655,7 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
         built.ssa_functions,
         built.pruned_functions,
     );
-    let bytes = write_object(&built.program)?;
+    let bytes = write_object_with(&built.program, built.literals.as_ref().map(CertifiedLiterals::get))?;
     t.mark("write_object");
     // A whole-program optimizer fallback (warned about) is not cached as a program hit: the
     // next build runs the optimizer, and warns, again.

@@ -44,6 +44,7 @@ pub mod inflate;
 pub mod objfile;
 pub mod objtab;
 mod lits;
+pub mod objlits;
 mod meta;
 
 use super::x86_64::{self as x86, X86Emitter};
@@ -2870,7 +2871,7 @@ mod xentry_tests {
     /// at one offset, are rejected.
     fn check(target: Target) {
         let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
-        let out = compile_program_certified(&[raw], target, &ProgramWitness::default()).expect("certified build");
+        let out = compile_program_certified(&[raw], target, &ProgramWitness::default()).expect("certified build").program;
         assert!(out.funcs.len() >= 2 && xentries_certified(&out));
         let mut none = out.clone();
         none.funcs[1].xentry = 0;
