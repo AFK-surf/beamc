@@ -246,9 +246,9 @@ theorem max_hk : ∀ (hc : 0 < Witness.maxCert.contracts.val.length),
   rcases hx with rfl | rfl | rfl | rfl | rfl
   · exact .inl ⟨1#u8, 0#u32, rfl, 0, 0#u32, rfl, rfl, rfl⟩
   · exact .inl ⟨1#u8, 1#u32, rfl, 1, 1#u32, rfl, rfl, rfl⟩
-  · exact .inr ⟨3#u32, rfl, rfl, by decide⟩
-  · exact .inr ⟨5#u32, rfl, rfl, by decide⟩
-  · exact .inr ⟨12#u32, rfl, rfl, by decide⟩
+  · exact .inr (.inl ⟨3#u32, rfl, rfl, by decide⟩)
+  · exact .inr (.inl ⟨5#u32, rfl, rfl, by decide⟩)
+  · exact .inr (.inl ⟨12#u32, rfl, rfl, by decide⟩)
 
 /-- **The entry contract of `max`** (R10): the boot state of `max a b`, with `a`, `b` the words
 of registers `0`, `1`, and any boot `MachEv` state at `func` 0, pc 0. -/
@@ -267,7 +267,9 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     (show 0 < Witness.maxCert.cut.cuts.val.length by decide) rfl
     ⟨rfl, rfl, hf, by rw [hpc]; rfl⟩ (maxSafe runtime process _ _) hview ?_
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := [(0#u32 : Std.U32), (1#u32 : Std.U32)])
-    (pin := ⟨spE, ctxW, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_ (fun _ _ => rfl) ?_ rfl ?_ ?_
+    (pin := ⟨spE, ctxW, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_
+    (fun u j off hj hr => by rcases j with _ | _ | j <;> (try simp at hj) <;> cases hr)
+    (fun _ _ => rfl) ?_ rfl ?_ ?_
     (fun _ _ h => by cases h)
   · -- hP
     rintro u ⟨j, u', hj, rfl⟩
