@@ -81,12 +81,14 @@ theorem WalkRun.succ_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 layer: the machine runs the segment step at the cursor). For a coherent tgt valuation at the state
 before the step, the step's premises (`StepPrem`, with the reads of `σt` and `σt'`); a step that is
 not a collection only grows the machine's heap view; a collection keeps the frame of the valuation
-but its view, which lies below `σt'`'s (**GC-KEEPS**). `prem`'s `ma` / `pin` / `pin'` are chosen
-per hop: nothing ties one hop's `pin'` to the next hop's `pin`, so a consumer that needs pins to
-persist across hops (`TERMCMP-OPERAND-WORDS`) must restate `Hop`. -/
+but its view, which lies below `σt'`'s (**GC-KEEPS**, carried by `coh`). `prem`'s `ma` / `pin` /
+`pin'` are chosen per hop. `cm` / `ma` are this traversal's prophecies of the path (`cm k0 pi` /
+`ma k0 pi`, from `Inv`; reviewer B on #1994: a collection or a `B_BIFCMP` boundary opens an epoch
+whose memory `ma` must predict, `memOpen`, which no arbitrary `ma` does). -/
 structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (psT : certcheck_mach.path_check.P)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
   prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
@@ -94,18 +96,7 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
       ma pin pin' lits s y y' stp ∧
     ((∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) →
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
-    (∀ k ro ke rm, stp.kind = .Gc k ro ke rm → ∀ E ρ φ,
-      CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) E ρ φ →
-      ∃ E' ρ' φ', CohAtE Zn' (Reads.ofState σt'.m) lits (y'.1, y'.2.1) E' ρ' φ' ∧
-        E'.valNode = E.valNode ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-        (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
-        E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
-    -- BIFCMP-WALK with the frame kept (`StepPrem.bifcmp` keeping `Keeps`; open, owner P1, with
-    -- NONCOLLECT-FRAME-CARRY): the `B_BIFCMP` boundary keeps `CohAtK` for the same frame
-    (∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro → ∀ K,
-      CohAtK Zn (Reads.ofState σt.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y) K →
-      CohAtK Zn (Reads.ofState σt'.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y') K)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
   /-- **The hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
   for the run's prophecies and the frame's entry words, a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
@@ -115,7 +106,7 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
   leaves no state point names and no literal reaches), which holds for the walk's own pairing
   (BAR-RES-NEW, owner LV, RULES.md; the StepHop prover has `psT` from `TgtAt`) and not for an
   arbitrary record. -/
-  coh : ∀ cm ma vn npin entryCsr sp ctx,
+  coh : ∀ vn npin entryCsr sp ctx,
     BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr sp ctx
       (y.1, y.2.1) →
@@ -147,10 +138,10 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s)
     (hb : InvBody X entryCsr pin c cm ma pw σs σt pi ci ar0 w0 y psT lits)
-    (hop : ∀ Zn, Hop X σt σt' Zn lits psT s choices y y') :
+    (hop : ∀ Zn, Hop X σt σt' Zn lits psT (cm pi) (ma pi) s choices y y') :
     InvBody X entryCsr pin c cm ma pw σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ _ _ hco
+  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
   refine ⟨Zn', vn, npin', hco', fun x hx => ?_, hsrc, (hop Zn).tgt pin ci hseg htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
@@ -169,7 +160,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-      Facts y'.1 → ∀ Zn, Hop X σt σt' Zn lits psT X.segs.val[ci.val]
+      Facts y'.1 → ∀ Zn, Hop X σt σt' Zn lits psT (cm pi) (ma pi) X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y')
     (silent : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
