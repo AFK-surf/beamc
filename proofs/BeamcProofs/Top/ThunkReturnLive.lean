@@ -1454,10 +1454,14 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       simp only [Option.map_some, Option.some.injEq] at this
       exact this.symm
     have hgmi := live.2.1
-    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, rfl, ?_, ?_, ?_,
+    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, ?_⟩, ?_, rfl, ?_, ?_, ?_,
       ?_, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
+    -- arity 1 is below `resolve_call`'s `undef` bound (`xMax`)
+    rw [if_pos (show (1 : Nat) < abiReal.xMax by decide)]
+    refine ⟨rfl,
+      (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide), ?_⟩
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
       refine ⟨[v0], gmiOut v0, ?_, ?_, ?_⟩
       · exact List.Forall₂.cons hrepr List.Forall₂.nil

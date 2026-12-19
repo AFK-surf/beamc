@@ -23,7 +23,7 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
     osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
   | .thunk .applyMfaPacked =>
     osBodyRow true true [.excClass, .excReason, .excTrace]
-      (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0) (.applyMfa unpack exportOf)
+      (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0) (.applyMfa (.packed unpack) exportOf)
       xWritesX0
   | .grow =>
     { regsKept := arch.growKeeps, collects := false,
@@ -34,6 +34,10 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
   | .rt .ApplyFun =>
     { osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 2).toNat)
         (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true }
+  -- #1773 (R-RT-ApplyMfa): a new row, not a refactor: `CallRt ApplyMfa` had no row before.
+  | .rt .ApplyMfa =>
+    osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 3).toNat)
+      (.applyMfa .terms exportOf) xWritesX0
   | .rt .BifCmp =>
     { osBodyRow false false [] (fun _ => 0) .termCmp with regsKept := [arch.heapReg, arch.redsReg] }
   | _ => unmodeledRow

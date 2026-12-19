@@ -267,4 +267,40 @@ theorem found (m : Str) (f : String) (n : Nat) (hd : (beamc_core.utf8Bytes f).le
       ua.val = n ∧ ssa.bifs.resolves_to_bif m ds ua = ok true :=
   ⟨_, ⟨BitVec.ofNat 32 n⟩, deref_ok f hd, by simp [UScalar.val]; omega, resolves_of_search hs⟩
 
+/-- **A builtin row the search accepts, any module** (R2c): both names are non-empty and fit a
+`U32` length, the row is not `erlang:apply/2,3`, its arity fits a `U32`, and `bifSearch` finds it.
+A `Bool`, so a whole table is checked by one kernel evaluation of `List.all`. -/
+def rowFound (t : String × String × Nat) : Bool :=
+  if hm : (beamc_core.utf8Bytes t.1).length ≤ 4294967295 then
+    if hf : (beamc_core.utf8Bytes t.2.1).length ≤ 4294967295 then
+      !t.1.isEmpty && !t.2.1.isEmpty && !(t.1 == "erlang" && t.2.1 == "apply") &&
+        decide (t.2.2 < 2 ^ 32) &&
+        bifSearch 10 0 559 (Slice.from (beamc_core.utf8Bytes t.1) (len_ok _ hm))
+          (Slice.from (beamc_core.utf8Bytes t.2.1) (len_ok _ hf)) ⟨BitVec.ofNat 32 t.2.2⟩
+    else false
+  else false
+
+/-- What `rowFound` gives: the shape `admitted_resolves` states, for any module. -/
+theorem rowFound_spec {t : String × String × Nat} (h : rowFound t = true) :
+    t.1 ≠ "" ∧ t.2.1 ≠ "" ∧ ¬ (t.1 = "erlang" ∧ t.2.1 = "apply") ∧
+    ∃ (dm ds : Str) (ua : U32), alloc.string.String.Insts.CoreOpsDerefDerefStr.deref t.1 = ok dm ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref t.2.1 = ok ds ∧
+      ua.val = t.2.2 ∧ ssa.bifs.resolves_to_bif dm ds ua = ok true := by
+  unfold rowFound at h
+  split at h
+  · rename_i hm
+    split at h
+    · rename_i hf
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+      have hn : t.2.2 < 2 ^ 32 := of_decide_eq_true h4
+      refine ⟨?_, ?_, ?_, _, _, ⟨BitVec.ofNat 32 t.2.2⟩, deref_ok t.1 hm, deref_ok t.2.1 hf,
+        ?_, resolves_of_search h5⟩
+      · intro e; rw [e] at h1; exact absurd h1 (by decide)
+      · intro e; rw [e] at h2; exact absurd h2 (by decide)
+      · rintro ⟨e1, e2⟩; rw [e1, e2] at h3; exact absurd h3 (by decide)
+      · simp [UScalar.val]; omega
+    · exact absurd h (by decide)
+  · exact absurd h (by decide)
+
 end BeamcProofs.Sim.BeamToSsa.LiftBifSearch

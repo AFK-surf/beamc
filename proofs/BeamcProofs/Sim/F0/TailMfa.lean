@@ -153,6 +153,11 @@ structure TailMfaRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
     CallCert arch prog tbl g (k + moves.length) (.thunk .applyMfaPacked)
   roots : RootsInFrame arch prog g
   raFrame : ∀ r, arch.raReg = some r → prog.frameSize g ≠ 0
+  /-- The overflow buffer is not empty (`CTX_X_REG_COUNT` 16 < `CTX_X_MAX_ARGS` 256), so an arity
+  the in-`ctx` registers hold is below `resolve_call`'s `undef` bound (`exports.rs:1624-1625`).
+  A fact of the concrete ABI, closed by `decide` where the row is built (`abiReal`); kept here
+  rather than in `Abi` so that the pinned `AbiReal.lean` is unchanged. -/
+  xlt : abi.xRegs < abi.xMax := by decide
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
@@ -281,10 +286,12 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       have := (argLocs _ _ ha).1
       omega
   have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
-    show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
-    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe.trans abi.xRegs_le, ?_⟩
-    rw [if_pos f0]
-    exact ⟨vals, argsRep⟩
+    show RowSem.pre arch abi prog (.applyMfa (.packed unpack) exportOf) sc
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, fun _ => ⟨?_, fun _ => ⟨vals, argsRep⟩⟩⟩
+    -- an F0 builtin is not `erlang:apply/2,3`
+    rintro ⟨hm, hf, ha⟩
+    rw [hm, hf] at f0
+    rcases ha with ha | ha <;> rw [ha] at f0 <;> exact absurd f0 (by decide)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
@@ -292,11 +299,13 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       (show ((unpack (arch.arg sc.m 1)).map (·.2.2)).getD 0 ≤ abi.xRegs by simpa [arg1, hunpack] using arityLe) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0)
-        (.applyMfa unpack exportOf) xWritesX0) sc tr sr from sat)
-  obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
+        (.applyMfa (.packed unpack) exportOf) xWritesX0) sc tr sr from sat)
+  obtain ⟨mA, fA, nA, hun, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
+  rw [if_pos (Nat.lt_of_le_of_lt arityLe ok.xlt)] at branch
+  obtain ⟨-, -, branch⟩ := branch
   rw [if_pos f0] at branch
   obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.

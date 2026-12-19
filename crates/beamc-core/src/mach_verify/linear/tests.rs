@@ -1792,6 +1792,7 @@ fn rt_entries_match_the_lean_table() {
         ".grow" => T::GrowStack,
         ".rt .MakeFun" => T::MakeFun,
         ".rt .ApplyFun" => T::ApplyFun,
+        ".rt .ApplyMfa" => T::ApplyMfa,
         ".rt .Send" => T::Send,
         ".rt .RecvPeek" => T::RecvPeek,
         ".thunk .recvNext" => T::RecvNext,
@@ -2020,5 +2021,40 @@ fn pointer_literal_mutants_are_rejected() {
             }
         }
         assert!(!linear_check(&prog, 0, t, &g, &no_mctx(&prog)).accepted(), "dst {t:?}");
+    }
+}
+
+/// `abi_names::BOOT_EXPORT_FIRST` is exactly the Lean `bootExportFirst` list, row by row
+/// (`Spec/F0Builtins.lean`, where `bootExportFirst_not_f0Builtin` keeps it apart from the builtins).
+#[test]
+fn boot_export_first_matches_the_lean_list() {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def bootExportFirst").expect("bootExportFirst definition");
+    let body = &text[start..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let list = &body[open + 1..close];
+    let mut lean: Vec<(String, String, u8)> = Vec::new();
+    for tuple in list.split(')') {
+        let t = tuple.trim().trim_start_matches(',').trim().trim_start_matches('(');
+        if t.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = t.split(',').map(|p| p.trim()).collect();
+        assert_eq!(parts.len(), 3, "tuple {t:?}");
+        lean.push((
+            parts[0].trim_matches('"').into(),
+            parts[1].trim_matches('"').into(),
+            parts[2].parse().expect("arity"),
+        ));
+    }
+    assert_eq!(list.matches("(\"").count(), lean.len(), "unparsed tuples in bootExportFirst");
+    let rust = crate::abi_names::BOOT_EXPORT_FIRST;
+    assert_eq!(lean.len(), rust.len(), "{lean:?} vs {rust:?}");
+    for (i, (m, f, a)) in lean.iter().enumerate() {
+        assert_eq!((m.as_str(), f.as_str(), *a), rust[i], "entry {i}");
     }
 }

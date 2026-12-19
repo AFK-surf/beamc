@@ -1596,7 +1596,8 @@ theorem tailMfaRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
       by rw [hth]; exact pf.mfaThunk, by rw [hkl]; exact hcmp, by rw [himm]; rfl,
       by show a.val < 32; rw [ha]; exact retReg_gpr fits, ha, by rw [hkl]; exact hjcc, hlab,
       by rw [hkl]; exact exitOps_of fits.frame hx, htj', ha1, hpk, pf.unpack _ _ _ _ hp, ?_, claid,
-      cmok, csrc, cexit, cret, ?_⟩, rootsInFrame_of fits hroots, raFrame_of fits hra⟩
+      cmok, csrc, cexit, cret, ?_⟩, rootsInFrame_of fits hroots, raFrame_of fits hra,
+      by decide⟩
     · intro j a' hj
       have hjl : j < args.length := by
         apply Classical.byContradiction; intro hn

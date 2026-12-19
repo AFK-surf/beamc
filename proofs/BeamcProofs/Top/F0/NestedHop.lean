@@ -476,7 +476,7 @@ theorem nested_hop_f0 :
     hw8, hpc8, hregs8, step8, rel8, ?_⟩
   -- the row's result: `get_module_info/1` on `f0` returns `[{ok, <<"x">>}]`
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hsem, -⟩ := rs
-  obtain ⟨ma, fa, ar, hun, -, hif⟩ := hsem
+  obtain ⟨ma, fa, ar, hun, hif⟩ := hsem
   have hun' : unpackMfa (m7.regs 6) = some (ma, fa, ar) := hun
   rw [unpackMfa_eq, F.key] at hun'
   simp only [Option.some.injEq, Prod.mk.injEq] at hun'
@@ -484,6 +484,10 @@ theorem nested_hop_f0 :
   have hgmi : IsGmi gmiKey := liveState_live.2.1
   obtain ⟨hm', hf'⟩ := gmi_names hgmi
   rw [hgmi.2.2] at hif
+  -- #1773: the packed source's arity (1, `get_module_info/1`) is below `xMax`, so the row is the
+  -- MFA loop (`resolveMfa`); its NIF / `apply` conjuncts are not read here
+  rw [if_pos (show (1 : Nat) < abiReal.xMax by decide)] at hif
+  obtain ⟨-, -, hif⟩ := hif
   rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)] at hif
   obtain ⟨vals, outcome, hargs, hstep, hres⟩ := hif
   have x0r : FullRepr (heapView Arch.x86 iF0.prog s7) (ctxWord abiReal s7 (.xReg 0)) (.atom 31) := by
