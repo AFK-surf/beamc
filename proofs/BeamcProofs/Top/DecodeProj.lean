@@ -1492,15 +1492,17 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
     simp [instructionOffsets, List.length_scanl, stripReflection]
     omega
 
-/-- The decoded-module premises of a `projects` case: an instruction of `spec`'s opcode and shape
-in a decoded narrow module whose literals convert, at any PC, satisfies `lowers`. -/
+/-- The decoded-module premises of a `projects` case: the instruction at index `i` of a decoded
+narrow module whose literals convert, of `spec`'s opcode and shape, satisfies `lowers` at its own
+offset `ctx.offsets[i]` (the only pc `instructionPieces` lowers it at; `nif_start`'s lowering reads
+the code before that offset). -/
 def ProjWith (lowers : Context → Nat → BeamInstr → Prop) (spec : LiftAdmit.OpSpec) : Prop :=
   ∀ {link : Linkage} {m d : BeamModule} {bytes : Slice U8}, beam.decode_module bytes = ok (.Ok d) →
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
     ∀ {lits : List (Option FullVal)}, (∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v)) →
     ∀ {ctx : Context}, moduleContext link m lits = some ctx →
-    ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
-      ∀ pc : Nat, lowers ctx pc ins
+    ∀ {i : Nat} {ins : BeamInstr}, m.code.val[i]? = some ins → ins.opcode.val = spec.opcode →
+      spec.shape ins → ∀ {pc : Nat}, ctx.offsets[i]? = some pc → lowers ctx pc ins
 
 /-- An instruction of `spec` lowers under the reference front end (the `projects` field before the
 first `.data` opcode; every opcode outside `LiftAdmit.dataOpcodes` still proves this one). -/
@@ -1515,8 +1517,8 @@ def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- A reference `projects` case is a `projects` case. -/
 theorem projOk_of_ref {spec : LiftAdmit.OpSpec} (h : ProjRefOk spec) : ProjOk spec := by
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
-  obtain ⟨is, hi⟩ := Option.isSome_iff_exists.mp (h hd hm atomsIn narrow litsTotal hctx mem op shape pc)
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  obtain ⟨is, hi⟩ := Option.isSome_iff_exists.mp (h hd hm atomsIn narrow litsTotal hctx insAt op shape hpc)
   simp [LiftGuard.lowerSource, hi]
 
 /-- **On an opcode the extended decoders do not decode, `ProjOk` is the reference statement**
@@ -1528,8 +1530,8 @@ theorem projOk_iff_ref {spec : LiftAdmit.OpSpec}
       LiftGuard.decodeTrim ins = none) :
     ProjOk spec ↔ ProjRefOk spec := by
   refine ⟨fun h => ?_, projOk_of_ref⟩
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
-  have src := h hd hm atomsIn narrow litsTotal hctx mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  have src := h hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
   obtain ⟨g, dd, sel, r, t⟩ := extendedNone ctx ins op
   cases hl : lowerInstruction ctx pc ins with
   | none => simp [LiftGuard.lowerSource, hl, g, dd, sel, r, t] at src
@@ -1538,13 +1540,14 @@ theorem projOk_iff_ref {spec : LiftAdmit.OpSpec}
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op shape
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1854,17 +1857,18 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_callExtOnly) (projOk_of_ref proj_line) (projOk_of_ref proj_testHeap)
     (projOk_of_ref proj_callFun) (projOk_of_ref proj_makeFun) (projOk_of_ref proj_callFun2)
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
-    (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
+    (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap (projOk_of_ref proj_nifStart)
 
 /-- Every admitted instruction of a decoded module lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     {lits : List (Option FullVal)} (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v))
     {ctx : Context} (hctx : moduleContext link m lits = some ctx)
-    {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
+    {i : Nat} {ins : BeamInstr} (insAt : m.code.val[i]? = some ins) (f0 : LiftAdmit.Admitted ins)
+    {pc : Nat} (hpc : ctx.offsets[i]? = some pc) :
     (LiftGuard.lowerSource ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
-  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx mem op shape pc
+  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
 
 end Lower
 
@@ -1947,7 +1951,7 @@ theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     obtain ⟨pc, hpc⟩ : ∃ pc, ctx.offsets[i]? = some pc :=
       ⟨_, Array.getElem?_eq_getElem (by omega)⟩
     obtain ⟨out, hout⟩ := Option.isSome_iff_exists.mp
-      (lower_f0 hd rfl atomsIn narrow litsTotal hctx insMem (f0 ins insMem) pc)
+      (lower_f0 hd rfl atomsIn narrow litsTotal hctx insAt (f0 ins insMem) hpc)
     simp [hpc, hout]
   have exportOne : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc := by

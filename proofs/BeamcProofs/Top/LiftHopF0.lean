@@ -36,23 +36,16 @@ def WidthOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- **The `width` field of every entry** (an opcode-only fact, one tactic for every entry). -/
 theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
-  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
+  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
   · intro m ins op
     simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
       LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
       LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart] at op
     unfold Frontend.instructionWidth
     split <;> omega
-
-/-- The `width` field of `nif_start` (`LiftAdmit.specNifStart`, not yet in the table). -/
-theorem width_nifStart : WidthOk LiftAdmit.specNifStart := by
-  intro m ins op
-  simp only [LiftAdmit.specNifStart] at op
-  unfold Frontend.instructionWidth
-  split <;> omega
 
 /-- An admitted instruction is one PC wide. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_core.beam.BeamInstr}

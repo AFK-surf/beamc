@@ -13,7 +13,8 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open private lowerSingle inert callExt callLocal arguments lowerComparison lowerBits lowerStructured
-  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp from BeamcProofs.Frontend.DecodeInstructions
+  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp lowerNifStart
+  from BeamcProofs.Frontend.DecodeInstructions
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
@@ -25,7 +26,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals first
     | (have h169 : ins.opcode.val ∈ LiftAdmit.dataOpcodes := by simp [LiftAdmit.dataOpcodes, h]
        exact absurd h169 notData)
@@ -330,7 +331,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by simp [LiftAdmit.dataOpcodes, op]) lowered))
 
@@ -476,11 +477,33 @@ theorem lowers_swap : LowersOk LiftAdmit.specSwap := by
   exact ⟨_, rfl, .data _ .swap⟩
 
 /-- **The `lowers` field of every entry.** -/
+/-- `nif_start` with no operand lowers to one `nifStart` (of the function it opens,
+`Frontend.lowerNifStart`). -/
+theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 179) (args : ins.args.val = [])
+    (h : Frontend.lowerInstruction ctx pc ins = some is) : ∃ m f a, is = [.nifStart m f a] := by
+  have e : Frontend.lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
+    simp only [Frontend.lowerInstruction, op, args, lowerSingle]
+  rw [e, Option.map_eq_some_iff] at h
+  obtain ⟨i, hi, rfl⟩ := h
+  unfold lowerNifStart at hi
+  simp only [bind, Option.bind, pure] at hi
+  repeat' split at hi
+  all_goals first
+    | (cases hi; exact ⟨_, _, _, rfl⟩)
+    | (simp at hi)
+    | (cases hi)
+
+theorem lowers_nifStart : LowersOk LiftAdmit.specNifStart := by
+  lowers_start LiftAdmit.mem_nifStart
+  obtain ⟨m, f, a, rfl⟩ := lowered_nif_start op _shape ref
+  exact ⟨_, rfl, .nifStart _ _ _⟩
+
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
     lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
-    lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap
+    lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap lowers_nifStart
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)
