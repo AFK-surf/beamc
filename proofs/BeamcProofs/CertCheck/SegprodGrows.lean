@@ -633,21 +633,51 @@ theorem call_bif_direct_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   unfold mach_verify.segprod.call_bif_direct at h
   grows_auto2
 
-set_option maxHeartbeats 2000000 in
-/-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) only grows the arena. -/
-theorem rt_row_call_grows' {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {ar ar' : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
-    {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok (r, p', ar')) : Grows ar ar' := by
-  unfold mach_verify.segprod.rt_row_call at h
-  grows_auto2
+theorem xreg_words_grows_x {ar : XA} {n : U32}
+    {y : core.result.Result (alloc.vec.Vec U32) U16 × XA}
+    (h : mach_verify.segprod.xreg_words ar n = ok y) : Grows ar y.2 := by
+  obtain ⟨_, _⟩ := y; exact xreg_words_grows h
 
+theorem call_clobbers_grows_x {p : mach_verify.segprod.Prod} {ar : XA} {rets : Slice U32}
+    {y : alloc.vec.Vec opt_verify.seg.Write × XA}
+    (h : mach_verify.segprod.call_clobbers p ar rets = ok y) : Grows ar y.2 := by
+  obtain ⟨_, _⟩ := y; exact call_clobbers_grows h
+
+theorem call_roots_grows_x {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {sp : I64} {y : alloc.vec.Vec opt_verify.seg.Loc × XA}
+    (h : mach_verify.segprod.call_roots p mf ar pos sp = ok y) : Grows ar y.2 := by
+  obtain ⟨_, _⟩ := y; exact call_roots_grows h
+
+set_option maxHeartbeats 2000000 in
+/-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) only grows the arena: its arena goes
+through `xreg_words`, `call_clobbers` and `call_roots` only. Peeled by hand (as `rt_row_call_p`):
+`grows_auto2` tries every producer lemma at every bind and runs out of heartbeats here. -/
 theorem rt_row_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Grows ar x.2.2 := by
-  obtain ⟨r, p', ar'⟩ := x
-  exact rt_row_call_grows' hx
+  unfold mach_verify.segprod.rt_row_call at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx)
+    | (simp only [uncurry_eq] at hx))
+  all_goals first
+    | (simp at hx; done)
+    | (cases Result.ok_injective hx
+       try have g1 := xreg_words_grows_x (by assumption)
+       try have g2 := call_clobbers_grows_x (by assumption)
+       try have g3 := call_roots_grows_x (by assumption)
+       first
+         | exact Grows.refl _
+         | exact g1
+         | exact g1.trans g2
+         | exact g1.trans (g2.trans g3))
+
+theorem rt_row_call_grows' {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar ar' : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok (r, p', ar')) : Grows ar ar' :=
+  rt_row_call_grows (x := (r, p', ar')) h
 
 set_option maxHeartbeats 1000000 in
 theorem float_un_grows {p : mach_verify.segprod.Prod} {ar ar' : XA} {code : U32} {dst src : U8}
