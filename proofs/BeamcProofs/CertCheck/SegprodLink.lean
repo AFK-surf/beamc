@@ -158,6 +158,44 @@ theorem call_bif_direct_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   unfold mach_verify.segprod.call_bif_direct at h
   so_auto
 
+set_option maxHeartbeats 2000000 in
+/-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) yields an error or a `Barrier` step,
+never a `Goto`. Peeled like `rt_row_call_p`. -/
+theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : StepOnly x.1 := by
+  unfold mach_verify.segprod.rt_row_call at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx)
+    | (simp only [uncurry_eq] at hx))
+  all_goals first
+    | (simp at hx; done)
+    | (cases Result.ok_injective hx
+       dsimp only
+       exact ⟨fun q hq => by cases hq, fun k ws hk => by cases hk <;> trivial⟩)
+
+set_option maxHeartbeats 1000000 in
+/-- **`call_ind`** (#1771: `CallInd` through the resolver): an error with the producer unchanged,
+or a `Goto` past the call with only the resolver record cleared. -/
+theorem call_ind_cases {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    {reg : U8} {x : core.result.Result mach_verify.segprod.Op U16 × Prod'}
+    (hx : mach_verify.segprod.call_ind p mf pos reg = ok x) :
+    (∃ e, x = (.Err e, p)) ∨
+      ∃ i, x = (.Ok (.Goto i), { p with resolved := none,
+        resolver_pos := mach_verify.segprod.NOPOS, last_callind := pos }) := by
+  unfold mach_verify.segprod.call_ind at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx))
+  all_goals first
+    | (simp at hx; done)
+    | (cases Result.ok_injective hx
+       first
+         | exact .inl ⟨_, rfl⟩
+         | exact .inr ⟨_, rfl⟩)
+
 /-- A pushed step's index is never `NONE` (`MAX_STEPS` bounds the steps). -/
 theorem push_step_none {p p' : Prod'} {kind : StepKind}
     {writes : alloc.vec.Vec opt_verify.seg.Write} {r : core.result.Result U32 U16}
@@ -499,6 +537,16 @@ macro "lk_step" : tactic => `(tactic| (
     | (revert hx
        refine fun (hx : mach_verify.segprod.call_bif_direct _ _ _ _ _ _ = _) => ?_
        have hso := call_bif_direct_so hx)
+    | (revert hx
+       refine fun (hx : mach_verify.segprod.rt_row_call _ _ _ _ _ _ _ = _) => ?_
+       have hso := rt_row_call_so hx
+       have hp1 := rt_row_call_p hx
+       obtain ⟨r0, p1, a1⟩ := x
+       dsimp only at hso hp1
+       subst hp1)
+    | (revert hx
+       refine fun (hx : mach_verify.segprod.call_ind _ _ _ _ = _) => ?_
+       rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
     | (revert hx
        refine fun (hx : core.result.Result.Insts.CoreOpsTry.branch _ = _) => ?_
        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hx
