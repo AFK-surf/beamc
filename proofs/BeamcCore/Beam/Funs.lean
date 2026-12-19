@@ -14725,7 +14725,13 @@ def beam.validate.check_prologue_loop
           if bi.opcode != beam.opcodes.OP_LABEL
           then
             if bi.opcode != beam.opcodes.OP_LINE
-            then ok (false, true)
+            then
+              if bi.opcode != beam.opcodes.OP_EXECUTABLE_LINE
+              then
+                if bi.opcode != beam.opcodes.OP_DEBUG_LINE
+                then ok (false, true)
+                else ok (ok1, done1)
+              else ok (ok1, done1)
             else ok (ok1, done1)
           else ok (ok1, done1)
       let i2 ← i + 1#usize
