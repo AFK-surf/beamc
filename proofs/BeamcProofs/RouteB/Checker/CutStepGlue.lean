@@ -38,8 +38,8 @@ theorem gcGrows : GcGrows :=
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
     {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hop : StepHop X mabi T B cm ma paths) (src : StepSrc X mabi T B cm ma paths Exit) :
     BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B cm ma Exit) :=
@@ -61,8 +61,8 @@ for the step are `StepHop` and `StepSrc` (rows CUT-P-STEP-HOP / CUT-P-STEP-SRC);
 field is still an explicit argument (the open rows of the premise table; none is assumed proved). -/
 theorem cutPremises_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
     (hop : accepted → StepHop X mabi T B cm ma paths) (src : accepted → StepSrc X mabi T B cm ma paths Exit)
@@ -86,8 +86,8 @@ theorem cutPremises_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
 /-- **`CutSound` for the cut hop** from `cutPremises_cut` (`cutSound_of`). -/
 theorem cutSound_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {accepted : Prop} {cert : BeamcProofs.Sim.MachRel.Cert}
     (P : CutPremises accepted X.arch mabi X.prog X.tbl X.runtime X.code cert
@@ -100,13 +100,15 @@ running state, so an exit relation that only relates stopped target states (retu
 exited) has no target step after it. -/
 theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
     ExitFinalOb (cutChecked X mabi paths M cutRank T B cm ma Exit) := by
   intro σs σt ev σt' hx hs
   apply stopped _ _ hx
-  cases hs <;> assumption
+  obtain ⟨hlt, -, -, hlen, -⟩ := hs
+  have st := T.step σt (hlen σt hlt)
+  cases st <;> assumption
 
 end BeamcProofs.RouteB.Checker.CutStepGlue
