@@ -59,7 +59,7 @@ def LabelPosOK (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMach
 certificate checker's `ProgOk.labels` check, `cert.rs` why 54, which refuses a label `≥
 num_labels` or bound twice). -/
 def LabelsBelow (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
-  ∀ k (l : U32), mf.ops.val[k]? = some (beamc_core.mach.MachOp.Label l) → l.val < mf.num_labels.val
+  ∀ (k : Nat) (l : U32), mf.ops.val[k]? = some (beamc_core.mach.MachOp.Label l) → l.val < mf.num_labels.val
 
 /-- **An absorbed `Label`**: one step at the call's op emits nothing, moves the pc to `q`
 (`pos + 1`), and keeps the offset. -/
