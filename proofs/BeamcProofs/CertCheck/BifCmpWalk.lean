@@ -193,13 +193,13 @@ theorem frameCarry_spec {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
     ∀ e ∈ carry.val, Carried ar st e := by
   unfold certcheck_mach.noncollect_frame_carry at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · split at h
+  (try dsimp only at h) <;> split at h
+  · (try dsimp only at h) <;> split at h
     · cases Result.ok_injective h; intro e he; simp at he
     obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨sb, sk⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
+    (try dsimp only at h) <;> split at h
     · exact frameCarry_loop h (fun e he => by simp at he)
     · cases Result.ok_injective h; intro e he; simp at he
   · cases Result.ok_injective h; intro e he; simp at he
@@ -263,7 +263,8 @@ theorem cohAt_newEpochCarry (R' : Reads) {ar : Arena} {st st3 : MState} {op : U3
     obtain ⟨k, hk, hke, apart⟩ := car e he
     have hcF : Coh Zn R' ar { st with flags := ssa_sym.sym.NONE } E ρ φ :=
       ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts⟩,
-        hc.noOvf, hc.small, hc.mem8, hc.region⟩
+        hc.noOvf, hc.small, hc.mem8,
+        hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     exact carried_holds hcF ⟨k, hk, hke, apart⟩
   have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by
     intro e he

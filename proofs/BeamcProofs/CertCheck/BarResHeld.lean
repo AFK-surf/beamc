@@ -480,6 +480,7 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
         have hs0 : Sorted st2.regs.val := by
           rw [est2]; exact srt1
         have wok := barrier_writes_ok_spec hbw
+        simp only [BeamcProofs.Ssa.deref_val] at wok
         obtain ⟨len, -, -, all⟩ := bind
         have uniq : ∀ i (hi : i < ws.val.length) c, ws.val[i].loc = .Reg c →
             ∀ j (hj : j < ws.val.length), j < i → ws.val[j].loc ≠ .Reg c := by
@@ -489,7 +490,8 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
           rw [(all i hi hi').1] at hc
           rw [(all j hj hj').1]
           exact (wok i hi').2 c hc j hj' hji
-        have held := loop2_held hs0 uniq h2 rfl
+        have held := loop2_held (st0 := { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v,
+          mem_facts := alloc.vec.Vec.len c }) hs0 uniq h2 rfl
         intro t ht
         obtain ⟨m, hm, rfl⟩ := List.getElem_of_mem ht
         have hkv : k.val = results.val.length := by rw [hk]; simp [Slice.len]
