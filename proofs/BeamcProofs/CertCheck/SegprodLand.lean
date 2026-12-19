@@ -396,4 +396,75 @@ theorem land_frameExit0 {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl 
   | frameExit _ h2 hne _ => rw [hop] at h2; cases h2; exact absurd hf0 hne
   | trap _ h2 => rw [hop] at h2; cases h2
 
+/-- **Where a macro step ends**: if `k + n + 1` is a boundary and none lies in `(k, k + n]`, the
+macro step from `k` ends at `k + n + 1` (`macro` stops at the first boundary after `k`). -/
+theorem macro_end {W : Type} {X : CutWalk.CutCtx W} {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi}
+    {B : Nat → Prop} {k k' n : Nat} {evs}
+    (hm : T.macro B k evs k') (hB : B (k + n + 1)) (hnB : ∀ j, k < j → j ≤ k + n → ¬ B j) :
+    k' = k + n + 1 := by
+  obtain ⟨hlt, hBk', hbetween, -, -⟩ := hm
+  rcases Nat.lt_trichotomy k' (k + n + 1) with h | h | h
+  · exact absurd hBk' (hnB k' hlt (by omega))
+  · exact h
+  · exact absurd hB (hbetween _ (by omega) h)
+
+/-- **A macro step through a stepped local call, machine side, with the walk position**: from a
+state at offset `d` whose op reaches call `c`'s over absorbed ops, pinned as `TgtPc` says (`ctx`, SP
+at `pin.sp + d`), with both directions of `entered`, the trajectory runs the absorbed prefix and
+`c`'s local op (no frame op) silently and lands at `c`'s exit `c.pos + 1` in the same function, with
+the pins at `c`'s new offset for the next call's register roles (`hri`: the producer's roles are
+one) and `EnterInv` / `Unent` there. -/
+theorem land_local {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64} {P : List Nat}
+    {pin : CutWalk.EntryPin} {saved : List Nat}
+    (c c' : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (ha : AdvOp c.op = true)
+    (nE : ∀ f, c.op ≠ .FrameEnter f) (nX : ∀ f, c.op ≠ .FrameExit f)
+    (ok : ∀ (k : Nat) op, mf.ops.val[k]? = some op →
+      BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
+      ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
+    (hri : c'.pB.ri = c.pB.ri) (hP : c.pB.ri.ctx.val ∈ P ∧ c.pB.ri.sp.val ∈ P)
+    (good : ∀ (c : SegprodTrace.Call mf sigs atoms) q, c.r = .Ok (.Goto q) →
+      SegprodTrace.GotoStep arch abi prog tbl runtime c q)
+    (st : Nat → MachEv.State W) (ev : Nat → BeamcProofs.Spec.Trace)
+    (step : ∀ j, MachEvStep arch abi prog tbl runtime (st j) (ev j) (st (j + 1)))
+    (k : Nat) (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
+    (a : SegprodTrace.Absorb mf sigs atoms ((st k).m.pc, d) c.entry)
+    (hctx : (st k).m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : (st k).m.regs c.pB.ri.sp.val = pin.sp + d.bv)
+    (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
+    (un : BeamcProofs.RouteB.E2.Unent saved (st k) d.val)
+    (cont : ∀ n, (st (k + n + 1)).outcome = .running ∧
+      ((st (k + n + 1)).m.pc = 0 → c.sp'.val = 0)) :
+    ∃ n, (∀ j < n + 1, ev (k + j) = []) ∧ (st (k + n + 1)).func = (st k).func ∧
+      (st (k + n + 1)).m.pc = c.pos.val + 1 ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.ctx.val = pin.ctx ∧
+      (st (k + n + 1)).m.regs c'.pB.ri.sp.val = pin.sp + c.sp'.bv ∧
+      BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n + 1)) c.sp'.val ∧
+      BeamcProofs.RouteB.E2.Unent saved (st (k + n + 1)) c.sp'.val := by
+  have nE' : ∀ f, c.op = .FrameEnter f → f.val = 0 := fun f h => absurd h (nE f)
+  have nX' : ∀ f, c.op = .FrameExit f → f.val = 0 := fun f h => absurd h (nX f)
+  have nRet : c.op ≠ .Ret := fun h => by rw [h] at ha; simp [AdvOp] at ha
+  have nT : ∀ r, c.op ≠ .TailJmpInd r := fun r h => by rw [h] at ha; simp [AdvOp] at ha
+  obtain ⟨n, hn, hd, hst⟩ := SegprodTrace.absorb_run a good st ev step k hfun rfl
+  have hd' : d = c.sp := hd
+  have hfunN : prog.funcs[(st (k + n)).func]? = some mf.ops.val := by rw [hst]; exact hfun
+  have hpcN : (st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
+  have hop := SegprodTrace.call_opAt c hfunN hpcN
+  obtain ⟨-, h1, h2, -, h4⟩ := land_step c hr (step (k + n)) hfunN hpcN ha
+  have hk := mev_keeps (step (k + n)) hfunN hop ha nE' nX' ok
+  have inv' : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st (k + n)) c.sp.val := by
+    rw [hst]; exact hd' ▸ inv
+  have un' : BeamcProofs.RouteB.E2.Unent saved (st (k + n)) c.sp.val := by
+    rw [hst]; exact hd' ▸ un
+  have hsp' : c.sp' = c.sp := (SegprodTrace.call_offset c hr).2.2 nE nX
+  refine ⟨n, fun j hj => ?_, by rw [h2, hst], h4, ?_, ?_,
+    SegprodTrace.call_enterInv_step c hr (step (k + n)) hop inv' (cont n),
+    SegprodTrace.call_unent_step c hr (step (k + n)) hop un' (fun f e => nX f e) nRet nT⟩
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hj | rfl
+    · exact hn j hj
+    · exact h1
+  · rw [hri, hk _ hP.1, hst]; exact hctx
+  · rw [hri, hk _ hP.2, hst, hsp', ← hd']; exact hsp
+
 end BeamcProofs.CertCheck.SegprodLand
