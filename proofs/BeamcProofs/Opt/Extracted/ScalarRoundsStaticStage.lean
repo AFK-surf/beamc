@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.ScalarRoundsExecution
 import BeamcProofs.Opt.Extracted.ScalarPreStaticStage
 import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Opt.Extracted.SroaDualAbiStaticStage
+import BeamcProofs.Opt.Extracted.ExportsKeptRounds
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -124,8 +125,7 @@ structure RowChecks (contract : ProgramPassContract) {round : U32} {before after
       ScalarPost.RecordedChecks phases external
 
 /-- Check every row visited by the actual optimizer, with its current
-program and facts. The checks do not mention runtime states or simulation, apart from the
-contract-indexed callee premise of the pre-pass (`NO-APPLY-FACT-NOT-THREADED`, OPEN). -/
+program and facts. The checks do not mention runtime states or simulation. -/
 def StaticInput (contract : ProgramPassContract) (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {round : U32} {start before after : opt.OptRun} {fi : Usize},
     History initial start round → Sweep start round before fi →
@@ -136,12 +136,14 @@ private theorem row_stage {contract : ProgramPassContract}
     {round : U32} {before after : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
     (row : Row round before after fi) (stages : RowStages row) (checked : RowChecks contract row external)
     (lowered : CoreToFullSsa.program (funIndex := none) before.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) :
-    ProductionOptStage contract source checked.resultCode ∧ after.specs = before.specs := by
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (callees : FullPassSound.Fold.ExportsNotApplyUnder contract before.p) :
+    ProductionOptStage contract source checked.resultCode ∧ after.specs = before.specs ∧
+      FullPassSound.Fold.ExportsWithin after.p before.p := by
   have pre : ProductionOptStage contract source checked.preCode := by
     by_cases same : before.p = row.preProgram
     · exact .ofIdentity contract (Option.some.inj ((same ▸ lowered).symm.trans checked.preLowered))
-    · exact (checked.pre same stages.pre).stage lowered checked.preLowered outside
+    · exact (checked.pre same stages.pre).stage lowered checked.preLowered outside callees
   obtain ⟨specProgram, specTable⟩ := row.speculation_preserves checked.speculate
   have specLowered : CoreToFullSsa.program (funIndex := none) row.specialized.p external = some checked.preCode :=
     specProgram.symm ▸ checked.preLowered
@@ -149,65 +151,78 @@ private theorem row_stage {contract : ProgramPassContract}
     by_cases same : row.specialized.p = after.p
     · exact .ofIdentity contract (Option.some.inj ((same ▸ specLowered).symm.trans checked.resultLowered))
     · exact (checked.post same stages.post).stage specLowered checked.resultLowered outside
-  refine ⟨⟨fun runtime valid => (pre.sound runtime valid).trans (post.sound runtime valid)⟩, ?_⟩
-  rw [row.install]
-  exact specTable
+  refine ⟨⟨fun runtime valid => (pre.sound runtime valid).trans (post.sound runtime valid)⟩, ?_, ?_⟩
+  · rw [row.install]
+    exact specTable
+  · exact (ExportsKept.scalar_post stages.post).trans
+      ((FullPassSound.Fold.ExportsWithin.of_eq (congrArg ssa.SsaProgram.exports specProgram)).trans
+        (ExportsKept.scalar_pre stages.pre))
 
 private theorem sweep_stage {contract : ProgramPassContract}
     {initial start last : opt.OptRun} {round : U32} {fi : Usize}
     {external : Exports} {source : Program}
     (history : History initial start round) {sweep : Sweep start round last fi}
     (phases : SweepHistory sweep) (lowered : CoreToFullSsa.program (funIndex := none) start.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external) :
+    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external)
+    (callees : FullPassSound.Fold.ExportsNotApplyUnder contract start.p) :
     ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code ∧
-      last.specs = start.specs := by
+      last.specs = start.specs ∧ FullPassSound.Fold.ExportsWithin last.p start.p := by
   induction phases with
-  | start => exact ⟨source, lowered, .ofIdentity contract rfl, rfl⟩
+  | start => exact ⟨source, lowered, .ofIdentity contract rfl, rfl, .refl _⟩
   | @step _ _ _ _ prior inside row _ _ stages ih =>
-    obtain ⟨mid, loweredMid, earlier, same⟩ := ih
+    obtain ⟨mid, loweredMid, earlier, same, kept⟩ := ih
     obtain ⟨checks⟩ := checked history prior inside row
-    obtain ⟨step, saved⟩ := row_stage (contract := contract) row stages checks loweredMid outside
+    obtain ⟨step, saved, rowKept⟩ := row_stage (contract := contract) row stages checks loweredMid outside
+      (FullPassSound.Fold.ExportsNotApplyUnder.within callees kept)
     exact ⟨checks.resultCode, checks.resultLowered,
       ⟨fun runtime valid => (earlier.sound runtime valid).trans (step.sound runtime valid)⟩,
-      saved.trans same⟩
+      saved.trans same, rowKept.trans kept⟩
 
 theorem stage_history_sound {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} {history : History initial out round} (stages : StageHistory history)
     (lowered : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external)
-    (initialSpecs : initial.specs.val = []) :
+    (initialSpecs : initial.specs.val = [])
+    (callees : FullPassSound.Fold.ExportsNotApplyUnder contract initial.p) :
     ∃ code, CoreToFullSsa.program (funIndex := none) out.p external = some code ∧ ProductionOptStage contract source code ∧
-      out.specs.val = [] := by
+      out.specs.val = [] ∧ FullPassSound.Fold.ExportsWithin out.p initial.p := by
   induction stages with
-  | start => exact ⟨source, lowered, .ofIdentity contract rfl, initialSpecs⟩
+  | start => exact ⟨source, lowered, .ofIdentity contract rfl, initialSpecs, .refl _⟩
   | @step _ _ _ _ prior _ _ _ _ _ _ _ sweep finish ih =>
-    obtain ⟨mid, loweredMid, earlier, specs⟩ := ih
-    obtain ⟨code, loweredCode, roundStage, saved⟩ :=
+    obtain ⟨mid, loweredMid, earlier, specs, kept⟩ := ih
+    obtain ⟨code, loweredCode, roundStage, saved, roundKept⟩ :=
       sweep_stage (contract := contract) prior sweep loweredMid outside checked
+        (FullPassSound.Fold.ExportsNotApplyUnder.within callees kept)
     obtain ⟨sameProgram, sameSpecs⟩ := end_round_empty_specs (saved.symm ▸ specs) finish
     exact ⟨code, sameProgram.symm ▸ loweredCode,
       ⟨fun runtime valid => (earlier.sound runtime valid).trans (roundStage.sound runtime valid)⟩,
-      sameSpecs.symm ▸ saved.symm ▸ specs⟩
+      sameSpecs.symm ▸ saved.symm ▸ specs,
+      (FullPassSound.Fold.ExportsWithin.of_eq (congrArg ssa.SsaProgram.exports sameProgram)).trans
+        (roundKept.trans kept)⟩
 
 theorem history_stage {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} (history : History initial out round)
     (lowered : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external)
-    (initialSpecs : initial.specs.val = []) :
+    (initialSpecs : initial.specs.val = [])
+    (callees : FullPassSound.Fold.ExportsNotApplyUnder contract initial.p) :
     ∃ code, CoreToFullSsa.program (funIndex := none) out.p external = some code ∧ ProductionOptStage contract source code ∧
-      out.specs.val = [] :=
-  stage_history_sound history.with_stages lowered outside checked initialSpecs
+      out.specs.val = [] := by
+  obtain ⟨code, lowered, stage, specs, _⟩ :=
+    stage_history_sound history.with_stages lowered outside checked initialSpecs callees
+  exact ⟨code, lowered, stage, specs⟩
 
 theorem finish_history_sound {contract : ProgramPassContract} {prepared last : opt.OptRun}
     {external : Exports} {source : Program} (history : FinishHistory prepared last)
     (lowered : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract prepared external)
-    (initialSpecs : prepared.specs.val = []) :
+    (initialSpecs : prepared.specs.val = [])
+    (callees : FullPassSound.Fold.ExportsNotApplyUnder contract prepared.p) :
     ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code := by
   rcases history with ⟨_, rfl⟩ | ⟨_, _, _, _, stages⟩
   · exact ⟨source, lowered, .ofIdentity contract rfl⟩
   · obtain ⟨code, loweredCode, stage, _⟩ :=
-      stage_history_sound (contract := contract) stages lowered outside checked initialSpecs
+      stage_history_sound (contract := contract) stages lowered outside checked initialSpecs callees
     exact ⟨code, loweredCode, stage⟩
 
 end BeamcProofs.Opt.Extracted.ScalarRounds

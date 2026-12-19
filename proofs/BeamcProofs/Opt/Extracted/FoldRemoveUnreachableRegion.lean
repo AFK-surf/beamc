@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.OptFoldStaticStage
 import BeamcProofs.Opt.Extracted.OptimizerTerminal
 import BeamcProofs.Opt.Extracted.RemoveUnreachableRegionStage
 import BeamcProofs.Sim.EndToEnd.OptimizerRun
+import BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApplyNames
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -21,8 +22,9 @@ structure FoldRemoveUnreachableRegion (input output : ssa.SsaProgram) (fi : Usiz
   finalFacts : opt.facts.Facts
   fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts)
   foldChecks : OptFold.LiteralChecks input folded fi initialFacts
-  /-- `NO-APPLY-FACT-NOT-THREADED` (OPEN). -/
-  callees : FullPassSound.Fold.ContractCalleesNotApply (fun _ => True) input
+  /-- No export of the input is named `erlang:apply/2,3` in the linked atom table (the lifter's
+  `visible_exports` drops it; `NO-APPLY-FACT-NOT-THREADED`, Top half). -/
+  exportsNotApply : FullPassSound.Fold.ExportsNotApplyNamed source.atomTable input
   selected : ssa.SsaFunction
   compacted : ssa.SsaFunction
   selectedAt : folded.functions.val[fi.val]? = some selected
@@ -45,12 +47,14 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {external : Exports}
   {source target : Program}
 
 theorem fold_stage (checked : FoldRemoveUnreachableRegion input output fi external source target) :
-    ProductionOptStage (fun _ => True) source checked.foldedCode :=
+    ProductionOptStage (fun runtime => runtime.atomNames = source.atomTable) source checked.foldedCode :=
   .ofFoldLiteralInputsWithBitmap checked.fold checked.foldChecks.selected
     checked.sourceLowered checked.foldedLowered checked.externalOutside
     checked.foldChecks.declarations checked.foldChecks.checked checked.foldChecks.structural
     checked.foldChecks.bounds checked.foldChecks.shapes checked.foldChecks.static
-    checked.foldChecks.ranges checked.foldChecks.literal checked.callees (.inr checked.foldChecks.active)
+    checked.foldChecks.ranges checked.foldChecks.literal
+    (FullPassSound.Fold.ContractCalleesNotApply.of_atomNames checked.exportsNotApply)
+    (.inr checked.foldChecks.active)
 
 theorem relocated_region (checked : FoldRemoveUnreachableRegion input output fi external source target) :
     ∃ region : RelocatedCodeRegion checked.foldedCode target,
@@ -70,7 +74,7 @@ theorem refines_export {World : Type} {runtime : Runtime World}
     ∃ finalEntry, call.entry target = some finalEntry ∧
       ForwardRewrite.Refines runtime source target (State.initial entry process call.args)
         (State.initial finalEntry process call.args) := by
-  have folded := checked.fold_stage.sound runtime trivial
+  have folded := checked.fold_stage.sound runtime atoms
   obtain ⟨middle, middleEntry⟩ : ∃ point, call.entry checked.foldedCode = some point := by
     have available := folded.exports call
     rw [opened] at available
