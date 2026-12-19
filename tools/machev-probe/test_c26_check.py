@@ -1,0 +1,61 @@
+"""C26 negative control (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`): a real run of
+a runtime that keeps the rule never turns C26 red, so these synthetic events check that
+`check.c26_check` does: it must pass a call that keeps the view (also when the heap register rises,
+which the rule allows) and turn red on each way a call can shrink it: a changed young, old,
+fragment or binary range, a lowered heap register, a moved young start, a fragment chunk, old block
+or binary that leaves the view, a collection inside the call. An unreadable range is undecided,
+not passed. No gdb: `python3 tools/machev-probe/test_c26_check.py` (run.sh runs it first)."""
+import collections, copy, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check  # noqa: E402
+
+PRE = {"young_lo": 0x1000, "hp": 0x1100, "mso_other": 0,
+       "ranges": [["young", 0x1000, 0x100, "y"], ["old", 0x9000, 0x80, "o"], ["frags", 0x5018, 0x40, "f"]],
+       "bins": [[0x7000, 0x8000, 100, "b"]]}
+
+def ev(post_edit=None, rehash_edit=None, gc=0):
+    post = copy.deepcopy(PRE)
+    rh = {"ranges": [r[3] for r in PRE["ranges"]], "bins": [b[3] for b in PRE["bins"]]}
+    if post_edit:
+        post_edit(post)
+    if rehash_edit:
+        rehash_edit(rh)
+    return {"callee": "rt.Test", "id": 1, "site": "",
+            "pre": {"c26": copy.deepcopy(PRE), "c26_gc": 0},
+            "post": {"c26": post, "c26_rehash": rh, "c26_gc": gc}}
+
+def setk(k, v):
+    return lambda d: d.__setitem__(k, v)
+
+CASES = [  # (name, event, red?, undecided?)
+    ("kept", ev(), False, False),
+    ("heap register rose (young words appended)", ev(post_edit=lambda p: (p.__setitem__("hp", 0x1180), p["ranges"].__setitem__(0, ["young", 0x1000, 0x180, "y2"]))), False, False),
+    ("binary payload appended past its published size", ev(post_edit=lambda p: p["bins"].__setitem__(0, [0x7000, 0x8000, 140, "b2"])), False, False),
+    ("young word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(0, "y!")), True, False),
+    ("old word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(1, "o!")), True, False),
+    ("fragment word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(2, "f!")), True, False),
+    ("published binary byte changed", ev(rehash_edit=lambda r: r["bins"].__setitem__(0, "b!")), True, False),
+    ("heap register lowered", ev(post_edit=setk("hp", 0x10f8)), True, False),
+    ("young start moved", ev(post_edit=setk("young_lo", 0x2000)), True, False),
+    ("old top lowered", ev(post_edit=lambda p: p["ranges"].__setitem__(1, ["old", 0x9000, 0x40, "o"])), True, False),
+    ("fragment chunk freed", ev(post_edit=lambda p: p["ranges"].pop(2)), True, False),
+    ("binary left the MSO list", ev(post_edit=setk("bins", [])), True, False),
+    ("collection inside the call", ev(gc=1), True, False),
+    ("unreadable range", ev(post_edit=None), False, True),
+]
+CASES[-1][1]["pre"]["c26"]["ranges"][0][3] = None
+errors = []
+for name, e, red, und in CASES:
+    stats, fails = collections.Counter(), []
+    check.c26_check(e, stats, lambda cl, msg: fails.append((cl, msg)))
+    if bool(fails) != red:
+        errors.append("%s: expected %s, got %r" % (name, "red" if red else "pass", fails))
+    if fails and any("GATE" not in cl for cl, _ in fails):
+        errors.append("%s: C26 failure not a gate clause %r" % (name, fails))
+    if (stats[("rt.Test", "c26-undecided")] == 1) != und:
+        errors.append("%s: undecided %r" % (name, dict(stats)))
+if errors:
+    print("C26 negative control FAILED:\n  " + "\n  ".join(errors))
+    sys.exit(1)
+print("C26 negative control: %d cases ok (3 kept views pass, 10 shrunk views red, 1 unreadable undecided)" % len(CASES))

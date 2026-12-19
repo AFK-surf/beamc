@@ -15,6 +15,9 @@ SYMS = {
     "beamrt_call_bif_direct": "thunk.bifDirect",
     "beamrt_apply_mfa_packed_thunk": "thunk.applyMfaPacked",
     "beamrt_grow_stack_thunk": "grow",
+    # C26 (R-RT-NC-VIEW, U-RT-NC-VIEW): the checker's non-collecting barrier `B_BIFCMP`
+    # (certcheck_mach.rs), a row rows.json does not carry: C26 / C20 / C22 / C24 only
+    "beamrt_bif_cmp_thunk": "rt.BifCmp",
     # C15: the Spec rows (`RtKind.specValue`, `MachEv.specFnOf`), the slow paths of Term + - *
     "beamrt_bif_add": "rt.BifAdd",
     "beamrt_bif_sub": "rt.BifSub",
@@ -585,6 +588,92 @@ def heap_bounds(ctx):
     except Exception:
         return None
 
+# C26 (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`): across a call of a row that
+# does not collect, every word the heap view reads before the call reads the same after it, and
+# every published binary payload keeps its bytes. The view (`MachEv.heapView`) is the young words
+# `[young start, heap register)`, else `proc.off` (the old block up to `old_top`, the fragment
+# chains `frags`, `overflow` and `survivors`), else the constant area (read-only `.rodata`, not
+# read here); its binaries are the refc binaries of the MSO list, each published up to the byte
+# size its heap cell carries. The probe records every such range with a SHA-1 at the call and, at
+# the return, the ranges again plus the same pre ranges re-hashed (check.py compares).
+NC_ROWS = {k for k, v in _ROWS["rows"].items() if not v["collects"]} | {"rt.BifCmp"}
+C26_ON = LAYOUT is not None and "mso_ptr" in LAYOUT
+C26_MAX = 1 << 20  # chunks / MSO entries walked per call: more is undecided, not passed
+
+def c26_sha(lo, nbytes):
+    if nbytes == 0:
+        return hashlib.sha1(b"").hexdigest()
+    b = rd(lo, nbytes)
+    return hashlib.sha1(b).hexdigest() if b is not None else None
+
+def c26_chain(tail_addr):
+    """(data, bytes) of every chunk of the HeapFrag whose `tail` word is at `tail_addr`."""
+    tail = rd64(tail_addr)
+    if tail is None:
+        return None
+    out, cur = [], (rd64(tail + LAYOUT["mbuf_next"]) if tail else None)
+    while tail and len(out) < C26_MAX:
+        if cur is None:
+            return None
+        ub = rd(cur + LAYOUT["mbuf_used"], 4)
+        if ub is None:
+            return None
+        out.append([cur + LAYOUT["mbuf_hdr_bytes"], 8 * struct.unpack("<I", ub)[0]])
+        if cur == tail:
+            return out
+        cur = rd64(cur + LAYOUT["mbuf_next"])
+    return out if not tail else None
+
+def nc_view(ctx, hp):
+    """The heap view's ranges and binaries at this stop, each with its SHA-1 (None: unreadable)."""
+    v = {"young_lo": rd64(ctx + LAYOUT["young_ptr"]), "hp": hp, "ranges": [], "bins": [], "mso_other": 0}
+    if v["young_lo"] is None:
+        return None
+    if v["young_lo"] <= hp:
+        v["ranges"].append(["young", v["young_lo"], hp - v["young_lo"]])
+    hb = heap_bounds(ctx)
+    if hb is not None and hb[1] is not None:
+        olo, ohi = hb[1]
+        otop = rd64(ctx + LAYOUT["old_top"])
+        top = otop if otop is not None and olo <= otop <= ohi else ohi
+        v["ranges"].append(["old", olo, top - olo])
+    tails = [("frags", ctx + LAYOUT["frags"]), ("overflow", ctx + LAYOUT["overflow"])]
+    sp, sn = rd64(ctx + LAYOUT["survivors_ptr"]), rd64(ctx + LAYOUT["survivors_len"])
+    if sp is None or sn is None or sn > C26_MAX:
+        return None
+    tails += [("survivor", sp + 8 * i) for i in range(sn)]
+    for kind, t in tails:
+        ch = c26_chain(t)
+        if ch is None:
+            return None
+        v["ranges"] += [[kind, a, n] for a, n in ch]
+    mp, mn = rd64(ctx + LAYOUT["mso_ptr"]), rd64(ctx + LAYOUT["mso_len"])
+    if mp is None or mn is None or mn > C26_MAX:
+        return None
+    ents = rd(mp, 8 * mn) if mn else b""
+    if ents is None:
+        return None
+    for (e,) in struct.iter_unpack("<Q", ents):
+        hw = rd64(e) if e else None
+        if hw is None or hw & 0x3F != 0x20:
+            v["mso_other"] += 1  # a resource, or an entry no longer a refc binary cell
+            continue
+        size, rc = rd64(e + 8), rd64(e + 16)
+        data = rd64(rc + 32) if rc else None
+        if size is None or data is None:
+            return None
+        v["bins"].append([rc, data, size])
+    for r in v["ranges"]:
+        r.append(c26_sha(r[1], r[2]))
+    for b in v["bins"]:
+        b.append(c26_sha(b[1], b[2]))
+    return v
+
+def nc_rehash(pre):
+    """The pre call's ranges and binary prefixes, read again now."""
+    return {"ranges": [c26_sha(r[1], r[2]) for r in pre["ranges"]],
+            "bins": [c26_sha(rd64(b[0] + 32) or 0, b[2]) if rd64(b[0] + 32) is not None else None for b in pre["bins"]]}
+
 # C11 / rt-rows (rt-row family §6): Process words and global counters at a result-row call's entry
 # and return (offsets from layout.py; global addresses from run.sh's PROBE_GLOBALS, nm of the
 # probed executable), and the signals this thread sent: calls of every `beamrt::scheduler::send*`
@@ -781,6 +870,10 @@ class Ret(gdb.Breakpoint):
                     s["rax_sym"] = where(s["regs"]["rax"])
                 if eid in c18_pre:
                     s["c18"] = c18_leave(eid, s)
+                if sym in NC_ROWS and pre.get("c26") is not None:
+                    s["c26"] = nc_view(s["regs"]["r15"], s["regs"]["r13"])
+                    s["c26_rehash"] = nc_rehash(pre["c26"])
+                    s["c26_gc"] = gc_hits.get(s["regs"]["r15"], 0)
                 OUT.write(json.dumps({"id": eid, "callee": sym, "ra": self.addr, "site": where(self.addr), "pre": pre, "post": s}) + "\n")
                 break
         return False
@@ -806,7 +899,7 @@ class Entry(gdb.Breakpoint):
         # The Spec rows' helpers are `os_thunk!`s, which start with `push rbp; mov rbp, rsp`: a
         # breakpoint by name lands after that prologue (gdb's prologue skip on a symbol without
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] == "rt.BifCmp" else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -908,6 +1001,9 @@ class Entry(gdb.Breakpoint):
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
         if self.callee in COLLECTING and self.callee not in SPEC_ROWS:
             s["c18"] = c18_enter(eid, s, ra)
+        if self.callee in NC_ROWS:
+            s["c26"] = nc_view(s["regs"]["r15"], s["regs"]["r13"]) if C26_ON else None
+            s["c26_gc"] = gc_hits.get(s["regs"]["r15"], 0)
         pending.setdefault(ra, []).append((eid, self.callee, s["regs"]["r15"], rsp + 8, s))
         return False
 

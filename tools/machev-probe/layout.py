@@ -78,6 +78,32 @@ try:
     extra["atoms_table_sym"] = tab.linkage_name
 except Exception as e:
     extra["atoms_error"] = str(e)
+# C26 (R-RT-NC-VIEW): the rest of `proc.off` the heap view reads, and the binaries. The old
+# block's allocated top, the fragment chains (each a `HeapFrag`, one `tail` pointer of a circular
+# list of `MbufHeader`s), the survivor fragments (`Vec<HeapFrag>`) and the MSO list
+# (`Vec<*mut u64>`, the heap cells of the refc binaries the process holds).
+def vec_ptr_off(t):
+    """Offset of the data pointer inside a Vec<T>."""
+    r = find_path(t, lambda x: x.code == gdb.TYPE_CODE_PTR)
+    if r is None:
+        raise SystemExit("layout: no pointer inside %s" % t)
+    return r[1]
+try:
+    extra["old_top"] = heap + path(H, ["old_top"])[0]
+    for k in ("frags", "overflow"):
+        o, T = path(H, [k])
+        extra[k] = heap + o + field(T, "tail").bitpos // 8
+    for k in ("survivors", "mso"):
+        o, T = path(H, [k])
+        T = T.strip_typedefs()
+        extra[k + "_ptr"] = heap + o + vec_ptr_off(T)
+        extra[k + "_len"] = heap + o + vec_len_off(T)
+    mb = gdb.lookup_type("beamrt::heap::MbufHeader")
+    extra["mbuf_next"] = field(mb, "next").bitpos // 8
+    extra["mbuf_used"] = field(mb, "used_words").bitpos // 8
+    extra["mbuf_hdr_bytes"] = mb.sizeof
+except Exception as e:
+    extra["c26_error"] = str(e)
 out.update(extra)
 json.dump(out, open(os.environ.get("LAYOUT_OUT", "layout.json"), "w"))
 print("LAYOUT+", extra)

@@ -31,6 +31,7 @@ python3 "$here/test_fun_check.py"
 python3 "$here/test_c18_check.py"
 python3 "$here/test_c5_check.py"
 python3 "$here/test_c24_check.py"
+python3 "$here/test_c26_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
@@ -108,6 +109,14 @@ fi
 if grep -q "C18 compared no call" "$out/check.txt"; then
   echo "::error title=MachEv row check::C18 compared no collecting call (probe error)"
   # not decided, not a finding: the probe did not run this clause (red, as funidx-undecided)
+  exit 2
+fi
+# C26 (R-RT-NC-VIEW): every non-collecting row reached and every call decided; a row with no
+# call or an undecided call is the probe not running the clause, never an empty green
+if ! awk '/^- C26 nc-view/ { n++; if ($8 + 0 == 0 || $10 + 0 != 0) bad = 1 } END { exit (n == 0 || bad) }' \
+    FS='[ ,()]+' "$out/check.txt"; then
+  grep '^- C26' "$out/check.txt" || true
+  echo "::error title=MachEv row check::C26 (R-RT-NC-VIEW) checked no call of a non-collecting row, or left calls undecided (probe error)"
   exit 2
 fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
