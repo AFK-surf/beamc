@@ -26,8 +26,7 @@ theorem ofExtractedLeaf_op {n : BeamcCore.Opt.ssa_sym.sym.Node} {o : U16} {a b :
     (h : ofExtractedLeaf n = .Op o a b) : n = .Op o a b := by
   cases n <;> first
     | (simp only [ofExtractedLeaf, decodeLeaf] at h
-       split_ifs at h <;> simp [ofExtracted] at h
-       done)
+       split_ifs at h <;> simp [ofExtracted] at h)
     | simp_all [ofExtractedLeaf, decodeLeaf, ofExtracted]
 
 /-- A decoded node is `Fails` only if the extracted node is. -/
@@ -35,8 +34,7 @@ theorem ofExtractedLeaf_fails {n : BeamcCore.Opt.ssa_sym.sym.Node} {o : U16} {a 
     (h : ofExtractedLeaf n = .Fails o a b) : n = .Fails o a b := by
   cases n <;> first
     | (simp only [ofExtractedLeaf, decodeLeaf] at h
-       split_ifs at h <;> simp [ofExtracted] at h
-       done)
+       split_ifs at h <;> simp [ofExtracted] at h)
     | simp_all [ofExtractedLeaf, decodeLeaf, ofExtracted]
 
 /-- The value side reads an `op` node from an extracted `Op` (`OP_MAKE_TUPLE`'s operands swapped). -/
@@ -63,6 +61,9 @@ theorem absNode_fails {n : BeamcCore.Opt.ssa_sym.sym.Node} {o p q : Nat}
   | Fails o' a b =>
     simp only [BeamcProofs.SsaSym.Ext.absNode, BeamcProofs.SsaSym.Node.fails.injEq] at h
     exact ⟨o', a, b, rfl, h.2.1.symm, h.2.2.symm⟩
+  | Op o' a b =>
+    simp only [BeamcProofs.SsaSym.Ext.absNode] at h
+    split_ifs at h <;> simp at h
   | _ => simp [BeamcProofs.SsaSym.Ext.absNode] at h
 
 /-- An optional operand of a node at `j` in the value side's form: `NONE` or earlier. -/
@@ -113,7 +114,7 @@ theorem finPre_of_facts {e : BeamcCore.Opt.ssa_sym.sym.Arena}
       · exact hp hne
       · exact hq hne
     cases w
-    all_goals simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hk
+    all_goals simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hk
     all_goals first
       | exact hop _ _ _ rfl hk
       | exact hfl _ _ _ rfl hk
