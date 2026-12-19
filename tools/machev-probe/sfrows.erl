@@ -57,10 +57,19 @@ bifcmp_rows() ->
     erlang:garbage_collect(),
     B2 = id(list_to_binary(lists_seq(2, 130))),
     B3 = id(list_to_binary(lists_seq(3, 140))),
-    self() ! {sf_queued, B2, B3},
+    %% sent by another process (a send to self goes straight to the heap, no fragment), and
+    %% waited for by the queue length, not by a receive that would scan, and attach, it
+    Me = self(),
+    spawn(fun() -> Me ! {sf_queued, B2, B3} end),
+    wait_queued(),
     R2 = [cmpb(id({Old, T1}), id({Old, T2})), cmpb(id(Old), id(B2)), cmpb(id({B2}), id({B3}))],
     Q = receive {sf_queued, Q2, Q3} -> byte_size(Q2) + byte_size(Q3) end,
     {R1, R2, Q}.
+wait_queued() ->
+    case erlang:process_info(self(), message_queue_len) of
+        {message_queue_len, N} when N > 0 -> ok;
+        _ -> erlang:yield(), wait_queued()
+    end.
 cmpb(A, B) when A =:= B -> exact;
 cmpb(A, B) when A == B -> equal;
 cmpb(A, B) when A < B -> less;
