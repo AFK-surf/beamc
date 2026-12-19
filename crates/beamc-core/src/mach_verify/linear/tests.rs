@@ -1688,7 +1688,14 @@ fn strict_check_refuses_a_tampered_certificate() {
                 assert!(!w.accepted(), "fn {i} on {t:?}: tampered certificate accepted");
                 let e = super::strict_result(i, w).expect_err("tampered certificate passed the strict check");
                 assert_eq!(e.stage, "linear_check", "fn {i} on {t:?}");
-                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v, &None)).is_err());
+                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v.clone(), &None)).is_err());
+                // A function with a jump table is not certified, whatever its certificate
+                // (MACHEV-JUMP-TABLE).
+                let mut jt = mf.clone();
+                jt.jump_tables.push(crate::mach::JumpTable::dense(0, alloc::vec![0]));
+                let w = super::certify(&prog, i, t, &jt, v, &cert);
+                assert!(!w.accepted(), "fn {i} on {t:?}: a function with a jump table accepted");
+                assert!(super::strict_result(i, w).is_err());
             }
         }
     }

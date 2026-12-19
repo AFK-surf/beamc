@@ -110,6 +110,7 @@ theorem entered_of_frameEnter {s s' : State W} {tr : Trace}
   | frameEnter => rfl
   | frameExit _ h1 => rw [hop] at h1 <;> cases h1
   | trap _ h1 => rw [hop] at h1 <;> cases h1
+  | jumpTable _ h1 => rw [hop] at h1 <;> cases h1
 
 /-- **`entered` is cleared only by leaving the activation**: from an entered state, a step stays
 entered, or lands at op 0 (a call or tail jump into a function entry, a restart), or stops (a
@@ -138,6 +139,7 @@ theorem entered_step {s s' : State W} {tr : Trace}
   | frameEnter => exact .inl rfl
   | frameExit => exact .inl he
   | trap => exact .inr (.inr (by simp))
+  | jumpTable => exact .inl he
 
 /-- **One op of a segment** (P4's `segSound_step`, one `one_op` call `c`: offset `d = c.sp`
 before, `d' = c.sp'` after, `s → s'` the op's machine step). Dispatches on the op: a
