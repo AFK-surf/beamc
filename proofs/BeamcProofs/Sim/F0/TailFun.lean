@@ -183,6 +183,7 @@ theorem FullRepr.fn_cases {h : HeapView} {w : BitVec 64} {k : FunRef} {caps : Li
       | exact .inr (.inl ⟨_, hof.1⟩)
   | closure => exact .inl ⟨_, _, _, rfl⟩
   | exportFun => exact .inr (.inr ⟨_, _, _, rfl⟩)
+  | entity _ _ e => cases e
 
 /-! ## The certificate -/
 

@@ -16,13 +16,14 @@
   `RefinesVal.tuple` whose words represent any value, a binary included (FULLREPR-NESTED-BIN).
   `FullRepr.of_legacy` has the old `legacy` constructor's type: every `RefinesVal` encoding is
   a `FullRepr`; on bitstring- and map-free values the two coincide (`FullRepr.iff_legacy`,
-  `FullReprFacts`). `closure` / `exportFun`: local and export funs; `ref` / `port`: local references and ports. `flatMap` / `hamtMap` (FULLREPR-ALL-TERMS PR-C): maps, flat or HAMT (mutual
+  `FullReprFacts`). `closure` / `exportFun`: local and export funs; `entity` (`EntityAt`): references (local, NIF
+  resources, external) and external pids and ports, `port`: local ports. `flatMap` / `hamtMap` (FULLREPR-ALL-TERMS PR-C): maps, flat or HAMT (mutual
   with `HamtKids` / `HamtNode` / `HamtPairs`), denoting the canonical binding list `canonPairs`, with
   distinct keys. Key order and hash position do not matter for what a map **denotes**, so neither is
   a premise; they **do** matter for the trusted rows that read a map argument (beamrt's lookups and
   comparisons assume sorted non-literal flat maps and hash-positioned HAMT nodes): open row
-  `HEAPWF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts and remote
-  identities are added as constructors later.
+  `HEAPWF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts and native records
+  are added as constructors later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
   `RawHeapPtr` is never related.
@@ -117,6 +118,92 @@ def funEntryModuleOffset : Nat := 8
 def funEntryArityOffset : Nat := 24
 def funEntryIndexOffset : Nat := 32
 
+/-- Byte offset of `ResourceHdr::ref_id` in a NIF resource's header (`#[repr(C)]`, asserted at
+`crates/beamrt/src/nif/resource.rs`): the reference identity the resource got when it was allocated
+(`resource.rs` `alloc`, `scheduler::new_ref_id`) and keeps while it lives. -/
+def resourceRefIdOffset : Nat := 40
+
+/-- The node of an entity (pid, port, reference) of another node: its node atom `m` as `m + 1`.
+`0` is this node: the local forms (immediate pids and ports, `HDR_REF`, resources) carry no node
+word, and an external form never names this node (the ETF decoder turns this node's identities
+into the local forms, `dist/etf.rs` `localize_pid` / `localize_port` / `localize_ref`), so the two
+never denote one entity. -/
+def extNode (m : Nat) : Nat := m + 1
+
+/-- The number of a reference's `u32` words, low word first: `Σ wsᵢ · 2^(32 i)`. Trailing zero
+words add nothing, as in beamrt (`[1]` and `[1, 0]` are one reference: `term.rs`
+`ref_effective_len`, OTP `utils.c`), and the order of these numbers is `cmp_ref_words`' (more
+effective words first, then from the highest word down). -/
+def refWordsVal : List Nat → Nat
+  | [] => 0
+  | w :: ws => w + 2 ^ 32 * refWordsVal ws
+
+/-- The five `u32` words of the four-word local reference layout `[w01][owner][w23][w4 | n << 32]`
+(`term.rs` `local_ref_words`, the `a >= 4` arm). -/
+def refWords4 (w01 w23 w4 : Nat) : List Nat :=
+  [w01 % 2 ^ 32, w01 / 2 ^ 32, w23 % 2 ^ 32, w23 / 2 ^ 32, w4]
+
+/-- `EntityAt h p v`: the boxed object at `p` is a pid, port or reference `v` (`term.rs`, the
+`HDR_REF` / `HDR_RESOURCE_BIN` / `HDR_EXT_*` rows of the layout table), one constructor per layout
+beamrt builds:
+* `ref2`: the runtime's local reference `[hdr(HDR_REF, 2)][unique id][owner pid]` (`heap.rs`
+  `make_ref`). The identity is the id word: the owner word is alias routing state, not identity
+  (`local_ref_words`). A row whose behaviour reads it (a send to an alias reference is routed by
+  the owner, `scheduler.rs`) must take the owner from another trusted fact, not from this value.
+* `ref4`: the four-word local layout `[hdr(HDR_REF, 4)][w0 | w1 << 32][0][w2 | w3 << 32][w4 | n << 32]`
+  for a reference of `n ≠ 2` words (`make_local_ref_words`, built by the ETF decoder and NIFs).
+  The same reference may exist in both layouts: the identity is `refWordsVal` of the first `n`
+  words, which is the two-word layout's id when the upper words are zero.
+* `resource`: a NIF resource `[hdr(HDR_RESOURCE_BIN, 2)][*ResourceHdr][aux]` (`make_resource_box`).
+  It is a reference whose words are `[lo, hi, 0xFFFF_FFFF]` of the resource's `ref_id`
+  (`resource_ref_words`, the identity `cmp_ident` and the ETF encoder use), read from the resource
+  header (`resourceRefIdOffset`): resource headers are off-heap memory that does not move while
+  the resource lives, so the word is a stable word of the view, as a closure's `FunEntry` words are.
+* `extRef`: `[hdr(HDR_EXT_REF, 2 + n)][node atom][creation small][w0 small]…[w(n-1) small]`,
+  `1 ≤ n ≤ 5` (`make_ext_ref`).
+* `extPid` / `extPort`: `[hdr(HDR_EXT_PID / HDR_EXT_PORT, 3)][node atom][id][creation small]`
+  (`make_ext_pid` / `make_ext_port`), the id an unsigned integer (`make_uint`: a small or a one-limb
+  bignum, read through the legacy encoding). A pid's id word packs `serial << 32 | id`; the value
+  keeps the packed number, the identity shape of a local pid (`FullVal.ofVal`'s `.pid`).
+
+Local identities have node `0` and creation `0`, external ones `extNode` of their node atom and
+their creation. -/
+inductive EntityAt (h : HeapView) (p : Nat) : FullVal → Prop where
+  | ref2 {id : Nat} {owner : UInt64} :
+      h.stable p = some (makeHeader hdrRef 2) →
+      id < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat id) → h.stable (p + 16) = some owner →
+      EntityAt h p (.ref ⟨0, 0, id, 0⟩)
+  | ref4 {w01 w23 w4 n : Nat} {owner : UInt64} :
+      h.stable p = some (makeHeader hdrRef 4) →
+      w01 < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat w01) → h.stable (p + 16) = some owner →
+      w23 < 2 ^ 64 → h.stable (p + 24) = some (UInt64.ofNat w23) →
+      w4 < 2 ^ 32 → 1 ≤ n → n ≤ 5 → h.stable (p + 32) = some (UInt64.ofNat (w4 + n * 2 ^ 32)) →
+      EntityAt h p (.ref ⟨0, 0, refWordsVal ((refWords4 w01 w23 w4).take n), 0⟩)
+  | resource {oh rid : Nat} {aux : UInt64} :
+      h.stable p = some (makeHeader hdrResourceBin 2) →
+      oh < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat oh) → h.stable (p + 16) = some aux →
+      rid < 2 ^ 64 → h.stable (oh + resourceRefIdOffset) = some (UInt64.ofNat rid) →
+      EntityAt h p (.ref ⟨0, 0, refWordsVal [rid % 2 ^ 32, rid / 2 ^ 32, 2 ^ 32 - 1], 0⟩)
+  | extRef {m c : Nat} {ws : List Nat} :
+      1 ≤ ws.length → ws.length ≤ 5 →
+      h.stable p = some (makeHeader hdrExtRef (2 + ws.length)) →
+      m < 2 ^ 57 → h.stable (p + 8) = some (encodeAtom m) →
+      c < 2 ^ 32 → h.stable (p + 16) = some (encodeSmall c) →
+      (∀ w ∈ ws, w < 2 ^ 32) → WordsAt h.stable (p + 24) (ws.map fun w => encodeSmall w) →
+      EntityAt h p (.ref ⟨extNode m, c, refWordsVal ws, 0⟩)
+  | extPid {m c id : Nat} {iw : UInt64} :
+      h.stable p = some (makeHeader hdrExtPid 3) →
+      m < 2 ^ 57 → h.stable (p + 8) = some (encodeAtom m) →
+      id < 2 ^ 64 → h.stable (p + 16) = some iw → RefinesLegacyWord h.stable iw (.int id) →
+      c < 2 ^ 32 → h.stable (p + 24) = some (encodeSmall c) →
+      EntityAt h p (.pid ⟨extNode m, c, id, 0⟩)
+  | extPort {m c id : Nat} {iw : UInt64} :
+      h.stable p = some (makeHeader hdrExtPort 3) →
+      m < 2 ^ 57 → h.stable (p + 8) = some (encodeAtom m) →
+      id < 2 ^ 64 → h.stable (p + 16) = some iw → RefinesLegacyWord h.stable iw (.int id) →
+      c < 2 ^ 32 → h.stable (p + 24) = some (encodeSmall c) →
+      EntityAt h p (.port ⟨extNode m, c, id, 0⟩)
+
 mutual
 /-- `FullRepr h w v`: word `w` represents the term `v` in heap view `h`. -/
 inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
@@ -191,30 +278,14 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       f < 2 ^ 57 → h.stable (p + 16) = some (encodeAtom f) →
       arity < 256 → h.stable (p + 24) = some (encodeSmall arity) →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.exported m f arity) [])
-  /-- A local reference at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_REF`): the runtime's
-  two-word layout `[hdr(HDR_REF, 2)][unique id][owner pid]` (`heap.rs` `make_ref`). The identity is
-  the id word (`term.rs` `local_ref_words`: the owner word is alias routing state, not identity),
-  the same identity shape as a local pid (`FullVal.ofVal`'s `.pid`). Only this layout: the one- and
-  four-word layouts the ETF decoder and NIFs build (`local_ref_words`' other arms), external
-  references (`HDR_EXT_REF`) and resource references have no representation here (a one-word and a
-  two-word reference may be the same reference, `ref_effective_len`). Leaving them out is an
-  admission condition, not a property: the runtime does build them (the ETF decoder builds the
-  four-word layout for a reference of other than two words, `term.rs` `make_local_ref_words`, and
-  the same reference may exist in both layouts), and a trusted runtime row whose argument or result
-  is one of them is false on that call, not vacuous; every admitted row's arguments and results must
-  be checked to fall in a represented layout, per layout (machev-probe C9 does, `ref` / `ref?`). The
-  value has no owner word: a row whose behaviour reads it (a send to an alias reference is routed by
-  the owner, `scheduler.rs` `3470-3471`, `3752`, `3818`) must take the owner from another trusted fact
-  (the owner determined by the id) or from the oracle, not from this value. -/
-  | ref {p id : Nat} {owner : UInt64} :
-      p % 8 = 0 → p < 2 ^ 64 →
-      h.stable p = some (makeHeader hdrRef 2) →
-      id < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat id) →
-      h.stable (p + 16) = some owner →
-      FullRepr h (BitVec.ofNat 64 (p + 2)) (.ref ⟨0, 0, id, 0⟩)
+  /-- A pid, port or reference stored as a boxed object at `p + 2` (`TAG_PRIMARY_BOXED`): local
+  references in both layouts, NIF resources, and the external forms (`EntityAt`). The immediate
+  forms (a local pid, `legacy`; a local port, `port`) are not boxed. -/
+  | entity {p : Nat} {v : FullVal} : p % 8 = 0 → p < 2 ^ 64 → EntityAt h p v →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) v
   /-- A local port: the immediate `(n << 6) | TAG_PORT` (`term.rs` `Eterm::from_port`, `abi.rs`
   `TAG_PORT = 0x07`), read from no heap word; the identity shape of a local pid. External ports
-  (`HDR_EXT_PORT`) have no representation here. -/
+  (`HDR_EXT_PORT`) are `entity`. -/
   | port {n : Nat} : n < 2 ^ 58 → FullRepr h (BitVec.ofNat 64 (n * 64 + 7)) (.port ⟨0, 0, n, 0⟩)
 
   /-- A flat map at `p + 2` (`map.rs` kind 0): `[hdr(HDR_MAP, 1 + 2n)][meta n<<2|0][k0..k(n-1)]
@@ -346,6 +417,26 @@ theorem BinRoot.mono {h h' : HeapView} (le : h.Le h') {p : Nat} {s : BitSlice}
     exact .refc ln rl (le.1 _ _ hd) (le.1 _ _ hl) (le.1 _ _ hr) hp'
       (Nat.le_trans hle pre.length_le)
 
+/-- An entity survives view growth: its words stay. -/
+theorem EntityAt.mono {h h' : HeapView} (le : h.Le h') {p : Nat} {v : FullVal}
+    (e : EntityAt h p v) : EntityAt h' p v := by
+  cases e with
+  | ref2 hd il hi ho => exact .ref2 (le.1 _ _ hd) il (le.1 _ _ hi) (le.1 _ _ ho)
+  | ref4 hd l1 h1 ho l2 h2 l3 n1 n5 h3 =>
+    exact .ref4 (le.1 _ _ hd) l1 (le.1 _ _ h1) (le.1 _ _ ho) l2 (le.1 _ _ h2) l3 n1 n5 (le.1 _ _ h3)
+  | resource hd ol ho ha rl hr =>
+    exact .resource (le.1 _ _ hd) ol (le.1 _ _ ho) (le.1 _ _ ha) rl (le.1 _ _ hr)
+  | extRef n1 n5 hd ml hm cl hc wl ws =>
+    exact .extRef n1 n5 (le.1 _ _ hd) ml (le.1 _ _ hm) cl (le.1 _ _ hc) wl (WordsAt.mono le.1 ws)
+  | extPid hd ml hm il hi ri cl hc =>
+    obtain ⟨old, rv, eq⟩ := ri
+    exact .extPid (le.1 _ _ hd) ml (le.1 _ _ hm) il (le.1 _ _ hi) ⟨old, RefinesVal.mono le.1 rv, eq⟩
+      cl (le.1 _ _ hc)
+  | extPort hd ml hm il hi ri cl hc =>
+    obtain ⟨old, rv, eq⟩ := ri
+    exact .extPort (le.1 _ _ hd) ml (le.1 _ _ hm) il (le.1 _ _ hi) ⟨old, RefinesVal.mono le.1 rv, eq⟩
+      cl (le.1 _ _ hc)
+
 mutual
 /-- **Monotonicity.** A representation survives any growth of the view: the non-collecting
 runtime rows only add stable words and binaries, so every live value keeps its representation. -/
@@ -366,7 +457,7 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
       (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
   | _, _, .exportFun al lt hd ml hm fl hf ar ha =>
     .exportFun al lt (le.1 _ _ hd) ml (le.1 _ _ hm) fl (le.1 _ _ hf) ar (le.1 _ _ ha)
-  | _, _, .ref al lt hd il hi ho => .ref al lt (le.1 _ _ hd) il (le.1 _ _ hi) (le.1 _ _ ho)
+  | _, _, .entity al lt e => .entity al lt (e.mono le)
   | _, _, .port hn => .port hn
 
   | _, _, .flatMap al lt ln kl vl hd hm ks vs nd =>
@@ -462,6 +553,7 @@ theorem fullRepr_not_bool {h : HeapView} {w : BitVec 64} {b : Bool} :
   | legacy r _ =>
     obtain ⟨old, _, eq⟩ := r
     exact ofVal_ne_bool old b eq
+  | entity _ _ e => cases e
 
 /-! ## Immediates -/
 

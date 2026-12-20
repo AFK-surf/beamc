@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, ref_port_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -31,9 +31,10 @@ main() ->
     RF = relocfn_rows(),
     EX = exit_rows(),
     RP = ref_port_rows(),
+    EN = entity_rows(),
     MR = mfa_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, MR}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -135,6 +136,30 @@ ref_port_rows() ->
     P3 = list_to_tuple(id([P1, R1])),
     {T, R} = ?MODULE:ref_gc(R3),
     {is_reference(R1), T =:= {R3, P1}, R =:= R3, is_port(P2), tuple_size(P3)}.
+%% FULLREPR entities (C9, `FullRepr.entity` / `EntityAt`): every boxed pid, port and reference
+%% layout beamrt builds, as a result of a dispatch thunk and inside a cell. `binary_to_term/1`
+%% (applyMfaPacked) decodes a three-word reference of this node (`localize_ref`: the four-word
+%% layout of `make_local_ref_words`, `ref4`) and a reference, pid and port of another node
+%% (`make_ext_ref` / `make_ext_pid` / `make_ext_port`); `erts_internal:trace_session_create/3`, a
+%% runtime builtin (`trace.rs` `session_ref`), returns a resource (`HDR_RESOURCE_BIN`) without any
+%% other module linked; `list_to_tuple/1` (bifDirect) holds them all.
+entity_rows() ->
+    R4 = binary_to_term(id(local_ref_etf([1, 2, 3]))),
+    XR = binary_to_term(id(<<131, 90, 0, 3, 119, 10, "other@host", 7:32, 1:32, 2:32, 3:32>>)),
+    XP = binary_to_term(id(<<131, 88, 119, 10, "other@host", 5:32, 0:32, 7:32>>)),
+    XO = binary_to_term(id(<<131, 120, 119, 10, "other@host", 9:64, 7:32>>)),
+    B = erts_internal:trace_session_create(sf_entity, self(), []),
+    T = list_to_tuple(id([R4, XR, XP, XO, B])),
+    {is_reference(R4), is_reference(XR), is_pid(XP), is_port(XO), is_reference(B), tuple_size(T)}.
+%% The external format of a reference of this node with the given words: the node atom and the
+%% creation taken from this node's own `make_ref/0`.
+local_ref_etf(Words) ->
+    <<131, 90, _:16, R/binary>> = term_to_binary(make_ref()),
+    {Node, <<Cre:32, _/binary>>} = etf_atom(R),
+    <<131, 90, (length(Words)):16, Node/binary, Cre:32, << <<W:32>> || W <- Words >>/binary>>.
+etf_atom(<<119, L, N:L/binary, Rest/binary>>) -> {<<119, L, N/binary>>, Rest};
+etf_atom(<<118, L:16, N:L/binary, Rest/binary>>) -> {<<118, L:16, N/binary>>, Rest};
+etf_atom(<<100, L:16, N:L/binary, Rest/binary>>) -> {<<100, L:16, N/binary>>, Rest}.
 ref_gc(R) ->
     T = {R, list_to_port(id("#Port<0.1>"))},
     erlang:garbage_collect(),

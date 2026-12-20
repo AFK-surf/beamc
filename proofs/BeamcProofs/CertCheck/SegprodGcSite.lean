@@ -108,7 +108,7 @@ theorem FullRepr.imm {h h' : HeapView} :
   | _, _, t, .flatMap al lt .. => absurd t (ofNat_tag al lt (by omega))
   | _, _, t, .hamtMap al lt .. => absurd t (ofNat_tag al lt (by omega))
   | _, _, t, .exportFun al lt .. => absurd t (ofNat_tag al lt (by omega))
-  | _, _, t, .ref al lt .. => absurd t (ofNat_tag al lt (by omega))
+  | _, _, t, .entity al lt .. => absurd t (ofNat_tag al lt (by omega))
   | _, _, _, .port hn => .port hn
 
 /-! ## The site -/

@@ -71,7 +71,7 @@ def sfRootsMinusWrites : Lean.Meta.MetaM Bool := do
   let ci ← Lean.getConstInfo ``BeamcProofs.Sim.MachEv.machRoots
   return ci.type.getForallBinderNames.contains `written
 
-/-- The constructor names of an inductive (`FullRepr`, `RefinesVal`): which term shapes `FullRepr`
+/-- The constructor names of an inductive (`FullRepr`, `RefinesVal`, `EntityAt`): which term shapes `FullRepr`
 covers, read by `check.py`'s C9 (a result word must be a `FullRepr` of the row's result). -/
 def sfCtors (n : Lean.Name) : Lean.Meta.MetaM String := do
   let ci ← Lean.getConstInfoInduct n
@@ -81,4 +81,6 @@ def sfCtors (n : Lean.Name) : Lean.Meta.MetaM String := do
   let rmw ← sfRootsMinusWrites
   let fr ← sfCtors ``BeamcProofs.Sim.FullRepr
   let rv ← sfCtors ``BeamcProofs.Spec.RefinesVal
-  IO.println (sfJson rmw ("{\"fullRepr\": " ++ fr ++ ", \"refinesVal\": " ++ rv ++ "}"))
+  let ea ← sfCtors ``BeamcProofs.Sim.EntityAt
+  IO.println (sfJson rmw ("{\"fullRepr\": " ++ fr ++ ", \"refinesVal\": " ++ rv ++
+    ", \"entityAt\": " ++ ea ++ "}"))

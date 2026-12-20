@@ -261,6 +261,14 @@ def hdrRefcBin : Nat := 0x20
 def hdrHeapBin : Nat := 0x24
 def hdrSubBin : Nat := 0x28
 def hdrMap : Nat := 0x2C
+/-- `abi::HDR_RESOURCE_BIN` (`0x01 << 2`): a NIF resource, a reference (`term.rs` `HDR_RESOURCE_BIN`). -/
+def hdrResourceBin : Nat := 0x04
+/-- `abi::HDR_EXT_PID` (`0x0D << 2`): a pid of another node (`term.rs` `make_ext_pid`). -/
+def hdrExtPid : Nat := 0x34
+/-- `abi::HDR_EXT_PORT` (`0x0E << 2`): a port of another node (`term.rs` `make_ext_port`). -/
+def hdrExtPort : Nat := 0x38
+/-- `abi::HDR_EXT_REF` (`0x0F << 2`): a reference of another node (`term.rs` `make_ext_ref`). -/
+def hdrExtRef : Nat := 0x3C
 
 /-- A process heap: 64-bit words by byte address (`none` = not mapped). -/
 abbrev Mem := Nat → Option UInt64

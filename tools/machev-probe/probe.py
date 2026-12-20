@@ -180,9 +180,52 @@ def decode(w):
                     trunc = True; break
                 work.append((e, True))
         elif k == "ref":
-            # FullRepr.ref: only the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
-            # (`heap.rs` `make_ref`); the one- and four-word layouts are "ref?"
-            kinds.add(("ref" if hw >> 6 == 2 else "ref?", nested))
+            # FullRepr.entity / EntityAt.ref2: the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
+            # (`heap.rs` `make_ref`); EntityAt.ref4: the four-word layout of `make_local_ref_words`,
+            # `[w01][0][w23][w4 | n << 32]` with 1 <= n <= 5; any other arity is "ref?"
+            if hw >> 6 == 2:
+                kinds.add(("ref", nested))
+            elif hw >> 6 == 4:
+                w4n = rd64(p + 32)
+                if w4n is None:
+                    trunc = True; continue
+                kinds.add(("ref4" if 1 <= w4n >> 32 <= 5 else "ref?", nested))
+            else:
+                kinds.add(("ref?", nested))
+        elif k == "resourcebin":
+            # EntityAt.resource: `[hdr(HDR_RESOURCE_BIN, 2)][*ResourceHdr][aux]` (`make_resource_box`), its
+            # identity the header's `ref_id` at offset 40 (`resource.rs`, `FullRepr` `resourceRefIdOffset`)
+            oh = rd64(p + 8)
+            rid = rd64(oh + 40) if oh is not None else None
+            if rid is None:
+                trunc = True; continue
+            kinds.add(("resource" if hw >> 6 == 2 else "resource?", nested))
+        elif k == "extref":
+            # EntityAt.extRef: `[hdr(HDR_EXT_REF, 2 + n)][node atom][creation small][n u32 smalls]`, 1 <= n <= 5
+            n_w = (hw >> 6) - 2
+            ws = [rd64(p + 8 + 8 * i) for i in range(2 + max(n_w, 0))]
+            if any(x is None for x in ws):
+                trunc = True; continue
+            small32 = lambda x: x & 0xF == 0xF and 0 <= x >> 4 < 2 ** 32
+            ok = 1 <= n_w <= 5 and ws[0] & 0x3F == 0x0B and all(small32(x) for x in ws[1:])
+            kinds.add(("extref" if ok else "extref?", nested))
+        elif k in ("extpid", "extport"):
+            # EntityAt.extPid / extPort: `[hdr(_, 3)][node atom][id: small or one-limb bignum][creation small]`
+            m, iw, cw_ = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if m is None or iw is None or cw_ is None:
+                trunc = True; continue
+            if iw & 0xF == 0xF:
+                id_ok = (iw >> 63) == 0
+            elif iw & 3 == 2:
+                bh = rd64(iw - 2)
+                if bh is None:
+                    trunc = True; continue
+                id_ok = bh == (1 << 6 | 0x08)
+            else:
+                id_ok = False
+            ok = (hw >> 6 == 3 and m & 0x3F == 0x0B and id_ok and cw_ & 0xF == 0xF
+                  and 0 <= cw_ >> 4 < 2 ** 32)
+            kinds.add((k if ok else k + "?", nested))
         elif k == "export":
             # FullRepr.exportFun: header arity 3, atoms, arity small below 256
             m, f, aw = rd64(p + 8), rd64(p + 16), rd64(p + 24)

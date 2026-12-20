@@ -37,14 +37,15 @@ open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Spec.FullVal
 
 /-! ## Primary tags -/
 
-/-- The primary tag (`w & 3`) of a word representing `v`: smalls, atoms, `[]` and pids are
-immediates (3), a cons cell is a list pointer (1), every other represented value is boxed (2). -/
+/-- The primary tag (`w & 3`) of a word representing `v`: smalls, atoms, `[]` and this node's pids
+and ports are immediates (3), a cons cell is a list pointer (1), every other represented value is
+boxed (2), external pids and ports (node `extNode m ≠ 0`, `FullRepr.entity`) included. -/
 def reprTag : FullVal → Nat
   | .int n => if fixMin ≤ n ∧ n ≤ fixMax then 3 else 2
   | .atom _ => 3
   | .nil => 3
-  | .pid _ => 3
-  | .port _ => 3
+  | .pid e => if e.node = 0 then 3 else 2
+  | .port e => if e.node = 0 then 3 else 2
   | .cons _ _ => 1
   | _ => 2
 
@@ -83,7 +84,7 @@ private theorem legacy_mod4 {mem : Mem} {u : UInt64} {o : Val} (r : RefinesVal m
     unfold encodeAtom; rw [UInt64.toNat_ofNat']; omega
   | nil => decide
   | @pid n hn =>
-    simp only [FullVal.ofVal, reprTag]
+    simp only [FullVal.ofVal, reprTag, ite_true]
     unfold encodePid; rw [UInt64.toNat_ofNat']; omega
   | cons => simp [FullVal.ofVal, isCell] at hc
   | tuple => simp [FullVal.ofVal, isCell] at hc
@@ -112,8 +113,9 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | flatMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | hamtMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | exportFun al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
-  | ref al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
-  | port hn => rw [bv_port_toNat hn]; simp only [reprTag]; omega
+  | entity al lt r =>
+    rw [ptr_mod4 (k := 2) al lt (by decide)]; cases r <;> simp [reprTag, extNode]
+  | port hn => rw [bv_port_toNat hn]; simp [reprTag] <;> omega
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -194,7 +196,7 @@ theorem FullRepr.mapSorted {h : HeapView} :
     simp only [MapSorted]
     exact ⟨canonPairs_asc _, canonPairs_sorted (HamtKids.mapSorted kids)⟩
   | _, _, .exportFun .. => by simp [MapSorted, MapSortedList]
-  | _, _, .ref .. => by simp [MapSorted]
+  | _, _, .entity _ _ r => by cases r <;> simp [MapSorted]
   | _, _, .port .. => by simp [MapSorted]
 
 theorem FullReprElems.mapSorted {h : HeapView} :
@@ -240,7 +242,7 @@ theorem FullRepr.exactEq_self {h : HeapView} :
   | _, _, r@(.hamtMap ..) => (exactEq_iff _ _ (FullRepr.mapSorted r) (FullRepr.mapSorted r)).mpr rfl
   | _, _, .exportFun .. => by
     rw [FullVal.exactEq.eq_def]; simp [FullVal.exactEqList]
-  | _, _, .ref .. => by rw [FullVal.exactEq.eq_def]; simp
+  | _, _, .entity _ _ r => by cases r <;> rw [FullVal.exactEq.eq_def] <;> simp
   | _, _, .port .. => by rw [FullVal.exactEq.eq_def]; simp
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
@@ -364,7 +366,7 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | flatMap => simp [reprTag] at t
   | hamtMap => simp [reprTag] at t
   | exportFun => simp [reprTag] at t
-  | ref => simp [reprTag] at t
+  | entity _ _ r => cases r <;> simp [reprTag, extNode] at t
   | port hn => exact wordU_port hn
 
 /-- `=:=` on an immediate value is equality. -/

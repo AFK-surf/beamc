@@ -263,6 +263,127 @@ theorem leaf_ne_node {q q' : Nat} (al : q % 8 = 0) (lt : q < 2 ^ 64) (al' : q' %
   have := uint64_ofNat_inj (by omega) (by omega) e
   omega
 
+/-- A boxed entity has a reference, resource or external-identity header. -/
+theorem EntityAt.hdr {h : HeapView} {p : Nat} {v : FullVal} (e : EntityAt h p v) :
+    ∃ st ar, (st = hdrRef ∨ st = hdrResourceBin ∨ st = hdrExtRef ∨ st = hdrExtPid ∨
+      st = hdrExtPort) ∧ ar < 2 ^ 58 ∧ h.stable p = some (makeHeader st ar) := by
+  cases e with
+  | ref2 hd => exact ⟨_, _, .inl rfl, by decide, hd⟩
+  | ref4 hd => exact ⟨_, _, .inl rfl, by decide, hd⟩
+  | resource hd => exact ⟨_, _, .inr (.inl rfl), by decide, hd⟩
+  | extRef _ n5 hd => exact ⟨_, _, .inr (.inr (.inl rfl)), by omega, hd⟩
+  | extPid hd => exact ⟨_, _, .inr (.inr (.inr (.inl rfl))), by decide, hd⟩
+  | extPort hd => exact ⟨_, _, .inr (.inr (.inr (.inr rfl))), by decide, hd⟩
+
+/-- Distinct `u32`s as smalls are distinct words. -/
+theorem map_encodeSmall_inj :
+    ∀ {ws ws' : List Nat}, (∀ w ∈ ws, w < 2 ^ 32) → (∀ w ∈ ws', w < 2 ^ 32) →
+      ws.map (fun w => encodeSmall w) = ws'.map (fun w => encodeSmall w) → ws = ws'
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, e => by simp at e
+  | _ :: _, [], _, _, e => by simp at e
+  | a :: xs, b :: ys, ha, hb, e => by
+    injection e with e1 e2
+    have h1 := ha a (by simp)
+    have h2 := hb b (by simp)
+    have hab := small_word_inj ⟨by omega, by omega⟩ ⟨by omega, by omega⟩ e1
+    have hab' : a = b := by omega
+    subst hab'
+    rw [map_encodeSmall_inj (fun w hw => ha w (by simp [hw])) (fun w hw => hb w (by simp [hw])) e2]
+
+/-- The id word of an external pid or port (a small or a one-limb bignum) holds one integer. -/
+theorem legacy_int_functional {m : Mem} {w : UInt64} {a b : Nat}
+    (ra : RefinesLegacyWord m w (.int a)) (rb : RefinesLegacyWord m w (.int b)) : a = b := by
+  obtain ⟨o, ro, eo⟩ := ra
+  obtain ⟨o', ro', eo'⟩ := rb
+  obtain rfl := RefinesVal.functional ro ro' rfl
+  rw [eo] at eo'
+  have := FullVal.int.inj eo'
+  omega
+
+/-- **One entity per object.** The layouts are told apart by their headers; within a layout the
+identity words determine the value. -/
+theorem EntityAt.functional {h : HeapView} {p : Nat} {v v' : FullVal} (e : EntityAt h p v)
+    (e' : EntityAt h p v') : v = v' := by
+  cases e with
+  | ref2 hd il hi =>
+    cases e' with
+    | ref2 hd' il' hi' => obtain rfl := uint64_ofNat_inj il il' (some_eq_of hi hi'); rfl
+    | ref4 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | resource hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extRef _ n5 hd' => exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | extPid hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extPort hd' => exact absurd (some_eq_of hd hd') (by decide)
+  | ref4 hd l1 h1 _ l2 h2 l3 n1 n5 h3 =>
+    cases e' with
+    | ref2 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | ref4 hd' l1' h1' _ l2' h2' l3' n1' n5' h3' =>
+      obtain rfl := uint64_ofNat_inj l1 l1' (some_eq_of h1 h1')
+      obtain rfl := uint64_ofNat_inj l2 l2' (some_eq_of h2 h2')
+      obtain ⟨rfl, rfl⟩ := packed_inj l3 (by omega) l3' (by omega) (some_eq_of h3 h3')
+      rfl
+    | resource hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extRef _ n5' hd' => exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | extPid hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extPort hd' => exact absurd (some_eq_of hd hd') (by decide)
+  | resource hd ol ho _ rl hr =>
+    cases e' with
+    | ref2 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | ref4 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | resource hd' ol' ho' _ rl' hr' =>
+      obtain rfl := uint64_ofNat_inj ol ol' (some_eq_of ho ho')
+      obtain rfl := uint64_ofNat_inj rl rl' (some_eq_of hr hr')
+      rfl
+    | extRef _ n5 hd' => exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | extPid hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extPort hd' => exact absurd (some_eq_of hd hd') (by decide)
+  | @extRef m c ws n1 n5 hd ml hm cl hc wl ws1 =>
+    cases e' with
+    | ref2 hd' => exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | ref4 hd' => exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | resource hd' => exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | @extRef m' c' ws' n1' n5' hd' ml' hm' cl' hc' wl' ws1' =>
+      have hl := Nat.add_left_cancel
+        (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
+      obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
+      have hcc := small_word_inj ⟨by omega, by omega⟩ ⟨by omega, by omega⟩ (some_eq_of hc hc')
+      have hcc' : c = c' := by omega
+      subst hcc'
+      obtain rfl := map_encodeSmall_inj wl wl' (WordsAt.functional (by simp [hl]) ws1 ws1')
+      rfl
+    | extPid hd' => exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | extPort hd' => exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+  | @extPid m c id iw hd ml hm il hi ri cl hc =>
+    cases e' with
+    | ref2 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | ref4 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | resource hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extRef _ n5 hd' => exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | @extPid m' c' id' iw' hd' ml' hm' il' hi' ri' cl' hc' =>
+      obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
+      have hcc := small_word_inj ⟨by omega, by omega⟩ ⟨by omega, by omega⟩ (some_eq_of hc hc')
+      have hcc' : c = c' := by omega
+      subst hcc'
+      obtain rfl := some_eq_of hi hi'
+      obtain rfl := legacy_int_functional ri ri'
+      rfl
+    | extPort hd' => exact absurd (some_eq_of hd hd') (by decide)
+  | @extPort m c id iw hd ml hm il hi ri cl hc =>
+    cases e' with
+    | ref2 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | ref4 hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | resource hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | extRef _ n5 hd' => exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+    | extPid hd' => exact absurd (some_eq_of hd hd') (by decide)
+    | @extPort m' c' id' iw' hd' ml' hm' il' hi' ri' cl' hc' =>
+      obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
+      have hcc := small_word_inj ⟨by omega, by omega⟩ ⟨by omega, by omega⟩ (some_eq_of hc hc')
+      have hcc' : c = c' := by omega
+      subst hcc'
+      obtain rfl := some_eq_of hi hi'
+      obtain rfl := legacy_int_functional ri ri'
+      rfl
+
 mutual
 theorem FullRepr.functional' {h : HeapView} :
     ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
@@ -570,63 +691,76 @@ theorem FullRepr.functional' {h : HeapView} :
       (hdr_export_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
         (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha)
 
-  -- A local reference: its header is no other boxed header, its tag no cons tag.
-  | _, _, _, _, .ref al lt _ il hi _, .ref al' lt' _ il' hi' _, e => by
+  -- A boxed pid, port or reference: its header is no other boxed header, its tag no cons tag.
+  | _, _, _, _, .entity al lt r, .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    obtain rfl := uint64_ofNat_inj il il' (some_eq_of hi hi')
-    rfl
-  | _, _, _, _, .ref al lt hd .., .tuple al' lt' ln' hd' _, e => by
+    exact r.functional r'
+  | _, _, _, _, .entity al lt r, .tuple al' lt' ln' hd' _, e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) ln')
-  | _, _, _, _, .tuple al lt ln hd _, .ref al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha ln')
+  | _, _, _, _, .tuple al lt ln hd _, .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) ln)
-  | _, _, _, _, .ref al lt hd .., .closure al' lt' ln' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd'⟩ := r'.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha ln)
+  | _, _, _, _, .entity al lt r, .closure al' lt' ln' hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
-  | _, _, _, _, .closure al lt ln hd .., .ref al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
-  | _, _, _, _, .ref al lt hd .., .exportFun al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd'⟩ := r'.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by omega))
+  | _, _, _, _, .entity al lt r, .exportFun al' lt' hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
-  | _, _, _, _, .exportFun al lt hd .., .ref al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by decide))
+  | _, _, _, _, .exportFun al lt hd .., .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
-  | _, _, _, _, .ref al lt hd .., .binary al' lt' b, e => by
+    obtain ⟨st, ar, hs, ha, hd'⟩ := r'.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by decide))
+  | _, _, _, _, .entity al lt r, .binary al' lt' b, e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
     exact absurd (some_eq_of hd hd')
-      (hdr_sub_ne (by rcases hs with rfl | rfl <;> decide) (by decide)
-        (by rcases hs with rfl | rfl <;> decide) (by decide) ha)
-  | _, _, _, _, .binary al lt b, .ref al' lt' hd .., e => by
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> rcases hs' with rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs' with rfl | rfl <;> decide) ha ha')
+  | _, _, _, _, .binary al lt b, .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    obtain ⟨st, ar, hs, ha, hd⟩ := r'.hdr
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
     exact absurd (some_eq_of hd hd')
-      (hdr_sub_ne (by rcases hs with rfl | rfl <;> decide) (by decide)
-        (by rcases hs with rfl | rfl <;> decide) (by decide) ha)
-  | _, _, _, _, .ref al lt hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> rcases hs' with rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs' with rfl | rfl <;> decide) ha ha')
+  | _, _, _, _, .entity al lt r, .subBinary al' lt' _ _ _ _ hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
-  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .ref al' lt' hd .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by decide))
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .entity al' lt' r, e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
-  | _, _, _, _, .ref al lt .., .cons al' lt' .., e =>
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by decide) ha (by decide))
+  | _, _, _, _, .entity al lt .., .cons al' lt' .., e =>
     absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
-  | _, _, _, _, .cons al lt .., .ref al' lt' .., e =>
+  | _, _, _, _, .cons al lt .., .entity al' lt' .., e =>
     absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
-  | _, _, _, _, .legacy r _, .ref al lt hd .., e => by
+  | _, _, _, _, .legacy r _, .entity al lt r', e => by
     obtain ⟨o, ro, -⟩ := r
-    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    obtain ⟨st', ar', hs', ha', hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    obtain ⟨st, ar, hs, ha, hd⟩ := r'.hdr
     exact absurd (some_eq_of hd hd')
-      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide)
-        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide) ha)
-  | _, _, _, _, .ref al lt hd .., .legacy r _, e => by
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;>
+          rcases hs' with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs' with rfl | rfl | rfl | rfl <;> decide) ha ha')
+  | _, _, _, _, .entity al lt r', .legacy r _, e => by
     obtain ⟨o, ro, -⟩ := r
-    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    obtain ⟨st', ar', hs', ha', hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    obtain ⟨st, ar, hs, ha, hd⟩ := r'.hdr
     exact absurd (some_eq_of hd hd')
-      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide)
-        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide) ha)
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;>
+          rcases hs' with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs' with rfl | rfl | rfl | rfl <;> decide) ha ha')
 
   -- A local port: an immediate with sub-tag `0x07`, no pointer and no legacy encoding.
   | _, _, _, _, .port (n := a) ha, .port (n := b) hb, e => by
@@ -652,9 +786,9 @@ theorem FullRepr.functional' {h : HeapView} :
   | _, _, _, _, .closure al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .port hn, .exportFun al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .exportFun al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
-  | _, _, _, _, .port hn, .ref al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
-  | _, _, _, _, .ref al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
-  -- Export funs, references and ports against maps.
+  | _, _, _, _, .port hn, .entity al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
+  | _, _, _, _, .entity al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
+  -- Export funs, entities and ports against maps.
   | _, _, _, _, .exportFun al lt hd .., .flatMap al' lt' ln kl vl hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
@@ -667,18 +801,22 @@ theorem FullRepr.functional' {h : HeapView} :
   | _, _, _, _, .hamtMap al lt bm cl el hd .., .exportFun al' lt' hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
-  | _, _, _, _, .ref al lt hd .., .flatMap al' lt' ln kl vl hd' .., e => by
+  | _, _, _, _, .entity al lt r, .flatMap al' lt' ln kl vl hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
-  | _, _, _, _, .flatMap al lt ln kl vl hd .., .ref al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
-  | _, _, _, _, .ref al lt hd .., .hamtMap al' lt' bm cl el hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd'⟩ := r'.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .entity al lt r, .hamtMap al' lt' bm cl el hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
-  | _, _, _, _, .hamtMap al lt bm cl el hd .., .ref al' lt' hd' .., e => by
+    obtain ⟨st, ar, hs, ha, hd⟩ := r.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .entity al' lt' r', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
-    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+    obtain ⟨st, ar, hs, ha, hd'⟩ := r'.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by rcases hs with rfl | rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
   | _, _, _, _, .port hn, .flatMap al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .flatMap al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .port hn, .hamtMap al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
@@ -760,13 +898,14 @@ theorem FullRepr.functional {h : HeapView} {w : BitVec 64} {v v' : FullVal}
 /-! ## The extension is conservative -/
 
 mutual
-/-- No bitstring, closure, reference, port or map anywhere in the value (inside its cons cells and
+/-- No bitstring, closure, reference, port, external pid or map anywhere in the value (inside its cons cells and
 tuples included): the values with a legacy encoding (`RefinesVal` has no map constructor). -/
 def binFree : FullVal → Bool
   | .bitstring _ => false
   | .fn _ _ => false
   | .ref _ => false
   | .port _ => false
+  | .pid e => e.node == 0
   | .cons hd tl => binFree hd && binFree tl
   | .tuple es => binFreeL es
   | .map _ => false
@@ -789,7 +928,7 @@ theorem FullRepr.toLegacy {h : HeapView} :
   | _, _, .flatMap .., hb => by simp [binFree] at hb
   | _, _, .hamtMap .., hb => by simp [binFree] at hb
   | _, _, .exportFun .., hb => by simp [binFree] at hb
-  | _, _, .ref .., hb => by simp [binFree] at hb
+  | _, _, .entity _ _ r, hb => by cases r <;> simp [binFree, extNode] at hb
   | _, _, .port .., hb => by simp [binFree] at hb
   | _, _, .cons al lt hh ht rh rt, hb => by
     simp only [binFree, Bool.and_eq_true] at hb
@@ -869,7 +1008,7 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
-  | ref al lt =>
+  | entity al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega

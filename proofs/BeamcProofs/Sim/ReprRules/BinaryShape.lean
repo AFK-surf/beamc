@@ -75,6 +75,7 @@ theorem bitstring_cases {h : HeapView} {w : BitVec 64} {s : BitSlice}
   | binary al lt b => exact .inl ⟨_, al, lt, bv_ptr_toNat al lt (by decide), b⟩
   | subBinary al lt _ _ hsz hoff h0 h8 h16 _ _ hext =>
     exact .inr ⟨_, _, _, _, al, lt, bv_ptr_toNat al lt (by decide), hsz, hoff, h0, h8, h16, hext⟩
+  | entity _ _ e => cases e
 
 /-- The subtag a boxed representation's header carries, with the value's kind. -/
 theorem boxed_st {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v)
@@ -92,12 +93,15 @@ theorem boxed_st {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   · rw [hh] at hd'
     cases hd'
     have hst : st < 64 ∧ st &&& 60 = st := by
-      rcases kind with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩
+      rcases kind with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨rfl, _⟩ | ⟨hs, _⟩ |
+        ⟨rfl, _⟩ | ⟨rfl, _⟩
       · decide
       · decide
       · rcases hs with rfl | rfl <;> decide
       · rcases hs with rfl | rfl | rfl <;> decide
       · rcases hs with rfl | rfl <;> decide
+      · decide
+      · rcases hs with rfl | rfl | rfl <;> decide
       · decide
       · decide
     have := (hdr_iff hh hst.1 har hst.2 ((makeHeader st ar).toNat &&& 60)).1 ⟨_, hh, rfl⟩
@@ -134,9 +138,10 @@ theorem binary_refc {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h
     (hs : hd.toNat &&& 60 = hdrRefcBin) : ∃ s, v = .bitstring s ∧ s.bits.length % 8 = 0 := by
   have kind := boxed_st r hb hh
   rw [hs] at kind
-  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩
+  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ |
+    ⟨e, _⟩
   all_goals try simp [hdrRefcBin, hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrFun, hdrExport,
-    hdrMap, hdrRef] at e
+    hdrMap, hdrRef, hdrResourceBin, hdrExtRef, hdrExtPid, hdrExtPort] at e
   · refine ⟨s, rfl, ?_⟩
     rcases bitstring_cases r with ⟨p, _, _, hw, b⟩ | ⟨p, _, _, _, _, _, hw, _, _, h0, _, _, _⟩
     · cases b with
@@ -154,9 +159,10 @@ theorem binary_heap {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h
     ∃ s, v = .bitstring s ∧ h.stable (w.toNat + 6) = some (UInt64.ofNat s.bits.length) := by
   have kind := boxed_st r hb hh
   rw [hs] at kind
-  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩
+  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ |
+    ⟨e, _⟩
   all_goals try simp [hdrHeapBin, hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrFun, hdrExport,
-    hdrMap, hdrRef] at e
+    hdrMap, hdrRef, hdrResourceBin, hdrExtRef, hdrExtPid, hdrExtPort] at e
   · refine ⟨s, rfl, ?_⟩
     rcases bitstring_cases r with ⟨p, _, _, hw, b⟩ | ⟨p, _, _, _, _, _, hw, _, _, h0, _, _, _⟩
     · cases b with
@@ -180,9 +186,10 @@ theorem binary_sub {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h 
       h.stable (w.toNat + 6) = some (UInt64.ofNat s.bits.length) := by
   have kind := boxed_st r hb hh
   rw [hs] at kind
-  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩
+  rcases kind with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, s, rfl⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ |
+    ⟨e, _⟩
   all_goals try simp [hdrSubBin, hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrFun, hdrExport,
-    hdrMap, hdrRef] at e
+    hdrMap, hdrRef, hdrResourceBin, hdrExtRef, hdrExtPid, hdrExtPort] at e
   · refine ⟨s, rfl, ?_⟩
     rcases bitstring_cases r with ⟨p, _, _, hw, b⟩ |
       ⟨p, size, off, root, _, _, hw, hsz, hoff, _, h8, h16, hext⟩
@@ -209,7 +216,7 @@ theorem binary_other {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
     (s : BitSlice) : v ≠ .bitstring s := by
   rintro rfl
   rcases boxed_st r hb hh with ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨e, _⟩ | ⟨_, _, _, e⟩ |
-    ⟨_, _, e⟩ | ⟨_, _, e⟩
+    ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩
   all_goals try (cases e; done)
   · rcases e with e | e | e
     · exact hs.1 e

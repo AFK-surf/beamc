@@ -44,6 +44,14 @@ private def atoms (names : List String) (a b : Nat) : Option Ordering :=
   if a = b then some .eq else do
     return compare (← names[a]?) (← names[b]?)
 
+/-- The nodes of two entities: `0` is this node, `m + 1` the node atom `m` (`Sim/FullRepr.lean`
+`extNode`). Two other nodes compare by name; this node's name is not part of the value, so this
+node against another is left undefined. -/
+private def nodes (names : List String) : Nat → Nat → Option Ordering
+  | 0, 0 => some .eq
+  | a + 1, b + 1 => atoms names a b
+  | _, _ => none
+
 private def compareWithFuel (names : List String) : Nat → FullVal → FullVal → Option Ordering
   | 0, _, _ => none
   | n + 1, lhs, rhs => do
@@ -57,12 +65,13 @@ private def compareWithFuel (names : List String) : Nat → FullVal → FullVal 
       | .int a, .floatBits b => return compare (a * 2 ^ 1074) (← scaledFloat b)
       | .floatBits a, .int b => return compare (← scaledFloat a) (b * 2 ^ 1074)
       | .atom a, .atom b => atoms names a b
+      -- beamrt `term.rs` `cmp_ident` (OTP `utils.c`): pids by serial, number, node, creation;
+      -- ports by node, creation, number.
       | .pid a, .pid b =>
-        thenCompare (← atoms names a.node b.node) fun _ =>
-          some ((compare a.serial b.serial).then ((compare a.id b.id).then
-            (compare a.creation b.creation)))
+        thenCompare ((compare a.serial b.serial).then (compare a.id b.id)) fun _ => do
+          thenCompare (← nodes names a.node b.node) fun _ => some (compare a.creation b.creation)
       | .port a, .port b =>
-        thenCompare (← atoms names a.node b.node) fun _ =>
+        thenCompare (← nodes names a.node b.node) fun _ =>
           some ((compare a.creation b.creation).then (compare a.id b.id))
       | .cons head tail, .cons head' tail' =>
         thenCompare (← recur head head') fun _ => recur tail tail'
@@ -143,6 +152,12 @@ private theorem atoms_self (names : List String) (a : Nat) (o : Ordering) (h : a
     o = .eq := by
   unfold atoms at h; simp at h; exact h.symm
 
+private theorem nodes_self (names : List String) (a : Nat) (o : Ordering)
+    (h : nodes names a a = some o) : o = .eq := by
+  cases a with
+  | zero => unfold nodes at h; simp at h; exact h.symm
+  | succ a => unfold nodes at h; exact atoms_self names a o h
+
 private theorem bind_then {x : Option Ordering} {rest : Unit → Option Ordering} {o : Ordering}
     (h : (x.bind fun d => thenCompare d rest) = some o) (hx : ∀ o, x = some o → o = .eq)
     (hr : ∀ o, rest () = some o → o = .eq) : o = .eq := by
@@ -162,7 +177,16 @@ private theorem compareWithFuel_self (names : List String) :
       simp only [hr, Option.bind_eq_bind, Option.bind_some] at h
       refine thenCompare_eq h (by simp) fun o' h' => ?_
       clear h
-      cases v <;> simp at h'
+      cases v
+      case pid i =>
+        dsimp only at h'
+        refine thenCompare_eq h' (by simp [Ordering.then]) fun o h => ?_
+        cases hn : nodes names i.node i.node with
+        | none => simp [hn] at h
+        | some d =>
+          obtain rfl := nodes_self names _ d hn
+          simp [hn, thenCompare] at h <;> (cases h; rfl)
+      all_goals simp at h'
       case int => exact h'.symm
       case nil => exact h'.symm
       case floatBits bits =>
@@ -173,8 +197,7 @@ private theorem compareWithFuel_self (names : List String) :
       case tuple es => exact thenCompare_eq h' rfl (fun o h => lex_self es (fun a _ => ih a) o h)
       case bitstring s =>
         exact lex_self s.bits (fun a _ o h => by simp at h; exact h.symm) o' h'
-      case pid i => exact bind_then h' (atoms_self names _) (fun o h => by simp at h; exact h.symm)
-      case port i => exact bind_then h' (atoms_self names _) (fun o h => by simp at h; exact h.symm)
+      case port i => exact bind_then h' (nodes_self names _) (fun o h => by simp at h; exact h.symm)
       case record m nm vis fs =>
         exact bind_then h' (atoms_self names m) fun o h =>
           bind_then h (atoms_self names nm) fun o h =>

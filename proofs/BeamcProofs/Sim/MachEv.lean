@@ -1333,6 +1333,7 @@ theorem FullRepr.local_arity_lt {h : HeapView} {w : BitVec 64} {m index arity : 
     obtain ⟨old, -, hof⟩ := hl
     cases old <;> simp [FullVal.ofVal] at hof
   | closure _ _ _ _ _ _ _ _ ha => exact ha
+  | entity _ _ e => cases e
 
 /-- **`pre` is no stronger than `holds`' domain**: every state with a successor meets it. -/
 theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}

@@ -55,6 +55,11 @@ pub struct ResourceHdr {
 pub const HDR_SIZE: usize = core::mem::size_of::<ResourceHdr>();
 const _: () = assert!(HDR_SIZE.is_multiple_of(16));
 const _: () = assert!(core::mem::offset_of!(ResourceHdr, offheap) == 0);
+// `ref_id` is the identity of a resource term (`term.rs` `resource_ref_words`); the proofs, which
+// model the 64-bit native targets, read it at this offset of the header (`FullRepr`
+// `resourceRefIdOffset`, `proofs/BeamcProofs/Sim/FullRepr.lean`). Wasm32's pointers are 4 bytes.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::offset_of!(ResourceHdr, ref_id) == 40);
 
 struct Registry {
     types: HashMap<(String, String), usize>,

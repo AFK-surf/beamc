@@ -77,7 +77,7 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
+  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows > "$out/check.txt" || status=$?
 cat "$out/check.txt"
 # C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
 if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
@@ -108,6 +108,10 @@ fi
 # C9 must have decoded a reference and a port result (U-RT-REF-PORT): none is a probe failure
 if grep -q "C9 ref/port not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 decoded no reference or no port result (probe error)"
+  exit 2
+fi
+if grep -q "C9 entity kinds not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C9 decoded no result of some EntityAt layout (probe error)"
   exit 2
 fi
 # C26 must have checked dynamic MFA calls (sfrows' mfa_rows): none is a probe failure

@@ -866,6 +866,7 @@ theorem fullRepr_int_small {h : HeapView} {w : BitVec 64} {n : Int}
       simp [UInt64.toNat_ofNat, Nat.mod_eq_of_lt w.isLt]
     case bignum nf _ _ _ _ =>
       subst hof; exact absurd hn nf
+  | entity _ _ e => cases e
 
 /-! ### The `UNBOX_I64` row -/
 
@@ -1224,7 +1225,7 @@ theorem fullRepr_tag15 {h : HeapView} {w : BitVec 64} {v : FullVal}
   | flatMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | hamtMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | exportFun h8 hlt _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
-  | ref h8 hlt _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
+  | entity h8 hlt _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | port hn => simp only [BitVec.toNat_ofNat] at ht; omega
 
 /-- The operands of a term add / sub have term lanes (`TypedOps`, `denoteTyped`). -/

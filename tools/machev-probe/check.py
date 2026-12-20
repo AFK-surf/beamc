@@ -1034,6 +1034,9 @@ def main():
     # and refc binaries, `subBinary` sub-binaries over them. Any other kind (maps, funs, other
     # headers or immediates) no constructor covers.
     fr = rows.get("fullRepr")
+    # probe.py kinds of boxed pids, ports and references -> their EntityAt constructor
+    ENTITY_KINDS = {"ref": "ref2", "ref4": "ref4", "resource": "resource", "extref": "extRef",
+                    "extpid": "extPid", "extport": "extPort"}
     def fr_allows(kind, nested, kinds):
         frc, rvc = set(fr["fullRepr"]), set(fr["refinesVal"])
         legacy_leaf = kind in rvc - {"cons", "tuple"} and "legacy" in frc
@@ -1047,8 +1050,10 @@ def main():
             ok = "closure" in frc
         elif kind == "export":
             ok = "exportFun" in frc
-        elif kind == "ref":
-            ok = "ref" in frc
+        elif kind in ENTITY_KINDS:
+            # FullRepr.entity with the EntityAt layout (RowExport.lean `entityAt`); before it, `ref`
+            # covered the two-word layout only
+            ok = ("entity" in frc and ENTITY_KINDS[kind] in fr.get("entityAt", [])) or (kind == "ref" and "ref" in frc)
         elif kind == "port":
             ok = "port" in frc
         elif kind in ("flatmap", "hamtmap"):
@@ -1060,7 +1065,7 @@ def main():
             return legacy_leaf
         if not ok:
             return False
-        if kind in ("heapbin", "refcbin", "subbin", "fun", "export", "ref", "port") and nested:
+        if kind in ("heapbin", "refcbin", "subbin", "fun", "export", "port") + tuple(ENTITY_KINDS) and nested:
             # a binary inside a cell: only when cells are FullRepr's own constructors
             return "cons" in frc and "tuple" in frc
         return True
@@ -1315,8 +1320,8 @@ def main():
                 else:
                     bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
                     # U-RT-REF-PORT: results holding a two-word reference / a local port that
-                    # FullRepr.ref / FullRepr.port accepted (a `ref?` of another size is `bad`)
-                    for kind in ("ref", "port"):
+                    # FullRepr.entity / FullRepr.port accepted (a `ref?` / `*?` shape is `bad`)
+                    for kind in ("ref", "port") + tuple(k for k in ENTITY_KINDS if k != "ref"):
                         if not bad and any(k[0] == kind for k in d["kinds"]):
                             stats[(e["callee"], "c9-" + kind)] += 1
                     if bad:
@@ -1516,11 +1521,23 @@ def main():
         n_ref = sum(v for k, v in stats.items() if k[1] == "c9-ref")
         n_port = sum(v for k, v in stats.items() if k[1] == "c9-port")
         print("- C9 ref / port results decoded and accepted: ref %d, port %d" % (n_ref, n_port))
+        print("- C9 other entity results accepted: " + ", ".join("%s %d" % (k, sum(v for kk, v in stats.items() if kk[1] == "c9-" + k))
+                                                         for k in ENTITY_KINDS if k != "ref"))
         # the collection half: a reference a collection moved, its words compared (C21)
         n_ref_gc = sum(v for k, v in stats.items() if k[1] == "c21-ref-moved")
         print("- C21 roots holding a two-word reference moved by a collection, compared on its words: %d" % n_ref_gc)
-        if ("ref" in fr["fullRepr"] and not (n_ref and n_ref_gc)) or ("port" in fr["fullRepr"] and not n_port):
+        has_ref = "ref" in fr["fullRepr"] or ("entity" in fr["fullRepr"] and "ref2" in fr.get("entityAt", []))
+        if (has_ref and not (n_ref and n_ref_gc)) or ("port" in fr["fullRepr"] and not n_port):
             print("C9 ref/port not observed: probe error")
+        # FULLREPR entities (`--entity-rows`, run.sh's sfrows workload only: a real boot such as
+        # hello88 builds no four-word or external identities): every EntityAt layout the
+        # constructors cover must be decoded and accepted at least once (sfrows:entity_rows/0);
+        # none is a probe failure, never an empty green
+        if "--entity-rows" in sys.argv and "entity" in fr["fullRepr"]:
+            missing = [k for k, c in ENTITY_KINDS.items() if k != "ref" and c in fr.get("entityAt", [])
+                       and not sum(v for kk, v in stats.items() if kk[1] == "c9-" + k)]
+            if missing:
+                print("C9 entity kinds not observed: probe error (%s)" % ", ".join(missing))
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:

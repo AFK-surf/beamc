@@ -1000,7 +1000,7 @@ theorem immStable_of {w : BitVec 64} (h3 : w.toNat % 4 = 3) : ImmStable w := by
   | exportFun al lt =>
     exfalso
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h3; omega
-  | ref al lt =>
+  | entity al lt =>
     exfalso
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h3; omega
   | port hn => exact .port hn

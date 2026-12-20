@@ -15,9 +15,10 @@ word is boxed and the header word at `w - 2` has one of the subtags (`HDR_SUBTAG
 defined on `v` its value is exactly that. Every `FullRepr` word is in one of the classes of
 `classify`: a small (`w % 16 = 15`), an atom (`id·64 + 11`), `[]` (`27`), a local pid
 (`n·64 + 3`), a cons pointer (`w % 4 = 1`), or a boxed pointer (`w % 4 = 2`) to a tuple, float,
-bignum, (sub-)binary, fun (`closure`, `exportFun`), local reference (`ref`) or map (`flatMap` /
-`hamtMap`) header, or a local port (`n·64 + 7`). Shapes `FullRepr` does not represent (native
-records, remote pids, external ports and references) have no word, so both sides are false for them; the boolean
+bignum, (sub-)binary, fun (`closure`, `exportFun`), reference (local, resource or external),
+external pid or port (`entity`) or map (`flatMap` / `hamtMap`) header, or a local port
+(`n·64 + 7`). Shapes `FullRepr` does not represent (native records) have no word, so both sides
+are false for them; the boolean
 test (code 15) reads `false` / `true` as atoms `0` / `1` (`atomFalse`, `atomTrue`;
 `abi::ATOM_FALSE = 0`), with no atom-table premise.
 
@@ -127,7 +128,8 @@ def BoxedKind (st : Nat) (v : FullVal) : Prop :=
     ((st = hdrBignumPos ∨ st = hdrBignumNeg) ∧ ∃ n, v = .int n) ∨
     ((st = hdrRefcBin ∨ st = hdrHeapBin ∨ st = hdrSubBin) ∧ ∃ s, v = .bitstring s) ∨
     ((st = hdrFun ∨ st = hdrExport) ∧ ∃ fr env, v = .fn fr env) ∨ (st = hdrMap ∧ ∃ es, v = .map es) ∨
-    (st = hdrRef ∧ ∃ e, v = .ref e)
+    ((st = hdrRef ∨ st = hdrResourceBin ∨ st = hdrExtRef) ∧ ∃ e, v = .ref e) ∨
+    (st = hdrExtPid ∧ ∃ e, v = .pid e) ∨ (st = hdrExtPort ∧ ∃ e, v = .port e)
 
 /-- **The classes of a represented word.** -/
 theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) :
@@ -213,11 +215,21 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrExport, 3, by decide, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
     · exact .inr (.inr (.inr (.inr (.inl ⟨.inr rfl, _, [], rfl⟩))))
-  | @ref p id owner al lt hd _ _ _ =>
+  | @entity p v al lt r =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrRef, 2, by decide, ?_, ?_⟩)))))
-    · rw [sub2_toNat hp]; exact hd
-    · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩)))))
+    have kind : ∃ st ar, ar < 2 ^ 58 ∧ h.stable p = some (makeHeader st ar) ∧ BoxedKind st v := by
+      cases r with
+      | ref2 hd => exact ⟨_, _, by decide, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, _, rfl⟩))))))⟩
+      | ref4 hd => exact ⟨_, _, by decide, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, _, rfl⟩))))))⟩
+      | resource hd =>
+        exact ⟨_, _, by decide, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inl rfl), _, rfl⟩))))))⟩
+      | extRef _ n5 hd =>
+        exact ⟨_, _, by omega, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inr rfl), _, rfl⟩))))))⟩
+      | extPid hd => exact ⟨_, _, by decide, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, _, rfl⟩)))))))⟩
+      | extPort hd => exact ⟨_, _, by decide, hd, .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩)))))))⟩
+    obtain ⟨st, ar, har, hd, k⟩ := kind
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, st, ar, har, ?_, k⟩)))))
+    rw [sub2_toNat hp]; exact hd
   | @port n hn =>
     exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, n, hn, rfl, by rw [BitVec.toNat_ofNat]; omega⟩)))))
 
@@ -339,7 +351,7 @@ local macro "type_rows" : tactic => `(tactic| (
   subst ht <;>
   simp [land3, land15, land63, landMax _ wlt, not64_iff _ wlt, atomTrue, atomFalse,
     hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrRefcBin, hdrHeapBin, hdrSubBin, hdrFun, hdrMap,
-    hdrExport, hdrRef] <;>
+    hdrExport, hdrRef, hdrResourceBin, hdrExtRef, hdrExtPid, hdrExtPort] <;>
   first | omega | (constructor <;> intro <;> omega)))
 
 /-- **`W_TYPE_SET` on a represented word** (B3's statement; codes `type_shape` answers). -/
@@ -363,7 +375,7 @@ theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {su
   -- boxed: the header subtag decides
   · generalize (w - 2#64).toNat = q at hd ⊢
     rcases kind with ⟨rfl, es, rfl⟩ | ⟨rfl, bb, rfl⟩ | ⟨hst, nn, rfl⟩ | ⟨hst, ss, rfl⟩ |
-      ⟨hst, fr, env, rfl⟩ | ⟨rfl, ms, rfl⟩ | ⟨rfl, e, rfl⟩
+      ⟨hst, fr, env, rfl⟩ | ⟨rfl, ms, rfl⟩ | ⟨hst, e, rfl⟩ | ⟨rfl, e, rfl⟩ | ⟨rfl, e, rfl⟩
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rcases hst with rfl | rfl <;>
@@ -371,6 +383,9 @@ theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {su
     · rcases hst with rfl | rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
     · rcases hst with rfl | rfl <;>
+        (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
+    · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
+    · rcases hst with rfl | rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows

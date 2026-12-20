@@ -194,6 +194,7 @@ theorem FullRepr.tuple_fields {h : HeapView} {w : BitVec 64} {vs : List FullVal}
   | tuple al lt _ hd els =>
     obtain ⟨ws, hws, rws⟩ := FullReprElems.wordsAt els
     exact ⟨_, ws, al, lt, bv_ptr_toNat al lt (by decide), rws.length_eq, hd, hws, rws⟩
+  | entity _ _ e => cases e
 
 /-- **Reading a cons cell.** A word representing a cons is the list pointer `p + 1` to an
 8-aligned cell whose two words represent the head and the tail (`ConsHead` / `ConsTail`). -/
@@ -205,6 +206,7 @@ theorem FullRepr.cons_cells {h : HeapView} {w : BitVec 64} {hv tv : FullVal}
   | legacy _ hc => simp [isCell] at hc
   | cons al lt hh ht rh rt =>
     exact ⟨_, _, _, al, lt, bv_ptr_toNat al lt (by decide), ⟨hh, ht, trivial⟩, rh, rt⟩
+  | entity _ _ e => cases e
 
 namespace MachEv
 

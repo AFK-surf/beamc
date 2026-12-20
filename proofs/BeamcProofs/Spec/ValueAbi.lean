@@ -105,10 +105,22 @@ theorem value_headers_match_abi :
     hdrHeapBin, hdrMap]
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- The local-reference header subtag `FullRepr.ref` uses is the extracted `HDR_REF`. -/
+/-- The local-reference header subtag `EntityAt.ref2` / `ref4` use is the extracted `HDR_REF`. -/
 theorem ref_header_matches_abi : abi.HDR_REF = ok ⟨BitVec.ofNat 64 hdrRef⟩ := by
   simp only [abi.HDR_REF, hdrRef]
   rfl
+
+/-- The header subtags of the other identities `FullRepr.entity` reads (resources, external pids,
+ports and references) are the extracted `HDR_RESOURCE_BIN` / `HDR_EXT_PID` / `HDR_EXT_PORT` /
+`HDR_EXT_REF`. -/
+theorem entity_headers_match_abi :
+    abi.HDR_RESOURCE_BIN = ok ⟨BitVec.ofNat 64 hdrResourceBin⟩ ∧
+    abi.HDR_EXT_PID = ok ⟨BitVec.ofNat 64 hdrExtPid⟩ ∧
+    abi.HDR_EXT_PORT = ok ⟨BitVec.ofNat 64 hdrExtPort⟩ ∧
+    abi.HDR_EXT_REF = ok ⟨BitVec.ofNat 64 hdrExtRef⟩ := by
+  simp only [abi.HDR_RESOURCE_BIN, abi.HDR_EXT_PID, abi.HDR_EXT_PORT, abi.HDR_EXT_REF,
+    hdrResourceBin, hdrExtPid, hdrExtPort, hdrExtRef]
+  refine ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `encodePort n = (n << IMMED2_SHIFT) | TAG_PORT` (`Eterm::from_port`): the port tag `FullRepr.port`
 uses is the extracted `TAG_PORT`. -/

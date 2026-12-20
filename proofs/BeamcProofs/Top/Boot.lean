@@ -95,7 +95,7 @@ theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) (np : ∀ e, v
   | flatMap _ _ _ _ _ hd => simp at hd
   | hamtMap _ _ _ _ _ hd => simp at hd
   | exportFun _ _ hd => simp at hd
-  | ref _ _ hd => simp at hd
+  | entity _ _ r => cases r <;> simp_all
   | port _ => exact absurd rfl (np _)
   | legacy r _ =>
     obtain ⟨old, r, rfl⟩ := r
