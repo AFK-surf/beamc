@@ -377,9 +377,12 @@ private theorem af_pair {a b : FullVal} (ha : a.ApplyFree names) (hb : b.ApplyFr
   · exact ha
   · exact hb
 
-theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
-    (args : List FullVal) (ha : ∀ a ∈ args, a.ApplyFree names) :
-    Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args) := by
+private theorem unwrapApply_applyFree_aux (runtime : Runtime World) :
+    ∀ (n : Nat) (modAtom funAtom : Nat) (args : List FullVal), sizeOf args < n →
+      (∀ a ∈ args, a.ApplyFree names) →
+      Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args)
+  | 0, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
+  | n + 1, modAtom, funAtom, args, hn, ha => by
   rw [unwrapApply.eq_def]
   split
   · split
@@ -390,7 +393,10 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
         have hxs' := properList_applyFree argsVal hav hxs
         split
         · split
-          · exact unwrapped_after (unwrapApply_applyFree runtime _ _ xs hxs') _ _
+          · exact unwrapped_after (unwrapApply_applyFree_aux runtime n _ _ xs (by
+              have := FullVal.properList?_sizeOf _ _ hxs
+              simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
+              omega) hxs') _ _
           · split
             · exact ⟨.atom _, .nil⟩
             · exact ⟨.atom _, .nil⟩
@@ -409,7 +415,10 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
         split
         · split
           · split
-            · exact unwrapped_after (unwrapApply_applyFree runtime _ _ xs hxs') _ _
+            · exact unwrapped_after (unwrapApply_applyFree_aux runtime n _ _ xs (by
+              have := FullVal.properList?_sizeOf _ _ hxs
+              simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
+              omega) hxs') _ _
             · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
           · rename_i m index arity captures
             cases hfv with
@@ -426,12 +435,10 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
         · exact ⟨.atom _, .nil⟩
     · exact ha
   · exact ha
-termination_by sizeOf args
-decreasing_by
-  all_goals
-    have := FullVal.properList?_sizeOf _ _ ‹_›
-    simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec]
-    omega
+theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
+    (args : List FullVal) (ha : ∀ a ∈ args, a.ApplyFree names) :
+    Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args) :=
+  unwrapApply_applyFree_aux runtime _ modAtom funAtom args (Nat.lt_succ_self _) ha
 
 theorem invokeResolved_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
     (exports : Exports) {s : State World} (h : State.ApplyFree names s) (m f : Nat)
@@ -562,22 +569,24 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
     {s : State World} (h : State.ApplyFree names s) (resume : Nat) {timeout : FullVal}
     (ht : timeout.ApplyFree names) : StepApplyFree names (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
-  split
-  · exact raise_applyFree h ⟨af_pair (.atom _) ht, .nil⟩
-  · split
-    · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
-    · generalize hw : runtime.wait s.process.world s.process.pid _ = r
-      obtain ⟨outcome, world⟩ := r
-      dsimp only
-      cases outcome with
-      | arrived msgs =>
-        apply step_prepend
-        apply jump_applyFree
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr _ _ _ _ _ hw)⟩
-      | timedOut =>
-        split
-        · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
-        · exact h
-      | blocked => exact h
+  cases hto : timeoutValue runtime timeout with
+  | none => exact raise_applyFree h ⟨af_pair (.atom _) ht, .nil⟩
+  | some duration =>
+    dsimp only
+    by_cases h0 : duration = some 0
+    · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
+    · rw [if_neg h0]
+      cases hw : runtime.wait s.process.world s.process.pid duration with
+      | mk outcome world =>
+        dsimp only
+        cases outcome with
+        | arrived msgs =>
+          exact step_prepend (jump_applyFree ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2
+            (harr _ _ _ _ _ hw)⟩ runtime resume) _
+        | timedOut =>
+          by_cases hd : duration.isSome = true
+          · rw [if_pos hd]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
+          · rw [if_neg hd]; exact h
+        | blocked => exact h
 
 end BeamcProofs.Sim.ApplyFree
