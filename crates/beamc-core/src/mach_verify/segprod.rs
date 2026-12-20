@@ -865,7 +865,38 @@ fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp:
     roots
 }
 
-/// The immediate the last `MovRI` before op `pos` (in the same straight-line run) put in `r`.
+/// Looking back from a call for the op that set `r`: may `op` write `r`, or end the straight-line
+/// run? Fail-closed: only the ops known to leave every general register alone (`Store`, the
+/// compares, `Jcc`) and the single-destination ops whose `dst` is not `r` let the look-back pass;
+/// every other op (labels, jumps, calls, frame changes, `DivRem`, `FloatNeg`'s scratch, and any op
+/// added later) stops it.
+fn may_write(op: &MachOp, r: u8) -> bool {
+    match op {
+        MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::FloatCmp { .. } | MachOp::Jcc { .. } => false,
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => *dst == r,
+        _ => true,
+    }
+}
+
+/// The immediate the last `MovRI` before op `pos` (in the same straight-line run) put in `r`;
+/// `None` when any other op that may write `r` comes first (`may_write`).
 fn const_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
     let mut out: Option<u64> = None;
     let mut done = false;
@@ -879,15 +910,11 @@ fn const_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
                     done = true;
                 }
             }
-            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
-                done = true;
-            }
-            MachOp::MovRR { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } | MachOp::LeaSym { dst, .. } => {
-                if dst == r {
+            _ => {
+                if may_write(&mf.ops[i], r) {
                     done = true;
                 }
             }
-            _ => {}
         }
     }
     out
@@ -1847,7 +1874,8 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
 
 /// The opcode and pairing key (`encode::prim_key`: opcode, then payload) of the primitive whose
 /// descriptor `PrimDesc r, local` sets `r` to on the straight line before `pos`
-/// (`PhysMachFunction::prims[local]`, coded by `encode::serialize_prim`, the one coding).
+/// (`PhysMachFunction::prims[local]`, coded by `encode::serialize_prim`, the one coding); `None`
+/// when any other op that may write `r` comes first (`may_write`).
 fn prim_desc_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<(u32, Vec<u64>)> {
     let mut out: Option<(u32, Vec<u64>)> = None;
     let mut done = false;
@@ -1863,21 +1891,18 @@ fn prim_desc_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<(u32, Ve
                     done = true;
                 }
             }
-            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
-                done = true;
-            }
-            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
-                if *dst == r {
+            op => {
+                if may_write(op, r) {
                     done = true;
                 }
             }
-            _ => {}
         }
     }
     out
 }
 
-/// The x-entry `LeaSym r, XEntry(f)` sets `r` to on the straight line before `pos`.
+/// The x-entry `LeaSym r, XEntry(f)` sets `r` to on the straight line before `pos`; `None` when
+/// any other op that may write `r` comes first (`may_write`).
 fn xentry_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u32> {
     let mut out: Option<u32> = None;
     let mut done = false;
@@ -1893,15 +1918,11 @@ fn xentry_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u32> {
                     done = true;
                 }
             }
-            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
-                done = true;
-            }
-            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
-                if *dst == r {
+            op => {
+                if may_write(op, r) {
                     done = true;
                 }
             }
-            _ => {}
         }
     }
     out
@@ -2867,6 +2888,50 @@ mod tests {
         assert!(matches!(run3(&dyn_fn(no_k)), Err(ERR_CALLRT)));
     }
 
+    /// The look-back for a call's constant (`const_before`) or x-entry (`xentry_before`) stops at
+    /// every op that may write the register, not only at the moves it lists (Fable 12-18, #1750
+    /// review): `MovRI rdx, 2; Shift rdx; CallRt MakeFun` is not `k = 2`.
+    #[test]
+    fn look_back_stops_at_every_writer() {
+        use crate::mach::ShiftOp;
+        let ri = reg_info(Target::LinuxX86_64);
+        let body = alloc::vec![
+            MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
+            MachOp::MovRI { dst: ri.args[2], imm: 2 },
+            MachOp::MovRI { dst: ri.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+        ];
+        let run3 = |m: &PhysMachFunction| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, 1, &[(3, 1)], &mfa_atoms())
+        };
+        assert!(run3(&dyn_fn(body.clone())).is_ok());
+        let writers = alloc::vec![
+            (1, MachOp::PrimDesc { dst: ri.args[1], local: 0 }),
+            (1, MachOp::Bswap { dst: ri.args[1], wide: true }),
+            (2, MachOp::Shift { op: ShiftOp::Shl, dst: ri.args[2], amt: 1 }),
+            (2, MachOp::MulOvf { dst: ri.args[2], src: ri.args[3] }),
+            (2, MachOp::SetCC { cond: Cond::Eq, dst: ri.args[2] }),
+            (2, MachOp::LoadIdx { dst: ri.args[2], base: ri.args[1], index: ri.args[3], size: 1 }),
+            (3, MachOp::RorRI { dst: ri.args[3], amt: 1 }),
+            (2, MachOp::FloatToInt { dst: ri.args[2], src: 0 }),
+            (2, MachOp::DivRem { rem: false }),
+        ];
+        for (at, w) in writers {
+            let mut b = body.clone();
+            b.insert(at, w);
+            assert!(matches!(run3(&dyn_fn(b)), Err(ERR_CALLRT)), "writer at {}", at);
+        }
+        // An op that writes no general register lets the look-back pass.
+        let mut cmp = body.clone();
+        cmp.insert(2, MachOp::CmpRI { a: ri.args[2], imm: 0 });
+        assert!(run3(&dyn_fn(cmp)).is_ok());
+        // The packed-MFA constant.
+        let mut packed = builtin_call();
+        packed.insert(1, MachOp::Shift { op: ShiftOp::Shl, dst: ri.args[1], amt: 1 });
+        assert!(matches!(run_atoms(&dyn_fn(packed)), Err(ERR_PACKED_MFA)));
+    }
+
     /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).
     #[test]
     fn resolver_rows_are_refused() {
@@ -3005,6 +3070,14 @@ mod tests {
         let mut w = m.clone();
         w.ops.insert(1, MachOp::MovRI { dst: ri.args[1], imm: 0 });
         assert_eq!(prim_desc_before(&w, 3, ri.args[1]), None);
+        // So does any other op that may write it (LOOKBACK-WRITERS: `may_write`), and one that
+        // writes no general register does not.
+        let mut sh = m.clone();
+        sh.ops.insert(1, MachOp::Bswap { dst: ri.args[1], wide: true });
+        assert_eq!(prim_desc_before(&sh, 3, ri.args[1]), None);
+        let mut c = m.clone();
+        c.ops.insert(1, MachOp::CmpRI { a: ri.args[1], imm: 0 });
+        assert_eq!(prim_desc_before(&c, 3, ri.args[1]), Some((2, alloc::vec![2u64])));
         // A descriptor index past `prims`.
         let mut o = m.clone();
         o.prims = Vec::new();
