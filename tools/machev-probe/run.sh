@@ -84,6 +84,11 @@ if grep -q "C18 compared no call" "$out/check.txt"; then
   # not decided, not a finding: the probe did not run this clause (red, as funidx-undecided)
   exit 2
 fi
+# R-RT-BIF-APPLYFREE: C9 must have checked an admitted builtin's result
+if grep -q "C9 admitted results not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C9 checked no admitted builtin's result, or could not name an export in one (probe error)"
+  exit 2
+fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run

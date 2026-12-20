@@ -1034,6 +1034,22 @@ def main():
                     stats[(e["callee"], "c9-undecided")] += 1
                 else:
                     bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
+                    # R-RT-BIF-APPLYFREE (Spec/ApplyFree.lean, APPLY-VIA-CALLFUN-MACH step 2): an
+                    # admitted builtin's result holds no export fun naming erlang:apply/2,3 and no
+                    # code-0 fun (`fun?`, which `fr_allows` already refuses)
+                    if mfa_of(e, row, a)[0] in admitted:
+                        stats[(e["callee"], "c9-admitted:" + mfa_of(e, row, a)[0])] += 1
+                        for (em, ef, ea) in d.get("exports", []):
+                            if not (atoms and em < len(atoms) and ef < len(atoms)):
+                                # an export whose names this run cannot read: not decided (run.sh
+                                # turns a non-zero count into a probe error)
+                                stats[(e["callee"], "c9-applyfree-undecided")] += 1
+                            elif atoms[em] == "erlang" and atoms[ef] == "apply" and ea in (2, 3):
+                                fail("C9 R-RT-BIF-APPLYFREE", "%s %s: an export fun erlang:apply/%d in an admitted builtin's result" %
+                                     (mfa_of(e, row, a)[0], which, ea))
+                        if any(k[0] == "fun?" for k in d["kinds"]):
+                            fail("C9 R-RT-BIF-APPLYFREE", "%s %s: a code-0 fun in an admitted builtin's result" %
+                                 (mfa_of(e, row, a)[0], which))
                     if bad:
                         fail("C9 result FullRepr", "%s %#x: %s not representable (FullRepr ctors %s)" %
                              (which, b[ret] if which == "rax" else cw(cb, which),
@@ -1183,6 +1199,18 @@ def main():
         for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
+    else:
+        adm = collections.Counter()
+        for k, v in stats.items():
+            if k[1].startswith("c9-admitted:"):
+                adm[k[1][len("c9-admitted:"):]] += v
+        n_adm = sum(adm.values())
+        print("- C9 R-RT-BIF-APPLYFREE: admitted builtins' results checked %d (%s)" % (
+            n_adm, ", ".join("%s %d" % kv for kv in sorted(adm.items()))))
+        n_und = sum(v for k, v in stats.items() if k[1] == "c9-applyfree-undecided")
+        print("- C9 R-RT-BIF-APPLYFREE: export funs in admitted results whose names were not read: %d" % n_und)
+        if not n_adm or n_und:
+            print("C9 admitted results not observed: probe error")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:
