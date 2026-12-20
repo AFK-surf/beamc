@@ -69,6 +69,11 @@ theorem term_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
 theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} (hlink : LinkApplyFree names link) {b : Block}
     (h : instr f base entry i link = some b) : Block.ApplyFree names b := by
-  sorry
+  cases i <;> simp only [instr] at h
+  all_goals first
+    | (simp_all [operation, arith, divide, continuation, smallValue, directCall, Block.ApplyFree,
+        Operands.ApplyFree, Operand.ApplyFree, Prim.ApplyFreeOp, Term.ApplyFree, operand,
+        Option.bind_eq_some_iff, Option.map_eq_some_iff]; done)
+    | (trace "AFP"; trace_state; sorry)
 
 end BeamcProofs.Top.ApplyFreeProgram
