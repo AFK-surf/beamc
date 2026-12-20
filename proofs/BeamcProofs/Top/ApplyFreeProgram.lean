@@ -547,4 +547,125 @@ theorem termBlockExt_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List 
     subst h
     exact termExt_applyFree ht
 
+
+/-! ## Blocks, functions, modules, the program -/
+
+theorem resumeEdge_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {t : ssa.SsaTerm} : ∀ e, resumeEdge f base entry t = some e → Edge.ApplyFree names e := by
+  intro e h
+  unfold resumeEdge at h
+  split at h
+  · exact edge_applyFree h
+  · cases h
+
+theorem bodyExt_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : Link} (hlink : LinkApplyFree names link)
+    {resume : Option Edge} (hres : ∀ e, resume = some e → Edge.ApplyFree names e) :
+    ∀ {instrs : List ssa.SsaInstr} {rows : List Block},
+      bodyExt ctx f base entry link resume instrs = some rows → ∀ b ∈ rows, Block.ApplyFree names b
+  | [], rows, h => by simp only [bodyExt, Option.some.injEq] at h; subst h; simp
+  | i :: rest, rows, h => by
+    simp only [bodyExt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨row, hrow, rows', hrows, h⟩ := h
+    subst h
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · refine instrExt_applyFree hctx hlink ?_ hrow
+      intro e he
+      split at he
+      · exact hres e he
+      · cases he
+    · exact bodyExt_applyFree hctx hlink hres hrows b hb
+
+theorem blockExt_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : Link} (hlink : LinkApplyFree names link)
+    {blk : ssa.SsaBlock} {index : Nat} {rows : List Block}
+    (h : blockExt ctx f base entry link blk index = some rows) : ∀ b ∈ rows, Block.ApplyFree names b := by
+  simp only [blockExt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨body, hbody, tail, htail, h⟩ := h
+  subst h
+  intro b hb
+  rcases List.mem_append.mp hb with hb | hb
+  · exact bodyExt_applyFree hctx hlink resumeEdge_applyFree hbody b hb
+  · simp only [List.mem_singleton] at hb
+    subst hb
+    exact termBlockExt_applyFree htail
+
+theorem functionExt_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {f : ssa.SsaFunction}
+    {base : Nat} {link : Link} (hlink : LinkApplyFree names link) {arr : Array Block}
+    (h : functionExt ctx f base link = some arr) : ∀ b ∈ arr, Block.ApplyFree names b := by
+  simp only [functionExt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨entry, -, blocks, hblocks, h⟩ := h
+  subst h
+  intro b hb
+  rw [List.mem_toArray, List.mem_flatten] at hb
+  obtain ⟨rows, hrows, hb⟩ := hb
+  obtain ⟨⟨blk, index⟩, -, hrow⟩ :=
+    BeamcProofs.Sim.ApplyFree.forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hblocks) rows hrows
+  exact blockExt_applyFree hctx hlink hrow b hb
+
+theorem foldl_append_mem {l : List (Array Block)} {acc : Array Block} {b : Block}
+    (h : b ∈ l.foldl (· ++ ·) acc) : b ∈ acc ∨ ∃ a ∈ l, b ∈ a := by
+  induction l generalizing acc with
+  | nil => exact .inl h
+  | cons a rest ih =>
+    simp only [List.foldl_cons] at h
+    rcases ih h with h | ⟨a', ha', h⟩
+    · rcases Array.mem_append.mp h with h | h
+      · exact .inl h
+      · exact .inr ⟨a, List.mem_cons_self .., h⟩
+    · exact .inr ⟨a', List.mem_cons_of_mem _ ha', h⟩
+
+theorem moduleCodeExt_applyFree {p : ssa.SsaProgram} {link : Link}
+    (hctx : CtxApplyFree names (.ofProgram p)) (hlink : LinkApplyFree names link) {m : Nat}
+    {out : Nat × Array Block} (h : moduleCodeExt p link m = some out) :
+    ∀ b ∈ out.2, Block.ApplyFree names b := by
+  simp only [moduleCodeExt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨members, hmembers, h⟩ := h
+  subst h
+  intro b hb
+  rcases foldl_append_mem hb with hb | ⟨a, ha, hb⟩
+  · simp at hb
+  · obtain ⟨⟨fn, base⟩, -, hfn⟩ :=
+      BeamcProofs.Sim.ApplyFree.forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hmembers) a ha
+    exact functionExt_applyFree hctx hlink hfn b hb
+
+theorem lookup_mem {α β : Type} [BEq α] {l : List (α × β)} {a : α} {b : β}
+    (h : l.lookup a = some b) : ∃ p ∈ l, p.2 = b := by
+  induction l with
+  | nil => simp at h
+  | cons p rest ih =>
+    obtain ⟨k, v⟩ := p
+    simp only [List.lookup] at h
+    split at h
+    · cases h; exact ⟨(k, b), List.mem_cons_self .., rfl⟩
+    · obtain ⟨q, hq, hqb⟩ := ih h
+      exact ⟨q, List.mem_cons_of_mem _ hq, hqb⟩
+
+/-- **The lowered program's static operands are `ApplyFree`** when its literals are. -/
+theorem programExt_applyFree_of {p : ssa.SsaProgram} {external : Exports}
+    {funIndex : Option FunIndexTable} {prog : Program}
+    (hlit : ∀ i v, (programLink (funIndex := none) p).literal i = some v → v.ApplyFree names)
+    (h : programExt p external funIndex = some prog) : Program.ApplyFree names prog := by
+  have hlink : LinkApplyFree names (programLink p funIndex) := fun i v hv =>
+    hlit i v (by rw [← programLink_literal_table p funIndex i]; exact hv)
+  have hctx : CtxApplyFree names (.ofProgram p) := fun i v hv => hlit i v hv
+  simp only [programExt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨code, hcode, h⟩ := h
+  subst h
+  intro m pc b hb
+  simp only at hb
+  cases hl : code.lookup m with
+  | none => simp [hl] at hb
+  | some arr =>
+    rw [hl, Option.getD_some] at hb
+    have hmem : b ∈ arr := by
+      rw [Array.getElem?_eq_some_iff] at hb
+      obtain ⟨hlt, rfl⟩ := hb
+      exact Array.getElem_mem hlt
+    obtain ⟨⟨m', arr'⟩, hp, rfl⟩ := lookup_mem hl
+    obtain ⟨mod, -, hmod⟩ :=
+      BeamcProofs.Sim.ApplyFree.forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hcode) _ hp
+    exact moduleCodeExt_applyFree hctx hlink hmod b hmem
+
 end BeamcProofs.Top.ApplyFreeProgram
