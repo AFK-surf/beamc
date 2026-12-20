@@ -46,6 +46,7 @@ target supplies its `ExportBoot` (V2 with the register representation `FullRepr`
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Top.BootArgsHeap
+import BeamcProofs.Spec.ApplyFreeVal
 
 namespace BeamcProofs.Top
 
@@ -73,13 +74,53 @@ def maxBootArgWords : Nat := 2 ^ 44
 /-- The calls the boot promise covers (`ExportBoot.nonempty`, the first conjunct of the headline):
 at most `maxEntryArgs` arguments, each a value of the program that a heap lays out
 (`BootArgsHeap.ArgFits`: a legacy term or a top-level bitstring), together at most
-`maxBootArgWords` heap words, and a process with an empty mailbox. Wider calls are `SCOPE`
-`BOOT-ARGS`. -/
+`maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked:
+`peeked = none` only rules out a start that cannot exist, a peeked message with no message in the
+mailbox; every start path is at a reset receive cursor, `ExportBoot.entered_fresh`).
+Wider calls are `SCOPE` `BOOT-ARGS`. -/
 def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
     Prop :=
   args.length ≤ maxEntryArgs ∧ (∀ value ∈ args, ValidEntryValue funs value) ∧
     (∃ sizes, List.Forall₂ BootArgsHeap.ArgFits args sizes ∧ sizes.sum ≤ maxBootArgWords) ∧
-    process.mailbox.messages = []
+    process.mailbox.messages = [] ∧ process.mailbox.peeked = none
+
+/-- A legacy boot argument holds no fun (`LegacyArg`: integers, floats, atoms, `[]`, pids, conses
+and tuples of them). -/
+theorem legacyArg_noForeignFun : ∀ {v : Val}, BootArgsHeap.LegacyArg v → (FullVal.ofVal v).NoForeignFun
+  | _, .int n => .int n
+  | _, .floatBits b => .floatBits b
+  | _, .atom _ => .atom _
+  | _, .nil => .nil
+  | _, .pid _ => .pid _
+  | _, .cons hh ht => .cons (legacyArg_noForeignFun hh) (legacyArg_noForeignFun ht)
+  | .tuple es, .tuple hes => by
+    simp only [FullVal.ofVal]
+    exact .tuple (ofVals es (fun e he => legacyArg_noForeignFun (hes e he)))
+where
+  ofVals : ∀ (es : List Val), (∀ e ∈ es, (FullVal.ofVal e).NoForeignFun) →
+      ∀ x ∈ FullVal.ofVals es, x.NoForeignFun
+    | [], _, x, hx => by simp [FullVal.ofVals] at hx
+    | e :: rest, h, x, hx => by
+      simp only [FullVal.ofVals, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact h e (List.mem_cons_self ..)
+      · exact ofVals rest (fun e' he' => h e' (List.mem_cons_of_mem _ he')) x hx
+
+/-- **No fun in `BootArgs`'s arguments** (SCOPE BOOT-ARGS): a laid-out argument is a legacy term
+or a top-level bitstring. -/
+theorem BootArgs.noForeignFun {World : Type} {funs : FunSignatures} {args : List FullVal}
+    {process : Process World} (h : BootArgs funs args process) :
+    (∀ value ∈ args, value.NoForeignFun) ∧ ∀ m ∈ process.mailbox.messages, m.value.NoForeignFun := by
+  obtain ⟨-, -, ⟨sizes, fits, -⟩, empty, -⟩ := h
+  refine ⟨fun a ha => ?_, fun m hm => by rw [empty] at hm; cases hm⟩
+  induction fits with
+  | nil => cases ha
+  | cons f _ ih =>
+    rcases List.mem_cons.mp ha with rfl | ha
+    · cases f with
+      | legacy hl => exact legacyArg_noForeignFun hl
+      | bitstring s => exact .bitstring s
+    · exact ih ha
 
 /-- An immediate value is a legacy term of no heap words: the empty heap view reads no word, so
 only an immediate `RefinesVal` represents it there. -/
@@ -120,9 +161,10 @@ argument takes no heap word). -/
 theorem BootArgs.of_immediate {World : Type} {funs : FunSignatures} {args : List FullVal}
     {process : Process World} (len : args.length ≤ maxEntryArgs)
     (each : ∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value ∧ ∀ e, value ≠ .port e)
-    (empty : process.mailbox.messages = []) : BootArgs funs args process := by
-  refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty⟩
-  clear len empty
+    (empty : process.mailbox.messages = []) (unpeeked : process.mailbox.peeked = none) :
+    BootArgs funs args process := by
+  refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty, unpeeked⟩
+  clear len empty unpeeked
   induction args with
   | nil => exact .nil
   | cons a rest ih =>
@@ -162,6 +204,11 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   (`CTX_X_MAX_ARGS`), so no entry state exists for a longer argument list (`prepare_apply_entry`
   truncates to `CTX_X_MAX_ARGS - 1`, the spawn path refuses more). Trusted: `META-LOAD`. -/
   entered_args : ∀ {entry args process s}, entered entry args process s → args.length ≤ maxEntryArgs
+  /-- The booted process has peeked no message: every path into an entry is at a reset receive
+  cursor (a new process, `MsgQueue::new`; or a receive that ended in `remove` / a timeout, both
+  `reset`; or a hibernation's `reset`), `mailbox.rs:780-790, 1063-1105`. Trusted: `META-LOAD`. -/
+  entered_fresh : ∀ {entry args process s}, entered entry args process s →
+    process.mailbox.peeked = none
   /-- The runtime can start a process at an entry for every call the boot promise covers
   (`BootArgs`: arguments a heap lays out, empty mailbox). -/
   nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s
