@@ -9,7 +9,7 @@ x-register word `j - |cArgs|`) beside `BootOk`, and `CutBoot.entryRegions_real` 
 (`youngLo ≤ heapReg` at the boot state). This file derives both at the state the runtime enters
 compiled code with on x86-64 (`Top.x86BootState`: G1's `BootEnteredCore` after the x-entry stub):
 
-* `x86BootState_youngHp` — `hyh`: the x-entry writes only argument registers, so the heap register
+* `x86BootState_youngHp` — `hyh`: the x-entry writes only argument and scratch registers, so the heap register
   is G1's `heapV`, and `BootEnteredCore.youngHp` is `youngLo ≤ heapV` (`BootRegion.boot_youngHp`).
 * `x86BootState_bootCtxArgs` — `BootCtxArgs`: every argument of the boot is in an argument register
   when the call has at most `|cArgs|` arguments, so no argument has a `ctx`-word location. That
@@ -17,10 +17,10 @@ compiled code with on x86-64 (`Top.x86BootState`: G1's `BootEnteredCore` after t
   `hfit` of `x86BootState_machBoot`), which the certified build enforces: `check_narrow` refuses
   every function with more than 6 parameters (SCOPE_REJECT NARROW item (2)).
 
-Widening NARROW (2) needs the boot state after the stub's whole run, shift included (memory
-`MachEv.xentryMem`; C3 #2015's `xentryOutX86`): argument `j ≥ |cArgs|` is then the shifted word at
-x register `j - |cArgs|`. `x86BootState` loads registers only (`xentryState`), which is the stub's
-post-state exactly when nothing is shifted (`xentryStateMem_of_le`).
+`x86BootState` is the stub's whole post-state, shift included (`xentryOutX86`, memory
+`MachEv.xentryMem`, `Top.x86BootState_post`): for a call past `|cArgs|` arguments, argument
+`j ≥ |cArgs|` is the shifted word at x register `j - |cArgs|` (`Top.x86BootState_argWord`), which
+`BootCtxArgs` reads below `xRegs + |cArgs|`; this file states it for the calls the bound covers.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutBootNative
@@ -41,7 +41,7 @@ theorem x86BootState_youngHp {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem
       (x.r Arch.x86.spReg) x.mem args process proc lo top) :
     (x86BootState abi prog g x proc lo top).proc.youngLo.toNat ≤
       ((x86BootState abi prog g x proc lo top).m.regs Arch.x86.heapReg).toNat := by
-  rw [x86BootState_reg abi prog g x proc lo top (by decide)]
+  rw [x86BootState_reg abi prog g x proc lo top (by decide) (by decide) (by decide)]
   exact core.youngHp
 
 /-- **`BootCtxArgs` at any boot state of a call with at most `|cArgs|` arguments**: no argument

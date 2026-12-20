@@ -131,8 +131,9 @@ theorem lane_append_quiet {n : Nat} {u y : X86St} {v : EventState X86St W} {w : 
 
 /-- **The boot is related** (the conclusion's boot clause): a native state at function `f`'s
 x-entry (`funcAt a = some f`, where the runtime starts an export) is related to a `MachEv` state
-at op 0 of `f` whose block starts after the x-entry stub (its argument loads and `jmp rel32`;
-nothing owed, `GuardAhead`): the stub is quiet steps in front of that block's lane. -/
+at op 0 of `f` whose block starts after the x-entry stub (its argument loads, its shift loop and
+`jmp rel32`: `xentryOutX86`; nothing owed, `GuardAhead`): the stub is quiet steps in front of that
+block's lane. -/
 theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -153,12 +154,11 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     {native : EventState X86St W} {s0 : State W} {a : BitVec 64} {m0 : MState}
     {xW : Nat → BitVec 64}
     (entry : prog.funcAt a = some s0.func) (atEntry : native.cpu.pc = a.toNat)
-    (hn6 : prog.nparams s0.func ≤ 6)
     (pre : RegsRelX86 m0 native.cpu) (r15 : m0.regs 15 = s0.proc.ctxAddr)
-    (xw : ∀ i < prog.nparams s0.func,
+    (xw : ∀ i < min (prog.nparams s0.func) 6,
       m0.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i)
     (block : ∀ y : X86St, y.pc = opAddrOf prog s0.func 0 →
-      RegsRelX86 (MachEv.xentryState Arch.x86 xW (prog.nparams s0.func) m0) y →
+      RegsRelX86 (MachEv.xentryOutX86 xW (prog.nparams s0.func) m0) y →
       X86Block code relocs costs mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
     (ahead : X86Ahead mabi prog tbl runtime s0) :
     (x86FirstHopNative quiet pcOf hreds D P F hthunk noExit leaSym land
@@ -166,8 +166,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
   obtain ⟨cpu, world⟩ := native
   simp only at atEntry pre block
   obtain ⟨y, ypc, yrel, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
-    (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r15 (fun i hi => xw i (by omega))
-  rw [MachEv.xentryOutX86_le hn6] at yrel
+    (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r15 xw
   have blk := block y ypc yrel
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
