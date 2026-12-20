@@ -81,7 +81,7 @@ theorem initial_applyFree {World : Type} (point : Point) {process : Process Worl
     {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names)
     (empty : process.mailbox.messages = []) (unpeeked : process.mailbox.peeked = none) :
     State.ApplyFree names (State.initial point process args) := by
-  refine ⟨⟨regs_ofList ha, fun _ _ hc => by cases hc⟩, fun _ hc => by cases hc, ?_, ?_⟩
+  refine ⟨⟨regs_ofList ha, (fun _ _ hc => by cases hc)⟩, (fun _ hc => by cases hc), ?_, ?_⟩
   · intro m hm
     simp [State.initial, empty] at hm
   · intro m hm
