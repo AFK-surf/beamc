@@ -20,10 +20,11 @@ namespace BeamcProofs.Sim.BeamToSsa.BifLinkage
 open LiftVisibleExports
 
 /-- The linkage over `names` whose builtins are the BIF-first names other than
-`erlang:apply/2,3`, decided classically from the extracted predicate. -/
+`erlang:apply/2,3` and the OTP boot export-first names, decided classically from the extracted predicate. -/
 noncomputable def bifLinkage (names : List String) : Frontend.Linkage where
   names := names
-  builtin m f a := open Classical in decide (BifFirstN names m f a ∧ ¬ ApplyNameN names m f a)
+  builtin m f a := open Classical in
+    decide (BifFirstN names m f a ∧ ¬ ApplyNameN names m f a ∧ ¬ BootFirstN names m f a)
 
 /-- `bifLinkage names` meets the headline's BIF-table premise over its own atom table. -/
 theorem bifFirstExactN_bifLinkage (names : List String) :

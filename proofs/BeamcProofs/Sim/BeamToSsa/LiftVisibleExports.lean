@@ -222,17 +222,47 @@ def BifFirstN (names : List String) (m f a : Nat) : Prop :=
     (BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df ua = ok true ∨
       BeamcCore.Lift.abi_names.is_closed_world_override dm df ua = ok true)
 
+/-- The OTP boot's export-first names (`abi_names::BOOT_EXPORT_FIRST`, by the extracted
+`is_boot_export_first`): `init:get_argument/1`, `init:get_arguments/0`,
+`init:get_plain_arguments/0`, `code:get_mode/0`. -/
+def BootFirstN (names : List String) (m f a : Nat) : Prop :=
+  ∃ dm df ua, NamesAt names m f a dm df ua ∧
+    BeamcCore.Lift.abi_names.is_boot_export_first dm df ua = ok true
+
 /-- **`R-RT-BIFTABLE`, both ways** (beamrt `2139d82f`): the linkage resolves `m:f/a` to a builtin
-exactly when its names are BIF first and not `erlang:apply/2,3`. Over the link's own atom table
-(`names := link.names`) it reads only the linkage: the same for every program. -/
+exactly when its names are BIF first, not `erlang:apply/2,3` and not an OTP boot export-first name
+(`BootFirstN`). The last clause is the certified image's OTP boot (`META-LOAD` / `ASSUMED_DRIVER`
+`otp_boot::mark_otp_boot_empty`): while its `on_load` gate is enabled beamrt's `resolve_call` runs
+the program's export of such a name before the BIF index (`boot_export_first`). A program that does
+not export one reaches the builtin there, which the certified gate stops (`R-RT-BIF-GATE`: none of
+them is admitted); the linkage reads it as no builtin (TCB `R-RT-BIFTABLE`). Over the link's own
+atom table (`names := link.names`) it reads only the linkage: the same for every program. -/
 def BifFirstExactN (link : Frontend.Linkage) (names : List String) : Prop :=
-  ∀ m f a : Nat, link.builtin m f a = true ↔ BifFirstN names m f a ∧ ¬ ApplyNameN names m f a
+  ∀ m f a : Nat, link.builtin m f a = true ↔
+    BifFirstN names m f a ∧ ¬ ApplyNameN names m f a ∧ ¬ BootFirstN names m f a
+
+/-- A shadowed name is no OTP boot export-first name (`export_shadowed_false_of_boot`). -/
+theorem not_bootFirstN_of_shadowedN {names : List String} {m f a : Nat}
+    (h : ShadowedN names m f a) : ¬ BootFirstN names m f a := by
+  rintro ⟨dm', df', ua', ⟨sm', sf', ua'Eq, smAt', sfAt', dmRun', dfRun'⟩, boot⟩
+  obtain ⟨dm, df, ua, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, hb⟩ := h
+  rw [smAt, Option.some.injEq] at smAt'
+  rw [sfAt, Option.some.injEq] at sfAt'
+  subst smAt' sfAt'
+  rw [dmRun, ok.injEq] at dmRun'
+  rw [dfRun, ok.injEq] at dfRun'
+  subst dmRun' dfRun'
+  have : ua' = ua := UScalar.eq_of_val_eq (by rw [ua'Eq, uaEq])
+  subst this
+  rw [LiftExportShadowed.export_shadowed_false_of_boot boot] at hb
+  cases Result.ok_injective hb
 
 /-- The exact table gives the one-way table. -/
 theorem otpBifTableN_of_exact {link : Frontend.Linkage} {names : List String}
     (hx : BifFirstExactN link names) : OtpBifTableN link names := by
   rintro m f a ⟨dm, df, ua, at_, hb⟩ notApply
-  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, LiftExportShadowed.bifFirst_of_export_shadowed hb⟩, notApply⟩
+  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, LiftExportShadowed.bifFirst_of_export_shadowed hb⟩, notApply,
+    not_bootFirstN_of_shadowedN ⟨dm, df, ua, at_, hb⟩⟩
 
 /-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
 runtime's builtins (`linkExternal`), given that the program exports no shadowed row (the lifter's

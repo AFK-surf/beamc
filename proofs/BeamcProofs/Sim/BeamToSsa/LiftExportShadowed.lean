@@ -1,13 +1,14 @@
 import BeamcCore.Lift.Funs
 import BeamcProofs.Ssa.VerifyCommon
+import BeamcProofs.Sim.BeamToSsa.LiftBifSearch
 
 /-!
 # The lifter's shadowed names (`ssa::bifs::export_shadowed`)
 
 `export_shadowed` is `is_override_shadowed ∨ resolves_to_bif`; `is_override_shadowed` (the
-closed-world overrides `erlang:garbage_collect/1,2`, `erlang:hibernate/0`, `prim_tty:isatty/1`,
-`abi_names::OVERRIDE_SHADOWED`) reads `is_closed_world_override` (once the module is `erlang` or
-`prim_tty`), so every shadowed name is BIF first to beamrt
+closed-world overrides of `abi_names::OVERRIDE_SHADOWED`: all but `prim_inet:send/2,3`, the
+`BOOT_EXPORT_FIRST` names and `code:ensure_loaded/1`) reads `is_closed_world_override` (once the
+module is one of `is_shadow_module`'s), so every shadowed name is BIF first to beamrt
 (`bifFirst_of_export_shadowed`, `ssa::bifs::bif_first`).
 -/
 
@@ -51,60 +52,45 @@ theorem isBool_ok (b : Bool) : IsBool (ok b) := by
   · exact isBool_false
   · exact isBool_true
 
-/-- The `erlang` entries of `is_override_shadowed` answer on every name. -/
-theorem erlang_shadowed_total (f : Str) (a : U32) :
-    ∃ b, BeamcCore.Lift.abi_names.erlang_override_shadowed f a = ok b := by
+/-- `is_shadow_module` answers on every module name. -/
+theorem shadow_module_total (m : Str) :
+    ∃ b, BeamcCore.Lift.abi_names.is_shadow_module m = ok b := by
   apply exists_of_isBool
-  unfold BeamcCore.Lift.abi_names.erlang_override_shadowed
+  unfold BeamcCore.Lift.abi_names.is_shadow_module
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   repeat' first
     | exact isBool_true
     | exact isBool_false
     | apply isBool_ite
-    | (unfold IsBool; split <;> simp)
 
-/-- The `prim_tty` entry of `is_override_shadowed` answers on every name. -/
-theorem prim_tty_shadowed_total (f : Str) (a : U32) :
-    ∃ b, BeamcCore.Lift.abi_names.prim_tty_override_shadowed f a = ok b := by
+/-- `override_shadowed_entry` answers on every name. -/
+theorem shadowed_entry_total (m f : Str) :
+    ∃ b, BeamcCore.Lift.abi_names.override_shadowed_entry m f = ok b := by
   apply exists_of_isBool
-  unfold BeamcCore.Lift.abi_names.prim_tty_override_shadowed
+  unfold BeamcCore.Lift.abi_names.override_shadowed_entry
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   repeat' first
     | exact isBool_true
     | exact isBool_false
     | apply isBool_ite
-    | (unfold IsBool; split <;> simp)
 
 /-- `is_override_shadowed` answers on every name. -/
 theorem override_shadowed_total (m f : Str) (a : U32) :
     ∃ b, BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok b := by
+  obtain ⟨s, hs⟩ := shadow_module_total m
   obtain ⟨c, hc⟩ := override_total m f a
-  obtain ⟨e, he⟩ := erlang_shadowed_total f a
-  obtain ⟨p, hp⟩ := prim_tty_shadowed_total f a
+  obtain ⟨e, he⟩ := shadowed_entry_total m f
   apply exists_of_isBool
   unfold BeamcCore.Lift.abi_names.is_override_shadowed
-  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, hc, he, hp]
+  simp only [hs, hc, he, bind_ok]
   repeat' first
     | exact isBool_ok _
     | exact isBool_true
     | exact isBool_false
     | apply isBool_ite
 
-/-- The `then` arm of each module test of `is_override_shadowed`: it is `false` unless
-`is_closed_world_override` holds. -/
-theorem override_of_gate {m f : Str} {a : U32} {r : Result Bool}
-    (h : (do
-      let b1 ← BeamcCore.Lift.abi_names.is_closed_world_override m f a
-      if b1 then r else ok false) = ok true) :
-    BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true := by
-  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases b1
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    cases Result.ok_injective h
-  · exact hb1
-
 /-- **The shadowed overrides are closed-world overrides**: `is_override_shadowed` reads
-`is_closed_world_override` (after comparing the module with `erlang`, then `prim_tty`). -/
+`is_closed_world_override` (after `is_shadow_module`). -/
 theorem override_of_override_shadowed {m f : Str} {a : U32}
     (h : BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok true) :
     BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true := by
@@ -112,14 +98,13 @@ theorem override_of_override_shadowed {m f : Str} {a : U32}
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨b', -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b'
+    cases Result.ok_injective h
+  · simp only [↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
     · simp only [Bool.false_eq_true, ↓reduceIte] at h
       cases Result.ok_injective h
-    · simp only [↓reduceIte] at h
-      exact override_of_gate h
-  · simp only [↓reduceIte] at h
-    exact override_of_gate h
+    · exact hb1
 
 /-- An `is_override_shadowed` name is shadowed (`export_shadowed`). -/
 theorem export_shadowed_of_override {m f : Str} {a : U32}
@@ -156,18 +141,116 @@ theorem bifFirst_of_export_shadowed {m f : Str} {a : U32}
     exact .inl h
   · exact .inr (override_of_override_shadowed hb)
 
-/-- A closed-world override `override_unshadowed` rejects is `is_override_shadowed`. -/
+/-- A closed-world override `override_unshadowed` lets through is `is_override_shadowed` or an OTP
+boot export-first name (`is_boot_export_first`, whose export stays visible). -/
 theorem override_shadowed_of_unshadowed_false {m f : Str} {a : U32}
     (hu : BeamcCore.Lift.ssa.program.override_unshadowed m f a = ok false)
     (hc : BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true) :
-    BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok true := by
+    BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok true ∨
+      BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok true := by
   unfold BeamcCore.Lift.ssa.program.override_unshadowed at hu
   rw [hc, bind_ok] at hu
   simp only [↓reduceIte] at hu
   obtain ⟨b, hb, hu⟩ := (bind_eq_ok _ _ _).mp hu
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at hu
-    cases Result.ok_injective hu
-  · exact hb
+    obtain ⟨b2, hb2, hu⟩ := (bind_eq_ok _ _ _).mp hu
+    cases b2
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hu
+      cases Result.ok_injective hu
+    · exact .inr hb2
+  · exact .inl hb
+
+/-- `Str` equality answering `true` equates the byte lists. -/
+private theorem str_eq_true {x y : Str} (h : Str.Insts.CoreCmpPartialEqStr.eq x y = ok true) :
+    x.val = y.val := by
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, ok.injEq, beq_iff_eq] at h
+  exact h
+
+/-- The four OTP boot export-first names (`abi_names::BOOT_EXPORT_FIRST`), by their byte strings and
+arity. -/
+def BootName (m f : Str) (a : U32) : Prop :=
+  (m.val = (toStr "init").val ∧ f.val = (toStr "get_argument").val ∧ a.val = 1) ∨
+  (m.val = (toStr "init").val ∧ f.val = (toStr "get_arguments").val ∧ a.val = 0) ∨
+  (m.val = (toStr "init").val ∧ f.val = (toStr "get_plain_arguments").val ∧ a.val = 0) ∨
+  (m.val = (toStr "code").val ∧ f.val = (toStr "get_mode").val ∧ a.val = 0)
+
+/-- `is_boot_export_first` accepts exactly the four `BootName`s. -/
+theorem bootName_of_boot {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok true) : BootName m f a := by
+  unfold BeamcCore.Lift.abi_names.is_boot_export_first at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+    · simp only [↓reduceIte] at h
+      obtain ⟨b, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+      · simp only [↓reduceIte, ok.injEq, decide_eq_true_eq] at h
+        exact .inr (.inr (.inr ⟨str_eq_true hc, str_eq_true hg, by rw [h]; rfl⟩))
+  · simp only [↓reduceIte] at h
+    obtain ⟨b, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨b, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+        · simp only [↓reduceIte, ok.injEq, decide_eq_true_eq] at h
+          exact .inr (.inr (.inl ⟨str_eq_true hb, str_eq_true h3, by rw [h]; rfl⟩))
+      · simp only [↓reduceIte, ok.injEq, decide_eq_true_eq] at h
+        exact .inr (.inl ⟨str_eq_true hb, str_eq_true h2, by rw [h]; rfl⟩)
+    · simp only [↓reduceIte, ok.injEq, decide_eq_true_eq] at h
+      exact .inl ⟨str_eq_true hb, str_eq_true h1, by rw [h]; rfl⟩
+
+private theorem str_ext {x y : Str} (h : x.val = y.val) : x = y :=
+  Slice.ext _ _ h
+
+private theorem u32_ext {x : U32} {n : Nat} (h : x.val = n) (hn : n < 2 ^ 32) :
+    x = UScalar.ofNatCore (ty := .U32) n (by simpa using hn) :=
+  UScalar.eq_of_val_eq (by rw [h]; rfl)
+
+/-- `is_override_shadowed` is `false` wherever `override_shadowed_entry` is. -/
+theorem override_shadowed_false_of_entry {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.abi_names.override_shadowed_entry m f = ok false) :
+    BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok false := by
+  obtain ⟨s, hs⟩ := shadow_module_total m
+  obtain ⟨c, hc⟩ := override_total m f a
+  unfold BeamcCore.Lift.abi_names.is_override_shadowed
+  cases s <;> cases c <;> simp [hs, hc, h]
+
+private theorem init_code : ((toStr "init").val == (toStr "code").val) = false := by decide +kernel
+private theorem arg_fetch : ((toStr "get_argument").val == (toStr "fetch_loaded").val) = false := by
+  decide +kernel
+private theorem args_fetch : ((toStr "get_arguments").val == (toStr "fetch_loaded").val) = false := by
+  decide +kernel
+private theorem plain_fetch :
+    ((toStr "get_plain_arguments").val == (toStr "fetch_loaded").val) = false := by decide +kernel
+
+/-- `override_shadowed_entry` excludes the four `BootName`s. -/
+theorem entry_false_of_boot {m f : Str} {a : U32} (h : BootName m f a) :
+    BeamcCore.Lift.abi_names.override_shadowed_entry m f = ok false := by
+  unfold BeamcCore.Lift.abi_names.override_shadowed_entry
+  rcases h with ⟨hm, hf, -⟩ | ⟨hm, hf, -⟩ | ⟨hm, hf, -⟩ | ⟨hm, hf, -⟩ <;>
+  simp [Str.Insts.CoreCmpPartialEqStr.eq, hm, hf, init_code, arg_fetch, args_fetch, plain_fetch]
+
+/-- **An OTP boot export-first name is not shadowed** (`export_shadowed` is `false` on each of the
+four): it is no `is_override_shadowed` entry (`override_shadowed_entry` excludes them) and in
+neither BIF table (`resolves_to_bif`, decided by the table searches). Its export row stays visible. -/
+theorem export_shadowed_false_of_boot {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok true) :
+    BeamcCore.Lift.ssa.bifs.export_shadowed m f a = ok false := by
+  have b := bootName_of_boot h
+  unfold BeamcCore.Lift.ssa.bifs.export_shadowed
+  rw [override_shadowed_false_of_entry (entry_false_of_boot b), bind_ok]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rcases b with ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ <;>
+  · rw [str_ext hm, str_ext hf, u32_ext ha (by decide)]
+    exact LiftBifSearch.resolves_false_of_search (by decide +kernel) (by decide +kernel)
 
 end BeamcProofs.Sim.BeamToSsa.LiftExportShadowed

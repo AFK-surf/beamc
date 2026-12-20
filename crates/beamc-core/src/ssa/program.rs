@@ -7,7 +7,7 @@ use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
     ValType,
 };
-use crate::abi_names::{is_closed_world_override, is_override_shadowed};
+use crate::abi_names::{is_boot_export_first, is_closed_world_override, is_override_shadowed};
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
@@ -1902,12 +1902,14 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
-/// A closed-world override name that is not `is_override_shadowed`.
+/// A closed-world override name that is neither `is_override_shadowed` nor `is_boot_export_first`.
 // Literal `false` / `true` branches: AGENTS.md §1.3.
-#[allow(clippy::needless_bool)]
+#[allow(clippy::needless_bool, clippy::if_same_then_else)]
 fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
     if is_closed_world_override(m, f, a) {
         if is_override_shadowed(m, f, a) {
+            false
+        } else if is_boot_export_first(m, f, a) {
             false
         } else {
             true
@@ -1919,10 +1921,12 @@ fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
 
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
 /// the export's function atom and arity) other than the ones `visible_exports` drops
-/// (`is_override_shadowed`: beamrt never resolves them to the export), or an export whose function
-/// atom is out of range. The other override names stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
-/// narrowing): beamrt may run the program's export for them (a builtin's fallback, the OTP boot's
-/// export-first names), which the reference semantics does not model (RESOLVE-CALL-FALLBACK).
+/// (`is_override_shadowed`: beamrt never resolves them to the export) and the OTP boot's
+/// export-first names (`is_boot_export_first`: their export stays and the linkage reads them as no
+/// builtins), or an export whose function atom is out of range. The other override names
+/// (`prim_inet:send/2,3`, `code:ensure_loaded/1`) stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
+/// narrowing): beamrt may run the program's export for them (a builtin's fallback, the export-first
+/// branch of an unavailable module), which the certified-mode shadow set will cover.
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn exports_override(m: &BeamModule) -> bool {
     let mut found = false;
@@ -3421,14 +3425,17 @@ mod local_bif_call_tests {
         assert!(!override_unshadowed("erlang", "garbage_collect", 2));
         assert!(!override_unshadowed("erlang", "hibernate", 0));
         assert!(!override_unshadowed("prim_tty", "isatty", 1));
-        assert!(override_unshadowed("code", "which", 1));
+        assert!(!override_unshadowed("code", "which", 1));
         assert!(override_unshadowed("prim_inet", "send", 2));
-        assert!(override_unshadowed("init", "get_argument", 1));
+        assert!(!override_unshadowed("init", "get_argument", 1));
+        assert!(override_unshadowed("code", "ensure_loaded", 1));
+        assert!(!override_unshadowed("code", "get_mode", 0));
         assert!(!override_unshadowed("erlang", "hibernate", 3));
         assert!(export_shadowed("erlang", "hibernate", 0));
         assert!(export_shadowed("prim_tty", "isatty", 1));
         assert!(export_shadowed("lists", "reverse", 2));
-        assert!(!export_shadowed("code", "which", 1));
+        assert!(export_shadowed("code", "which", 1));
+        assert!(!export_shadowed("init", "get_argument", 1));
         assert!(!export_shadowed("m", "f", 1));
     }
 }

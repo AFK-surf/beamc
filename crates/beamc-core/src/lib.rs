@@ -973,7 +973,7 @@ mod certified_build_tests {
         let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
         let mut renamed = prog.clone();
         let module = &mut renamed.modules[0];
-        let (mname, fname, arity) = ("code", "is_loaded", 1);
+        let (mname, fname, arity) = ("prim_inet", "send", 2);
         assert!(abi_names::is_closed_world_override(mname, fname, arity));
         module.atoms[0] = alloc::string::String::from(mname);
         let f = module.exports[0].fun_atom as usize;

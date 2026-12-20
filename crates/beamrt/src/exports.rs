@@ -3393,6 +3393,39 @@ mod resolve_call_tests {
         assert!(std::ptr::eq(same, other));
     }
 
+    /// A certified image without the OTP boot mark (`on_load::enabled()` false, `--certified`
+    /// without the OTP boot entry): a call of a `BOOT_EXPORT_FIRST` name the program exports reaches
+    /// the name's builtin, not the export, and the certified gate ends the instance there
+    /// (R-RT-BIF-GATE, exit 78) before the builtin runs. The linkage reads these names as no
+    /// builtins (`BifFirstExactN`'s boot clause); this fail-stop is what stands behind it when
+    /// there is no boot mark (`META-DRIVER-OTP-BOOT-MARK`, V5 12-20).
+    #[test]
+    fn a_boot_export_first_name_without_the_boot_mark_ends_a_certified_instance() {
+        let test = "exports::resolve_call_tests::a_boot_export_first_name_without_the_boot_mark_ends_a_certified_instance";
+        if std::env::var_os("BEAMRT_GATE_CHILD").is_some() {
+            bif::link_all_bif_families();
+            crate::certified::enable();
+            assert!(!crate::on_load::enabled());
+            let (m, f) = (atom::atom("init"), atom::atom("get_argument"));
+            register_export(m, f, 1, 0x2001);
+            let mut p = test_proc();
+            p.set_x(0, atom::atom("root"));
+            let entry = resolve_call(&mut p, CallTarget::Mfa(m, f), 1);
+            panic!("init:get_argument/1 resolved to {entry:#x} in a certified instance");
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env("BEAMRT_GATE_CHILD", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(crate::fatal::EXIT_GATED), "{stderr}");
+        assert!(
+            stderr.contains("beamrt: fail-stop: certified image: builtin init:get_argument/1 is not admitted\n"),
+            "{stderr}"
+        );
+    }
+
     #[test]
     fn resolve_call_badfun_returns_zero_with_badfun_exception() {
         let mut p = test_proc();

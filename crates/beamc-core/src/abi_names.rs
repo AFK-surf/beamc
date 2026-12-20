@@ -140,36 +140,47 @@ macro_rules! closed_world_overrides {
 /// the same extracted function), as beamrt does. Criterion: beamrt never resolves these names to the
 /// program's export, on neither of its two export fallbacks: (a) a builtin's `Exc::fallback()`
 /// (`exports.rs` `run_bif_xregs`; only `net/prim_inet.rs` builds one) and (b) the OTP boot's
-/// export-first names (`BOOT_EXPORT_FIRST`, `init` / `code` only) or `code:ensure_loaded/1`
-/// (`exports.rs` `resolve_call`). `erlang:garbage_collect/1,2` (`process_request::garbage_collect`),
-/// `erlang:hibernate/0` (`exports::hibernate_wait`) and `prim_tty:isatty/1` (`bif_apps::isatty`) meet
-/// it; the tests `override_shadowed_*` (here) and `beamrt` `override_shadowed_never_fall_back` check
-/// the criterion for every entry. Every other override name still refuses its module
-/// (`exports_override`). OTP runs the first three as `erlang.erl` code and `prim_tty:isatty/1` as
-/// `prim_tty`'s NIF (its Erlang body is the `nif_error` stub); beamc runs its builtin on both sides
-/// (TCB `META-LOAD`).
-pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 4] = [
+/// export-first names (`BOOT_EXPORT_FIRST`, the exact list `resolve_call`'s `boot_export_first`
+/// reads) or `code:ensure_loaded/1` (`exports.rs` `resolve_call`). Every closed-world override
+/// except those (`prim_inet:send/2,3`, the four `BOOT_EXPORT_FIRST` names, `code:ensure_loaded/1`)
+/// meets it; the tests `override_shadowed_*` (here) and `beamrt` `override_shadowed_never_fall_back`
+/// check the criterion for every entry. Of the others, the `BOOT_EXPORT_FIRST` names keep their
+/// export (the boot runs it, `is_boot_export_first`) and `prim_inet:send/2,3` and
+/// `code:ensure_loaded/1` still refuse their module (`exports_override`). OTP runs the `erlang`
+/// entries as `erlang.erl` code, `prim_tty:isatty/1` as `prim_tty`'s NIF (its Erlang body is the
+/// `nif_error` stub) and the `code` / `init` / `counters` entries as their modules' Erlang code;
+/// beamc runs its builtin on both sides (TCB `META-LOAD`).
+pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 18] = [
     ("erlang", "garbage_collect", 1),
     ("erlang", "garbage_collect", 2),
     ("erlang", "hibernate", 0),
     ("prim_tty", "isatty", 1),
+    ("code", "load_binary", 3),
+    ("code", "is_loaded", 1),
+    ("code", "get_path", 0),
+    ("code", "which", 1),
+    ("code", "lib_dir", 1),
+    ("code", "priv_dir", 1),
+    ("code", "purge", 1),
+    ("init", "fetch_loaded", 0),
+    ("counters", "add", 3),
+    ("counters", "get", 2),
+    ("counters", "info", 1),
+    ("counters", "new", 2),
+    ("counters", "put", 3),
+    ("counters", "sub", 3),
 ];
 
 /// `m:f/a` is in `OVERRIDE_SHADOWED`. Read through `is_closed_world_override`, so that the set is a
 /// subset of the overrides by construction (the proofs read that off this function). The module is
-/// compared first (`erlang`, then `prim_tty`): for any other module the answer does not unfold
+/// compared first (`is_shadow_module`): for any other module the answer does not unfold
 /// `is_closed_world_override`, which the proofs' kernel evaluation of concrete programs (`cbv`)
-/// cannot unfold.
-pub fn is_override_shadowed(module: &str, function: &str, arity: u32) -> bool {
-    if module == "erlang" {
+/// cannot unfold. No `match` on the arity in this body: Lean's equation generator, which that `cbv`
+/// needs, fails on such matches here.
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] pub fn is_override_shadowed(module: &str, function: &str, arity: u32) -> bool {
+    if is_shadow_module(module) {
         if is_closed_world_override(module, function, arity) {
-            erlang_override_shadowed(function, arity)
-        } else {
-            false
-        }
-    } else if module == "prim_tty" {
-        if is_closed_world_override(module, function, arity) {
-            prim_tty_override_shadowed(function, arity)
+            override_shadowed_entry(module, function)
         } else {
             false
         }
@@ -178,16 +189,71 @@ pub fn is_override_shadowed(module: &str, function: &str, arity: u32) -> bool {
     }
 }
 
-/// The `erlang` entries of `OVERRIDE_SHADOWED`, by function and arity. A function of its own so that
-/// `is_override_shadowed` holds no `match` on the arity (Lean's equation generator, which the proofs'
-/// `cbv` of concrete programs needs, fails on two such matches in one body).
-fn erlang_override_shadowed(function: &str, arity: u32) -> bool {
-    matches!((function, arity), ("garbage_collect", 1) | ("garbage_collect", 2) | ("hibernate", 0))
+/// The modules with an `OVERRIDE_SHADOWED` entry.
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] fn is_shadow_module(module: &str) -> bool {
+    if module == "erlang" {
+        true
+    } else if module == "prim_tty" {
+        true
+    } else if module == "code" {
+        true
+    } else if module == "init" {
+        true
+    } else if module == "counters" {
+        true
+    } else {
+        false
+    }
 }
 
-/// The `prim_tty` entry of `OVERRIDE_SHADOWED`, by function and arity (see `erlang_override_shadowed`).
-fn prim_tty_override_shadowed(function: &str, arity: u32) -> bool {
-    matches!((function, arity), ("isatty", 1))
+/// Of the closed-world overrides of a module of `is_shadow_module`, the `OVERRIDE_SHADOWED` ones: all
+/// but `code:get_mode/0` and the `init` boot export-first names (`BOOT_EXPORT_FIRST`) and
+/// `code:ensure_loaded/1` (the only `code` / `init` overrides of that name, so the arity is not
+/// read).
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] fn override_shadowed_entry(module: &str, function: &str) -> bool {
+    if module == "code" {
+        if function == "get_mode" {
+            false
+        } else if function == "ensure_loaded" {
+            false
+        } else {
+            true
+        }
+    } else if module == "init" {
+        if function == "fetch_loaded" {
+            true
+        } else {
+            false
+        }
+    } else {
+        true
+    }
+}
+
+/// `m:f/a` is in `BOOT_EXPORT_FIRST`: while the OTP boot's `on_load` gate is enabled `resolve_call`
+/// runs the program's export of it before the BIF index (beamrt `boot_export_first`). A module of the
+/// certified build may export these (`exports_override` does not refuse them): the export stays
+/// visible and the linkage reads the name as not a builtin (`BifFirstExactN`, TCB `R-RT-BIFTABLE`).
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] pub fn is_boot_export_first(module: &str, function: &str, arity: u32) -> bool {
+    if module == "init" {
+        if function == "get_argument" {
+            arity == 1
+        } else if function == "get_arguments" {
+            arity == 0
+        } else if function == "get_plain_arguments" {
+            arity == 0
+        } else {
+            false
+        }
+    } else if module == "code" {
+        if function == "get_mode" {
+            arity == 0
+        } else {
+            false
+        }
+    } else {
+        false
+    }
 }
 
 pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> bool {
@@ -226,15 +292,74 @@ mod override_shadowed_tests {
         assert!(!is_override_shadowed("prim_inet", "send", 2));
         assert!(!is_override_shadowed("prim_tty", "isatty", 2));
         assert!(!is_override_shadowed("erlang", "isatty", 1));
+        assert!(!is_override_shadowed("code", "get_mode", 0));
+        assert!(!is_override_shadowed("code", "ensure_loaded", 1));
+        assert!(!is_override_shadowed("init", "get_argument", 1));
+        assert!(!is_override_shadowed("code", "which", 2));
     }
 
-    /// Fallback (b): no entry is an OTP boot export-first name, nor `code:ensure_loaded/1`, nor in
-    /// module `init` / `code` (the only modules `resolve_call`'s export-first branch reads).
+    /// Fallback (b): no entry is an OTP boot export-first name nor `code:ensure_loaded/1` (the
+    /// only names `resolve_call`'s export-first branch reads), and fallback (a): none is in
+    /// `prim_inet`.
     #[test]
     fn override_shadowed_not_boot_export_first() {
         for &(m, f, a) in OVERRIDE_SHADOWED.iter() {
-            assert!(m != "init" && m != "code", "{m}:{f}/{a}");
+            assert!(!(m == "code" && f == "ensure_loaded"), "{m}:{f}/{a}");
+            assert!(m != "prim_inet", "{m}:{f}/{a}");
             assert!(!BOOT_EXPORT_FIRST.iter().any(|&(bm, bf, ba)| bm == m && bf == f && u32::from(ba) == a));
+            assert!(!is_boot_export_first(m, f, a), "{m}:{f}/{a}");
+        }
+    }
+
+    /// `is_boot_export_first` is `BOOT_EXPORT_FIRST`, and every entry is a closed-world override
+    /// that `resolves_to_bif` does not take (so its export row stays visible).
+    #[test]
+    fn boot_export_first_is_the_list() {
+        for &(m, f, a) in BOOT_EXPORT_FIRST.iter() {
+            assert!(is_boot_export_first(m, f, u32::from(a)), "{m}:{f}/{a}");
+            assert!(is_closed_world_override(m, f, u32::from(a)), "{m}:{f}/{a}");
+            assert!(!crate::ssa::bifs::resolves_to_bif(m, f, u32::from(a)), "{m}:{f}/{a}");
+            assert!(!is_override_shadowed(m, f, u32::from(a)), "{m}:{f}/{a}");
+        }
+        let mut n = 0;
+        macro_rules! count {
+            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+                $( if is_boot_export_first($m, $f, $a) { n += 1; } )*
+            };
+        }
+        crate::closed_world_overrides!(count,);
+        assert_eq!(n, BOOT_EXPORT_FIRST.len());
+        assert!(!is_boot_export_first("init", "get_argument", 0));
+        assert!(!is_boot_export_first("code", "get_mode", 1));
+    }
+
+    /// No `BOOT_EXPORT_FIRST` name is an admitted builtin (`ADMITTED`, `R-RT-BIF-GATE`). The linkage
+    /// reads them as no builtins (`BifFirstExactN`'s boot clause); where beamrt reaches their builtin
+    /// anyway (no OTP boot mark, or no export), the certified gate stops it before it runs. Admitting
+    /// one would run it instead: that needs a `boot` argument to `BifFirstExactN` first (V5 12-20).
+    /// No name the source side replaces by beamc's builtin while OTP runs Erlang code (or a NIF) is
+    /// admitted: the `OVERRIDE_SHADOWED` entries, the `DIRECT_FAST_BIFS` and the three
+    /// `erlang:system_monitor/0,1,2` wrappers (TCB `META-LOAD`, "no certified program reaches one").
+    /// In a certified image a call of one stops at the gate (`R-RT-BIF-GATE`); admitting one first
+    /// needs the statement that its builtin behaves as OTP's code for it (V5 12-20).
+    #[test]
+    fn builtins_standing_in_for_otp_code_are_not_admitted() {
+        use crate::mach_verify::linear::table::f0_builtin;
+        for &(m, f, a) in OVERRIDE_SHADOWED.iter() {
+            assert!(!f0_builtin(m, f, a as usize), "{m}:{f}/{a}");
+        }
+        for e in crate::ssa::bifs::DIRECT_FAST_BIFS.iter() {
+            assert!(!f0_builtin(e.module, e.function, e.arity as usize), "{}:{}/{}", e.module, e.function, e.arity);
+        }
+        for a in 0..3 {
+            assert!(!f0_builtin("erlang", "system_monitor", a), "erlang:system_monitor/{a}");
+        }
+    }
+
+    #[test]
+    fn boot_export_first_names_are_not_admitted() {
+        for &(m, f, a) in BOOT_EXPORT_FIRST.iter() {
+            assert!(!crate::mach_verify::linear::table::f0_builtin(m, f, a as usize), "{m}:{f}/{a}");
         }
     }
 }

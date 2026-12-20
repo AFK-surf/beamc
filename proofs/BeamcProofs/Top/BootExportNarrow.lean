@@ -140,7 +140,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   cases builtin : link.builtin m n a
   · rfl
   exfalso
-  obtain ⟨⟨dm, df, ua, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, first⟩, -⟩ := (exact m n a).1 builtin
+  obtain ⟨⟨dm, df, ua, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, first⟩, -, notBoot⟩ := (exact m n a).1 builtin
   -- the names at `m` / `n` are the module's own atoms
   obtain ⟨mText, mLocal, mGlobal⟩ := Frontend.atomId_resolves named0
   obtain ⟨fText, fLocal, fGlobal⟩ := Frontend.atomId_resolves named
@@ -150,7 +150,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   have uaE : ua = e.arity := UScalar.eq_of_val_eq (by rw [uaEq, arity])
   subst uaE
   -- a BIF-first name is shadowed; so is an override the narrow check lets the module export
-  -- (`override_unshadowed` false: one of the `is_override_shadowed` names)
+  -- (`override_unshadowed` false: an `is_override_shadowed` name, or an OTP boot export-first one)
   apply notShadowed
   refine ⟨sm, sf, dm, df, ?_, ?_, dmRun, dfRun, ?_⟩
   · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hm]; exact smAt
@@ -161,10 +161,12 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
     · exact LiftExportShadowed.export_shadowed_of_resolves resolves
     · have narrow := compiled.narrow
       rw [certified_certifiedMode] at narrow
-      exact LiftExportShadowed.export_shadowed_of_override
-        (LiftExportShadowed.override_shadowed_of_unshadowed_false
+      -- an OTP boot export-first name stays exported, and the linkage reads it as no builtin
+      rcases LiftExportShadowed.override_shadowed_of_unshadowed_false
           (NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
-            e eMem sm sf dm df mLocal fLocal dmRun dfRun) override)
+            e eMem sm sf dm df mLocal fLocal dmRun dfRun) override with shadowed | boot
+      · exact LiftExportShadowed.export_shadowed_of_override shadowed
+      · exact (notBoot ⟨dm, df, e.arity, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, boot⟩).elim
 
 /-- **Narrow BOOT-EXPORT (source side).** A process the loader boots from a certified object at an
 exported entry starts the source's exported function of that name and arity. -/

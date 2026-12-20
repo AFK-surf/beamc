@@ -533,12 +533,13 @@ def runtimeF0 : Runtime Unit where
   wait w _ _ := (.blocked, w)
   atomNames := objF0.atoms
 
-open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BifFirstExactN) in
-/-- The linkage: the object's atoms, and as builtins exactly the BIF-first names that are not
-`erlang:apply/2,3` (beamrt's `bif_first` resolver, `R-RT-BIFTABLE`). -/
+open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BootFirstN BifFirstExactN) in
+/-- The linkage: the object's atoms, and as builtins exactly the BIF-first names that are neither
+`erlang:apply/2,3` nor OTP boot export-first names (beamrt's `bif_first` resolver, `R-RT-BIFTABLE`). -/
 noncomputable def linkF0 : Frontend.Linkage :=
   ⟨objF0.atoms, fun m f a => by
-    classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a),
+    classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a ∧
+      ¬ BootFirstN objF0.atoms m f a),
     fun _ => none, fun _ => 0⟩
 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN) in

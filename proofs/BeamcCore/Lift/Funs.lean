@@ -290,55 +290,101 @@ def abi_names.is_closed_world_override
               else ok false
             else ok false
 
-/-- [beamc_core::abi_names::prim_tty_override_shadowed]:
+/-- [beamc_core::abi_names::override_shadowed_entry]:
     Source: 'crates/beamc-core/src/abi_names.rs' -/
-def abi_names.prim_tty_override_shadowed
-  (function : Str) (arity : Std.U32) : Result Bool := do
-  let b ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "isatty")
-  if b
-  then match arity with
-       | 1#uscalar => ok true
-       | _ => ok false
-  else ok false
-
-/-- [beamc_core::abi_names::erlang_override_shadowed]:
-    Source: 'crates/beamc-core/src/abi_names.rs' -/
-def abi_names.erlang_override_shadowed
-  (function : Str) (arity : Std.U32) : Result Bool := do
-  let b ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "garbage_collect")
+def abi_names.override_shadowed_entry
+  (module : Str) (function : Str) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "code")
   if b
   then
-    match arity with
-    | 1#uscalar => ok true
-    | 2#uscalar => ok true
-    | _ => ok false
-  else
-    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "hibernate")
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "get_mode")
     if b1
-    then match arity with
-         | 0#uscalar => ok true
-         | _ => ok false
-    else ok false
+    then ok false
+    else
+      let b2 ←
+        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "ensure_loaded")
+      if b2
+      then ok false
+      else ok true
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "init")
+    if b1
+    then
+      let b2 ←
+        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "fetch_loaded")
+      if b2
+      then ok true
+      else ok false
+    else ok true
+
+/-- [beamc_core::abi_names::is_shadow_module]:
+    Source: 'crates/beamc-core/src/abi_names.rs' -/
+def abi_names.is_shadow_module (module : Str) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "erlang")
+  if b
+  then ok true
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "prim_tty")
+    if b1
+    then ok true
+    else
+      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "code")
+      if b2
+      then ok true
+      else
+        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "init")
+        if b3
+        then ok true
+        else
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "counters")
+          if b4
+          then ok true
+          else ok false
 
 /-- [beamc_core::abi_names::is_override_shadowed]:
     Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
 def abi_names.is_override_shadowed
   (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
-  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "erlang")
+  let b ← abi_names.is_shadow_module module
   if b
   then
     let b1 ← abi_names.is_closed_world_override module function arity
     if b1
-    then abi_names.erlang_override_shadowed function arity
+    then abi_names.override_shadowed_entry module function
     else ok false
+  else ok false
+
+/-- [beamc_core::abi_names::is_boot_export_first]:
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+def abi_names.is_boot_export_first
+  (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "init")
+  if b
+  then
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "get_argument")
+    if b1
+    then ok (arity = 1#u32)
+    else
+      let b2 ←
+        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "get_arguments")
+      if b2
+      then ok (arity = 0#u32)
+      else
+        let b3 ←
+          Str.Insts.CoreCmpPartialEqStr.eq function (toStr
+            "get_plain_arguments")
+        if b3
+        then ok (arity = 0#u32)
+        else ok false
   else
-    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "prim_tty")
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "code")
     if b1
     then
-      let b2 ← abi_names.is_closed_world_override module function arity
+      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "get_mode")
       if b2
-      then abi_names.prim_tty_override_shadowed function arity
+      then ok (arity = 0#u32)
       else ok false
     else ok false
 
@@ -39886,7 +39932,11 @@ def ssa.program.override_unshadowed
     let b1 ← abi_names.is_override_shadowed m f a
     if b1
     then ok false
-    else ok true
+    else
+      let b2 ← abi_names.is_boot_export_first m f a
+      if b2
+      then ok false
+      else ok true
   else ok false
 
 /-- [beamc_core::ssa::program::exports_override]: loop body 0:
