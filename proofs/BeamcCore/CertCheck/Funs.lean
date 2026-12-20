@@ -39377,6 +39377,104 @@ def certcheck_word.W_EXACT_EQ_IMM : Std.U16 := 11#u16
     Visibility: public -/
 @[global_simps, irreducible] def certcheck_word.W_TERM_ADD : Std.U16 := 1#u16
 
+/-- [beamc_core::certcheck_mach::path_check::lit_same]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.lit_same
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (cond : Std.U32) (holds : Bool) (lit : Std.U32)
+  (pol : Bool) :
+  Result Bool
+  := do
+  let n ← ssa_sym.sym.Arena.get ar cond
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => if lit = cond
+                                            then ok (pol = holds)
+                                            else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => if lit = cond
+                                          then ok (pol = holds)
+                                          else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => if lit = cond
+                                            then ok (pol = holds)
+                                            else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => if lit = cond
+                                           then ok (pol = holds)
+                                           else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+    if lit = cond
+    then ok (pol = holds)
+    else ok false
+
 /-- [beamc_core::certcheck_word::says_eq]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_word.rs'
     Visibility: public -/
@@ -41702,9 +41800,9 @@ def certcheck_mach.path_check.word_rule
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   if rule = certcheck_word.W_LIT_SAME
-  then if lit = cond
-       then ok (pol = holds, ar, work)
-       else ok (false, ar, work)
+  then
+    let b ← certcheck_mach.path_check.lit_same ar cond holds lit pol
+    ok (b, ar, work)
   else
     let n ← ssa_sym.sym.Arena.get ar cond
     match n with
