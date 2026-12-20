@@ -330,6 +330,32 @@ def admitted_builtins():
         sys.exit(2)
     return rows
 
+def c12_own_end(b):
+    """A pending exit set outside fetch_signals by the process's own scoped end (C12a's
+    exceptions), from the c12between record's backtrace and reason: STACK-EXIT, grow's
+    system_limit (preassigned atom id 17), and GcAlloc's max_heap_size kill (max_heap.rs
+    allow_collection, the atom killed: preassigned id 20, abi.rs ATOM_KILLED). None otherwise."""
+    bt, pe = b.get("bt", ""), b.get("pe") or ""
+    sl = struct.pack("<Q", (17 << 6) | 0x0B).hex()
+    if ("grow_stack" in bt or "stack_exhausted" in bt) and sl in pe:
+        return "stack-exit"
+    # allow_collection is #[cold] but can still be inlined into gc::collect, and the record's
+    # backtrace is where the exit is consumed: gc_alloc_impl's exit_helper right after
+    # gc::collect, whose only pending_exit write is allow_collection's `killed`
+    killed = struct.pack("<Q", (20 << 6) | 0x0B).hex()
+    if "gc_alloc" in bt and ("allow_collection" in bt or "exit_helper" in bt) and killed in pe:
+        return "max-heap-kill"
+    return None
+
+def rt_entry_keys():
+    """NativeThunk keys of every RT_ENTRIES row, in table order (None when there is no RT_ENTRIES)."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    if "RT_ENTRIES" not in src:
+        return None
+    return [k for k, _ in re.findall(r"RtEntry \{\s*key:\s*NativeThunk::(\w+),(.*?)\}", src, re.S)]
+
 def suspend_keys():
     """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
     (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
@@ -1025,9 +1051,9 @@ def main():
         bt = b.get("bt", "")
         # STACK-EXIT: grow's own system_limit only (the pending reason is the atom system_limit,
         # preassigned id 17: an immediate atom word in the PendingExit bytes)
-        sl = struct.pack("<Q", (17 << 6) | 0x0B).hex()
-        if ("grow_stack" in bt or "stack_exhausted" in bt) and sl in (b.get("pe") or ""):
-            stats[("c12", "stack-exit")] += 1
+        kind = c12_own_end(b)
+        if kind is not None:
+            stats[("c12", kind)] += 1
             continue
         frames = [l.split(" in ")[-1].split(" (")[0] for l in bt.splitlines() if l.startswith("#")][:6]
         fails[("c12", "C12a pending exit set outside fetch_signals")].append(
@@ -1038,31 +1064,46 @@ def main():
     elif not c12_sets and not c12_between:
         print("- C12: no exit observed (fetch_signals breakpoints: %d)" % c12_meta.get("fetch", 0))
     if c12_sets or c12_between:
-        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
-              (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
+        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d, max-heap-kill %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
+              (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")], stats[("c12", "max-heap-kill")],
                c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
-    # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
-    # of a certified runtime entry (Yield, Raise, ApplyMfaPacked) entered with no pending exit
-    # that returns to compiled code returns with no pending exit. Yield: the scheduler's
-    # `prepare_slice` fetches the signals and finalizes a process with an exit pending. Raise
-    # fetches nothing. ApplyMfaPacked: for the admitted builtins only (none of them fetches
-    # signals, R-RT-ROW-DATA's fetch_local reading; a trapping BIF returns BLOCK to the scheduler,
-    # whose `prepare_slice` fetches and finalizes); `collect_at_call` fetches nothing, so
-    # `resolve_mfa_impl`'s pending check stops only an exit pending at the entry, outside A1.
-    # Known counterexample, not admitted: erlang:suspend_process/2 fetches signals (`bif.rs`
-    # `suspend_process`) and can return to compiled code with an exit pending; the probe checks
-    # every call, so a corpus that reaches it turns A1 red, as it should. A2, observed only:
-    # RecvPeek's fast path may return with an exit pending (`asm_ctx.rs`; not a certified row).
+    # The entry-no-pending clause (12-18 13:48 ruling: a named clause of RowSat, ABI_ROWSAT S2,
+    # and of THUNK-RETURN's X86RtReturn; it supersedes #1944's A1 on three rows): a call of any
+    # RT_ENTRIES row (mach_verify/linear/table.rs) entered with no pending exit either returns to
+    # compiled code with no pending exit or ends the process inside the call. The probe's `post`
+    # snapshot is taken at the compiled return address, the point X86RtReturn describes, so one
+    # reading decides both clauses: S1 per row, S2 per thunk symbol entered (`pre.sym`).
+    # Why it holds: an exit becomes pending in fetch_signals (C12a) or, for the process's own
+    # end, in GrowStack (stack_exhausted: system_limit, then exit_helper, exports.rs) and in
+    # GcAlloc (max_heap.rs allow_collection: killed, then gc_alloc_impl's exit_helper); Yield's
+    # `prepare_slice` fetches and finalizes; a trapping BIF returns BLOCK to the scheduler.
+    # ApplyMfaPacked / ApplyMfa / CallBifDirect: for the admitted builtins only; known
+    # counterexample, not admitted: erlang:suspend_process/2 fetches signals (`bif.rs`
+    # `suspend_process`) and can return with an exit pending, which turns this red, as it should.
+    # RecvPeek's fast path returns with an exit that was pending at its entry (asm_ctx.rs: it
+    # defers pending exits until the queue is scanned): outside the clause (entered-pending).
     # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
     # decides; the payload bytes of None are whatever the field last held
     def pending(h):
         return None if h is None else h[:2] != "00"
-    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked")
+    # RT_ENTRIES key -> the probe's callee name (probe.py SYMS); fail closed on a row without one
+    ROW_CALLEE = {"Yield": "rt.Yield", "GcAlloc": "rt.GcAlloc", "Raise": "rt.Raise", "CallBifDirect": "thunk.bifDirect",
+                  "ApplyMfaPacked": "thunk.applyMfaPacked", "GrowStack": "grow", "MakeFun": "rt.MakeFun",
+                  "ApplyFun": "rt.ApplyFun", "Send": "rt.Send", "RecvPeek": "rt.RecvPeek", "RecvNext": "rt.RecvNext",
+                  "RecvRemove": "rt.RecvRemove", "RecvWait": "rt.RecvWait", "ApplyMfa": "thunk.applyMfa"}
+    rt_keys = rt_entry_keys()
+    if rt_keys is not None and set(rt_keys) - set(ROW_CALLEE):
+        print("check.py: RT_ENTRIES rows without a probed callee: %s" % ", ".join(sorted(set(rt_keys) - set(ROW_CALLEE))))
+        sys.exit(2)
+    # Front C's scope (12-18 13:56): every row except RecvPeek, observed only (A2)
+    EXIT_ROWS = tuple(ROW_CALLEE[k] for k in (rt_keys if rt_keys is not None else ROW_CALLEE) if k != "RecvPeek")
     xc = collections.Counter()
+    s2 = collections.Counter()
     for e in evs:
         c = e["callee"]
         pre = pending(e["pre"].get("pe"))
         if c in EXIT_ROWS:
+            sym = e["pre"].get("sym", "?")
             if pre is None:
                 xc[(c, "unread")] += 1
             elif pre:
@@ -1072,17 +1113,23 @@ def main():
             elif pending(e["post"].get("pe")) is None:
                 xc[(c, "unread")] += 1
             elif pending(e["post"]["pe"]):
-                fails[("exit", "A1 exit pending at the return")].append(
-                    (e["id"], e.get("site", ""), "%s: no pending exit at the entry, %s at the return" % (c, e["post"]["pe"])))
+                fails[("exit", "entry-no-pending: exit pending at the return")].append(
+                    (e["id"], e.get("site", ""), "%s (%s): no pending exit at the entry, %s at the return" % (c, sym, e["post"]["pe"])))
             else:
                 xc[(c, "checked")] += 1
-        elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
-            xc[(c, "returned-pending")] += 1
-    # the kill samples A1 relies on: an exit fetch_signals set during a call of the row (C12's
-    # record: the process's last runtime entry is the row's thunk) and the process's last call
-    # event is of that row and did not return (the process ended inside it)
+                s2[sym] += 1
+        elif c == "rt.RecvPeek" and e["post"] is not None:
+            # A2, observed only: RecvPeek returned with an exit pending (and whether one was
+            # pending at its entry)
+            if pending(e["post"].get("pe")):
+                xc[(c, "returned-pending-entered-%s" % ("pending" if pre else "none"))] += 1
+    # the samples of an exit set inside the call that ended the process there: an exit
+    # fetch_signals set during a call of the row (C12's record: the process's last runtime entry
+    # is the row's thunk), or GrowStack's / GcAlloc's own (C12's set-elsewhere records, by their
+    # backtrace), and the process's last call event is of that row and did not return
     # (the packed thunk resolves through the ApplyMfa helper, the last entry C12 records for it)
-    ROW_KEY = {"rt.Yield": ("Yield",), "thunk.applyMfaPacked": ("ApplyMfaPacked", "ApplyMfa"), "rt.Raise": ("Raise",)}
+    ROW_KEY = {v: (k,) for k, v in ROW_CALLEE.items()}
+    ROW_KEY["thunk.applyMfaPacked"] = ("ApplyMfaPacked", "ApplyMfa")
     last_ev = {}
     for e in evs:
         pid = e["pre"].get("pid")
@@ -1092,13 +1139,23 @@ def main():
         e = last_ev.get(cs.get("pid"))
         if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
             xc[(e["callee"], "killed-in-call")] += 1
+    for b in c12_between:
+        e = last_ev.get(b.get("pid"))
+        kind = c12_own_end(b)
+        if e is not None and e["post"] is None and kind is not None and e["callee"] == {"stack-exit": "grow", "max-heap-kill": "rt.GcAlloc"}[kind]:
+            xc[(e["callee"], "killed-in-call")] += 1
     if not any(e["pre"].get("pe") is not None for e in evs):
-        print("- exit clause A1 not checked: no pending_exit read (the layout lacks it)")
+        print("- entry-no-pending clause not checked: no pending_exit read (the layout lacks it)")
     else:
-        print("- exit clause A1 (Yield / Raise / ApplyMfaPacked entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
-              ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
+        unreached = [c for c in EXIT_ROWS if xc[(c, "checked")] + xc[(c, "ended-in-call")] == 0]
+        print("- entry-no-pending clause (RowSat ABI_ROWSAT S2, per RT_ENTRIES row but RecvPeek; entered with no pending exit: returned with none, or ended in the call): %s; RecvPeek (outside the clause, observed) returned with an exit pending %d (of them none pending at its entry %d)" %
+              ("; ".join("%s checked %d, ended in the call %d (of them an exit set inside that call %d), entered with an exit pending %d, unread %d" %
                          (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
-               sum(v for (c, k), v in xc.items() if k == "returned-pending")))
+               sum(v for (c, k), v in xc.items() if k.startswith("returned-pending")), xc[("rt.RecvPeek", "returned-pending-entered-none")]))
+        print("- entry-no-pending clause at the thunk return (THUNK-RETURN X86RtReturn, per entry symbol): %s" %
+              ", ".join("%s %d" % (k, v) for k, v in sorted(s2.items())))
+        print("- entry-no-pending clause: rows reached %d of %d%s" % (len(EXIT_ROWS) - len(unreached), len(EXIT_ROWS),
+              "; unreached (no call decided, not evidence): " + ", ".join(unreached) if unreached else ""))
     for k in sorted(k for k in fails if k[0] == "exit"):
         print("## exit / %s: %d" % (k[1], len(fails[k])))
         for eid, site, msg in fails[k][:maxp]:

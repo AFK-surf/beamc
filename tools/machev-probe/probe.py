@@ -25,6 +25,15 @@ SYMS = {
     # C16 / C17 (U-RT-FUN-ROWS): RowSem.makeFun / applyFun (#1631)
     "beamrt_make_fun_thunk": "rt.MakeFun",
     "beamrt_apply_fun_thunk": "rt.ApplyFun",
+    # the other RT_ENTRIES rows (mach_verify/linear/table.rs), probed for the entry-no-pending
+    # clause only (RowSat ABI_ROWSAT S2, THUNK-RETURN X86RtReturn): check.py reads their
+    # pending exit at the entry and at the return to compiled code
+    "beamrt_apply_mfa_thunk": "thunk.applyMfa",
+    "beamrt_send_thunk": "rt.Send",
+    "beamrt_recv_peek_thunk": "rt.RecvPeek",
+    "beamrt_recv_next_thunk": "rt.RecvNext",
+    "beamrt_recv_remove_thunk": "rt.RecvRemove",
+    "beamrt_recv_wait_thunk": "rt.RecvWait",
 }
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]

@@ -1,6 +1,7 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1,
+         heap_kill_victim/1, stack_kill_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -29,8 +30,9 @@ main() ->
     FR = fun_rows(),
     RF = relocfn_rows(),
     EX = exit_rows(),
+    KR = kill_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, KR}),
     %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
     %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
     %% the executable still succeeds)
@@ -86,6 +88,28 @@ exit_rows() ->
     R2 = receive {'EXIT', Q, Why2} -> Why2 end,
     process_flag(trap_exit, Old),
     {R, R2}.
+%% The entry-no-pending clause (RowSat ABI_ROWSAT S2, THUNK-RETURN X86RtReturn) on the two
+%% runtime entries that set a pending exit themselves, outside fetch_signals: GcAlloc, whose
+%% collection finds max_heap_size exceeded with kill set (max_heap.rs allow_collection sets
+%% `killed`, gc_alloc_impl ends the process before it returns), and GrowStack, whose reservation
+%% runs out (stack_exhausted sets `system_limit` and ends the process). Each victim must end
+%% inside that call, never return to compiled code with the exit pending.
+kill_rows() ->
+    Old = process_flag(trap_exit, true),
+    %% the limit as a spawn option: process_flag(max_heap_size, _) would return the old limit, a map,
+    %% which C9 cannot represent (a FullRepr failure of the probe's own making)
+    H = spawn_opt(?MODULE, heap_kill_victim, [0],
+                  [link, {max_heap_size, #{size => 20000, kill => true, error_logger => false}}]),
+    R1 = receive {'EXIT', H, Why1} -> Why1 end,
+    S = spawn_link(?MODULE, stack_kill_victim, [0]),
+    R2 = receive {'EXIT', S, Why2} -> Why2 end,
+    process_flag(trap_exit, Old),
+    {R1, R2}.
+heap_kill_victim(_) ->
+    length(mk(id(1000000), [])).
+%% no heap allocation in the recursion: only GrowStack runs out. A remote self-call with N live
+%% across it: beamc turns `1 + f(N + 1)` into a loop that never grows the stack (seen 12-18).
+stack_kill_victim(N) -> N + ?MODULE:stack_kill_victim(N + 1).
 %% a loop, not a tail call: a cold function's apply takes the ApplyMfa thunk, not ApplyMfaPacked
 self_exit_victim(N) ->
     {F, A} = case N of 0 -> {exit, [self(), sf_self_exit]}; _ -> {phash2, [N]} end,
