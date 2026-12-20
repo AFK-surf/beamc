@@ -665,7 +665,8 @@ def noFuns : FunSignatures := fun _ _ => none
 /-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
 def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
-    BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs
+    BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs ∧
+    process.mailbox.peeked = none
 
 open BootArgsHeap in
 def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
@@ -675,9 +676,10 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
   entered_ret h := h.2.1
   entered_valid h := h.2.2.1
   entered_isa h := h.2.2.2.1
-  entered_args h := h.2.2.2.2
+  entered_args h := h.2.2.2.2.1
+  entered_fresh h := h.2.2.2.2.2
   nonempty entry args process covered := by
-    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty⟩ := covered
+    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, unpeeked⟩ := covered
     obtain ⟨specs, lays, sz⟩ := specs_of_fits fits
     have hl := encArgs_length specs youngBase
     have sum : (specs.map ArgSpec.size).sum ≤ maxBootArgWords := by rw [sz]; exact total
@@ -685,7 +687,8 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     have speclen : specs.length = args.length := lays.length_eq
     let e := encArgs specs youngBase
     refine ⟨bootState entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
-        (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootState_ret _ _ _, valid, ?_, len⟩
+        (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootState_ret _ _ _, valid, ?_, len,
+        unpeeked⟩
     refine bootEntered args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
       (fun h words i hi => ?_) process empty entry
     have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)
@@ -774,7 +777,7 @@ def process0 : Process Unit := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, ()⟩
 /-- **R10 (a).** F0's `f0/0` export (`31 32 0`, x-entry 342) boots with no arguments. -/
 theorem f0_boots : ∃ native, modelF0.boot objF0 ⟨31, 32, []⟩ process0 native :=
   exportBootF0.boot_nonempty (img := objF0) (call := ⟨31, 32, []⟩) (entry := 342)
-    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl) (by decide)
+    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl) (by decide)
 
 /-- The C item's non-vacuity: G1 holds with a top-level binary argument (`<<"a">>`, a heap
 binary). F0 exports no function of arity 1, so this is the entry state, not a boot of F0. -/
@@ -783,7 +786,7 @@ theorem f0_entered_binary :
   exportBootF0.nonempty 342 [.bitstring (BitSlice.ofBytes [97])] process0
     ⟨by decide, fun v m => by simp at m; subst m; exact .bitstring _,
       ⟨[2 + ((BitSlice.ofBytes [97]).bits.length + 63) / 64],
-        .cons (.bitstring _) .nil, by simp [BitSlice.ofBytes, maxBootArgWords]⟩, rfl⟩
+        .cons (.bitstring _) .nil, by simp [BitSlice.ofBytes, maxBootArgWords]⟩, rfl, rfl⟩
 
 /-- The C item's non-vacuity: G1 holds with a list of character lists (`["a"]`, the shape of a
 non-OTP `main/1`'s argv), laid out in the young block. -/
@@ -798,7 +801,7 @@ theorem f0_entered_charlists :
   exact exportBootF0.nonempty 342 [.cons (.cons (.int 97) .nil) .nil] process0
     ⟨by decide, fun v m => by
         simp at m; subst m; exact .cons (.cons (.int 97) .nil) .nil,
-      ⟨[4], .cons fits .nil, by simp [maxBootArgWords]⟩, rfl⟩
+      ⟨[4], .cons fits .nil, by simp [maxBootArgWords]⟩, rfl, rfl⟩
 
 /-- A state at the landing whose return register holds the small integer `0`. -/
 def landed : X86St :=
