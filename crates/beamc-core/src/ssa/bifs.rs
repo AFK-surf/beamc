@@ -720,6 +720,23 @@ pub fn export_shadowed(m: &str, f: &str, a: u32) -> bool {
     }
 }
 
+/// `export_shadowed` in build mode `mode`: the certified build (`build_mode::CERTIFIED_BUILD`) also
+/// shadows `abi_names::is_certified_shadowed` (`prim_inet:send/2,3`, `code:ensure_loaded/1`),
+/// whose export beamrt never enters in a certified image: the builtin is not admitted, so the gate
+/// stops it before its `Exc::fallback()` (`R-RT-BIF-GATE`), and the export-first branch of
+/// `ensure_loaded` needs a module with a pending `on_load`, which the certified build refuses
+/// (`certified_no_on_load`). The lifter (`program::visible_exports`) and the reference semantics
+/// (`LiftSourceNames.bifShadowed`) read this one function.
+pub fn export_shadowed_mode(mode: u64, m: &str, f: &str, a: u32) -> bool {
+    if export_shadowed(m, f, a) {
+        true
+    } else if mode == crate::build_mode::CERTIFIED_BUILD {
+        crate::abi_names::is_certified_shadowed(m, f, a)
+    } else {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,5 +775,22 @@ mod tests {
         assert!(!is_direct_fast_bif("lists", "reverse", 1));
         assert!(!is_direct_fast_bif("maps", "get", 2));
         assert!(!is_direct_fast_bif("lists", "sort", 1));
+    }
+
+    /// Only the exact mode `CERTIFIED_BUILD` is the certified build (`compile_program_with` is
+    /// called with `0` or `CERTIFIED_BUILD`): a mode with the `CERTIFIED` bit and no `OPT_VERIFY`
+    /// keeps the certified-only shadows' exports, as the production build does.
+    #[test]
+    fn only_the_certified_build_shadows_the_certified_names() {
+        use crate::build_mode::{CERTIFIED, CERTIFIED_BUILD};
+        for (m, f, a) in [
+            ("prim_inet", "send", 2),
+            ("prim_inet", "send", 3),
+            ("code", "ensure_loaded", 1),
+        ] {
+            assert!(export_shadowed_mode(CERTIFIED_BUILD, m, f, a), "{m}:{f}/{a}");
+            assert!(!export_shadowed_mode(CERTIFIED, m, f, a), "{m}:{f}/{a}");
+            assert!(!export_shadowed_mode(0, m, f, a), "{m}:{f}/{a}");
+        }
     }
 }

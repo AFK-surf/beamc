@@ -23,7 +23,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry)
 
 /-- Every function of the lifter's output uses the boxed convention (`lift_function`). -/
 theorem function_boxed_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {i : Nat} {g : ssa.SsaFunction} (gAt : core.functions.val[i]? = some g) : g.conv = .Boxed := by
   obtain ⟨_, _, _, functionsRun, _⟩ := LiftProgram.lift_program_tables lifts
   obtain ⟨-, lifted⟩ := LiftProgram.lift_program_functions_rows functionsRun

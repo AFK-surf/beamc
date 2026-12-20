@@ -297,7 +297,7 @@ theorem sel_header {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
 
 /-- A lifted function's parameter types are its arity (`verify_function`'s header). -/
 theorem core_arity {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (i : Nat) (f : BeamcCore.Opt.ssa.SsaFunction) (hf : core.functions.val[i]? = some f) :
     f.param_types.val.length = f.arity.val := by
   obtain ⟨_, -, -, functionsRun, -⟩ := BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables lifts
@@ -325,7 +325,7 @@ set_option maxHeartbeats 1600000 in
 with the function `fe`'s label names and its parameter count, `fe.arity`). -/
 theorem closure_entry_params {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)

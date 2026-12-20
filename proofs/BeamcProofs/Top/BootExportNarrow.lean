@@ -94,11 +94,11 @@ theorem decoded_of_compiled {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
 
 /-- A row the core's export table selects is not shadowed: the table is `visible_exports`'s. -/
 theorem exportId_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {m n a : Nat} {id : ssa.FuncId}
     (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ q ∈ core.exports.val, q.1.val = m ∧ q.2.1.val = n ∧ q.2.2.1.val = a ∧
-      ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q := by
+      ¬ LiftVisibleExports.ShadowedAt mode (alloc.vec.Vec.deref core.atom_table) q := by
   obtain ⟨plan, -, -, -, atoms, -, ⟨rows, -, visibleRun⟩, -⟩ :=
     LiftProgram.lift_program_tables lifts
   rw [Opt.Extracted.CoreToFullSsa.programLink_exportId] at hid
@@ -158,14 +158,15 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   · have : q.2.2.1 = e.arity := UScalar.eq_of_val_eq (by rw [ha, arity])
     rw [this]
     rcases first with resolves | override
-    · exact LiftExportShadowed.export_shadowed_of_resolves resolves
+    · exact LiftExportShadowed.export_shadowed_mode_of_shadowed
+        (LiftExportShadowed.export_shadowed_of_resolves resolves)
     · have narrow := compiled.narrow
       rw [certified_certifiedMode] at narrow
       -- an OTP boot export-first name stays exported, and the linkage reads it as no builtin
       rcases LiftExportShadowed.override_shadowed_of_unshadowed_false
           (NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
             e eMem sm sf dm df mLocal fLocal dmRun dfRun) override with shadowed | boot
-      · exact LiftExportShadowed.export_shadowed_of_override shadowed
+      · exact shadowed
       · exact (notBoot ⟨dm, df, e.arity, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, boot⟩).elim
 
 /-- **Narrow BOOT-EXPORT (source side).** A process the loader boots from a certified object at an

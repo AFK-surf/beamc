@@ -38,8 +38,9 @@ noncomputable def preparedE64 (bits : System.Platform.numBits = 64) :
   conv_lhs => cbv⟩
 
 theorem prepareE64 (bits : System.Platform.numBits = 64) :
-    ∃ plan, lift_prepare emptyProgram = ok (.Ok plan) :=
-  ⟨_, (preparedE64 bits).2.trans (congrArg ok (by with_unfolding_all exact rfl))⟩
+    ∃ plan, lift_prepare emptyProgram = ok (.Ok plan) ∧ plan.exports_in_order.val = [] :=
+  ⟨_, (preparedE64 bits).2.trans (congrArg ok (by with_unfolding_all exact rfl)),
+    by with_unfolding_all exact rfl⟩
 
 noncomputable def finishE64 (bits : System.Platform.numBits = 64) :
     Σ' x, (do
@@ -62,8 +63,9 @@ noncomputable def preparedE32 (bits : System.Platform.numBits = 32) :
   conv_lhs => cbv⟩
 
 theorem prepareE32 (bits : System.Platform.numBits = 32) :
-    ∃ plan, lift_prepare emptyProgram = ok (.Ok plan) :=
-  ⟨_, (preparedE32 bits).2.trans (congrArg ok (by with_unfolding_all exact rfl))⟩
+    ∃ plan, lift_prepare emptyProgram = ok (.Ok plan) ∧ plan.exports_in_order.val = [] :=
+  ⟨_, (preparedE32 bits).2.trans (congrArg ok (by with_unfolding_all exact rfl)),
+    by with_unfolding_all exact rfl⟩
 
 noncomputable def finishE32 (bits : System.Platform.numBits = 32) :
     Σ' x, (do
@@ -80,7 +82,8 @@ theorem finishOkE32 (bits : System.Platform.numBits = 32) :
 /-- **A real lifter output from any successful lift of the empty program.** -/
 noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaProgram}
     (prep : lift_prepare emptyProgram = ok (.Ok plan))
-    (fin : lift_finish plan (vec []) (vec []) = ok (.Ok p)) :
+    (fin : lift_finish plan (vec []) (vec []) = ok (.Ok p))
+    (noExports : plan.exports_in_order.val = []) :
     BeamcProofs.Top.LiftHopGeneric.RealLift p := by
   have planProg : plan.prog = emptyProgram := LiftProgram.prepared_program (deferOnLoad := false) prep
   have noFunctions : p.functions.val = [] := by
@@ -99,9 +102,13 @@ noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaPr
     raw := projected.choose
     names := projected.choose_spec.choose
     decoded := by intro m hm; simp [emptyProgram, vec] at hm
-    lifts := LiftParallel.sequential_at_prepared_base prep fin
-      (by intro i inside; change i < ([] : List _).length at inside; simp at inside)
-      (by intro i f localLits row; change ([] : List _)[i.val]? = some f at row; simp at row)
+    lifts := LiftProgram.lift_program_mode_congr prep
+      (fun rows run => List.eq_nil_of_length_eq_zero
+        (((BeamcProofs.Opt.Extracted.ProgramTables.export_rows_in_order run).1).trans
+          (by rw [BeamcProofs.Ssa.deref_val, noExports]; rfl)))
+      (LiftParallel.sequential_at_prepared_base prep fin
+        (by intro i inside; change i < ([] : List _).length at inside; simp at inside)
+        (by intro i f localLits row; change ([] : List _)[i.val]? = some f at row; simp at row))
     prepares := prep
     inFragment := by intro i m row; change ([] : List _)[i]? = some m at row; simp at row
     projects := projected.choose_spec.choose_spec
@@ -115,24 +122,24 @@ noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaPr
 
 theorem realLift_empty64 (bits : System.Platform.numBits = 64) :
     ∃ p, Nonempty (BeamcProofs.Top.LiftHopGeneric.RealLift p) := by
-  obtain ⟨plan, prep⟩ := prepareE64 bits
+  obtain ⟨plan, prep, noExports⟩ := prepareE64 bits
   have fin : lift_finish plan (vec []) (vec []) = ok (finishE64 bits).1 := by
     have h := (finishE64 bits).2
     simp only [prep, bind_ok] at h
     exact h
   obtain ⟨p, done⟩ := finishOkE64 bits
   rw [done] at fin
-  exact ⟨p, ⟨realLiftOfEmpty prep fin⟩⟩
+  exact ⟨p, ⟨realLiftOfEmpty prep fin noExports⟩⟩
 theorem realLift_empty32 (bits : System.Platform.numBits = 32) :
     ∃ p, Nonempty (BeamcProofs.Top.LiftHopGeneric.RealLift p) := by
-  obtain ⟨plan, prep⟩ := prepareE32 bits
+  obtain ⟨plan, prep, noExports⟩ := prepareE32 bits
   have fin : lift_finish plan (vec []) (vec []) = ok (finishE32 bits).1 := by
     have h := (finishE32 bits).2
     simp only [prep, bind_ok] at h
     exact h
   obtain ⟨p, done⟩ := finishOkE32 bits
   rw [done] at fin
-  exact ⟨p, ⟨realLiftOfEmpty prep fin⟩⟩
+  exact ⟨p, ⟨realLiftOfEmpty prep fin noExports⟩⟩
 
 /-- **The empty program is a real lifter output**, on either word size. -/
 theorem realLift_empty : ∃ p, Nonempty (BeamcProofs.Top.LiftHopGeneric.RealLift p) :=

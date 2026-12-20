@@ -469,7 +469,7 @@ open BeamcProofs.Top.LiftAtomMap
 `lift_program` runs and the linkage's names. -/
 theorem atomMap_linked_of {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (linkNames : link.names = core.atom_table.val)
     {mi : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}

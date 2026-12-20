@@ -709,7 +709,7 @@ private theorem functions_fit {program : ssa.SsaProgram}
 select functions compiled for module `k`. -/
 theorem LocalLabels.of_program {prog : beam.BeamProgram} {program : ssa.SsaProgram} {plan : ssa.program.LiftPlan}
     {k : Nat} {mc : ssa.program.ModCtx}
-    (compiled : ssa.program.lift_program prog = ok (.Ok program))
+    {mode : Std.U64} (compiled : ssa.program.lift_program_mode prog mode = ok (.Ok program))
     (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
     (unique : (program.functions.val.map (fun f => f.id.val)).Nodup)
     (moduleAt : plan.ctx.mods.val[k]? = some mc) (small : k < 2 ^ 32) :

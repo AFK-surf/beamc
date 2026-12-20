@@ -50,7 +50,7 @@ the module's label table maps `l` to a function other than `NONE`, the lifted fu
 `func_info`: same id, the module's atom, boxed, `n` parameters. -/
 theorem funT_entry_function {prog : beam.BeamProgram} {program : ssa.SsaProgram} {plan : ssa.program.LiftPlan}
     {k : Nat} {m : beam.BeamModule} {mc : ssa.program.ModCtx}
-    (compiled : ssa.program.lift_program prog = ok (.Ok program))
+    {mode : Std.U64} (compiled : ssa.program.lift_program_mode prog mode = ok (.Ok program))
     (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
     (unique : (program.functions.val.map (fun f => f.id.val)).Nodup)
     (moduleAt : prog.modules.val[k]? = some m) (contextAt : plan.ctx.mods.val[k]? = some mc)

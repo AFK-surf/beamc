@@ -152,7 +152,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
     beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
     certified_no_on_load(&modules, mode)?;
     let beam_prog = beam::BeamProgram { modules };
-    let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    let core_ssa = ssa::program::lift_program_mode(&beam_prog, mode)?;
     let core_atoms = core_ssa.atom_table.clone();
     ssa::program::check_narrow(&beam_prog, &core_ssa, mode & build_mode::CERTIFIED != 0)?;
     let core_exports = core_ssa.exports.clone();
@@ -962,15 +962,14 @@ mod certified_build_tests {
         assert!(refused.message.contains("function range"), "{refused:?}");
     }
 
-    /// The narrow certified build refuses, fail-closed, a module exporting a closed-world
-    /// override name.
+    /// The certified lift of a module exporting `prim_inet:send/2` (RESOLVE-CALL-FALLBACK (c)) drops the export row (`export_shadowed_mode`, `is_certified_shadowed`),
+    /// the production lift keeps it (beamrt's builtin falls back to it outside a certified image).
     #[test]
-    fn certified_build_refuses_an_override_export() {
+    fn certified_build_shadows_a_fallback_override_export() {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let mut m = beam::decode_module(raw).expect("decodes");
         let _ = beam::take_reflection_chunks(&mut m);
         let prog = beam::BeamProgram { modules: alloc::vec![m] };
-        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
         let mut renamed = prog.clone();
         let module = &mut renamed.modules[0];
         let (mname, fname, arity) = ("prim_inet", "send", 2);
@@ -979,8 +978,9 @@ mod certified_build_tests {
         let f = module.exports[0].fun_atom as usize;
         module.atoms[f] = alloc::string::String::from(fname);
         module.exports[0].arity = arity;
-        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
-        assert!(refused.message.contains("override export"), "{refused:?}");
+        let production = ssa::program::lift_program(&renamed).expect("lifts");
+        let certified = ssa::program::lift_program_mode(&renamed, build_mode::CERTIFIED_BUILD).expect("lifts");
+        assert_eq!(certified.exports.len() + 1, production.exports.len());
     }
 
     /// The certified build refuses, fail-closed, a module with an `-on_load` hook, and the

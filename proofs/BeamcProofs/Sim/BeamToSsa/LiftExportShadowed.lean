@@ -141,12 +141,14 @@ theorem bifFirst_of_export_shadowed {m f : Str} {a : U32}
     exact .inl h
   · exact .inr (override_of_override_shadowed hb)
 
-/-- A closed-world override `override_unshadowed` lets through is `is_override_shadowed` or an OTP
-boot export-first name (`is_boot_export_first`, whose export stays visible). -/
+/-- A closed-world override `override_unshadowed` lets through is shadowed in the certified build
+(`export_shadowed_mode`) or an OTP boot export-first name (`is_boot_export_first`, whose export
+stays visible). -/
 theorem override_shadowed_of_unshadowed_false {m f : Str} {a : U32}
     (hu : BeamcCore.Lift.ssa.program.override_unshadowed m f a = ok false)
     (hc : BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true) :
-    BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok true ∨
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode BeamcCore.Lift.build_mode.CERTIFIED_BUILD m f a =
+        ok true ∨
       BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok true := by
   unfold BeamcCore.Lift.ssa.program.override_unshadowed at hu
   rw [hc, bind_ok] at hu
@@ -252,5 +254,86 @@ theorem export_shadowed_false_of_boot {m f : Str} {a : U32}
   rcases b with ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ | ⟨hm, hf, ha⟩ <;>
   · rw [str_ext hm, str_ext hf, u32_ext ha (by decide)]
     exact LiftBifSearch.resolves_false_of_search (by decide +kernel) (by decide +kernel)
+
+/-! ## The certified build's shadow set (`ssa::bifs::export_shadowed_mode`) -/
+
+/-- The certified build's mode, as the Lift slice reads it. -/
+abbrev liftCertified : Std.U64 := BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+
+/-- `is_boot_export_first` answers on every name. -/
+theorem boot_total (m f : Str) (a : U32) :
+    ∃ b, BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok b := by
+  apply exists_of_isBool
+  unfold BeamcCore.Lift.abi_names.is_boot_export_first
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
+  repeat' first
+    | exact isBool_ok _
+    | exact isBool_true
+    | exact isBool_false
+    | apply isBool_ite
+
+/-- `is_certified_shadow_module` answers on every module name. -/
+theorem certified_module_total (m : Str) :
+    ∃ b, BeamcCore.Lift.abi_names.is_certified_shadow_module m = ok b := by
+  apply exists_of_isBool
+  unfold BeamcCore.Lift.abi_names.is_certified_shadow_module
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
+  repeat' first
+    | exact isBool_true
+    | exact isBool_false
+    | apply isBool_ite
+
+/-- A name `export_shadowed` shadows is shadowed in every mode. -/
+theorem export_shadowed_mode_of_shadowed {mode : Std.U64} {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.ssa.bifs.export_shadowed m f a = ok true) :
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a = ok true := by
+  unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode
+  rw [h, bind_ok]
+  rfl
+
+/-- A BIF-first name (`resolves_to_bif`) is shadowed in every mode. -/
+theorem export_shadowed_mode_of_resolves {mode : Std.U64} {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.ssa.bifs.resolves_to_bif m f a = ok true) :
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a = ok true :=
+  export_shadowed_mode_of_shadowed (export_shadowed_of_resolves h)
+
+/-- **A name the certified build shadows is BIF first** by the compiler's predicate: `resolves_to_bif`
+or a closed-world override (`is_certified_shadowed` reads `is_closed_world_override`). -/
+theorem bifFirst_of_export_shadowed_mode {mode : Std.U64} {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a = ok true) :
+    BeamcCore.Lift.ssa.bifs.resolves_to_bif m f a = ok true ∨
+      BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true := by
+  unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · unfold BeamcCore.Lift.abi_names.is_certified_shadowed at h
+      obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases c
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+      · simp only [↓reduceIte] at h
+        obtain ⟨d, hd, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases d
+        · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+        · exact .inr hd
+    · cases Result.ok_injective h
+  · exact bifFirst_of_export_shadowed hb
+
+/-- **An OTP boot export-first name is shadowed in no mode** (`export_shadowed_false_of_boot`, and
+`is_certified_shadowed` excludes it). -/
+theorem export_shadowed_mode_false_of_boot {mode : Std.U64} {m f : Str} {a : U32}
+    (h : BeamcCore.Lift.abi_names.is_boot_export_first m f a = ok true) :
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode m f a = ok false := by
+  unfold BeamcCore.Lift.ssa.bifs.export_shadowed_mode
+  rw [export_shadowed_false_of_boot h, bind_ok]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  split
+  · obtain ⟨s, hs⟩ := certified_module_total m
+    obtain ⟨c, hc⟩ := override_total m f a
+    obtain ⟨o, ho⟩ := override_shadowed_total m f a
+    unfold BeamcCore.Lift.abi_names.is_certified_shadowed
+    cases s <;> cases c <;> cases o <;> simp [hs, hc, ho, h]
+  · rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftExportShadowed

@@ -119,7 +119,8 @@ def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
       let r : Aeneas.Std.Result Bool := do
         let dm ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm
         let df ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf
-        BeamcCore.Lift.ssa.bifs.export_shadowed dm df (UScalar.ofNatCore (ty := .U32) a h)
+        BeamcCore.Lift.ssa.bifs.export_shadowed_mode BeamcCore.Lift.build_mode.CERTIFIED_BUILD dm df
+          (UScalar.ofNatCore (ty := .U32) a h)
       match r.match with
       | .ok b => b
       | _ => false

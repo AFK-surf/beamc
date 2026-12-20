@@ -70,7 +70,7 @@ private theorem program_tables_of_finish {plan : LiftPlan} {planned : Functions}
     {locals : alloc.vec.Vec Literals} {p : ssa.SsaProgram}
     (finished : lift_finish plan planned locals = ok (.Ok p)) :
     program_tables plan.prog plan.ctx p.functions p.literals plan.exports_in_order.deref
-      plan.fun_keys.deref plan.records = ok (.Ok p) := by
+      plan.fun_keys.deref plan.records 0#u64 = ok (.Ok p) := by
   obtain ⟨stitch, _, _, _, _, _⟩ := LiftProgram.lift_finish_tables finished
   rw [lift_finish, stitch, bind_ok] at finished
   exact finished
@@ -181,7 +181,7 @@ theorem sequential_of_verified_prefixes {prog : BeamcCore.Lift.beam.BeamProgram}
     unfold lift_program_functions lift_program_functions_loop
     exact run 0#usize plan.literals (alloc.vec.Vec.with_capacity ssa.SsaFunction n)
       (by simp) (by simp [prefixAt, LiftAssembly.poolPrefix]) (by simp [alloc.vec.Vec.with_capacity])
-  simpa [lift_program, prepared, rounds, core.result.Result.Insts.CoreOpsTry.branch] using
+  simpa [lift_program, BeamcCore.Lift.ssa.program.lift_program_mode, prepared, rounds, core.result.Result.Insts.CoreOpsTry.branch] using
     program_tables_of_finish finished
 
 /-- Parallel success implies production sequential success when the prefix

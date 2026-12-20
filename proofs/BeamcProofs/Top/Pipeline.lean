@@ -63,10 +63,10 @@ structure Stages where
   mach : mach.PhysMachProgram
 
 /-- The certified build mode, `build_mode::CERTIFIED_BUILD` (`CERTIFIED | OPT_VERIFY`,
-`crates/beamc-core/src/build_mode.rs`) as extracted in the `orch` slice: the mode
+`crates/beamc-core/src/build_mode.rs`) as extracted (the Lift slice's constant, equal to the `orch` slice's, `certifiedMode_orch`): the mode
 `compile_program_certified` passes, the one value of `compile_program_with`'s `mode` the top
 theorems speak about (Top.lean, "The certified build"). -/
-def certifiedMode : Std.U64 := BeamcCore.Orch.build_mode.CERTIFIED_BUILD
+abbrev certifiedMode : Std.U64 := BeamcCore.Lift.build_mode.CERTIFIED_BUILD
 
 /-- `mode & build_mode::CERTIFIED != 0`, the test `compile_program_with` makes, as extracted. -/
 def certified (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64
@@ -78,17 +78,29 @@ def OptimizeStep (mode : Std.U64) (w : witness.ProgramWitness) (p q : ssa.SsaPro
   if certified mode then BeamcCore.Orch.opt.wf.check_program p = ok (.Ok ()) ∧ q = p
   else opt.optimize_program p w = ok (.Ok q)
 
+/-- `certifiedMode` is the Lift slice's `build_mode::CERTIFIED_BUILD` (the constant the lifter's
+`export_shadowed_mode` compares with); it is the Orch slice's too, the value `compile_program_certified`
+passes. -/
+theorem certifiedMode_lift : certifiedMode = BeamcCore.Lift.build_mode.CERTIFIED_BUILD := rfl
+
+theorem certifiedMode_orch : certifiedMode = BeamcCore.Orch.build_mode.CERTIFIED_BUILD := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+    BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
+  rfl
+
 theorem certified_certifiedMode : certified certifiedMode = true := by
-  unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
-    BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
+  unfold certified certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+    BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
+    BeamcCore.Orch.build_mode.CERTIFIED
   first | decide | rfl
 
 /-- The certified build mode passes `lower_rt`'s certified test (`mode & build_mode::CERTIFIED != 0`
 in `lower_program_mode`). -/
 theorem certifiedMode_lowerRt :
     certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
-  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
-    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  unfold certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+    BeamcCore.Lift.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
   decide
 
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
@@ -102,7 +114,7 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   decoded : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
     m = stripReflection decoded) raw st.modules
   program : st.beam.modules.val = st.modules
-  lifted : BeamcCore.Lift.ssa.program.lift_program st.beam = ok (.Ok st.core)
+  lifted : BeamcCore.Lift.ssa.program.lift_program_mode st.beam mode = ok (.Ok st.core)
   optimized : OptimizeStep mode witness st.core st.optimized
   lowered : lower_rt.lower_program_mode st.optimized target mode = ok (.Ok st.low)
   /-- A certified build checked the lowered program again (`recheck_lowered`: `wf::check_function`

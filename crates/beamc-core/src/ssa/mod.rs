@@ -797,3 +797,8 @@ pub enum PrimOp {
 pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
     program::lift_program(prog)
 }
+
+/// `lift_program` in build mode `mode` (`program::lift_program_mode`).
+pub fn lift_program_mode(prog: &BeamProgram, mode: u64) -> Result<SsaProgram, CompileError> {
+    program::lift_program_mode(prog, mode)
+}

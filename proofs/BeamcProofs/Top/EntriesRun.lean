@@ -64,7 +64,7 @@ theorem exportId_of_row {core : ssa.SsaProgram}
 /-- **The id the linker selects for a core export is a function of that module**, for the
 lifter's output: the function at index `id` has id `id` and module atom `m`. -/
 theorem export_function_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {m n a : Nat} {id : ssa.FuncId} (selected : (programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ f, core.functions.val[id.val]? = some f ∧ f.id = id ∧ f.mod_atom.val = m := by
   obtain ⟨plan, _, _, functionsRun, _, _, ⟨rows, rowsRun, visibleRun⟩, _⟩ :=
@@ -114,7 +114,7 @@ theorem export_function_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core :
 
 /-- **The lifted program resolves a core export** to its function's entry. -/
 theorem programExt_export_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {external : Exports} {input : FullSsa.Program} (built : programExt (funIndex := none) core external = some input)
     {row : Std.U32 × Std.U32 × Std.U32 × ssa.FuncId} (member : row ∈ core.exports.val)
     {m n a : Nat} (hm : row.1.val = m) (hn : row.2.1.val = n) (ha : row.2.2.1.val = a) :

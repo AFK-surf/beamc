@@ -385,7 +385,7 @@ theorem gmi_builtin : linkF0.builtin 25 34 1 = true := by
   · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
       ⟨toStr "erlang", toStr "get_module_info", 1#u32,
         ⟨"erlang", "get_module_info", rfl, by decide, by decide, deref_erlang, deref_gmi⟩,
-        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
           (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
 
 /-- `erlang` is no module of the program: its exports are the external ones. -/
@@ -407,7 +407,7 @@ theorem gmi_builtin2 : linkF0.builtin 25 34 2 = true := by
   · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
       ⟨toStr "erlang", toStr "get_module_info", 2#u32,
         ⟨"erlang", "get_module_info", rfl, by decide, by decide, deref_erlang, deref_gmi⟩,
-        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
           (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
 
 theorem gmiBuiltin2 : loweredLive.exports 25 34 2 = .builtin := by

@@ -164,7 +164,7 @@ the arity in the key's low byte and register the function from its `func_info`, 
 `validate_module` makes an export name a function entry of its arity. -/
 theorem export_arity_of_lift (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)

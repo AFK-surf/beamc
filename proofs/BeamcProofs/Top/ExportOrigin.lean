@@ -122,7 +122,7 @@ arity `a` (`core_export_source` without its `notBuiltin`; EXPORTS-NOT-BUILTIN re
 theorem core_export_origin (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {link : Frontend.Linkage}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
@@ -252,9 +252,9 @@ theorem bifShadowed_of_shadowedN {link : Frontend.Linkage} {m f a : Nat}
 /-- **The lifter's export table holds no shadowed row** (`visible_exports`). -/
 theorem core_exports_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) :
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core)) :
     ∀ q ∈ core.exports.val,
-      ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q := by
+      ¬ LiftVisibleExports.ShadowedAt mode (alloc.vec.Vec.deref core.atom_table) q := by
   obtain ⟨plan, -, -, -, hatoms, -, ⟨rows, -, hvis⟩, -⟩ := LiftProgram.lift_program_tables lifts
   have filt := LiftVisibleExports.visible_exports_filter hvis
   intro q member
@@ -268,7 +268,8 @@ theorem core_exports_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram}
 rejects it. -/
 theorem core_export_not_bifShadowed {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {link : Frontend.Linkage}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+      ok (.Ok core))
     (linkNames : link.names = core.atom_table.val)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
     (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
@@ -298,7 +299,8 @@ reference front end projects under a linkage whose names are the core's atom tab
 theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+      ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
@@ -586,7 +588,7 @@ of module `k` named `n` with arity `a` has a core export row `(mod_atom, n, a, _
 theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
@@ -599,7 +601,7 @@ theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.Be
     {e : beamc_core.beam.ExportEntry} (eMem : e ∈ mB.exports.val) {n : Nat}
     (named : Frontend.atomId link mB e.fun_atom.val = some n)
     (visible : ∀ q : LiftVisibleExports.Row, q.1.val = mc.mod_atom.val → q.2.1.val = n →
-      q.2.2.1.val = e.arity.val → ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q) :
+      q.2.2.1.val = e.arity.val → ¬ LiftVisibleExports.ShadowedAt mode (alloc.vec.Vec.deref core.atom_table) q) :
     ∃ row ∈ core.exports.val, row.1.val = mc.mod_atom.val ∧ row.2.1.val = n ∧
       row.2.2.1.val = e.arity.val := by
   -- the plan's tables
@@ -781,10 +783,12 @@ theorem apply_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
   rcases ha with rfl | rfl
   · exact ⟨_, _, 2#u32, ⟨"erlang", "apply", rfl, hm, hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
-      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+      LiftExportShadowed.export_shadowed_mode_of_shadowed
+        (LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel)))⟩
   · exact ⟨_, _, 3#u32, ⟨"erlang", "apply", rfl, hm, hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
-      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+      LiftExportShadowed.export_shadowed_mode_of_shadowed
+        (LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel)))⟩
 
 /-- **A source function export is not `erlang:apply/2,3`** (it would be BIF first). -/
 theorem source_export_not_apply {link : Frontend.Linkage}

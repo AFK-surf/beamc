@@ -915,8 +915,8 @@ theorem CertifiedRun.optimized_eq {prod : Production} {raw : List (Slice Std.U8)
 /-- The certified build mode passes `lower_rt`'s certified test. -/
 theorem certified_lowerRt :
     certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
-  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
-    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  unfold certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+    BeamcCore.Lift.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
   decide
 
 /-- **`P-LOWSEM-LINK` for every certified run**: the lowered program translates under

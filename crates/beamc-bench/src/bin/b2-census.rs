@@ -134,7 +134,7 @@ fn main() {
         }
     }
     let beam = BeamProgram { modules };
-    let lifted = beamc_core::ssa::lift_program(&beam).unwrap_or_else(|e| fail(format!("lift: {}", e.message)));
+    let lifted = beamc_core::ssa::lift_program_mode(&beam, beamc_core::build_mode::CERTIFIED_BUILD).unwrap_or_else(|e| fail(format!("lift: {}", e.message)));
     let nr = narrow_report(&beam, &lifted);
     let clear = nr.module.iter().all(|b| *b == 0)
         && nr.functions.iter().all(|fs| fs.iter().all(|f| f.1 == 0))
@@ -148,7 +148,7 @@ fn main() {
     let mut agree = (0usize, 0usize);
     for m in &beam.modules {
         let one = BeamProgram { modules: vec![m.clone()] };
-        if let Ok(l1) = beamc_core::ssa::lift_program(&one) {
+        if let Ok(l1) = beamc_core::ssa::lift_program_mode(&one, beamc_core::build_mode::CERTIFIED_BUILD) {
             let r = narrow_report(&one, &l1);
             let c = r.module[0] == 0
                 && r.functions[0].iter().all(|f| f.1 == 0)

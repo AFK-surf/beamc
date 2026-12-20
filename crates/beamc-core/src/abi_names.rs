@@ -256,6 +256,45 @@ pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 18] = [
     }
 }
 
+/// The closed-world overrides the certified build also shadows (`ssa::bifs::export_shadowed_mode`):
+/// those neither in `OVERRIDE_SHADOWED` nor OTP boot export-first, today `prim_inet:send/2,3` (its
+/// builtin's `Exc::fallback()` would reach the export, but no override builtin is admitted, so the
+/// certified gate stops the call first, `R-RT-BIF-GATE`) and `code:ensure_loaded/1` (its
+/// export-first branch needs a module whose `on_load` is pending, and the certified build refuses
+/// every `on_load` module, `certified_no_on_load`). Derived, not listed: the tests
+/// `certified_shadowed_*` check that none is admitted and name the two.
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] pub fn is_certified_shadowed(module: &str, function: &str, arity: u32) -> bool {
+    if is_certified_shadow_module(module) {
+        if is_closed_world_override(module, function, arity) {
+            if is_override_shadowed(module, function, arity) {
+                false
+            } else if is_boot_export_first(module, function, arity) {
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
+/// The modules with a closed-world override neither in `OVERRIDE_SHADOWED` nor boot export-first
+/// (`is_certified_shadowed` compares the module first, so that for any other module the answer does
+/// not unfold `is_closed_world_override`, as `is_override_shadowed` does; the test
+/// `certified_shadowed_is_derived_and_not_admitted` checks no override of another module is left).
+#[allow(clippy::if_same_then_else, clippy::needless_bool)] fn is_certified_shadow_module(module: &str) -> bool {
+    if module == "prim_inet" {
+        true
+    } else if module == "code" {
+        true
+    } else {
+        false
+    }
+}
+
 pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> bool {
     macro_rules! matches_override {
         ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
@@ -354,6 +393,31 @@ mod override_shadowed_tests {
         for a in 0..3 {
             assert!(!f0_builtin("erlang", "system_monitor", a), "erlang:system_monitor/{a}");
         }
+    }
+
+    /// `is_certified_shadowed` is exactly `prim_inet:send/2,3` and `code:ensure_loaded/1` today, and
+    /// none of its names is admitted (the gate stops them in a certified image, `R-RT-BIF-GATE`):
+    /// admitting one takes it out of the certified shadow set only together with a statement of its
+    /// fallback (V5 12-20).
+    #[test]
+    fn certified_shadowed_is_derived_and_not_admitted() {
+        let mut names = alloc::vec::Vec::new();
+        macro_rules! collect {
+            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+                $( if is_certified_shadowed($m, $f, $a) { names.push(($m, $f, $a)); } )*
+            };
+        }
+        crate::closed_world_overrides!(collect,);
+        names.sort();
+        assert_eq!(names, alloc::vec![("code", "ensure_loaded", 1), ("prim_inet", "send", 2), ("prim_inet", "send", 3)]);
+        for &(m, f, a) in names.iter() {
+            assert!(!crate::mach_verify::linear::table::f0_builtin(m, f, a as usize), "{m}:{f}/{a}");
+            assert!(crate::ssa::bifs::export_shadowed_mode(crate::build_mode::CERTIFIED_BUILD, m, f, a));
+            assert!(!crate::ssa::bifs::export_shadowed_mode(0, m, f, a));
+        }
+        assert!(!is_certified_shadowed("init", "get_argument", 1));
+        assert!(!is_certified_shadowed("code", "which", 1));
+        assert!(!is_certified_shadowed("lists", "reverse", 2));
     }
 
     #[test]

@@ -83,7 +83,7 @@ theorem calleeEntry_of_function (facts : EntryLiftF0) (unique : UniqueIds)
 /-- The arity of an export the program's link selects fits a byte: the export rows keep it in the
 key's low byte (`programLink_export_source_visible`). -/
 theorem exportId_arity_le {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) {m n a : Nat}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core)) {m n a : Nat}
     {id : BeamcCore.Opt.ssa.FuncId}
     (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) : a ≤ 255 := by
   obtain ⟨_, -, -, -, -, -, ⟨_, exportsRun, visibleRun⟩, -⟩ := LiftProgram.lift_program_tables lifts

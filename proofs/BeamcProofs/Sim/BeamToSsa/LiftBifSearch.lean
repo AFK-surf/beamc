@@ -218,6 +218,20 @@ theorem resolves_false_of_search {m f : Str} {a : U32} (h1 : bifSearch 10 0 559 
   rw [e1, bind_ok, h1, e2, h2]
   rfl
 
+/-- `resolves_to_bif` answers on every name (the two table searches). -/
+theorem resolves_total (m f : Str) (a : U32) : ∃ b, ssa.bifs.resolves_to_bif m f a = ok b := by
+  have e1 := isOtpBifLoop_eq m f a 10 0#usize ssa.bifs.BIF_COUNT
+    (by rw [bifCount_val]) (by simp) (by rw [bifCount_val]; decide)
+  have e2 := isDirectLoop_eq m f a 4 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
+    (by rw [directCount_val]) (by simp) (by rw [directCount_val]; decide)
+  rw [bifCount_val] at e1
+  rw [directCount_val] at e2
+  unfold ssa.bifs.resolves_to_bif ssa.bifs.is_otp_bif ssa.bifs.is_direct_fast_bif
+  rw [e1, bind_ok]
+  split
+  · exact ⟨_, rfl⟩
+  · rw [e2]; exact ⟨_, rfl⟩
+
 /-- **A name `bifSearch` finds resolves BIF first.** -/
 theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a = true) :
     ssa.bifs.resolves_to_bif m f a = ok true := by

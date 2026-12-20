@@ -80,15 +80,15 @@ theorem CompileSpec.loaderShape {mode : Std.U64} {raw : List (Slice Std.U8)} {ta
 
 /-- **One raw input has one decoded program and one lifted program**: `decode_module` and
 `lift_program` are functions, so two `compile_program` runs on the same raw modules (whatever
-`extra`, mode, target or witness they take) agree on `st.modules`, `st.beam` and `st.core`. This is the
+`extra`, target or witness they take, in one build mode) agree on `st.modules`, `st.beam` and `st.core`. This is the
 determinism the `LinkAgrees` note relies on; it moves `literalsTotal` from one
 `CompileSpec` to every `CompileSpec` of the same input. -/
-theorem CompileSpec.beam_unique {mode₁ mode₂ : Std.U64} {raw : List (Slice Std.U8)}
+theorem CompileSpec.beam_unique {mode : Std.U64} {raw : List (Slice Std.U8)}
     {target₁ target₂ : BeamcCore.Opt.Target}
     {witness₁ witness₂ : BeamcCore.Opt.witness.ProgramWitness}
     {extra₁ extra₂ : Slice BeamcCore.Opt.ssa.FuncId} {st₁ st₂ : Stages}
-    (c₁ : CompileSpec mode₁ raw target₁ witness₁ extra₁ st₁)
-    (c₂ : CompileSpec mode₂ raw target₂ witness₂ extra₂ st₂) :
+    (c₁ : CompileSpec mode raw target₁ witness₁ extra₁ st₁)
+    (c₂ : CompileSpec mode raw target₂ witness₂ extra₂ st₂) :
     st₁.modules = st₂.modules ∧ st₁.beam = st₂.beam ∧ st₁.core = st₂.core := by
   have mods : st₁.modules = st₂.modules := by
     have key : ∀ {rs : List (Slice Std.U8)} {ms₁ ms₂ : List beamc_core.beam.BeamModule},

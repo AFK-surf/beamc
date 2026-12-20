@@ -17,7 +17,7 @@ open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 
 /-- A successful lift numbers every function by its row. -/
 theorem lift_functionIds {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
-    (compiled : BeamcCore.Lift.ssa.program.lift_program prog = ok (.Ok p)) :
+    {mode : Std.U64} (compiled : BeamcCore.Lift.ssa.program.lift_program_mode prog mode = ok (.Ok p)) :
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p := by
   obtain ⟨plan, prepared, _, functionsRun, _⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables compiled

@@ -100,15 +100,15 @@ theorem prepared_program {prog : BeamcCore.Lift.beam.BeamProgram} {deferOnLoad :
 literal pool, and the export rows computed from the prepared metadata. -/
 theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
     {functions : Functions} {literals : Literals} {exportsInOrder funKeys : Slice (U64 × U32)}
-    {records : alloc.vec.Vec ssa.SsaRecordDef} {p : ssa.SsaProgram}
-    (built : program_tables prog ctx functions literals exportsInOrder funKeys records =
+    {records : alloc.vec.Vec ssa.SsaRecordDef} {mode : Std.U64} {p : ssa.SsaProgram}
+    (built : program_tables prog ctx functions literals exportsInOrder funKeys records mode =
       ok (.Ok p)) :
     p.functions = functions ∧ p.literals = literals ∧ p.atom_table = ctx.atoms.names ∧
       p.records = records ∧
       (∃ rows, ssa.program.export_rows (alloc.vec.Vec.deref ctx.funcs) (alloc.vec.Vec.deref ctx.mods)
         exportsInOrder = ok rows ∧
         BeamcCore.Lift.ssa.program.visible_exports (alloc.vec.Vec.deref ctx.atoms.names)
-          (alloc.vec.Vec.deref rows) = ok p.exports) ∧
+          (alloc.vec.Vec.deref rows) mode = ok p.exports) ∧
       collect_on_load prog (alloc.vec.Vec.deref ctx.mods) funKeys = ok (.Ok p.on_load) := by
   unfold program_tables at built
   obtain ⟨rows, rowsRun, built⟩ := (bind_eq_ok _ _ _).mp built
@@ -138,8 +138,8 @@ theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
 against the export rows it installs. -/
 theorem program_tables_direct {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
     {functions : Functions} {literals : Literals} {exportsInOrder funKeys : Slice (U64 × U32)}
-    {records : alloc.vec.Vec ssa.SsaRecordDef} {p : ssa.SsaProgram}
-    (built : program_tables prog ctx functions literals exportsInOrder funKeys records =
+    {records : alloc.vec.Vec ssa.SsaRecordDef} {mode : Std.U64} {p : ssa.SsaProgram}
+    (built : program_tables prog ctx functions literals exportsInOrder funKeys records mode =
       ok (.Ok p)) :
     BeamcCore.Lift.ssa.program.direct_imports_exported prog (alloc.vec.Vec.deref ctx.mods)
       (alloc.vec.Vec.deref p.exports) = ok true := by
@@ -169,12 +169,12 @@ theorem program_tables_direct {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
 
 /-- The sequential entry point accepts only programs whose direct imports passed
 `direct_imports_exported` against its prepared module contexts and installed export rows. -/
-theorem lift_program_direct {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
-    (compiled : lift_program prog = ok (.Ok p)) :
+theorem lift_program_direct {prog : BeamcCore.Lift.beam.BeamProgram} {mode : Std.U64} {p : ssa.SsaProgram}
+    (compiled : BeamcCore.Lift.ssa.program.lift_program_mode prog mode = ok (.Ok p)) :
     ∃ plan : Plan, lift_prepare prog = ok (.Ok plan) ∧
       BeamcCore.Lift.ssa.program.direct_imports_exported prog (alloc.vec.Vec.deref plan.ctx.mods)
         (alloc.vec.Vec.deref p.exports) = ok true := by
-  unfold lift_program at compiled
+  unfold BeamcCore.Lift.ssa.program.lift_program_mode at compiled
   obtain ⟨prepared, prepareRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
   cases prepared with
   | Err _ =>
@@ -196,8 +196,8 @@ theorem lift_program_direct {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.Ss
 
 /-- Success of the extracted sequential entry point yields its real plan,
 its verified function loop, and the installed program tables. -/
-theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
-    (compiled : lift_program prog = ok (.Ok p)) :
+theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {mode : Std.U64} {p : ssa.SsaProgram}
+    (compiled : BeamcCore.Lift.ssa.program.lift_program_mode prog mode = ok (.Ok p)) :
     ∃ plan : Plan,
       lift_prepare prog = ok (.Ok plan) ∧ plan.prog = prog ∧
       lift_program_functions prog plan.ctx plan.literals = ok (.Ok p.functions, p.literals) ∧
@@ -206,10 +206,10 @@ theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.Ss
         (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) =
           ok rows ∧
         BeamcCore.Lift.ssa.program.visible_exports (alloc.vec.Vec.deref plan.ctx.atoms.names)
-          (alloc.vec.Vec.deref rows) = ok p.exports) ∧
+          (alloc.vec.Vec.deref rows) mode = ok p.exports) ∧
       collect_on_load prog (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.fun_keys) =
         ok (.Ok p.on_load) := by
-  unfold lift_program at compiled
+  unfold BeamcCore.Lift.ssa.program.lift_program_mode at compiled
   obtain ⟨prepared, prepareRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
   cases prepared with
   | Err _ =>
@@ -229,6 +229,46 @@ theorem lift_program_tables {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.Ss
       refine ⟨plan, prepareRun, source, ?_, atomsEq, recordsEq, exports, ?_⟩
       · rwa [functionsEq, literalsEq, ← source]
       · rwa [← source]
+
+/-- `visible_exports` of no rows does not read the mode. -/
+theorem visible_exports_nil_mode {names : Slice String}
+    {rows : Slice (U32 × U32 × U32 × ssa.FuncId)} (h : rows.val = []) (m m' : Std.U64) :
+    BeamcCore.Lift.ssa.program.visible_exports names rows m =
+      BeamcCore.Lift.ssa.program.visible_exports names rows m' := by
+  unfold BeamcCore.Lift.ssa.program.visible_exports BeamcCore.Lift.ssa.program.visible_exports_loop
+  rw [loop.eq_1, loop.eq_1]
+  have len : (Slice.len rows).val = 0 := by simp [Slice.len, h]
+  simp [BeamcCore.Lift.ssa.program.visible_exports_loop.body, len]
+
+/-- **A program with no export row lifts alike in every mode** (`lift_program_mode`: the mode is
+read only by `visible_exports`). -/
+theorem lift_program_mode_congr {prog : BeamcCore.Lift.beam.BeamProgram} {m m' : Std.U64}
+    {p : ssa.SsaProgram} {plan : Plan} (prep : lift_prepare prog = ok (.Ok plan))
+    (rowsNil : ∀ rows, ssa.program.export_rows (alloc.vec.Vec.deref plan.ctx.funcs)
+      (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) = ok rows →
+      rows.val = [])
+    (h : BeamcCore.Lift.ssa.program.lift_program_mode prog m = ok (.Ok p)) :
+    BeamcCore.Lift.ssa.program.lift_program_mode prog m' = ok (.Ok p) := by
+  unfold BeamcCore.Lift.ssa.program.lift_program_mode at h ⊢
+  rw [prep] at h ⊢
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h ⊢
+  obtain ⟨⟨lifted, literals⟩, liftRun, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [liftRun, bind_ok]
+  cases lifted with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+  | Ok functions =>
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue functions)) _ = _ at h
+    rw [bind_ok] at h
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue functions)) _ = _
+    rw [bind_ok]
+    unfold program_tables at h ⊢
+    obtain ⟨rows, rowsRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    dsimp only
+    rw [rowsRun, bind_ok]
+    rw [visible_exports_nil_mode (rows := alloc.vec.Vec.deref rows)
+      (by rw [BeamcProofs.Ssa.deref_val]; exact rowsNil rows rowsRun) m' m]
+    exact h
 
 /-- The planned entry point executes the same production function lift and
 checks its result before accepting a body for the parallel stitch. -/
@@ -271,7 +311,7 @@ theorem lift_finish_tables {plan : Plan} {functions : Functions} {locals : alloc
       (∃ rows, ssa.program.export_rows (alloc.vec.Vec.deref plan.ctx.funcs)
         (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.exports_in_order) = ok rows ∧
         BeamcCore.Lift.ssa.program.visible_exports (alloc.vec.Vec.deref plan.ctx.atoms.names)
-          (alloc.vec.Vec.deref rows) = ok p.exports) ∧
+          (alloc.vec.Vec.deref rows) 0#u64 = ok p.exports) ∧
       collect_on_load plan.prog (alloc.vec.Vec.deref plan.ctx.mods) (alloc.vec.Vec.deref plan.fun_keys) =
         ok (.Ok p.on_load) := by
   unfold BeamcCore.Lift.ssa.program.lift_finish at run

@@ -2538,7 +2538,7 @@ open BeamcProofs.Lift.AtomSort
 /-- `RealLift.atomMap_linked` for a lifted and prepared program (before `projectModules` is known). -/
 theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Linkage}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam' = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam' mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam' = ok (.Ok plan))
     (linkNames : link.names = core.atom_table.val)
     {mi : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}

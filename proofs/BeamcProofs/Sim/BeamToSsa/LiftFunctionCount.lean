@@ -205,7 +205,7 @@ theorem prepared_functions_fit {prog : beam.BeamProgram} {plan : ssa.program.Lif
 /-- **The functions of a successful sequential lift have distinct ids**: row `i` is lifted as
 `FuncId(i as u32)`, and the table has fewer than `2^32` rows. -/
 theorem lift_program_ids_nodup {prog : beam.BeamProgram} {p : ssa.SsaProgram}
-    (compiled : ssa.program.lift_program prog = ok (.Ok p)) :
+    {mode : Std.U64} (compiled : ssa.program.lift_program_mode prog mode = ok (.Ok p)) :
     (p.functions.val.map (·.id.val)).Nodup := by
   obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables compiled
   have fits := prepared_functions_fit prepared

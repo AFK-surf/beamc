@@ -113,10 +113,10 @@ theorem decode_ok (raw : Slice Std.U8) (m : beamc_core.beam.BeamModule)
   | Ok m' => simp at h; subst h; exact hr
   | Err e => simp at h
 
-theorem lift_ok (prog : BeamcCore.Lift.beam.BeamProgram) (p : ssa.SsaProgram)
-    (h : BeamcCore.Orch.ssa.program.lift_program prog = ok (.Ok p)) :
-    BeamcCore.Lift.ssa.program.lift_program prog = ok (.Ok p) := by
-  unfold BeamcCore.Orch.ssa.program.lift_program at h
+theorem lift_ok (prog : BeamcCore.Lift.beam.BeamProgram) (mode : Std.U64) (p : ssa.SsaProgram)
+    (h : BeamcCore.Orch.ssa.program.lift_program_mode prog mode = ok (.Ok p)) :
+    BeamcCore.Lift.ssa.program.lift_program_mode prog mode = ok (.Ok p) := by
+  unfold BeamcCore.Orch.ssa.program.lift_program_mode at h
   rw [bind_eq_ok] at h
   obtain ⟨r, hr, h⟩ := h
   cases r with
@@ -699,7 +699,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin), linked⟩)
         · first
           | exact absurd hc hc3
@@ -776,7 +776,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin, linked⟩)
       · rename_i hc
         rw [bind_eq_ok] at hy
@@ -888,7 +888,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin, linked⟩)
         · first
           | exact absurd hc hc3
@@ -974,7 +974,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by cases e : certified mode with
                  | true => (unfold certified at e; exact absurd e (by simpa using hc))
                  | false => exact hfin), linked⟩)

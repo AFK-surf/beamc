@@ -388,6 +388,40 @@ def abi_names.is_boot_export_first
       else ok false
     else ok false
 
+/-- [beamc_core::abi_names::is_certified_shadow_module]:
+    Source: 'crates/beamc-core/src/abi_names.rs' -/
+def abi_names.is_certified_shadow_module (module : Str) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "prim_inet")
+  if b
+  then ok true
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "code")
+    if b1
+    then ok true
+    else ok false
+
+/-- [beamc_core::abi_names::is_certified_shadowed]:
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+def abi_names.is_certified_shadowed
+  (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← abi_names.is_certified_shadow_module module
+  if b
+  then
+    let b1 ← abi_names.is_closed_world_override module function arity
+    if b1
+    then
+      let b2 ← abi_names.is_override_shadowed module function arity
+      if b2
+      then ok false
+      else
+        let b3 ← abi_names.is_boot_export_first module function arity
+        if b3
+        then ok false
+        else ok true
+    else ok false
+  else ok false
+
 /-- [beamc_core::beam::opcodes::OP_RETURN]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -426,6 +460,23 @@ def beam.opcodes.OP_RECV_MARKER_RESERVE : Std.U16 := 175#u16
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_RECV_MARKER_USE : Std.U16 := 176#u16
+
+/-- [beamc_core::build_mode::CERTIFIED]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
+
+/-- [beamc_core::build_mode::OPT_VERIFY]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_VERIFY : Std.U64 := 2#u64
+
+/-- [beamc_core::build_mode::CERTIFIED_BUILD]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def build_mode.CERTIFIED_BUILD : Std.U64 :=
+  build_mode.CERTIFIED ||| build_mode.OPT_VERIFY
 
 /-- [beamc_core::ssa::atoms::cmp_bytes]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/atoms.rs'
@@ -3627,6 +3678,19 @@ def ssa.bifs.export_shadowed
   if b
   then ok true
   else ssa.bifs.resolves_to_bif m f a
+
+/-- [beamc_core::ssa::bifs::export_shadowed_mode]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
+def ssa.bifs.export_shadowed_mode
+  (mode : Std.U64) (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← ssa.bifs.export_shadowed m f a
+  if b
+  then ok true
+  else
+    if mode = build_mode.CERTIFIED_BUILD
+    then abi_names.is_certified_shadowed m f a
+    else ok false
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
@@ -37635,7 +37699,7 @@ def ssa.program.direct_imports_exported
 @[rust_loop_body]
 def ssa.program.visible_exports_loop.body
   (names : Slice String)
-  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) (mode : Std.U64)
   (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (e : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
@@ -37656,7 +37720,7 @@ def ssa.program.visible_exports_loop.body
     let i2 ← lift (UScalar.cast .Usize f)
     let s2 ← Slice.index_usize names i2
     let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-    let b ← ssa.bifs.export_shadowed s1 s3 a
+    let b ← ssa.bifs.export_shadowed_mode mode s1 s3 a
     let out1 ← if b
                  then ok out
                  else alloc.vec.Vec.push out (m, f, a, id)
@@ -37669,27 +37733,28 @@ def ssa.program.visible_exports_loop.body
 @[rust_loop]
 def ssa.program.visible_exports_loop
   (names : Slice String)
-  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) (mode : Std.U64)
   (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (e : Std.Usize) :
   Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   := do
   loop
-    (fun (out1, e1) => ssa.program.visible_exports_loop.body names rows out1
-      e1)
+    (fun (out1, e1) => ssa.program.visible_exports_loop.body names rows mode
+      out1 e1)
     (out, e)
 
 /-- [beamc_core::ssa::program::visible_exports]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.visible_exports
   (names : Slice String)
-  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) (mode : Std.U64)
+  :
   Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   := do
   let i := Slice.len rows
   let out :=
     alloc.vec.Vec.with_capacity (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId) i
-  ssa.program.visible_exports_loop names rows out 0#usize
+  ssa.program.visible_exports_loop names rows mode out 0#usize
 
 /-- [beamc_core::ssa::program::program_tables]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -37699,7 +37764,7 @@ def ssa.program.program_tables
   (literals : alloc.vec.Vec ssa.LitNode)
   (exports_in_order : Slice (Std.U64 × Std.U32))
   (fun_keys : Slice (Std.U64 × Std.U32))
-  (records : alloc.vec.Vec ssa.SsaRecordDef) :
+  (records : alloc.vec.Vec ssa.SsaRecordDef) (mode : Std.U64) :
   Result (core.result.Result ssa.SsaProgram CompileError)
   := do
   let s := alloc.vec.Vec.deref ctx.atoms.names
@@ -37707,7 +37772,7 @@ def ssa.program.program_tables
   let s2 := alloc.vec.Vec.deref ctx.mods
   let v ← ssa.program.export_rows s1 s2 exports_in_order
   let s3 := alloc.vec.Vec.deref v
-  let exports ← ssa.program.visible_exports s s3
+  let exports ← ssa.program.visible_exports s s3 mode
   let s4 := alloc.vec.Vec.deref ctx.mods
   let s5 := alloc.vec.Vec.deref exports
   let b ← ssa.program.direct_imports_exported prog s4 s5
@@ -37750,7 +37815,7 @@ def ssa.program.lift_finish
     let s1 := alloc.vec.Vec.deref plan.exports_in_order
     let s2 := alloc.vec.Vec.deref plan.fun_keys
     ssa.program.program_tables plan.prog plan.ctx functions1 literals s1 s2
-      plan.records
+      plan.records 0#u64
   | core.result.Result.Err lfe =>
     match lfe with
     | ssa.program.LiftFinishError.FunctionCount =>
@@ -39929,7 +39994,7 @@ def ssa.program.override_unshadowed
   let b ← abi_names.is_closed_world_override m f a
   if b
   then
-    let b1 ← abi_names.is_override_shadowed m f a
+    let b1 ← ssa.bifs.export_shadowed_mode build_mode.CERTIFIED_BUILD m f a
     if b1
     then ok false
     else
@@ -42413,11 +42478,11 @@ def ssa.program.lift_program_functions
   ssa.program.lift_program_functions_loop prog ctx.atoms ctx.extra ctx.funcs
     ctx.mods literals n functions 0#usize
 
-/-- [beamc_core::ssa::program::lift_program]:
+/-- [beamc_core::ssa::program::lift_program_mode]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
-def ssa.program.lift_program
-  (prog : beam.BeamProgram) :
+def ssa.program.lift_program_mode
+  (prog : beam.BeamProgram) (mode : Std.U64) :
   Result (core.result.Result ssa.SsaProgram CompileError)
   := do
   let r ← ssa.program.lift_prepare prog
@@ -42432,11 +42497,21 @@ def ssa.program.lift_program
       let s := alloc.vec.Vec.deref lp.exports_in_order
       let s1 := alloc.vec.Vec.deref lp.fun_keys
       ssa.program.program_tables lp.prog lp.ctx val literals s s1 lp.records
+        mode
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         ssa.SsaProgram (core.convert.FromSame CompileError) residual
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       ssa.SsaProgram (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::ssa::program::lift_program]:
+    Source: 'crates/beamc-core/src/ssa/program.rs'
+    Visibility: public -/
+def ssa.program.lift_program
+  (prog : beam.BeamProgram) :
+  Result (core.result.Result ssa.SsaProgram CompileError)
+  := do
+  ssa.program.lift_program_mode prog 0#u64
 
 end BeamcCore.Lift

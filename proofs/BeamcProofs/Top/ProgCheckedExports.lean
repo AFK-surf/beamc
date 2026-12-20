@@ -41,7 +41,7 @@ theorem noShadow_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {ta
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true) :
     ∀ q ∈ (lowOf st).exports.val,
-      ¬ Shadowed (alloc.vec.Vec.deref (lowOf st).atom_table) q := by
+      ¬ Sim.BeamToSsa.LiftVisibleExports.ShadowedAt mode (alloc.vec.Vec.deref (lowOf st).atom_table) q := by
   have hq : st.optimized = st.core := optimized_eq_core compiled.optimized cert
   obtain ⟨plan, -, -, -, hatoms, -, ⟨rows, -, hvis⟩, -⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables compiled.lifted
@@ -75,19 +75,20 @@ private theorem deref_erlang :
 
 
 /-- **`erlang:get_module_info/1,2` are shadowed**: they resolve BIF first. -/
-theorem shadowed_getModuleInfo {names : Slice String} {r : Row}
+theorem shadowed_getModuleInfo {mode : Std.U64} {names : Slice String} {r : Row}
     (hm : names.val[r.1.val]? = some "erlang") (hf : names.val[r.2.1.val]? = some "get_module_info")
-    (hn : r.2.2.1.val = 1 ∨ r.2.2.1.val = 2) : Shadowed names r := by
+    (hn : r.2.2.1.val = 1 ∨ r.2.2.1.val = 2) :
+    Sim.BeamToSsa.LiftVisibleExports.ShadowedAt mode names r := by
   refine ⟨_, _, _, _, hm, hf, deref_erlang,
     BeamcProofs.Sim.BeamToSsa.LiftBifSearch.deref_ok "get_module_info" (by decide +kernel), ?_⟩
   rcases hn with h | h
   · have e : r.2.2.1 = 1#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
       (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
   · have e : r.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
       (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
 
 /-- `getD` of a non-empty name gives the entry. -/
@@ -121,11 +122,11 @@ private theorem builtin_of_resolves {funIndex : Option BeamcProofs.Opt.Extracted
       refine ⟨_, _, _, _, ?_, ?_, deref_erlang, hs, ?_⟩
       · rw [h1]; exact nm
       · rw [h2]; exact nf
-      · rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres)
+      · rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves hres)
   rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
   apply linkExternal_builtin
   refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩,
-    BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres⟩ ?_
+    BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves hres⟩ ?_
   rintro ⟨-, ha, -⟩
   rw [nf] at ha
   exact notApply (Option.some.inj ha)
@@ -228,10 +229,10 @@ theorem exportsApplyFree_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extra
         · rw [h2]; exact nf
         · rcases arity with two | three
           · have e : q.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h3, two]; rfl)
-            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
               (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
           · have e : q.2.2.1 = 3#u32 := UScalar.eq_of_val_eq (by rw [h3, three]; rfl)
-            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
               (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)))
     rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone] at exported
     unfold linkExternal at exported

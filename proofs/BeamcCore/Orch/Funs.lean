@@ -2083,7 +2083,7 @@ def compile_program_with_loop.body
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue _ =>
-        let r2 ← ssa.program.lift_program { modules }
+        let r2 ← ssa.program.lift_program_mode { modules } mode
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
         | core.ops.control_flow.ControlFlow.Continue val =>

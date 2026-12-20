@@ -36,8 +36,8 @@ theorem certified_target_ok {target : Target}
       simp only [lift] at hi
       have := Result.ok_injective hi
       subst this
-      unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
-        BeamcCore.Orch.build_mode.OPT_VERIFY
+      unfold certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+        BeamcCore.Lift.build_mode.OPT_VERIFY BeamcCore.Orch.build_mode.CERTIFIED
       decide
     rw [hi1, Bool.true_and] at hc
     have key : ∀ t : Target, t ≠ .LinuxX86_64 →

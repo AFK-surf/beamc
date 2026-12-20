@@ -39,17 +39,18 @@ def beam.check_fragment (modules : Slice beamc_core.beam.BeamModule) (certified 
 /-- `beam::take_reflection_chunks` (Reflect slice; `Top.take_reflection_chunks_strip`). -/
 def beam.take_reflection_chunks := BeamcCore.Reflect.beam.take_reflection_chunks
 
-/-- `ssa::program::lift_program` (Lift slice). Like the Beam slice, the Lift slice uses its own
+/-- `ssa::program::lift_program_mode` (Lift slice), the lifter in the build's mode (the certified
+build shadows `export_shadowed_mode`'s larger set). Like the Beam slice, the Lift slice uses its own
 translation of `CompileError`; converted field by field as for `decode_module`. -/
-def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
+def ssa.program.lift_program_mode (prog : BeamcCore.Lift.beam.BeamProgram) (mode : Std.U64) :
     Result (core.result.Result BeamcCore.Opt.ssa.SsaProgram BeamcCore.Opt.CompileError) := do
-  let r ← BeamcCore.Lift.ssa.program.lift_program prog
+  let r ← BeamcCore.Lift.ssa.program.lift_program_mode prog mode
   match r with
   | .Ok p => ok (.Ok p)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
 /-- `ssa::program::check_narrow` (Lift slice), the narrow certified build's checks after lifting;
-`CompileError` converted as for `lift_program`. -/
+`CompileError` converted as for `lift_program_mode`. -/
 def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
     (lifted : BeamcCore.Opt.ssa.SsaProgram) (certified : Bool) :
     Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
@@ -59,7 +60,7 @@ def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
 /-- `ssa::program::fun_index_table` (Lift slice), the FunT index and free count of each selected
-function (FUNINDEX-OF-IMAGE, IMAGE-FUNS); `CompileError` converted as for `lift_program`. -/
+function (FUNINDEX-OF-IMAGE, IMAGE-FUNS); `CompileError` converted as for `lift_program_mode`. -/
 def ssa.program.fun_index_table (prog : BeamcCore.Lift.beam.BeamProgram)
     (funcs : Slice (Std.U32 × Std.U32)) :
     Result (core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))

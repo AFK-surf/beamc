@@ -416,6 +416,7 @@ extract_lift() {
   local llbc="$WORK/lift.llbc" log="$WORK/lift.log" rec="$WORK/out-lift-rec"
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
     --start-from crate::ssa::program::lift_program \
+    --start-from crate::ssa::program::lift_program_mode \
     --start-from crate::ssa::program::lift_prepare_with_on_load \
     --start-from crate::ssa::program::lift_planned \
     --start-from crate::ssa::program::lift_finish \
@@ -523,7 +524,7 @@ extract_orch() {
     --opaque crate::beam::decode_module \
     --opaque crate::beam::check_fragment \
     --opaque crate::beam::take_reflection_chunks \
-    --opaque crate::ssa::program::lift_program \
+    --opaque crate::ssa::program::lift_program_mode \
     --opaque crate::ssa::program::check_narrow \
     --opaque crate::ssa::program::fun_index_table \
     --opaque crate::opt::wf::check_program \

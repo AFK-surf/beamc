@@ -49,7 +49,7 @@ private def coreLink (core : BeamcCore.Opt.ssa.SsaProgram) : Frontend.Linkage :=
 two modules with one name. -/
 theorem mod_atoms_distinct {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
     {i j : Nat} {m m' : beamc_core.beam.BeamModule} {mc mc' : BeamcCore.Opt.ssa.program.ModCtx}
@@ -93,7 +93,7 @@ theorem mod_atoms_distinct {beam : BeamcCore.Lift.beam.BeamProgram} {core : Beam
 records the label after its `func_info` (`PrepareExports.Shaped`). -/
 theorem label_func_injective {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     {k : Nat} {mc : BeamcCore.Opt.ssa.program.ModCtx} (mcK : plan.ctx.mods.val[k]? = some mc) :
     ∀ (l l' : Nat) (id : Std.U32), id ≠ BeamcCore.Lift.ssa.program.NONE →
@@ -140,7 +140,7 @@ set_option maxHeartbeats 1600000 in
 /-- **Every `make_fun3` of a module the narrow check accepts meets `MadeRef`.** -/
 theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
@@ -223,7 +223,7 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
 accepts is accepted under the plan's FunT index table. -/
 theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)

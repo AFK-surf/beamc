@@ -29,7 +29,7 @@ open BeamcProofs.Opt.FullPassSound
 /-- **No export of the lifter's output is named `erlang:apply/2,3`** in its own atom table: the
 row would be BIF first, and `visible_exports` keeps no shadowed row. -/
 theorem exportsNotApplyNamed {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) :
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core)) :
     Fold.ExportsNotApplyNamed core.atom_table.val core := by
   rintro ⟨m, f, a, id⟩ member ⟨hm, hf, ha⟩
   apply BootExportNarrow.core_exports_not_shadowed lifts _ member
@@ -41,16 +41,16 @@ theorem exportsNotApplyNamed {beam : BeamcCore.Lift.beam.BeamProgram} {core : ss
   · exact ⟨"erlang", "apply", _, _, by rw [BeamcProofs.Ssa.deref_val]; exact hm,
       by rw [BeamcProofs.Ssa.deref_val]; exact hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel),
-      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (a := 2#u32) (by decide +kernel))⟩
+      LiftExportShadowed.export_shadowed_mode_of_resolves (LiftBifSearch.resolves_of_search (a := 2#u32) (by decide +kernel))⟩
   · exact ⟨"erlang", "apply", _, _, by rw [BeamcProofs.Ssa.deref_val]; exact hm,
       by rw [BeamcProofs.Ssa.deref_val]; exact hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel),
-      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (a := 3#u32) (by decide +kernel))⟩
+      LiftExportShadowed.export_shadowed_mode_of_resolves (LiftBifSearch.resolves_of_search (a := 3#u32) (by decide +kernel))⟩
 
 /-- **The optimizer's callee fact on the lifter's output**, under any contract that pins the
 runtime's atom names to the program's atom table (`Fold.BuiltinReturns` does). -/
 theorem exportsNotApplyUnder {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {contract : ProgramPassContract}
     (pinned : ∀ {World : Type} (runtime : Runtime World), contract runtime →
       runtime.atomNames = core.atom_table.val) :
@@ -63,7 +63,7 @@ theorem exportsNotApplyUnder {beam : BeamcCore.Lift.beam.BeamProgram} {core : ss
 lowered program's atom table is the core's. -/
 theorem exportsNotApplyNamed_lowered {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (lowered : Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some source) :
     Fold.ExportsNotApplyNamed source.atomTable core := by
   rw [(Opt.Extracted.CoreToFullSsa.program_tables lowered).1]
@@ -105,7 +105,7 @@ comes from the lift (`exportsNotApplyNamed_lowered`). -/
 def foldRemoveUnreachableRegion {beam : BeamcCore.Lift.beam.BeamProgram}
     {input output : ssa.SsaProgram} {fi : Usize} {external : Exports}
     {source target : FullSsa.Program}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok input))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok input))
     {folded : ssa.SsaProgram} {initialFacts finalFacts : opt.facts.Facts}
     (fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts))
     (foldChecks : Opt.Extracted.OptFold.LiteralChecks input folded fi initialFacts)

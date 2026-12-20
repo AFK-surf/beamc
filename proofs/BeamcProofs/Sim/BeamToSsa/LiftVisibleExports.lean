@@ -33,28 +33,33 @@ abbrev Row := U32 × U32 × U32 × ssa.FuncId
 /-- A row whose module and function names (`names`) the lifter shadows (`export_shadowed`: a
 BIF-first name, `resolves_to_bif`, or one of the closed-world overrides beamrt never resolves
 to the export, `is_override_shadowed`). -/
-def Shadowed (names : Slice String) (r : Row) : Prop :=
+def ShadowedAt (mode : Std.U64) (names : Slice String) (r : Row) : Prop :=
   ∃ sm sf dm df, names.val[r.1.val]? = some sm ∧ names.val[r.2.1.val]? = some sf ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
-    BeamcCore.Lift.ssa.bifs.export_shadowed dm df r.2.2.1 = ok true
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode mode dm df r.2.2.1 = ok true
+
+/-- `ShadowedAt` in the certified build, the mode the top theorems speak about
+(`export_shadowed_mode`'s larger set: also `prim_inet:send/2,3`, `code:ensure_loaded/1`). -/
+abbrev Shadowed (names : Slice String) (r : Row) : Prop :=
+  ShadowedAt BeamcCore.Lift.build_mode.CERTIFIED_BUILD names r
 
 open Classical in
 /-- **`visible_exports` is a filter**: the rows it keeps are exactly the input rows that are not
 shadowed, in order. -/
-theorem visible_exports_filter {names : Slice String} {rows : Slice Row}
+theorem visible_exports_filter {names : Slice String} {rows : Slice Row} {mode : Std.U64}
     {out : alloc.vec.Vec Row}
-    (built : BeamcCore.Lift.ssa.program.visible_exports names rows = ok out) :
-    out.val = rows.val.filter (fun r => decide (¬ Shadowed names r)) := by
+    (built : BeamcCore.Lift.ssa.program.visible_exports names rows mode = ok out) :
+    out.val = rows.val.filter (fun r => decide (¬ ShadowedAt mode names r)) := by
   let inv (state : alloc.vec.Vec Row × Usize) : Prop :=
     state.2.val ≤ rows.val.length ∧
-      state.1.val = (rows.val.take state.2.val).filter (fun r => decide (¬ Shadowed names r))
+      state.1.val = (rows.val.take state.2.val).filter (fun r => decide (¬ ShadowedAt mode names r))
   unfold BeamcCore.Lift.ssa.program.visible_exports BeamcCore.Lift.ssa.program.visible_exports_loop
     at built
   have start : inv (alloc.vec.Vec.with_capacity _ rows.len, 0#usize) := by
     simp [inv, alloc.vec.Vec.with_capacity]
   refine loop_partial _ inv
-    (fun res => res.val = rows.val.filter (fun r => decide (¬ Shadowed names r))) ?_ _ start out
+    (fun res => res.val = rows.val.filter (fun r => decide (¬ ShadowedAt mode names r))) ?_ _ start out
     built
   rintro ⟨acc, pos⟩ ⟨bound, sofar⟩
   change pos.val ≤ rows.val.length at bound
@@ -96,7 +101,7 @@ theorem visible_exports_filter {names : Slice String} {rows : Slice Row}
       have fIdx : (UScalar.cast .Usize f).val = f.val := U32.cast_Usize_val_eq f
       have rowAt : rows.val[pos.val]? = some (m, f, a, id) := by
         rw [List.getElem?_eq_getElem tp, ← tAt]
-      have shadowIff : Shadowed names (m, f, a, id) ↔ b = true := by
+      have shadowIff : ShadowedAt mode names (m, f, a, id) ↔ b = true := by
         constructor
         · rintro ⟨sm', sf', dm', df', hm, hf, hdm, hdf, hb⟩
           have e1 : sm' = sm := by
@@ -124,11 +129,11 @@ theorem visible_exports_filter {names : Slice String} {rows : Slice Row}
       | true =>
         have := Result.ok_injective accRun
         subst this
-        have hs : Shadowed names (m, f, a, id) := shadowIff.mpr rfl
+        have hs : ShadowedAt mode names (m, f, a, id) := shadowIff.mpr rfl
         simp [hs]
       | false =>
         have added := push_ok _ _ _ accRun
-        have hs : ¬ Shadowed names (m, f, a, id) := fun q => by simpa using shadowIff.mp q
+        have hs : ¬ ShadowedAt mode names (m, f, a, id) := fun q => by simpa using shadowIff.mp q
         rw [added]
         simp [hs]
     · have impossible := Result.ok_injective step
@@ -136,10 +141,10 @@ theorem visible_exports_filter {names : Slice String} {rows : Slice Row}
 
 /-- **A shadowed name is not exported** by a program whose export table holds no shadowed row:
 the semantic linker's lookup (`programLink.exportId`) finds no row for it. -/
-theorem exportId_none_of_shadowed {p : ssa.SsaProgram} {m n a : Nat}
-    (noShadow : ∀ r ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) r)
+theorem exportId_none_of_shadowed {mode : Std.U64} {p : ssa.SsaProgram} {m n a : Nat}
+    (noShadow : ∀ r ∈ p.exports.val, ¬ ShadowedAt mode (alloc.vec.Vec.deref p.atom_table) r)
     (shadowed : ∀ r : Row, r.1.val = m → r.2.1.val = n → r.2.2.1.val = a →
-      Shadowed (alloc.vec.Vec.deref p.atom_table) r) :
+      ShadowedAt mode (alloc.vec.Vec.deref p.atom_table) r) :
     (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none := by
   rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId]
   rw [List.findSome?_eq_none_iff]
@@ -198,7 +203,8 @@ def NamesAt (names : List String) (m f a : Nat) (dm df : Str) (ua : U32) : Prop 
 
 /-- `Shadowed` over Nat indices: `export_shadowed` accepts the names at `m` / `f`, arity `a`. -/
 def ShadowedN (names : List String) (m f a : Nat) : Prop :=
-  ∃ dm df ua, NamesAt names m f a dm df ua ∧ BeamcCore.Lift.ssa.bifs.export_shadowed dm df ua = ok true
+  ∃ dm df ua, NamesAt names m f a dm df ua ∧
+    BeamcCore.Lift.ssa.bifs.export_shadowed_mode BeamcCore.Lift.build_mode.CERTIFIED_BUILD dm df ua = ok true
 
 /-- `ApplyName` over Nat indices (`erlang:apply/2,3`). -/
 def ApplyNameN (names : List String) (m f a : Nat) : Prop :=
@@ -254,14 +260,14 @@ theorem not_bootFirstN_of_shadowedN {names : List String} {m f a : Nat}
   subst dmRun' dfRun'
   have : ua' = ua := UScalar.eq_of_val_eq (by rw [ua'Eq, uaEq])
   subst this
-  rw [LiftExportShadowed.export_shadowed_false_of_boot boot] at hb
+  rw [LiftExportShadowed.export_shadowed_mode_false_of_boot boot] at hb
   cases Result.ok_injective hb
 
 /-- The exact table gives the one-way table. -/
 theorem otpBifTableN_of_exact {link : Frontend.Linkage} {names : List String}
     (hx : BifFirstExactN link names) : OtpBifTableN link names := by
   rintro m f a ⟨dm, df, ua, at_, hb⟩ notApply
-  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, LiftExportShadowed.bifFirst_of_export_shadowed hb⟩, notApply,
+  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, LiftExportShadowed.bifFirst_of_export_shadowed_mode hb⟩, notApply,
     not_bootFirstN_of_shadowedN ⟨dm, df, ua, at_, hb⟩⟩
 
 /-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
@@ -286,7 +292,8 @@ theorem programLink_export_source_visible {p : ssa.SsaProgram} {funcs : Slice ss
     {mods : Slice ssa.program.ModCtx} {input : Slice (U64 × U32)} {names : Slice String}
     {rows : alloc.vec.Vec Row} {m n a : Nat} {id : ssa.FuncId}
     (built : ssa.program.export_rows funcs mods input = ok rows)
-    (visible : BeamcCore.Lift.ssa.program.visible_exports names (alloc.vec.Vec.deref rows) = ok p.exports)
+    {mode : Std.U64}
+    (visible : BeamcCore.Lift.ssa.program.visible_exports names (alloc.vec.Vec.deref rows) mode = ok p.exports)
     (selected : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id) :
     ∃ (i : Nat) (key : U64) (f : ssa.program.FuncInfo) (mc : ssa.program.ModCtx),
       input.val[i]? = some (key, id) ∧ funcs.val[id.val]? = some f ∧

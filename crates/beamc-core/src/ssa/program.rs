@@ -2,12 +2,12 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::{export_shadowed, resolves_to_bif};
+use super::bifs::{export_shadowed, export_shadowed_mode, resolves_to_bif};
 use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
     ValType,
 };
-use crate::abi_names::{is_boot_export_first, is_closed_world_override, is_override_shadowed};
+use crate::abi_names::{is_boot_export_first, is_closed_world_override};
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
@@ -938,6 +938,7 @@ pub fn lift_finish(
         &plan.exports_in_order,
         &plan.fun_keys,
         plan.records,
+        0,
     )
 }
 
@@ -1003,12 +1004,20 @@ fn export_rows(
 /// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
 /// never a call target. beamrt still lists these names in `module_info(exports)`
 /// (`beamrt::program::module_exports`).
-fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u32, u32, u32, FuncId)> {
+///
+/// In the certified build (`mode` `build_mode::CERTIFIED_BUILD`) the shadowed set is
+/// `export_shadowed_mode`'s: also `prim_inet:send/2,3` and `code:ensure_loaded/1`
+/// (`abi_names::is_certified_shadowed`), whose export beamrt never enters in a certified image.
+fn visible_exports(
+    names: &[String],
+    rows: &[(u32, u32, u32, FuncId)],
+    mode: u64,
+) -> Vec<(u32, u32, u32, FuncId)> {
     let mut out = Vec::with_capacity(rows.len());
     let mut e = 0;
     while e < rows.len() {
         let (m, f, a, id) = rows[e];
-        if !export_shadowed(&names[m as usize], &names[f as usize], a) {
+        if !export_shadowed_mode(mode, &names[m as usize], &names[f as usize], a) {
             out.push((m, f, a, id));
         }
         e += 1;
@@ -1017,6 +1026,7 @@ fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u
 }
 
 /// Export and `on_load` tables around the lifted functions.
+#[allow(clippy::too_many_arguments)]
 fn program_tables(
     prog: &BeamProgram,
     ctx: &ProgCtx,
@@ -1025,8 +1035,9 @@ fn program_tables(
     exports_in_order: &[(u64, u32)],
     fun_keys: &[(u64, u32)],
     records: Vec<SsaRecordDef>,
+    mode: u64,
 ) -> Result<SsaProgram, CompileError> {
-    let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order));
+    let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order), mode);
     if !direct_imports_exported(prog, &ctx.mods, &exports) {
         return Err(lerr("a direct import is not the program's export of its name"));
     }
@@ -1902,12 +1913,17 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
-/// A closed-world override name that is neither `is_override_shadowed` nor `is_boot_export_first`.
+/// A closed-world override name the certified build neither shadows (`export_shadowed_mode` in
+/// `build_mode::CERTIFIED_BUILD`: `OVERRIDE_SHADOWED` and `is_certified_shadowed`) nor keeps as an
+/// OTP boot export-first export (`is_boot_export_first`). Today no override is one (the test
+/// `every_override_is_covered`): this stays as a fail-closed guard, so that an override added to
+/// `closed_world_overrides` without a classification refuses its module instead of resolving to
+/// the program's export in the model while beamrt runs its builtin.
 // Literal `false` / `true` branches: AGENTS.md §1.3.
 #[allow(clippy::needless_bool, clippy::if_same_then_else)]
 fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
     if is_closed_world_override(m, f, a) {
-        if is_override_shadowed(m, f, a) {
+        if export_shadowed_mode(crate::build_mode::CERTIFIED_BUILD, m, f, a) {
             false
         } else if is_boot_export_first(m, f, a) {
             false
@@ -1919,14 +1935,9 @@ fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
     }
 }
 
-/// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
-/// the export's function atom and arity) other than the ones `visible_exports` drops
-/// (`is_override_shadowed`: beamrt never resolves them to the export) and the OTP boot's
-/// export-first names (`is_boot_export_first`: their export stays and the linkage reads them as no
-/// builtins), or an export whose function atom is out of range. The other override names
-/// (`prim_inet:send/2,3`, `code:ensure_loaded/1`) stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
-/// narrowing): beamrt may run the program's export for them (a builtin's fallback, the export-first
-/// branch of an unavailable module), which the certified-mode shadow set will cover.
+/// A module exporting a closed-world override name `override_unshadowed` reads (none today), or an
+/// export whose function atom is out of range. Since RESOLVE-CALL-FALLBACK every override name is
+/// shadowed in the certified build or an OTP boot export-first name.
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn exports_override(m: &BeamModule) -> bool {
     let mut found = false;
@@ -2836,6 +2847,12 @@ pub fn narrow_report(prog: &BeamProgram, lifted: &SsaProgram) -> NarrowReport {
 /// The sequential reference lifter: every function lifted in order against the pool grown
 /// by the functions before it.
 pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
+    lift_program_mode(prog, 0)
+}
+
+/// `lift_program` in build mode `mode`: the certified build (`build_mode::CERTIFIED_BUILD`) drops
+/// the export rows of `export_shadowed_mode`'s larger set (`visible_exports`).
+pub fn lift_program_mode(prog: &BeamProgram, mode: u64) -> Result<SsaProgram, CompileError> {
     let plan = lift_prepare(prog)?;
     let mut literals = plan.literals;
     let functions = lift_program_functions(plan.prog, &plan.ctx, &mut literals)?;
@@ -2847,6 +2864,7 @@ pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
         &plan.exports_in_order,
         &plan.fun_keys,
         plan.records,
+        mode,
     )
 }
 
@@ -3421,22 +3439,31 @@ mod local_bif_call_tests {
     /// override still refuses its module.
     #[test]
     fn only_unshadowed_override_exports_refuse_their_module() {
-        assert!(!override_unshadowed("erlang", "garbage_collect", 1));
-        assert!(!override_unshadowed("erlang", "garbage_collect", 2));
-        assert!(!override_unshadowed("erlang", "hibernate", 0));
-        assert!(!override_unshadowed("prim_tty", "isatty", 1));
-        assert!(!override_unshadowed("code", "which", 1));
-        assert!(override_unshadowed("prim_inet", "send", 2));
-        assert!(!override_unshadowed("init", "get_argument", 1));
-        assert!(override_unshadowed("code", "ensure_loaded", 1));
-        assert!(!override_unshadowed("code", "get_mode", 0));
-        assert!(!override_unshadowed("erlang", "hibernate", 3));
+        let c = crate::build_mode::CERTIFIED_BUILD;
         assert!(export_shadowed("erlang", "hibernate", 0));
         assert!(export_shadowed("prim_tty", "isatty", 1));
         assert!(export_shadowed("lists", "reverse", 2));
         assert!(export_shadowed("code", "which", 1));
         assert!(!export_shadowed("init", "get_argument", 1));
+        assert!(!export_shadowed("prim_inet", "send", 2));
+        assert!(super::super::bifs::export_shadowed_mode(c, "prim_inet", "send", 2));
+        assert!(super::super::bifs::export_shadowed_mode(c, "code", "ensure_loaded", 1));
+        assert!(!super::super::bifs::export_shadowed_mode(c, "init", "get_argument", 1));
+        assert!(!super::super::bifs::export_shadowed_mode(0, "code", "ensure_loaded", 1));
         assert!(!export_shadowed("m", "f", 1));
+    }
+
+    /// No closed-world override is `override_unshadowed` today: every one is shadowed in the
+    /// certified build or OTP boot export-first, so `exports_override` refuses no module for its
+    /// names (RESOLVE-CALL-FALLBACK).
+    #[test]
+    fn every_override_is_covered() {
+        macro_rules! check {
+            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+                $( assert!(!override_unshadowed($m, $f, $a), "{}:{}/{}", $m, $f, $a); )*
+            };
+        }
+        crate::closed_world_overrides!(check,);
     }
 }
 

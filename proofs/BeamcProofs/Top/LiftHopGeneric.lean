@@ -262,7 +262,8 @@ structure RealLift (core : BeamcCore.Opt.ssa.SsaProgram) where
   names : LiftSourceNames.ModuleNames
   decoded : ∀ m ∈ beam.modules.val, ∃ bytes decoded,
     beamc_core.beam.decode_module bytes = ok (.Ok decoded) ∧ m = stripReflection decoded
-  lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)
+  lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+    ok (.Ok core)
   prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan)
   inFragment : ∀ i m, beam.modules.val[i]? = some m →
     Fragment.InFragment link m (moduleLiterals link beam.modules.val i)

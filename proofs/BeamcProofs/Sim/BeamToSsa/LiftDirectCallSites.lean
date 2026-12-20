@@ -684,7 +684,7 @@ def BoxedFunctions (core : ssa.SsaProgram) : Prop :=
 
 /-- The production program lifter only installs boxed functions. -/
 theorem BoxedFunctions.of_program {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (compiled : lift_program prog = ok (.Ok core)) : BoxedFunctions core := by
+    {mode : Std.U64} (compiled : BeamcCore.Lift.ssa.program.lift_program_mode prog mode = ok (.Ok core)) : BoxedFunctions core := by
   intro id f row
   obtain ⟨_, _, _, lifted, _⟩ := LiftProgram.lift_program_tables compiled
   let index := UScalar.cast .Usize id

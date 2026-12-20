@@ -101,7 +101,7 @@ theorem refInstr_makeFun_funIndexOf {plan : BeamcCore.Lift.ssa.program.LiftPlan}
 /-- An exported row of the lifter output has an entry in the full-form translation under any
 table (`EntriesRun.programExt_export_of_lift`; exports read no table). -/
 theorem programExt_export_of_lift_with {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     {external : Exports} {funIndex : Option CoreToFullSsa.FunIndexTable} {input : FullSsa.Program}
     (built : CoreToFullSsa.programExt core external funIndex = some input)
     {row : Std.U32 × Std.U32 × Std.U32 × ssa.FuncId} (member : row ∈ core.exports.val)
