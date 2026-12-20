@@ -756,7 +756,7 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
         all_goals first
           | exact hi htr
           | exact ⟨by simp [af_ofBool'], (hi htr).2⟩
-      · exact hi htr
+      · cases v <;> exact hi htr
     | failed e next ev => intro htr hi; exact hi htr
     | malformed => intro _ _; trivial
   | .comparison _ _, args, _, ha, hmb, _ => by
@@ -778,20 +778,17 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     all_goals first
       | trivial
       | exact ⟨⟨.atom _, .nil⟩, hmb⟩
-      | exact prim_ok hbif hsend caller (op := .bsSkip u) trivial ha hmb htr
+      | exact prim_ok hbif hsend caller (op := .bsSkip _) trivial ha hmb htr
   | .bsTestTail w, args, _, ha, hmb, htr => by
-    unfold ExtPrim.eval at htr ⊢
-    split
-    all_goals first
-      | trivial
-      | exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
+    simp only [ExtPrim.eval] at htr ⊢
+    exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
   | .checkTimeout, args, _, ha, hmb, _ => by
     unfold ExtPrim.eval
     split
     all_goals first
       | trivial
       | (split
-         · exact ⟨fun _ h => by cases h, hmb⟩
+         · exact ⟨fun _ h => (by cases h), hmb⟩
          · exact ⟨⟨af_pair (.atom _) (ha _ (by simp)), .nil⟩, hmb⟩)
   | .raise _, args, _, ha, hmb, _ => by
     unfold ExtPrim.eval
