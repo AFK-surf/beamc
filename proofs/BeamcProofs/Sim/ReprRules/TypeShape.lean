@@ -15,9 +15,9 @@ word is boxed and the header word at `w - 2` has one of the subtags (`HDR_SUBTAG
 defined on `v` its value is exactly that. Every `FullRepr` word is in one of the classes of
 `classify`: a small (`w % 16 = 15`), an atom (`id·64 + 11`), `[]` (`27`), a local pid
 (`n·64 + 3`), a cons pointer (`w % 4 = 1`), or a boxed pointer (`w % 4 = 2`) to a tuple, float,
-bignum, (sub-)binary, fun (`closure`) or map (`flatMap` / `hamtMap`) header. Shapes `FullRepr` does
-not represent (references, ports, native records, remote pids) have no word, so both sides are
-false for them; the boolean
+bignum, (sub-)binary, fun (`closure`, `exportFun`), local reference (`ref`) or map (`flatMap` /
+`hamtMap`) header, or a local port (`n·64 + 7`). Shapes `FullRepr` does not represent (native
+records, remote pids, external ports and references) have no word, so both sides are false for them; the boolean
 test (code 15) reads `false` / `true` as atoms `0` / `1` (`atomFalse`, `atomTrue`;
 `abi::ATOM_FALSE = 0`), with no atom-table premise.
 
@@ -126,7 +126,8 @@ def BoxedKind (st : Nat) (v : FullVal) : Prop :=
   (st = hdrTuple ∧ ∃ es, v = .tuple es) ∨ (st = hdrFloat ∧ ∃ b, v = .floatBits b) ∨
     ((st = hdrBignumPos ∨ st = hdrBignumNeg) ∧ ∃ n, v = .int n) ∨
     ((st = hdrRefcBin ∨ st = hdrHeapBin ∨ st = hdrSubBin) ∧ ∃ s, v = .bitstring s) ∨
-    (st = hdrFun ∧ ∃ fr env, v = .fn fr env) ∨ (st = hdrMap ∧ ∃ es, v = .map es)
+    ((st = hdrFun ∨ st = hdrExport) ∧ ∃ fr env, v = .fn fr env) ∨ (st = hdrMap ∧ ∃ es, v = .map es) ∨
+    (st = hdrRef ∧ ∃ e, v = .ref e)
 
 /-- **The classes of a represented word.** -/
 theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) :
@@ -136,7 +137,8 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     (∃ e n, n < 2 ^ 58 ∧ v = .pid e ∧ w.toNat = n * 64 + 3) ∨
     (∃ a b, v = .cons a b ∧ w.toNat % 4 = 1) ∨
     (w.toNat % 4 = 2 ∧ ∃ st ar, ar < 2 ^ 58 ∧
-      h.stable (w - 2#64).toNat = some (makeHeader st ar) ∧ BoxedKind st v) := by
+      h.stable (w - 2#64).toNat = some (makeHeader st ar) ∧ BoxedKind st v) ∨
+    (∃ e n, n < 2 ^ 58 ∧ v = .port e ∧ w.toNat = n * 64 + 7) := by
   cases r with
   | @legacy w v hr hc =>
     obtain ⟨old, ro, rfl⟩ := hr
@@ -159,20 +161,20 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     | tuple => simp [FullVal.ofVal, isCell] at hc
     | @float p bits al lt hd _ =>
       have hp : w.toNat = p + 2 := by rw [← hw, ptr_toNat al lt (by decide)]
-      refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrFloat, 1, by decide, ?_, ?_⟩))))
+      refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrFloat, 1, by decide, ?_, ?_⟩)))))
       · rw [sub2_toNat hp]; exact hd
       · exact .inr (.inl ⟨rfl, _, rfl⟩)
     | @bignum p n limbs al lt _ ln hd _ _ =>
       have hp : w.toNat = p + 2 := by rw [← hw, ptr_toNat al lt (by decide)]
-      refine .inr (.inr (.inr (.inr (.inr ⟨by omega, if n < 0 then hdrBignumNeg else hdrBignumPos,
-        limbs.length, ln, ?_, ?_⟩))))
+      refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, if n < 0 then hdrBignumNeg else hdrBignumPos,
+        limbs.length, ln, ?_, ?_⟩)))))
       · rw [sub2_toNat hp]; exact hd
       · refine .inr (.inr (.inl ⟨?_, n, rfl⟩))
         split <;> simp
   | @binary p s al lt b =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
     obtain ⟨st, ar, hst, har, hd⟩ := b.hdr
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, st, ar, har, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, st, ar, har, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
     · refine .inr (.inr (.inr (.inl ⟨?_, s, rfl⟩)))
       rcases hst with rfl | rfl
@@ -180,7 +182,7 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
       · exact .inl rfl
   | @subBinary p q size off root s al lt _ _ _ _ hd _ _ _ _ _ =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrSubBin, 3, by decide, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrSubBin, 3, by decide, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
     · exact .inr (.inr (.inr (.inl ⟨.inr (.inr rfl), s, rfl⟩)))
   | @cons p hw tw hv tv al lt _ _ _ _ =>
@@ -188,37 +190,50 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     exact .inr (.inr (.inr (.inr (.inl ⟨hv, tv, rfl, by omega⟩))))
   | @tuple p es al lt ln hd _ =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrTuple, es.length, ln, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrTuple, es.length, ln, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
     · exact .inl ⟨rfl, es, rfl⟩
   | @closure p fe m index arity hi code caps al lt ln hd _ _ _ _ _ _ _ _ _ _ _ _ =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrFun, caps.length + 1, by omega, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrFun, caps.length + 1, by omega, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
-    · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, _, caps, rfl⟩))))
+    · exact .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, _, caps, rfl⟩))))
   | @flatMap p n ks vs al lt hn _ _ hd _ _ _ _ =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrMap, 1 + 2 * n, by omega, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrMap, 1 + 2 * n, by omega, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
-    · exact .inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, _, rfl⟩)))))
   | @hamtMap p bitmap c es al lt _ hc _ hd _ _ _ _ =>
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
-    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrMap, 2 + c, by omega, ?_, ?_⟩))))
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrMap, 2 + c, by omega, ?_, ?_⟩)))))
     · rw [sub2_toNat hp]; exact hd
-    · exact .inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, _, rfl⟩)))))
+  | @exportFun p m f arity al lt hd _ _ _ _ _ _ =>
+    have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrExport, 3, by decide, ?_, ?_⟩)))))
+    · rw [sub2_toNat hp]; exact hd
+    · exact .inr (.inr (.inr (.inr (.inl ⟨.inr rfl, _, [], rfl⟩))))
+  | @ref p id owner al lt hd _ _ _ =>
+    have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
+    refine .inr (.inr (.inr (.inr (.inr (.inl ⟨by omega, hdrRef, 2, by decide, ?_, ?_⟩)))))
+    · rw [sub2_toNat hp]; exact hd
+    · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩)))))
+  | @port n hn =>
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, n, hn, rfl, by rw [BitVec.toNat_ofNat]; omega⟩)))))
 
 /-- **A boxed representation has its header word at `w - 2`** (B3, rule 9 `TYPE_SET`). -/
 theorem fullRepr_boxed_header {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v)
     (hb : w &&& 3#64 = 2#64) : ∃ hd, h.stable (w - 2#64).toNat = some hd := by
   rw [and3_iff] at hb
   rcases classify r with ⟨_, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, e⟩ | ⟨_, _, _, _, e⟩ | ⟨_, _, _, e⟩ |
-    ⟨_, _, _, _, hd, _⟩
+    ⟨_, _, _, _, hd, _⟩ | ⟨_, _, _, _, e⟩
   · omega
   · omega
   · omega
   · omega
   · omega
   · exact ⟨_, hd⟩
+  · omega
 
 /-! ## The table `type_shape` returns -/
 
@@ -323,7 +338,8 @@ local macro "type_rows" : tactic => `(tactic| (
   simp [BeamcProofs.SsaSym.typeTestVal, TypeTest.check, FullVal.typeTestOperand] at ht <;>
   subst ht <;>
   simp [land3, land15, land63, landMax _ wlt, not64_iff _ wlt, atomTrue, atomFalse,
-    hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrRefcBin, hdrHeapBin, hdrSubBin, hdrFun, hdrMap] <;>
+    hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrRefcBin, hdrHeapBin, hdrSubBin, hdrFun, hdrMap,
+    hdrExport, hdrRef] <;>
   first | omega | (constructor <;> intro <;> omega)))
 
 /-- **`W_TYPE_SET` on a represented word** (B3's statement; codes `type_shape` answers). -/
@@ -342,17 +358,19 @@ theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {su
   have wlt := w.isLt
   simp only [tsTable, List.mem_cons, List.mem_nil_iff, or_false, Prod.mk.injEq] at row
   rcases classify r with ⟨n, rfl, hw⟩ | ⟨id, hid, rfl, hw⟩ | ⟨rfl, hw⟩ | ⟨e, n, hn, rfl, hw⟩ |
-      ⟨a, t, rfl, hw⟩ | ⟨hw, st, ar, har, hd, kind⟩
+      ⟨a, t, rfl, hw⟩ | ⟨hw, st, ar, har, hd, kind⟩ | ⟨e, n, hn, rfl, hw⟩
   rotate_left 5
   -- boxed: the header subtag decides
   · generalize (w - 2#64).toNat = q at hd ⊢
     rcases kind with ⟨rfl, es, rfl⟩ | ⟨rfl, bb, rfl⟩ | ⟨hst, nn, rfl⟩ | ⟨hst, ss, rfl⟩ |
-      ⟨rfl, fr, env, rfl⟩ | ⟨rfl, ms, rfl⟩
+      ⟨hst, fr, env, rfl⟩ | ⟨rfl, ms, rfl⟩ | ⟨rfl, e, rfl⟩
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rcases hst with rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
     · rcases hst with rfl | rfl | rfl <;>
+        (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
+    · rcases hst with rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
