@@ -765,6 +765,61 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
         fail("C26 applyMfaPacked exportOf none", "%s has no export row and is no builtin, returned %s, reason %#x (not 0 with error:undef)"
              % (mfa, rs or hex(rax), reason))
 
+RW_BLOCK = (1 << 64) - 2
+
+def recv_wait_check(e, stats, fail, arch):
+    """B1 (RT-BLOCKING-THUNK, RowSem.recvWait's `.arrived` / `.blocked` arm with Resume.poll): a
+    CallRt RecvWait is a run of polls (`recv_wait_impl`, probe.py RwPoll) inside the blocking_thunk!
+    `beamrt_recv_wait`: every poll but the last answered BLOCK, and the process was switched out
+    exactly once per such poll (Process.context_switches: one evYield per blocked poll),
+    every poll ran with the first poll's arguments (timeout, ignore_msgs: the call's arguments
+    kept), the last answered 0 or 1 and that is the call's result; at the return to compiled code
+    the stack pointer is the call's (+8, the return address popped), and the callee-saved
+    registers (rows.json `arch.csrs`) and the ctx register are the call's (a CSR holding a heap
+    pointer may have been relocated by a collection during the wait: counted, C21 compares it)."""
+    rw = e["post"].get("rw")
+    if rw is None:
+        stats[(e["callee"], "b1-undecided")] += 1
+        return
+    polls = rw["polls"]
+    # the scheduler's switches of the process during the call (Process.context_switches, rtstate):
+    # the compact thunk suspends through its own path, so the probe reads the count, not a symbol
+    r0, r1 = e["pre"].get("rt") or {}, e["post"].get("rt") or {}
+    if r0.get("context_switches") is None or r1.get("context_switches") is None:
+        stats[(e["callee"], "b1-undecided")] += 1
+        return
+    sw = r1["context_switches"] - r0["context_switches"]
+    stats[(e["callee"], "b1-checked")] += 1
+    stats[(e["callee"], "b1-polls")] += len(polls)
+    if not polls or any(p[2] is None for p in polls):
+        fail("B1 polls", "%d polls, results %r" % (len(polls), [p[2] for p in polls])); return
+    blocked = sum(1 for p in polls if p[2] == RW_BLOCK)
+    if blocked:
+        stats[(e["callee"], "b1-blocked-calls")] += 1
+    stats[(e["callee"], "b1-blocked-polls")] += blocked
+    if any(p[2] != RW_BLOCK for p in polls[:-1]) or polls[-1][2] not in (0, 1):
+        fail("B1 poll results", "results %r: BLOCK before the last, 0 / 1 last" % [p[2] for p in polls])
+    if sw != blocked:
+        fail("B1 evYield per blocked poll", "%d blocked polls, %d ctx switches" % (blocked, sw))
+    if any(p[:2] != polls[0][:2] for p in polls):
+        fail("B1 poll arguments kept", "polls ran with %r" % [p[:2] for p in polls])
+    a, b = e["pre"]["regs"], e["post"]["regs"]
+    if b["rax"] != polls[-1][2]:
+        fail("B1 result", "returned %#x, last poll answered %#x" % (b["rax"], polls[-1][2]))
+    if b["rsp"] != a["rsp"] + 8:
+        fail("B1 return SP", "rsp %#x at the call, %#x at the return" % (a["rsp"], b["rsp"]))
+    names = {3: "rbx", 5: "rbp", 12: "r12", 15: "r15"}
+    collected = r0.get("gc_count") != r1.get("gc_count")
+    for r in list(arch["csrs"]) + [15]:
+        n = names.get(r)
+        if n and a[n] != b[n]:
+            if r != 15 and collected and a[n] & 3 in (1, 2) and b[n] & 3 == a[n] & 3:
+                # a CSR root (StackMap PhysReg) a collection during the wait relocated: the same
+                # term at its new address is C21's check (CSR roots held in their register)
+                stats[(e["callee"], "b1-csr-relocated")] += 1
+            else:
+                fail("B1 callee-saved / ctx kept", "%s %#x -> %#x" % (n, a[n], b[n]))
+
 def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, exports=None):
     """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
     probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
@@ -1117,6 +1172,8 @@ def main():
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
+            if e["callee"] == "rt.RecvWait":
+                recv_wait_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), arch)
             continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
@@ -1375,6 +1432,12 @@ def main():
         ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-") or k.startswith("funidx-")))
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
+    b1 = lambda k: stats[("rt.RecvWait", k)]
+    print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
+          (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),
+           noret["rt.RecvWait"], sum(len(v) for k, v in fails.items() if k[0] == "rt.RecvWait" and k[1].startswith("B1 "))))
+    if not b1("b1-blocked-calls") or b1("b1-undecided"):
+        print("B1 not observed: %s" % ("no RecvWait call that blocked was checked" if not b1("b1-blocked-calls") else "%d RecvWait calls undecided" % b1("b1-undecided")))
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
     print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))

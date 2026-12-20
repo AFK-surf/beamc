@@ -32,6 +32,9 @@ SYMS = {
     # of the same ctx whose return slot is this one, any row), so an rt.ApplyMfa event is a
     # compiled call of the thunk.
     "beamrt_apply_mfa_thunk": "rt.ApplyMfa",
+    # B1 (RT-BLOCKING-THUNK): CallRt RecvWait (`beamrt_recv_wait_thunk` -> the blocking_thunk!
+    # `beamrt_recv_wait`, which re-runs `recv_wait_impl` after each BLOCK, the process switched out)
+    "beamrt_recv_wait_thunk": "rt.RecvWait",
 }
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
@@ -916,6 +919,10 @@ class Ret(gdb.Breakpoint):
                 if ob is not None:
                     # OffInMem for the old block: its first and last words are readable
                     s["regions"]["old_readable"] = ob[1] <= ob[0] or (rd64(ob[0]) is not None and rd64(ob[1] - 8) is not None)
+                if sym == "rt.RecvWait" and pre.get("rw0") is not None:
+                    ctx = s["regs"]["r15"]; i0 = pre["rw0"]
+                    s["rw"] = {"polls": rw_polls.get(ctx, [])[i0:]}
+                    s["rt"] = rtstate(ctx)
                 if sym in RESULT_ROWS:
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
@@ -935,6 +942,40 @@ class Ret(gdb.Breakpoint):
 
 retbps = {}
 spec_blocks, spec_reentries = {}, {}
+
+# B1 (RT-BLOCKING-THUNK): every `recv_wait_impl` run per ctx, [timeout, ignore_msgs, result] (the
+# result set by its FinishBreakpoint; BLOCK is -2); the RecvWait event keeps the slice between its
+# entry and its return (the switches are Process.context_switches, rtstate at both ends).
+rw_polls = {}
+RW_BLOCK = (1 << 64) - 2
+
+class RwPollFin(gdb.FinishBreakpoint):
+    def __init__(self, rec):
+        super().__init__(gdb.newest_frame(), internal=True)
+        self.rec = rec
+    def stop(self):
+        try:
+            self.rec[2] = int(gdb.parse_and_eval("$rax")) & MASK
+        except Exception:
+            ERR.write("rw fin\n" + traceback.format_exc()); ERR.flush()
+        return False
+    def out_of_scope(self):
+        pass
+
+class RwPoll(gdb.Breakpoint):
+    def stop(self):
+        try:
+            fr = gdb.selected_frame()
+            ctx = int(fr.read_register("rdi")) & MASK
+            rec = [int(fr.read_register("rsi")) & MASK, int(fr.read_register("rdx")) & MASK, None]
+            rw_polls.setdefault(ctx, []).append(rec)
+            RwPollFin(rec)
+        except Exception:
+            ERR.write("rw poll\n" + traceback.format_exc()); ERR.flush()
+        return False
+
+def rw_mark(ctx):
+    return len(rw_polls.get(ctx, []))
 
 class SpecBlock(gdb.Breakpoint):
     """C15 (ii): a Spec call in flight that suspends (`beamrt_t2_suspend` from the helper, or the
@@ -999,6 +1040,9 @@ class Entry(gdb.Breakpoint):
                 return False
             # beamrt_bif_*(ctx, a, b): the operands are C arguments 1, 2
             s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
+        if self.callee == "rt.RecvWait":
+            s["rw0"] = rw_mark(s["regs"]["r15"])
+            s["rt"] = rtstate(s["regs"]["r15"])
         if self.callee in RESULT_ROWS:
             s["rt"] = rtstate(s["regs"]["r15"])
             if self.callee == "thunk.bifDirect":
@@ -1234,6 +1278,15 @@ if C12_ON:
                 C12Entry(_sym, _key)
     except Exception as e:
         ERR.write("C12: setup failed (%s)\n" % e); ERR.flush()
+try:
+    import subprocess
+    _rw = sorted(l.split()[2] for l in subprocess.run(["nm", gdb.current_progspace().filename], capture_output=True, text=True).stdout.splitlines()
+                 if len(l.split()) == 3 and l.split()[1] in "tT" and re.search(r"7exports14recv_wait_impl", l.split()[2]))
+    for _n in _rw:
+        RwPoll("'%s'" % _n, internal=True)
+    OUT.write(json.dumps({"meta_b1": {"recv_wait_impl": len(_rw)}}) + "\n")
+except Exception as e:
+    ERR.write("B1: setup failed (%s)\n" % e); ERR.flush()
 for _sb in ("beamrt_t2_suspend", "beamrt_ctx_switch_out"):
     try:
         SpecBlock(_sb, internal=True)

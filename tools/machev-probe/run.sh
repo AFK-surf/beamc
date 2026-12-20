@@ -115,6 +115,11 @@ if grep -q "rt.ApplyMfa calls 0:" "$out/check.txt"; then
   echo "::error title=MachEv row check::C26 saw no rt.ApplyMfa call (probe error)"
   exit 2
 fi
+# B1 (RT-BLOCKING-THUNK) must have checked a RecvWait call that blocked, none undecided: else a probe failure
+if grep -q "B1 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'B1 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run
