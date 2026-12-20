@@ -162,12 +162,10 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     simp only [instr, divide] at h
     split at h
     all_goals first
-      | (revert h
-         cases continuation f base (some fail) with
-         | none => intro h; simp at h
+      | (cases hc : continuation f base (some fail) with
+         | none => simp [hc] at h
          | some exit =>
-           intro h
-           simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+           simp only [hc, Option.bind_some, Option.bind, Option.some.injEq] at h
            subst h
            exact op_block _ _ _ (two_ops _ _ _) (by first | exact trivial | (split_ifs <;> exact trivial)))
       | (simp at h; done)
