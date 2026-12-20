@@ -50,6 +50,15 @@ names). It holds when the runtime's atom table is the program's (`RuntimeAtomsAg
 def F0ApplyFree (runtime : Runtime W) (prog : Prog) : Prop :=
   ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → runtime.isApply m f n = false
 
+/-- **The runtime's `erlang:apply/2,3` is the Mach program's**: an MFA the runtime unwraps as
+`erlang:apply/2,3` (`Runtime.isApply`, by the runtime's atom names) carries those names in the
+Mach program's table too. It holds when the runtime's atom table is the program's
+(`RuntimeAtomsAgree.names`; `General.applyNamesAgree_of_table`); `tail_fun_top` takes it to turn
+the Mach-side "this export fun is no `erlang:apply/2,3`" into the source's `isApply = false`. -/
+def ApplyNamesAgree (runtime : Runtime W) (prog : Prog) : Prop :=
+  ∀ m f n, runtime.isApply m f n = true →
+    prog.atomName m = "erlang" ∧ prog.atomName f = "apply" ∧ (n = 2 ∨ n = 3)
+
 /-- **No export of the source program is `erlang:apply/2,3` to the runtime**: a direct tail call
 to a program export enters it (the runtime unwraps `erlang:apply/2,3` before the export table).
 In the certified build a program's `erlang:apply/2,3` export is shadowed (#1649:
