@@ -167,7 +167,7 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
       cases hc : continuation f base (some fail) with
       | none => simp [hc] at h
       | some exit =>
-        simp only [hc, Option.bind_some, Option.bind, Option.some.injEq] at h
+        simp [hc] at h
         subst h
         exact op_block _ _ _ (two_ops _ _ _) (by first | exact trivial | (split_ifs <;> exact trivial))
   | CmpEq dst l r | CmpLt dst l r =>
