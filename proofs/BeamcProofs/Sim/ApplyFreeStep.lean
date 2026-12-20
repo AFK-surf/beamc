@@ -656,7 +656,7 @@ variable (names) in
 /-- **The program's static operands are `ApplyFree`**: every constant operand, `makeFun` target
 and record default (from the certified build's literal checks, step 4). -/
 def Program.ApplyFree (p : Program) : Prop :=
-  ∀ m pc b, (p.blocks m)[pc]? = some b → Block.ApplyFree names b
+  ∀ (m pc : Nat) (b : Block), (p.blocks m)[pc]? = some b → Block.ApplyFree names b
 
 theorem read_applyFree {regs : RegFile} (h : RegFile.ApplyFree names regs) {o : Operand}
     (ho : Operand.ApplyFree names o) {v : FullVal} (hr : o.read regs = some v) : v.ApplyFree names := by
@@ -750,10 +750,13 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     cases inner.eval runtime caller process args with
     | values vs next ev =>
       intro htr hi
-      have hi' := hi htr
-      split
-      · exact ⟨by simp [af_ofBool'], hi'.2⟩
-      · exact hi'
+      rcases vs with _ | ⟨v, _ | ⟨w, rest⟩⟩
+      · exact hi htr
+      · cases v
+        all_goals first
+          | exact hi htr
+          | exact ⟨by simp [af_ofBool'], (hi htr).2⟩
+      · exact hi htr
     | failed e next ev => intro htr hi; exact hi htr
     | malformed => intro _ _; trivial
   | .comparison _ _, args, _, ha, hmb, _ => by
@@ -775,8 +778,7 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     all_goals first
       | trivial
       | exact ⟨⟨.atom _, .nil⟩, hmb⟩
-      | exact prim_ok hbif hsend caller (op := .bsSkip u) trivial
-          (fun a hm => by simp at hm; rcases hm with rfl | rfl <;> simp_all) hmb htr
+      | exact prim_ok hbif hsend caller (op := .bsSkip u) trivial ha hmb htr
   | .bsTestTail w, args, _, ha, hmb, htr => by
     unfold ExtPrim.eval at htr ⊢
     split
@@ -790,9 +792,7 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
       | trivial
       | (split
          · exact ⟨fun _ h => by cases h, hmb⟩
-         · exact ⟨⟨.tuple (by intro x hx; simp at hx; rcases hx with rfl | rfl
-                            · exact .atom _
-                            · exact ha _ (by simp)), .nil⟩, hmb⟩)
+         · exact ⟨⟨af_pair (.atom _) (ha _ (by simp)), .nil⟩, hmb⟩)
   | .raise _, args, _, ha, hmb, _ => by
     unfold ExtPrim.eval
     split
