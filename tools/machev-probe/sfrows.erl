@@ -31,6 +31,10 @@ main() ->
     EX = exit_rows(),
     etf_tags(),
     erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
+    %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
+    %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
+    %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
+    erlang:display({nif_error, nif_error_rows()}),
     %% ROW-UNPROBED-HALT-2: erlang:halt/2 under the probe, an illegal status (badarg, the call
     %% returns raised) and then a legal one, which ends the instance (status 0, so run.sh's run of
     %% the executable still succeeds)
@@ -97,6 +101,12 @@ exit_victim(Parent, 0) ->
 exit_victim(Parent, N) ->
     _ = erlang:apply(id(erlang), id(phash2), [{N, Parent}]),
     exit_victim(Parent, N + 1).
+nif_error_rows() ->
+    Rs = [id(sf_not_loaded), mk(id(200000), []), {fun ?MODULE:id/1, self()}],
+    [shape(try erlang:apply(erlang, nif_error, [R]) catch error:W -> W end) || R <- Rs].
+shape(W) when is_list(W) -> {list, length(W)};
+shape({F, P}) when is_function(F), is_pid(P) -> fun_pid;
+shape(W) -> W.
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
 

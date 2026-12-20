@@ -65,8 +65,10 @@ python3 "$here/sm-extract.py" "$out/sfrows.exe" "$out/sm.bin" > /dev/null
 # C16 / C17 index clause: the image's local fun table, read from the executable (not the runtime)
 python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
+# PROBE_DECODE_LIMIT: sfrows passes a 200,000-element list to erlang:nif_error/1
+# (ROW-UNPROBED-NIF-ERROR-1), whose C9 argument check needs the whole term decoded
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
-  gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
+  PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
