@@ -193,6 +193,24 @@ theorem envEndScope_not_killed {St World : Type} {V : IsaView St} {abi : EventAB
   rw [no.2 w] at hp
   cases hp
 
+/-- **`ENV-END-FETCH-LAW`: a marked kill is the call's fetch.** At a state the scope marks
+`killed` in world `w`, the exit that has reached the process and is not fetched yet is what the
+next fetch from `w` delivers (`ArrivalsOk.exitFetched`), so every `Runtime.Fetches` chain from `w`
+that fetches at all carries that exit: the ghost `proc.pendingExit` the row sets
+(`RowSat`'s signal clause, `pendingExit := pendingExit.orElse exit`) is `some e`. -/
+theorem envEndScope_killed_fetched {St World : Type} {V : IsaView St} {abi : EventABI St World}
+    {runtime : Runtime World} {reloc : Nat → String → Prop} {admitted : Nat → Nat → Nat → Prop}
+    (scope : EnvEndScope V abi runtime reloc) (arr : runtime.ArrivalsOk admitted) {s : St}
+    {w : World} (h : abi.envEndAt s w .killed) (pid : EntityId) :
+    ∃ e, runtime.pendingExit w = some e ∧ (runtime.fetch w pid).1.exit = some e ∧
+      ∀ {w₁ msgs exit w'}, runtime.fetch w pid = ((runtime.fetch w pid).1, w₁) →
+        runtime.Fetches pid w₁ msgs exit w' →
+        ((runtime.fetch w pid).1.exit.orElse fun _ => exit) = some e := by
+  obtain ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
+  obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hp
+  have hf := arr.exitFetched w pid e he
+  exact ⟨e, he, hf, fun _ _ => by rw [hf]; rfl⟩
+
 /-- **The model's ABI marks the runtime as beamrt does** (explicit premise of the top theorems,
 `META-RT`): Q1, Q2, Q4 and Q5 (ENV-END) above for the target `V`, the image's text length and relocations, the
 boot frame's landing `ret`, the real `ctx` layout `mabi` and the image's constant area. -/

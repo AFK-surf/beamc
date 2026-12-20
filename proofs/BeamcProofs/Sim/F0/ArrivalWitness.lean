@@ -51,6 +51,7 @@ theorem runtimeArrive_not_oneProcess : ¬ runtimeArrive.OneProcess := fun one =>
 /-- The hop's premise holds of it, for every admission set. -/
 theorem runtimeArrive_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     runtimeArrive.ArrivalsOk admitted where
+  exitFetched _ _ _ h := by cases h
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
