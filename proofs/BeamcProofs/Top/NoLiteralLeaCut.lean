@@ -238,7 +238,17 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_NO_SEGMENTS
         BeamcCore.CertCheck.opt_verify.VALID
       decide)
-  · obtain ⟨sigs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  · obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    dsimp only at h
+    split at h
+    · -- R2c-b's ABI pre-check refused (`CUT_ABI`), not this `VALID`
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl⟩ := e
+      exact absurd hv (by
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_ABI
+          BeamcCore.CertCheck.opt_verify.VALID
+        decide)
     have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
     obtain ⟨jj, hjj, hc⟩ := loop1_valid (low := low) (target := target) (mach := mach)
       (certs := certs) (r := (fi, code)) h hv g (by simpa [alloc.vec.Vec.len] using hg)
