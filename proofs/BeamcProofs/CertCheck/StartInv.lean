@@ -40,10 +40,10 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   intro pi ci ar0 w0 y psT lits hci hacc ht fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have no : ar4.overflow = false := fa.2.2.1
-  have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr)
+  have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al)
     rfl hpr no
   exact BeamcProofs.CertCheck.StartLift.cohAtP_start
     (frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms) (cm pi) (ma pi) _ (pw pi) hco fa
@@ -101,8 +101,8 @@ theorem srcStartBlock_of {X : CutCtx World} {pi ci : Std.Usize}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hacc : Accepted X pi ci ar0 w0) (b : Std.U32)
     (hb : X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b) : b.val = cutBlock X ci.val := by
   obtain ⟨ar', w', h⟩ := hacc
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fo, _, _, _, _,
-    -, -, -, -, -, -, -, -, -, hsrc, out⟩ := path_valid_start h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fo, _, _, _, _, _,
+    -, -, -, -, -, -, -, -, -, -, hsrc, out⟩ := path_valid_start h
   obtain ⟨p, hp, e⟩ := src_walk_start hsrc (fun c hc => by
     subst hc
     rcases out with ⟨_, e⟩ | ⟨_, _, e⟩ | e | ⟨_, _, e, -⟩ <;> cases e

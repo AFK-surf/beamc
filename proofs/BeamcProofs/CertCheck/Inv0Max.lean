@@ -36,11 +36,11 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
   obtain ⟨a, w, h⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, hsr, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
     path_valid_start h
   obtain ⟨st0, h0⟩ := mstate_new
   exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur,
-    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, hsr, hpr, htr, hbf,
+    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, al, hsr, hal, hpr, htr, hbf,
     hl2, hmem, by rw [if_pos hheap], h0, by rw [if_pos hheap], by rw [if_pos rfl], rfl, rfl⟩
 
 theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :
@@ -114,7 +114,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   obtain ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs
   have y0 : y.2.2.1.step.val = 0 := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := ht
     obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
     first | rfl | simp
   rw [seen_zero y0] at hc

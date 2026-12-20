@@ -635,12 +635,64 @@ theorem meaningNode_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     exact intern_grows' h
 
-theorem wexpand_grows {ar ar' : XA} {lits : certcheck_word.Lits} {n epoch r : U32} {work work' : U64}
-    (h : certcheck_word.wexpand ar lits n epoch work = ok (r, ar', work')) : Grows ar ar' := by
+/-- `start_val` only grows the arena. -/
+theorem startVal_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {mng : BeamcCore.Opt.certfmt.LocMeaning} {v : U32}
+    (h : certcheck_mach.path_check.start_val ar f mng = ok (v, ar')) : Grows ar ar' := by
+  unfold certcheck_mach.path_check.start_val at h
+  cases mng with
+  | Val a e =>
+    exact meaningNode_grows (mng := .Val a e)
+      (by unfold certcheck_mach.path_check.meaning_node; exact h)
+  | EntryWord reg =>
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl⟩ := e
+    exact Grows.refl _
+
+/-- **`start_alive` only grows the arena** (WORD-ALIVE, #1818: the start contract's leaves). -/
+theorem startAlive_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {k : BeamcCore.Opt.certfmt.ContractExt} {out : alloc.vec.Vec U32}
+    (h : certcheck_mach.path_check.start_alive ar f k = ok (out, ar')) : Grows ar ar' := by
+  unfold certcheck_mach.path_check.start_alive certcheck_mach.path_check.start_alive_loop at h
+  refine loop_success
+    (fun (x : XA × alloc.vec.Vec U32 × Usize) =>
+      certcheck_mach.path_check.start_alive_loop.body f k x.1 x.2.1 x.2.2)
+    (fun x => Grows ar x.1) (fun y => Grows ar y.2) ?_ ?_ (ar, alloc.vec.Vec.new U32, 0#usize)
+    (out, ar') (Grows.refl _) h
+  · rintro ⟨a, o, j⟩ x' g step
+    unfold certcheck_mach.path_check.start_alive_loop.body at step
+    dsimp only at step g
+    split at step
+    · obtain ⟨⟨_, lm⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨v, a1⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      exact g.trans (startVal_grows hv)
+    · cases Result.ok_injective step
+  · rintro ⟨a, o, j⟩ y g step
+    unfold certcheck_mach.path_check.start_alive_loop.body at step
+    dsimp only at step g
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact g
+
+theorem wexpand_grows {ar ar' : XA} {lits : certcheck_word.Lits} {alive : Slice U32} {n epoch r : U32}
+    {work work' : U64} (h : certcheck_word.wexpand ar lits alive n epoch work = ok (r, ar', work')) : Grows ar ar' := by
   have g := (BeamcProofs.RouteB.Cut.Wexpand.wexpand_sound_of
     (Good := BeamcProofs.CertCheck.BootEntry.ValSelf)
     (fun _ _ _ _ g v => BeamcProofs.CertCheck.BootEntry.valSelf_mono g v)
-    (BeamcProofs.CertCheck.BootEntry.rowSound_valSelf _ _) h).1
+    (BeamcProofs.CertCheck.BootEntry.rowSound_valSelf _ _ _) h).1
   exact ⟨g.1, g.2⟩
 
 theorem startTerm_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {mng : BeamcCore.Opt.certfmt.LocMeaning}
@@ -657,8 +709,8 @@ theorem locNode_grows {ar ar' : XA} {l : BeamcCore.Opt.certfmt.MachLoc} {o}
 /-- **`start_loc` only grows the arena.** -/
 theorem startLoc_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : certcheck_mach.MState} {work work' : U64}
-    {code : U8}
-    (h : certcheck_mach.path_check.start_loc ar f p st work = ok (code, ar', st', work')) :
+    {code : U8} {alive : Slice U32}
+    (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
     Grows ar ar' := by
   obtain ⟨l, mng⟩ := p
   unfold certcheck_mach.path_check.start_loc at h
@@ -678,7 +730,7 @@ theorem startLoc_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
   have g2 : Grows ar1 ar2 := by
     cases mng with
     | Val a e =>
-      change Aeneas.Std.bind (certcheck_word.wexpand _ _ _ _ _) _ = _ at hw2
+      change Aeneas.Std.bind (certcheck_word.wexpand _ _ _ _ _ _) _ = _ at hw2
       obtain ⟨⟨w1, ar3, work2⟩, hwe, hw2⟩ := (bind_eq_ok _ _ _).mp hw2
       change ok _ = ok _ at hw2
       have e := Result.ok_injective hw2
@@ -750,12 +802,13 @@ theorem startLoc_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- **The start-contract loop only grows the arena.** -/
 theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U64}
-    {k : BeamcCore.Opt.certfmt.ContractExt} {st : certcheck_mach.MState} {code : U8} {i : Usize} {r}
-    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) : Grows ar r.1 := by
+    {k : BeamcCore.Opt.certfmt.ContractExt} {st : certcheck_mach.MState} {alive0 : alloc.vec.Vec U32}
+    {code : U8} {i : Usize} {r}
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) : Grows ar r.1 := by
   unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success
     (fun (y : XA × U64 × certcheck_mach.MState × U8 × Usize) =>
-      certcheck_mach.path_check.path_loop0.body f k y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
+      certcheck_mach.path_check.path_loop0.body f k alive0 y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
     (fun y => Grows ar y.1) (fun r => Grows ar r.1) ?_ ?_ (ar, work, st, code, i) r (Grows.refl _) h
   · rintro ⟨a1, w1, s1, c1, i1⟩ y' g hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
@@ -764,6 +817,7 @@ theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U6
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨p, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨c2, a2, s2, w2⟩, hsl, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -782,6 +836,7 @@ theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U6
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨_, _, _, _⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -868,7 +923,8 @@ theorem startGrows {World : Type} (X : CutCtx World) (c : Nat) :
   have e := Result.ok_injective (hch'.symm.trans hch)
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl⟩ := e
-  have g12 : Grows a1 a2 := pathLoop0_grows hloop
+  obtain ⟨alive0, arA, hal, hloop⟩ := hloop
+  have g12 : Grows a1 a2 := (startAlive_grows hal).trans (pathLoop0_grows hloop)
   have g23 : Grows a2 a3 := by
     split at hheapRd
     · obtain ⟨⟨_, a, s⟩, hg, hheapRd⟩ := (bind_eq_ok _ _ _).mp hheapRd

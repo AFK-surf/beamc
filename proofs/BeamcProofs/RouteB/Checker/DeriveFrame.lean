@@ -85,10 +85,10 @@ theorem gtw_row_type :
 
 set_option maxHeartbeats 3000000 in
 theorem gtw_row_saturate_loop2 :
-    ∀ {ar i i1 l v v1 i2 v3 v4 v5 v6 b was work v7},
-      GTW ar (certcheck_derive.row_saturate_loop2 ar i i1 l v v1 i2 v3 v4 v5 v6 b was work v7)
+    ∀ {ar i i1 l v v1 va i2 v3 v4 v5 v6 b was work v7},
+      GTW ar (certcheck_derive.row_saturate_loop2 ar i i1 l v v1 va i2 v3 v4 v5 v6 b was work v7)
         (fun x => x.1) := by
-  intro ar i i1 l v v1 i2 v3 v4 v5 v6 b was work v7
+  intro ar i i1 l v v1 va i2 v3 v4 v5 v6 b was work v7
   have jw1 := @gtw_row_type_inv
   have jb0 := @gtw_imm
   have jb1 := @gtw_add
@@ -111,10 +111,10 @@ theorem gtw_row_saturate_loop2 :
 
 set_option maxHeartbeats 3000000 in
 theorem gtw_row_saturate_loop3 :
-    ∀ {ar i i1 l v v1 i2 st work v3},
-      GTW ar (certcheck_derive.row_saturate_loop3 ar i i1 l v v1 i2 st work v3)
+    ∀ {ar i i1 l v v1 va i2 st work v3},
+      GTW ar (certcheck_derive.row_saturate_loop3 ar i i1 l v v1 va i2 st work v3)
         (fun x => x.1) := by
-  intro ar i i1 l v v1 i2 st work v3
+  intro ar i i1 l v v1 va i2 st work v3
   have jw1 := @gtw_row_type_inv
   have jb0 := @gtw_imm
   have jb1 := @gtw_add
@@ -171,10 +171,10 @@ theorem gtw_apply_step :
   wcrawl
 
 theorem gtw_derive_replay_range_loop1 :
-    ∀ {ar i i1 l v v1 i2 steps «end» work st s},
-      GTW ar (certcheck_derive.derive_replay_range_loop1 ar i i1 l v v1 i2 steps «end» work st s)
+    ∀ {ar i i1 l v v1 va i2 steps «end» work st s},
+      GTW ar (certcheck_derive.derive_replay_range_loop1 ar i i1 l v v1 va i2 steps «end» work st s)
         (fun x => x.1) := by
-  intro ar i i1 l v v1 i2 steps «end» work st s
+  intro ar i i1 l v v1 va i2 steps «end» work st s
   have jw0 := @gtw_apply_step
   unfold certcheck_derive.derive_replay_range_loop1
   refine gtw_loop

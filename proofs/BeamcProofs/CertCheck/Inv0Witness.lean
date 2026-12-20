@@ -60,13 +60,33 @@ def accR (pi : Std.Usize) : Result Std.U8 := do
     Witness.abi 0#u64
   ok c
 
-theorem accR0 : accR 0#usize = ok 0#u8 := by
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem accR032 (h : System.Platform.numBits = 32) : accR 0#usize = ok 0#u8 := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
 
-theorem accR1 : accR 1#usize = ok 0#u8 := by
+theorem accR064 (h : System.Platform.numBits = 64) : accR 0#usize = ok 0#u8 := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
+
+theorem accR0 : accR 0#usize = ok 0#u8 :=
+  System.Platform.numBits_eq.elim accR032 accR064
+
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem accR132 (h : System.Platform.numBits = 32) : accR 1#usize = ok 0#u8 := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR164 (h : System.Platform.numBits = 64) : accR 1#usize = ok 0#u8 := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR1 : accR 1#usize = ok 0#u8 :=
+  System.Platform.numBits_eq.elim accR132 accR164
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
@@ -100,9 +120,9 @@ theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_s
     ∃ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits ∧ y.2.2.2.2 = true := by
   obtain ⟨a, w, h⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, hsr, -, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, -, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
-  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htr, hbf, .refl⟩,
+  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf, .refl⟩,
     rfl⟩
 
 /-- An arm trace is never empty. -/

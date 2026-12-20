@@ -71,7 +71,8 @@ theorem startTerm_regs {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- **`start_loc` adds at most the location's register.** -/
 theorem startLoc_keys {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
-    (h : certcheck_mach.path_check.start_loc ar f p st work = ok (code, ar', st', work')) :
+    {alive : Slice U32}
+    (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
     st'.heap_reg = st.heap_reg ∧
       ∀ q y, RegHolds st' q y → (∃ r, p.1 = .Reg r ∧ q = r.val) ∨ ∃ y', RegHolds st q y' := by
   obtain ⟨l, mng⟩ := p
@@ -165,17 +166,17 @@ def LocsIn (P : Nat → Prop) (k : BeamcCore.Opt.certfmt.ContractExt) : Prop :=
 
 /-- **The start-contract loop keeps `SIn`.** -/
 theorem pathLoop0_sIn {P : Nat → Prop} {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {code : U8} {i : Usize}
+    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize}
     {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
       alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
       alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
     (hk : LocsIn P k)
-    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r)
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r)
     (h0 : SIn P st) : SIn P r.2.2.2.2.2.2.2.2.2.1 := by
   unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success
     (fun (y : Arena × U64 × MState × U8 × Usize) =>
-      certcheck_mach.path_check.path_loop0.body f k y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
+      certcheck_mach.path_check.path_loop0.body f k alive0 y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
     (fun y => SIn P y.2.2.1)
     (fun r => SIn P r.2.2.2.2.2.2.2.2.2.1)
     ?_ ?_ (ar, work, st, code, i) r h0 h
@@ -186,6 +187,7 @@ theorem pathLoop0_sIn {P : Nat → Prop} {ar : Arena} {f : BeamcCore.Opt.ssa.Ssa
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨p, hp, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨c2, a2, s2, w2⟩, hsl, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -207,6 +209,7 @@ theorem pathLoop0_sIn {P : Nat → Prop} {ar : Arena} {f : BeamcCore.Opt.ssa.Ssa
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨_, _, _, _⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -243,6 +246,7 @@ theorem startRun_sIn {P : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {cer
     obtain ⟨e, he, -⟩ := hq
     rw [er] at he
     simp [alloc.vec.Vec.new] at he
+  obtain ⟨_alive0, _arA, -, hloop⟩ := hloop
   have s1 : SIn P st1 :=
     pathLoop0_sIn (hk _ (List.getElem?_eq_getElem hkc)) hloop (s0 _ rfl rfl)
   have s2 : SIn P st2 := by

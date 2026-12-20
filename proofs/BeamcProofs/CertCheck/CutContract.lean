@@ -69,13 +69,15 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.C
     certcheck_mach.MState.new = ok st0 ∧
     certcheck_mach.path_check.unboxed_lanes f = ok vub ∧
     certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
-    certcheck_mach.path_check.path_loop0 ar1 f work cert.contracts.val[c]
+    (∃ (alive0 : alloc.vec.Vec Std.U32) (arA : BeamcCore.Opt.ssa_sym.sym.Arena),
+      certcheck_mach.path_check.start_alive ar1 f cert.contracts.val[c] = ok (alive0, arA) ∧
+      certcheck_mach.path_check.path_loop0 arA f work cert.contracts.val[c]
         { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
                    heap_reg := abi.heap_reg, csr_homes := homes }
-        opt_verify.VALID 0#usize =
+        alive0 opt_verify.VALID 0#usize =
       Result.ok (ar2, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
         cert.contracts.val[c].pending, cert.contracts.val[c].avail, cert.contracts.val[c].live,
-        cert.contracts.val[c].mach, cert.contracts.val[c].mach_locs, st1, opt_verify.VALID) ∧
+        cert.contracts.val[c].mach, cert.contracts.val[c].mach_locs, st1, opt_verify.VALID)) ∧
     (if abi.heap_reg != ssa_sym.sym.NONE then
         (do let (_, a, s) ← certcheck_mach.reg_get ar2
               { st1 with mem_facts := alloc.vec.Vec.len st1.mem } abi.heap_reg

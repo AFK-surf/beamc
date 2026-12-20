@@ -1280,6 +1280,8 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
     change (Std.bind _ _) = _ at h
+    peel_bind h as prev
+    change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
@@ -1290,23 +1292,19 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
       peel_bind h as b1
-      peel_bind h as ⟨st2', l1⟩ with hs2
-      have e1 : st2' = st1 := by
-        split at hs2
-        · peel_bind hs2 as l2
-          peel_bind hs2 as v11
-          ok_inj hs2
-          exact hs2.1.symm
-        · ok_inj hs2
-          exact hs2.1.symm
-      peel_bind h as v9
-      ok_inj h
-      subst h
-      obtain rfl : ar2 = ar3 := (Prod.mk.inj (Prod.mk.inj hr).2).1
-      have hst : st2 = st1 := ((Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1).trans e1
-      rw [hst]
-      exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
-        (ks_finishBarrier P R hW hf)
+      have fin : ar2 = ar3 → st2 = st1 → KS P (ar, st) (ar2, st2) := by
+        rintro rfl rfl
+        exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
+          (ks_finishBarrier P R hW hf)
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h; subst h
+        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1 (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h; subst h
+        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1 (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -1325,11 +1323,12 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
     try simp only at h
     peel_bind h as l
     peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _
-    · peel_bind h as v
-      ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v1
+    ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _
 
