@@ -1314,7 +1314,10 @@ def RuleSoundIf (Side : SideT) (r : Std.U16)
     (E.valNode cond.val).isSome →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
     ArenaWF ar' →
-    Side f V E ρ ar' ps.lits ep → Side f V E ρ ar' pre ep →
+    (∀ alv, certcheck_mach.path_check.alive_at ps ep = ok alv →
+      Side f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep) →
+    (∀ alv, certcheck_mach.path_check.alive_at ps ep = ok alv →
+      Side f V E ρ ar' pre (alloc.vec.Vec.deref alv) ep) →
     X ar' E ρ →
     CondIs E cond.val holds
 
@@ -1364,6 +1367,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
   cases n with
   | Op op a b =>
     simp only at h
+    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
     have hvk : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true := by
@@ -1379,7 +1383,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
     kept_ok h ar2 a b wa wb
     have hb2 := second_opnd hwb
     have g12 := second_grows hb2
-    have p1 := hfr _ _ _ _ _ _ _ _ hwa
+    have p1 := hfr _ _ _ _ _ _ _ _ _ hwa
     have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
         certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') →
@@ -1464,7 +1468,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
       have la := lane_of vs fa hva
       have o2 := no_ovf_back g2.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits hawf hsP
+      have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits hawf (hsP alv halv)
       have hb0 : b.val = BeamcProofs.SsaSym.NONE := by
         rcases hcase with ⟨e, -⟩ | ⟨-, vb, -, he⟩
         · exact e
@@ -1511,6 +1515,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
     simp only [lift] at hop1; ok_inj hop1
+    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     kept_ok h ar2 a b wa wb
