@@ -70,6 +70,11 @@ def LitsTrue (ρ : Nat → BitVec 64) (pre : certcheck_word.Lits) : Prop :=
 def CondIs (E : WEnv) (cond : Nat) (holds : Bool) : Prop :=
   E.valNode cond = some (.Bool, .bool holds)
 
+/-- `W_LIT_SAME`'s code (U1: the condition is the target literal itself). `word_rule` tests it
+before any other rule. -/
+theorem W_LIT_SAME_eq : certcheck_word.W_LIT_SAME = 29#u16 := by
+  unfold certcheck_word.W_LIT_SAME; rfl
+
 /-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
 what the value layer (`denote` / `denoteFails` on `absArena`, environment `V`) gives it, in the lane
 of its shape (`valLane`); the arena is typed (`TypedOps`, P2's operand lanes per code) and the value
@@ -628,6 +633,7 @@ theorem rule_sound_W_I64_CMP {Side : SideT} (hfr : WexpandFrameThm) (hwx : Wexpa
     (hvl : VlkLive) : RuleSound Side certcheck_word.W_I64_CMP := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _ hawf hsP _
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (by rw [W_LIT_SAME_eq]; unfold certcheck_word.W_I64_CMP; decide)] at h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have c5 : ssa_sym.ssa.OP_EQ_I64 = 5#u16 := by unfold ssa_sym.ssa.OP_EQ_I64; rfl
@@ -793,7 +799,7 @@ theorem W_codes :
   | (unfold certcheck_word.W_TERM_CMP; rfl)
 
 /-- The codes `word_rule` handles. -/
-def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16]
+def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16, 29#u16]
 
 set_option maxHeartbeats 1000000 in
 /-- A code `word_rule` does not handle is never accepted. -/
@@ -811,9 +817,10 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   have n26 : r ≠ 26#u16 := fun e => hr (by simp [handled, e])
   have n27 : r ≠ 27#u16 := fun e => hr (by simp [handled, e])
   have n28 : r ≠ 28#u16 := fun e => hr (by simp [handled, e])
+  have n29 : r ≠ 29#u16 := fun e => hr (by simp [handled, e])
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n27, n28,
-    if_false] at h
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, W_LIT_SAME_eq, n1, n6, n11, n18, n20, n23,
+    n26, n27, n28, n29, if_false] at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n with
   | Op op a b =>
@@ -851,7 +858,41 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | _ => simp at h
 
-/-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas. -/
+/-- `lit_same` accepts only a word-layer condition: its node abstracts to `.word` (no src value). -/
+theorem lit_same_word {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {cond lit : Std.U32} {holds pol : Bool}
+    (h : certcheck_mach.path_check.lit_same ar cond holds lit pol = ok true) :
+    ∃ n, ar.nodes.val[cond.val]? = some n ∧ ∃ w, BeamcProofs.SsaSym.Ext.absNode n = .word w := by
+  unfold certcheck_mach.path_check.lit_same at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine ⟨n, BeamcProofs.CertCheck.ArenaOk.get_ok hn, ?_⟩
+  cases n <;> first | exact ⟨_, rfl⟩ | (simp at h; done)
+
+/-- **`W_LIT_SAME`** (U1): the rule accepts only a word-layer condition (`lit_same_word`), which
+has no src value (`denote` is `none` on a `.word` node), so `ValSem` refutes `valNode cond`. The
+word-layer case is `JustifiesWord`'s (U1-EXC-TGT-WORD), not a src condition's. -/
+theorem rule_sound_W_LIT_SAME {Side : SideT} : RuleSound Side certcheck_word.W_LIT_SAME := by
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h _ _ _ vs _ _ _ hsome
+  intros
+  unfold certcheck_mach.path_check.word_rule at h
+  rw [if_pos rfl] at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  obtain ⟨n, hget, w, hw⟩ := lit_same_word hb
+  exfalso
+  obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
+  have notFails : ¬ ∃ o a b, ar.nodes.val[cond.val]? = some (.Fails o a b) := by
+    rintro ⟨o, a, b, e⟩
+    rw [hget] at e
+    cases e
+    simp [BeamcProofs.SsaSym.Ext.absNode] at hw
+  have hd := (vs.sem _ _ _ hv).2.2 notFails
+  unfold BeamcProofs.SsaSym.denote at hd
+  simp [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hget, hw] at hd
+
+/-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas (and `W_LIT_SAME`'s,
+`rule_sound_W_LIT_SAME`, which needs none). -/
 theorem word_rule_sound_of {Side : SideT}
     (s1 : RuleSound Side certcheck_word.W_TERM_ADD) (s6 : RuleSound Side certcheck_word.W_I64_CMP)
     (s11 : RuleSound Side certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound Side certcheck_word.W_UNBOX)
@@ -861,7 +902,7 @@ theorem word_rule_sound_of {Side : SideT}
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1
     · rw [← c6]; exact s6
     · rw [← c11]; exact s11
@@ -871,6 +912,7 @@ theorem word_rule_sound_of {Side : SideT}
     · rw [← c26]; exact s26
     · rw [← c27]; exact s27
     · rw [← c28]; exact s28
+    · rw [← W_LIT_SAME_eq]; exact rule_sound_W_LIT_SAME
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 

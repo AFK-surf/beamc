@@ -1664,7 +1664,7 @@ theorem clear_body {v : alloc.vec.Vec (ssa.ValId × U32)} {ps : BeamcCore.CertCh
       omega
   · replace hs := iteP_f hlt hs
     cases Result.ok_injective hs
-    exact ⟨fun st e => by cases e, fun p e => by cases e; rfl⟩
+    exact ⟨fun st e => (by cases e), fun p e => by cases e; rfl⟩
 
 /-- U1's raised path: `src_row`'s clearing loop (`src_row_loop0`) only forgets lanes. -/
 theorem clear_loop0 {v : alloc.vec.Vec (ssa.ValId × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
@@ -5041,7 +5041,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     by rw [md']; exact at_.1, pc', ?_, wfEnd, Relation.ReflTransGen.tail reach edge⟩
   rw [regs']
   refine envDenote_edge envc (pre01.trans (by rw [← harr]; exact pre2)) edge ht uniq
-    (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw]; rfl, rfl⟩) br
+    (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw], rfl⟩) br
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, a taken failure row** (`src_row … takes = Left t []`, then `bind_params` with no

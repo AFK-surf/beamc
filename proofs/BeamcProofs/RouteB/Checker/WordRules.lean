@@ -190,6 +190,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
   rw [c18] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n20, n23, n26, n27, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((18#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -498,6 +499,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
   rw [c23] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n26, n27, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((23#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -818,6 +820,7 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
   rw [c20] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n23, n26, n27, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((20#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -1117,6 +1120,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
   rw [c1] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n6, n11, n18, n20, n23, n26, n27, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((1#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn

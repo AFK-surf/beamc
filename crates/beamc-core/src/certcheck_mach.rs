@@ -6416,10 +6416,32 @@ mod path_check {
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
+    /// `W_LIT_SAME`: the condition is the target literal itself, so it holds exactly as the
+    /// literal's polarity says. Only a word-layer condition (U1's exception check
+    /// `SetCC(Eq, r, THE_NON_VALUE)`): a src value node (`Op` / `Fails`, a leaf, a barrier result)
+    /// has a source value, which a target word equal to `0` / `1` does not fix (an `I64` `1` is
+    /// not `true`), so it is refused (RULES `W_LIT_SAME`, U1-EXC-TGT-WORD).
+    fn lit_same(ar: &Arena, cond: u32, holds: bool, lit: u32, pol: bool) -> bool {
+        match ar.get(cond) {
+            Node::Val(_) => false,
+            Node::Int(_) => false,
+            Node::AtomC(_) => false,
+            Node::NilC => false,
+            Node::FloatC(_) => false,
+            Node::LitC(_) => false,
+            Node::I64C(_) => false,
+            Node::BoolC(_) => false,
+            Node::F64C(_) => false,
+            Node::Op(_, _, _) => false,
+            Node::Fails(_, _, _) => false,
+            Node::Fresh(_) => false,
+            _ => lit == cond && pol == holds,
+        }
+    }
+
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
         if rule == crate::certcheck_word::W_LIT_SAME {
-            // The condition is the literal: it holds exactly as the literal's polarity says.
-            return lit == cond && pol == holds;
+            return lit_same(ar, cond, holds, lit, pol);
         }
         let (op, a, b) = match ar.get(cond) {
             Node::Op(op, a, b) => (op, a, b),
@@ -8095,6 +8117,23 @@ mod path_check {
             lits.push(tag_test, false);
             filter_lits(&ar, &mut lits, 1, &[]);
             assert_eq!(lits.v, alloc::vec![(tag_test, true), (old_cmp, true)]);
+        }
+
+        /// `W_LIT_SAME` relates only a word-layer condition that is the literal itself, with the
+        /// literal's polarity: a src value node (a leaf, an `Op`) is refused even when it is the
+        /// literal.
+        #[test]
+        fn lit_same_takes_only_a_word_layer_condition() {
+            let mut ar = Arena::new();
+            let x = ar.val(0);
+            let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_EQ_I64, x, x));
+            let one = ar.imm(1);
+            assert!(!lit_same(&ar, x, true, x, true));
+            assert!(!lit_same(&ar, op, true, op, true));
+            assert!(lit_same(&ar, one, true, one, true));
+            assert!(lit_same(&ar, one, false, one, false));
+            assert!(!lit_same(&ar, one, false, one, true));
+            assert!(!lit_same(&ar, one, true, x, true));
         }
 
         /// A word that cancelled an SSA value away (`x - x`) does not relate a condition on it; a

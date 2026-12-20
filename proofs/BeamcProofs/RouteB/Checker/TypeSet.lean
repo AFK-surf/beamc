@@ -1359,7 +1359,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
   rw [c27] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
-    ↓reduceIte] at h
+    W_LIT_SAME_eq, (eq_false (by decide) : ((27#u16 : Std.U16) = 29#u16) = False), ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm
@@ -1577,7 +1577,7 @@ theorem word_rule_sound_ofIf {Side : SideT}
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1.toIf
     · rw [← c6]; exact s6.toIf
     · rw [← c11]; exact s11.toIf
@@ -1587,6 +1587,7 @@ theorem word_rule_sound_ofIf {Side : SideT}
     · rw [← c26]; exact s26.toIf
     · rw [← c27]; exact s27
     · rw [← c28]; exact s28.toIf
+    · rw [← W_LIT_SAME_eq]; exact rule_sound_W_LIT_SAME.toIf
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 
