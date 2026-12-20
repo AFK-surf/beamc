@@ -1012,11 +1012,11 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
               ((List.range (vals.length + caps.length)).map (fun i => ctxWord abi s' (.xReg i)))
               (vals ++ caps)
         else
-          s'.m.regs arch.retReg = 0 ∧
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
             .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
       | .fn _ _ => False
-      | _ => s'.m.regs arch.retReg = 0 ∧
+      | _ => tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
   | .gcAlloc, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
