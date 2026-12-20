@@ -225,9 +225,35 @@ structure Prog where
   x-entry; the lift's `funIndexOf`): the identity `beamrt_make_fun` gives its closures. `none`
   (the default, no closure) leaves `RowSem.makeFun` / `applyFun` with no behaviour. -/
   funIndexAt : Nat → Option Nat := fun _ => none
+  /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
+  function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
+  is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
+  have no entry (no edge). The default (no table) is the certified build's (#1348: it selects no
+  jump tables). -/
+  denseTables : Nat → Std.U32 → Option (List Std.U32) := fun _ _ => none
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
+
+/-- The targets of the dense table dispatched at op `pc` of `f`: `pc` follows the table's
+dispatch label (`switch_opt::jump_table` emits `Label(dispatch); TailJmpInd r`). -/
+def Prog.denseAt (p : Prog) (f : Nat) : Nat → Option (List Std.U32)
+  | 0 => none
+  | pc + 1 =>
+    match p.opAt f pc with
+    | some (.Label d) => p.denseTables f d
+    | _ => none
+
+/-- A program with no dense table dispatches none. -/
+theorem Prog.denseAt_none_of {p : Prog} (h : ∀ f d, p.denseTables f d = none) (f pc : Nat) :
+    p.denseAt f pc = none := by
+  cases pc with
+  | zero => rfl
+  | succ pc =>
+    simp only [Prog.denseAt]
+    split
+    · exact h _ _
+    · rfl
 
 /-- The CSRs saved by function `f`'s frame. -/
 def Prog.saved (p : Prog) (arch : Arch) (f : Nat) : List Nat :=
@@ -1695,6 +1721,14 @@ theorem HeapLimitKept.of_mem {W : Type} {abi : Abi} {s : State W} {m' : MState}
   unfold HeapLimitKept; rw [h]
 
 open MachEv in
+/-- What a dense jump-table dispatch leaves (`MachEvStep.jumpTable`): the op at the target label
+`k`, the memory, the constants and every register but `s0` (`arch.xScratch`) and the dispatch
+register `r` kept; `s0`, `r` and the flag state anything. -/
+def JumpTablePost (arch : Arch) (r k : Nat) (m m' : MState) : Prop :=
+  m'.pc = k ∧ m'.mem = m.mem ∧ m'.env = m.env ∧
+    ∀ x, x ≠ r → x ≠ arch.xScratch → m'.regs x = m.regs x
+
+open MachEv in
 /-- One `MachEv` edge. Every edge starts from a `running` state. -/
 inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
     (runtime : Runtime W) : State W → Trace → State W → Prop where
@@ -1781,6 +1815,22 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   | trap {s} : s.outcome = .running → prog.opAt s.func s.m.pc = some .Trap →
       MachEvStep arch abi prog tbl runtime s [] { s with outcome := .fault }
+  /-- **A dense jump-table dispatch** (MACHEV-JUMP-TABLE): `TailJmpInd r` right after the dispatch
+  label of a dense table, `r ≠ s0`, jumps to the label `ts[s0]` inside the function. The encoder's
+  stub (`emit_jump_table`: x86-64 `lea r, [rip+T]; movsxd s0, [r + 4*s0]; add r, s0; jmp r`,
+  AArch64 `adr; ldrsw; add; br`) reads the index `s0` (`arch.xScratch`, `RegInfo.s0`: `R10` / `x17`)
+  and leaves `s0`, `r` and the flags anything; every other register and the memory are kept. No
+  edge for an index out of range, no trusted premise. The tail-call edges (`tailInd` / `xret` /
+  `xretTop`) are not excluded at a dispatch site: extra edges only add obligations to a proof that
+  every edge is covered (tables stay `Uncovered` in the checker), never a behaviour the machine
+  must show; the ISA side (Front B's `emit_jump_table` byte lemmas) states the machine's step as
+  this edge. -/
+  | jumpTable {s r ts l k ops m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.denseAt s.func s.m.pc = some ts →
+      r.val ≠ arch.xScratch → ts[(s.m.regs arch.xScratch).toNat]? = some l →
+      prog.funcs[s.func]? = some ops → LabelAt ops l k →
+      JumpTablePost arch r.val k s.m m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
 
 namespace MachEv
 
@@ -1798,15 +1848,19 @@ def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : Stat
 
 /-- **No indirect entry** (the narrow build, lead ruling 12-12 12:00): a running state is at no
 `CallInd`, and a `TailJmpInd` holds `beamc_xret` (an F0 `tail_mfa` returns through the builtin's
-`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`). -/
+`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`); nor is such a
+`TailJmpInd` a dense table's dispatch (`jumpTable`). -/
 def NoIndirect (prog : Prog) (s : State W) : Prop :=
   s.outcome = .running → (∀ r n, prog.opAt s.func s.m.pc ≠ some (.CallInd r n)) ∧
-    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret
+    (∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret) ∧
+    -- nor a dense jump-table dispatch (MACHEV-JUMP-TABLE; the narrow build selects no table, #1348)
+    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.denseAt s.func s.m.pc = none
 
 theorem noIndirect_of_op {prog : Prog} {s : State W} {op : mach.MachOp}
     (hop : prog.opAt s.func s.m.pc = some op) (h1 : ∀ r n, op ≠ .CallInd r n)
     (h2 : ∀ r, op ≠ .TailJmpInd r) : NoIndirect prog s :=
   fun _ => ⟨fun r n h => h1 r n (Option.some.inj (hop.symm.trans h)),
+    fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r),
     fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r)⟩
 
 theorem noIndirect_of_stopped {prog : Prog} {s : State W} (stopped : s.outcome ≠ .running) :
@@ -1846,6 +1900,7 @@ theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {
   | frameEnter a b c d e => exact .frameEnter a b c d e
   | frameExit a b c d => exact .frameExit a b c d
   | trap a b => exact .trap a b
+  | jumpTable a b c d e f g h => exact .jumpTable a b c d e f g h
 
 /-- A state with an edge off the runtime calls can step. -/
 theorem MachEv.canStep_of_step {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}

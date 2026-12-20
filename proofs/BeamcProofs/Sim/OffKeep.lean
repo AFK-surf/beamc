@@ -313,6 +313,11 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     dsimp only
     rw [hmem]; exact keepsOff_refl
   | trap => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+  | jumpTable _ _ _ _ _ _ _ hpost =>
+    obtain ⟨-, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact keepsOff_refl
 
 /-- **Every `MachEv` edge keeps `OffInMem` and `OffSeparated`** (MACHEV-OFF-IN-MEM): the runtime
 rows by their contract (`RowSat`, R-RT-SEPARATED), every other edge when what it writes may be

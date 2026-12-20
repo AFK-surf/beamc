@@ -206,7 +206,9 @@ pub fn linear_check_certified(
 }
 
 /// The certified gate's verdict from `linear_check`'s verdict `v` and certificate `cert`:
-/// `Accepted` only when `cert::check_func_cert` accepts `cert` (`v` and `cert` are untrusted).
+/// `Accepted` only when the function has no jump tables and `cert::check_func_cert` accepts `cert`
+/// (`v` and `cert` are untrusted).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub fn certify(
     prog: &LowProgram,
     fi: usize,
@@ -215,6 +217,11 @@ pub fn certify(
     v: LinearVerdict,
     cert: &Option<crate::mach_verify::cert::FuncCert>,
 ) -> LinearVerdict {
+    // A function with jump tables is not certified (MACHEV-JUMP-TABLE): the certified build
+    // selects none (#1348), so the proof side's program model (`Prog.denseTables`) has none.
+    if mf.jump_tables.len() != 0 {
+        return LinearVerdict::Uncovered("jump tables");
+    }
     match v {
         LinearVerdict::Accepted(stats) => match &cert {
             Some(c) => match crate::mach_verify::cert::check_func_cert(prog, fi, target, mf, c) {

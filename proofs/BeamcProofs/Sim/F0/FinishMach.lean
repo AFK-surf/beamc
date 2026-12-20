@@ -123,6 +123,7 @@ theorem step_call' {s : MachEv.State W} {c : Callee}
   | frameEnter _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
   | frameExit _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
   | trap _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | jumpTable _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
 
 theorem step_call {s : MachEv.State W} {c : Callee}
     (hc : tbl.calleeAt prog s.func s.m.pc = some c) {tr : Trace} {s' : MachEv.State W}
@@ -252,6 +253,7 @@ theorem localOp_of_write {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
   | frameEnter _ hop => exact (other hop (by simp) (by simp)).elim
   | frameExit _ hop => exact (other hop (by simp) (by simp)).elim
   | trap _ hop => exact (other hop (by simp) (by simp)).elim
+  | jumpTable _ hop => exact (other hop (by simp) (by simp)).elim
 
 /-- The step of a `Label`. -/
 theorem machStep_label_eq {ops : List mach.MachOp} {m m' : MState} {l : Std.U32}
@@ -284,6 +286,7 @@ theorem step_of_label {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W} {l
   | frameEnter _ hop => exact (other hop (by simp)).elim
   | frameExit _ hop => exact (other hop (by simp)).elim
   | trap _ hop => exact (other hop (by simp)).elim
+  | jumpTable _ hop => exact (other hop (by simp)).elim
 
 /-- A state that steps keeps the heap-limit word at its next write: at an op that writes memory,
 its step is that op's `localOp`, whose premise it is; at a `Label`, `label` gives the successor's
@@ -323,6 +326,7 @@ tail jump to `beamc_xret` with no caller frame, its step is `retTop` / `xretTop`
 it is; at a `Label`, `label` gives the successor's. -/
 theorem retKept_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
     (e : MachEvStep arch abi prog tbl runtime s tr s')
+    (ni : MachEv.NoIndirect prog s)
     (label : ∀ l, prog.opAt s.func s.m.pc = some (.Label l) → MachEv.RetKept arch prog s') :
     MachEv.RetKept arch prog s := by
   intro ops hops top hret
@@ -361,6 +365,7 @@ theorem retKept_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
           rw [hops] at hops'; cases hops'
           exact (opAt_nonLocal (s := s) hops step hop trivial).elim
         | rtCall _ hc => rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc
+        | jumpTable running hop' hd => rw [(ni running).2.2 _ hop'] at hd; cases hd
         | _ => simp_all
 
 /-- **Every step from a call state is in the row's domain** (`RowSem.pre_of_holds`). -/
@@ -378,7 +383,7 @@ theorem guard_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
       MachEv.StoreKept abi prog s' ∧ MachEv.RetKept arch prog s') :
     MachEv.Guard arch abi prog tbl s :=
   ⟨fun _ hc => (step_call' hc e).1, storeKept_of_step e (fun l h => (label l h).1),
-    retKept_of_step e (fun l h => (label l h).2), MachEv.canStep_of_step e, ni⟩
+    retKept_of_step e ni (fun l h => (label l h).2), MachEv.canStep_of_step e, ni⟩
 
 /-- A state some step stops running at is at no runtime call (it is at a `Ret`, a tail jump to
 `beamc_xret` or a `Trap`). -/
@@ -394,6 +399,7 @@ theorem calleeAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State
   | retTop _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
   | tailFunc running => exact (stopped running).elim
   | tailInd running => exact (stopped running).elim
+  | jumpTable running => exact (stopped running).elim
   | xret running => exact (stopped running).elim
   | xretTop _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
   | frameNop running => exact (stopped running).elim
@@ -429,6 +435,7 @@ theorem storeKept_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.Stat
   | retTop _ hop => exact storeKept_of_op hop (by simp) (by simp) (by simp)
   | tailFunc running => exact (stopped running).elim
   | tailInd running => exact (stopped running).elim
+  | jumpTable running => exact (stopped running).elim
   | xret running => exact (stopped running).elim
   | xretTop _ hop => exact storeKept_of_op hop (by simp) (by simp) (by simp)
   | frameNop running => exact (stopped running).elim
@@ -449,6 +456,7 @@ theorem retKept_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State 
   | retTop _ _ _ ra => exact fun _ _ _ _ => ra
   | tailFunc running => exact (stopped running).elim
   | tailInd running => exact (stopped running).elim
+  | jumpTable running => exact (stopped running).elim
   | xret running => exact (stopped running).elim
   | xretTop _ _ _ _ ra => exact fun _ _ _ _ => ra
   | frameNop running => exact (stopped running).elim
@@ -655,6 +663,7 @@ theorem wkAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
       chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   | tailFunc running => exact (stopped running).elim
   | tailInd running => exact (stopped running).elim
+  | jumpTable running => exact (stopped running).elim
   | xret running => exact (stopped running).elim
   | xretTop _ hop => exact ⟨wkAt_of_op' hop (by simp) (by simp) (by simp) (by simp) (by simp)
       (fun _ _ hr => by simp at hr),
@@ -797,6 +806,7 @@ theorem MFlight.atCall (archOk : ArchOk arch) {sc : MachEv.State W} (running : s
     re ?_ ⟨⟨fun c' hc => (by rw [callee] at hc; cases hc; exact site), storeKept_of_callee callee,
       retKept_of_callee callee, (fun _ hc => by rw [callee] at hc; cases hc),
       fun _ => ⟨(fun r n h => by simp [AbiTable.calleeAt, h] at callee),
+        (fun r h => by simp [AbiTable.calleeAt, h] at callee),
         (fun r h => by simp [AbiTable.calleeAt, h] at callee)⟩⟩, wkAt_of_callee archOk callee site, chain,
       fun _ c' hc => by rw [callee] at hc; cases hc; exact pre⟩
   · rcases post tr sr (step_call callee e) with done | ⟨b, h⟩
