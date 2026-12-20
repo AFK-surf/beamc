@@ -209,7 +209,7 @@ theorem reg_get_holds {ar ar' : Arena} {st st' : MState} {r x : U32}
     obtain ⟨rfl, rfl, rfl⟩ := e
     obtain ⟨-, hvv⟩ := BeamcProofs.CertCheck.RegFile.insert_pair_eq hv
     obtain ⟨pre, ovf, -⟩ := fresh_grow hf
-    refine ⟨⟨⟨pre, ovf⟩, fun r' y ⟨e, he, h1, h2⟩ => ⟨e, ?_, h1, h2⟩, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
+    refine ⟨⟨⟨pre, ovf⟩, fun r' y ⟨e, he, h1, h2⟩ => ⟨e, ?_, h1, h2⟩, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
       ⟨(r, x1), ?_, rfl, rfl⟩⟩
     · show e ∈ v.val
       rw [hvv]
@@ -325,7 +325,7 @@ theorem u_ofNat32 (r : U32) : u ⟨BitVec.ofNat 32 r.val⟩ = r.val := by
 /-- `Step` for a row that only interns (state unchanged). -/
 theorem step_of_grows {ar ar1 : Arena} {st : MState}
     (g : BeamcProofs.CertCheck.AddSound.Grows ar ar1) : Step (ar, st) (ar1, st) :=
-  ⟨g, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  ⟨g, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 
 /-! ## `SetCC`: node equality, the flags leaf, condition codes -/
@@ -424,7 +424,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         okv h
         obtain ⟨pre, ovf, -⟩ := fresh_grow hf
         have hs : Step (ar, st) (ar1, { st with flags := x1 }) :=
-          ⟨⟨pre, ovf⟩, fun _ _ h => h, fun hne => absurd hnone hne, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+          ⟨⟨pre, ovf⟩, fun _ _ h => h, fun hne => absurd hnone hne, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
         refine ⟨hs, fun hr _ _ => ⟨lt_of_lt_of_le hlt pre.length_le, fun _ {_} E ρ φ hc => ?_⟩⟩
         unfold GoodV
         rw [wArena_getElem?_of_lt pre hlt, hw0, if_pos (show isFlagsLeaf (some WNode.InFlags) = true from rfl)]

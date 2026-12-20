@@ -29,19 +29,20 @@ open BeamcProofs.CertCheck.ApplyWrites
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.Region
 
-/-- `heap0` and `room` unchanged. -/
-def SameAlloc (st st' : certcheck_mach.MState) : Prop := st'.heap0 = st.heap0 ∧ st'.room = st.room
+/-- `heap0`, `room` and the heap register's name unchanged. -/
+def SameAlloc (st st' : certcheck_mach.MState) : Prop :=
+  st'.heap0 = st.heap0 ∧ st'.room = st.room ∧ st'.heap_reg = st.heap_reg
 
 theorem sameAlloc_of_regionSame {st st' : certcheck_mach.MState} (h : RegionSame st st') :
     SameAlloc st st' :=
-  ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩
+  ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩
 
 theorem sameAlloc_of_step {a b : Arena × MState} (h : Step a b) : SameAlloc a.2 b.2 :=
   sameAlloc_of_regionSame h.2.2.2.2.2
 
 theorem SameAlloc.trans {a b c : certcheck_mach.MState} (h1 : SameAlloc a b) (h2 : SameAlloc b c) :
     SameAlloc a c :=
-  ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.trans h1.2.2⟩
 
 /-- **An accepted `apply_writes` keeps `heap0` and `room`** (it writes registers, memory and flags;
 a heap-register write is checked by `heap_bump_ok`, never stored as the base). -/
@@ -254,7 +255,7 @@ theorem allocAbove_iter (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Seg
     (hngc : ∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) {Zn : Zones} {y : Nat}
     (hA : AllocAbove Zn y st) : AllocAbove Zn y st' := by
   rcases iter_heap0 R s choices stp h hstp ba fa nobad hngc with hs | hn
-  · exact allocAbove_keep hA hs.1 hs.2
+  · exact allocAbove_keep hA hs.1 hs.2.1
   · exact allocAbove_noHeap0 Zn y hn
 
 /-- `reg_set` changes only the register table. -/
@@ -268,11 +269,11 @@ theorem regSet_sameAlloc {st st' : MState} {r x : U32} (h : certcheck_mach.reg_s
     change (if k = r then _ else _) = _ at h
     split at h
     · obtain ⟨⟨⟨k3, _⟩, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
+      rw [← Result.ok_injective h]; exact ⟨rfl, rfl, rfl⟩
     · obtain ⟨w, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
+      rw [← Result.ok_injective h]; exact ⟨rfl, rfl, rfl⟩
   · obtain ⟨w, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
+    rw [← Result.ok_injective h]; exact ⟨rfl, rfl, rfl⟩
 
 /-- `finish_barrier`'s write loop changes only registers and flags. -/
 theorem finishBarrierLoop2_sameAlloc {ws : alloc.vec.Vec opt_verify.seg.Write}
@@ -282,7 +283,7 @@ theorem finishBarrierLoop2_sameAlloc {ws : alloc.vec.Vec opt_verify.seg.Write}
     SameAlloc st st' := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => SameAlloc st x.2.1)
-    (fun y => SameAlloc st y.2.1) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
+    (fun y => SameAlloc st y.2.1) ?_ ?_ _ _ ⟨rfl, rfl, rfl⟩ h
   · rintro ⟨a, s, o, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -304,10 +305,10 @@ theorem finishBarrierLoop2_sameAlloc {ws : alloc.vec.Vec opt_verify.seg.Write}
             exact regSet_sameAlloc hs2
           · ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            exact ⟨rfl, rfl⟩
+            exact ⟨rfl, rfl, rfl⟩
           · ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            exact ⟨rfl, rfl⟩
+            exact ⟨rfl, rfl, rfl⟩
         exact hp.trans g
       · simp at step
     · simp at step
@@ -409,6 +410,6 @@ theorem youngBelow_srcStart {hreg : U32} {ar5 ar6 : Arena} {st3 st4 st5 : MState
     show (0#i64 : I64).val < st4.room.val
     omega
   rw [sa.1] at hne ⊢
-  exact youngBelow_of_region hR hA hne (by rw [← sa.2]; exact hpos)
+  exact youngBelow_of_region hR hA hne (by rw [← sa.2.1]; exact hpos)
 
 end BeamcProofs.CertCheck.YoungBelowHeap0

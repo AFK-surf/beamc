@@ -16,10 +16,10 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Region
 
-/-- **The epoch's allocation zone lies at or above `y`** (the machine's `proc.youngLo.toNat`)
-while the epoch has an allocation base. -/
+/-- **The epoch's allocation zone lies at or above `y`** (the machine's `proc.youngLo.toNat`) and
+ends below 2^64 (the machine's ends at the heap limit) while the epoch has an allocation base. -/
 def AllocAbove (Zn : Zones) (y : Nat) (st : certcheck_mach.MState) : Prop :=
-  st.heap0 ≠ ssa_sym.sym.NONE → st.room > 0#i64 → ∀ a w, Zn.alloc a w → y ≤ a
+  st.heap0 ≠ ssa_sym.sym.NONE → st.room > 0#i64 → ∀ a w, Zn.alloc a w → y ≤ a ∧ a + w < 2 ^ 64
 
 theorem sat_val (x y : I64) :
     (core.num.I64.saturating_add x y).val =
@@ -53,7 +53,7 @@ theorem youngBelow_of_region {Zn : Zones} {E : BeamcProofs.SsaSym.W.WEnv} {ρ : 
     (h0 : st.heap0 ≠ ssa_sym.sym.NONE) (hr : st.room > 0#i64) :
     y ≤ (ρ st.heap0.val).toNat := by
   obtain ⟨-, z⟩ := hR.alloc st.heap0 0#i64 1#u8 (by decide) (heapWord_base hr)
-  have h := hA h0 hr _ _ z
+  have h := (hA h0 hr _ _ z).1
   have e : ρ st.heap0.val + I64.bv 0#i64 = ρ st.heap0.val := by
     have z0 : I64.bv 0#i64 = 0#64 := rfl
     simp only [z0, BitVec.add_zero]

@@ -47,8 +47,13 @@ theorem Step.unboxed {a b : Arena × MState} (h : Step a b) : b.2.unboxed = a.2.
 
 /-- A move keeps the state's CSR home slots. -/
 theorem Step.homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.csr_homes := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hh⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hh, -⟩ := h
   exact hh
+
+/-- A move keeps the state's heap register name. -/
+theorem Step.heapReg {a b : Arena × MState} (h : Step a b) : b.2.heap_reg = a.2.heap_reg := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr⟩ := h
+  exact hr
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}

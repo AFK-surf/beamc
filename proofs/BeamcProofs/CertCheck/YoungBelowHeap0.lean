@@ -32,8 +32,8 @@ theorem allocAbove_zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W)
     (st : certcheck_mach.MState) :
     AllocAbove (BeamcProofs.CertCheck.ZonesOf.zonesOf arch abi prog s sep osep top htop htop2)
       s.proc.youngLo.toNat st := by
-  rintro - - a w ⟨-, h, -⟩
-  exact le_trans htop h
+  rintro - - a w ⟨-, h, h2⟩
+  exact ⟨le_trans htop h, lt_of_le_of_lt h2 (BitVec.isLt _)⟩
 
 /-- **`youngKeep`, the machine half**: an edge that runs no collecting row keeps `youngLo` (every
 compiled edge only moves `m`, `func`, `frames`, `entered` or `outcome`; a non-collecting runtime

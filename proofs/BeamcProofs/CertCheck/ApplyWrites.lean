@@ -128,7 +128,7 @@ theorem wOk_mono {R : Reads} {a0 c c' : Arena × MState} {w : SegWrite} {v addr 
 theorem sstep_fresh {ar ar' : Arena} {st : MState} {id : U32}
     (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) : SStep (ar, st) (ar', st) := by
   obtain ⟨pre, ovf, -⟩ := fresh_grow h
-  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
+  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
 
 /-- **`write_val`**: a clobber is a new `Fresh` node (state unchanged); otherwise `subst_flags`
 for a flags write, `subst` for the others. -/
