@@ -44700,6 +44700,746 @@ def certcheck_mach.path_check.src_switch
                     { nodes := v1, table := v2, fresh := i1, overflow := b2 },
                     ps1, work1)
 
+/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}::eq]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
+  (self : BeamcCore.Opt.ssa.BlockId) (other : BeamcCore.Opt.ssa.BlockId) : Result Bool := do
+  ok (self = other)
+
+/-- [beamc_core::certcheck_mach::path_check::same_syms]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.same_syms_loop.body
+  (a : Slice Std.U32) (b : Slice Std.U32) (eq : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    if eq
+    then
+      let i2 ← Slice.index_usize a i
+      let i3 ← Slice.index_usize b i
+      let i4 ← i + 1#usize
+      ok (cont (i2 = i3, i4))
+    else ok (done eq)
+  else ok (done eq)
+
+/-- [beamc_core::certcheck_mach::path_check::same_syms]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.same_syms_loop
+  (a : Slice Std.U32) (b : Slice Std.U32) (eq : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (eq1, i1) => certcheck_mach.path_check.same_syms_loop.body a b eq1 i1)
+    (eq, i)
+
+/-- [beamc_core::certcheck_mach::path_check::same_syms]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.same_syms
+  (a : Slice Std.U32) (b : Slice Std.U32) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else certcheck_mach.path_check.same_syms_loop a b true 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::branch_join]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.branch_join
+  (ts : ssa_sym.ssa.TermSym) (fe : (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) :
+  Result Std.U32
+  := do
+  match ts with
+  | ssa_sym.ssa.TermSym.Goto cond edges =>
+    if cond != ssa_sym.sym.NONE
+    then
+      let i := alloc.vec.Vec.len edges
+      if i = 2#usize
+      then
+        let (bi, v) ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges 1#usize
+        let (bi1, v1) := fe
+        let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq bi bi1
+        if b
+        then
+          let s := alloc.vec.Vec.deref v
+          let s1 := alloc.vec.Vec.deref v1
+          let b1 ← certcheck_mach.path_check.same_syms s s1
+          if b1
+          then ok cond
+          else ok ssa_sym.sym.NONE
+        else ok ssa_sym.sym.NONE
+      else ok ssa_sym.sym.NONE
+    else ok ssa_sym.sym.NONE
+  | ssa_sym.ssa.TermSym.Return _ => ok ssa_sym.sym.NONE
+  | ssa_sym.ssa.TermSym.TailCall _ _ => ok ssa_sym.sym.NONE
+  | ssa_sym.ssa.TermSym.Unreachable => ok ssa_sym.sym.NONE
+  | ssa_sym.ssa.TermSym.Unsupported => ok ssa_sym.sym.NONE
+
+/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.after_reduction_header_loop.body
+  (body : Slice BeamcCore.Opt.ssa.SsaInstr) (i : Std.Usize) (found : Option Std.Usize) :
+  Result (ControlFlow (Std.Usize × (Option Std.Usize)) (Option Std.Usize))
+  := do
+  let i1 := Slice.len body
+  if i < i1
+  then
+    let b := core.option.Option.is_none found
+    if b
+    then
+      let si ← Slice.index_usize body i
+      match si with
+      | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
+        let i2 ← i + 1#usize
+        ok (cont (i2, found))
+      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
+        let i2 ← i + 1#usize
+        ok (cont (i2, found))
+      | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (cont (i, some i))
+      | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok (cont (i, some i))
+    else ok (done found)
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.after_reduction_header_loop
+  (body : Slice BeamcCore.Opt.ssa.SsaInstr) (i : Std.Usize) (found : Option Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun (i1, found1) =>
+      certcheck_mach.path_check.after_reduction_header_loop.body body i1
+      found1)
+    (i, found)
+
+/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.after_reduction_header
+  (body : Slice BeamcCore.Opt.ssa.SsaInstr) : Result (Option Std.Usize) := do
+  certcheck_mach.path_check.after_reduction_header_loop body 0#usize none
+
+/-- [beamc_core::certcheck_mach::path_check::lands_on]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.lands_on
+  (body : Slice BeamcCore.Opt.ssa.SsaInstr) («catch» : Bool) : Result Bool := do
+  let o ← certcheck_mach.path_check.after_reduction_header body
+  match o with
+  | none => ok false
+  | some i =>
+    let si ← Slice.index_usize body i
+    match si with
+    | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | BeamcCore.Opt.ssa.SsaInstr.Prim _ po _ o1 =>
+      match po with
+      | BeamcCore.Opt.ssa.PrimOp.TypeTest _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok false
+      | BeamcCore.Opt.ssa.PrimOp.TestArity _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.Cmp _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok false
+      | BeamcCore.Opt.ssa.PrimOp.TupleSetElement _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok false
+      | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok false
+      | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok false
+      | BeamcCore.Opt.ssa.PrimOp.PutRecord _ _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.GetRecordElements _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.GetRecordField _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.GetException =>
+        match o1 with
+        | none => ok true
+        | some _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.CatchValue =>
+        match o1 with
+        | none => ok «catch»
+        | some _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok false
+      | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok false
+      | BeamcCore.Opt.ssa.PrimOp.Raise _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatArith _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok false
+      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsTestTail _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsTestUnit _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsMatchString _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsEqual _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsGet _ _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsSkip _ _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok false
+      | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
+      | BeamcCore.Opt.ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::certcheck_mach::path_check::handler_at]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.handler_at
+  (f : BeamcCore.Opt.ssa.SsaFunction) (edge : Std.Usize) : Result Bool := do
+  let i := alloc.vec.Vec.len f.blocks
+  if edge >= i
+  then ok false
+  else
+    let row ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+        f.blocks edge
+    let s := alloc.vec.Vec.deref row.instrs
+    let o ← certcheck_mach.path_check.after_reduction_header s
+    match o with
+    | none =>
+      match row.term with
+      | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.Jump target _ =>
+        let d ← lift (UScalar.cast .Usize target)
+        let i1 := alloc.vec.Vec.len f.blocks
+        if d < i1
+        then
+          let sb ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Opt.ssa.SsaBlock) f.blocks d
+          let s1 := alloc.vec.Vec.deref sb.instrs
+          certcheck_mach.path_check.lands_on s1 false
+        else ok false
+      | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok false
+    | some _ =>
+      let s1 := alloc.vec.Vec.deref row.instrs
+      certcheck_mach.path_check.lands_on s1 true
+
+/-- [beamc_core::certcheck_mach::path_check::edge_into_handler]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.edge_into_handler
+  (f : BeamcCore.Opt.ssa.SsaFunction) (ins : BeamcCore.Opt.ssa.SsaInstr) : Result Bool := do
+  let o ← ssa.verify.instr_edge ins
+  match o with
+  | none => ok false
+  | some e =>
+    let i ← lift (UScalar.cast .Usize e)
+    certcheck_mach.path_check.handler_at f i
+
+/-- [beamc_core::certcheck_mach::path_check::join_row]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.join_row
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction)
+  (ps : certcheck_mach.path_check.P) (ins : BeamcCore.Opt.ssa.SsaInstr)
+  (saved : alloc.vec.Vec (Std.Usize × Std.U32)) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+    (alloc.vec.Vec (Std.Usize × Std.U32)))
+  := do
+  let uses ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
+  let s := alloc.vec.Vec.deref uses
+  let (args, ar1) ← certcheck_mach.path_check.syms ar f ps s
+  if ar1.overflow
+  then ok (false, ar1, ps, saved)
+  else
+    let s1 := alloc.vec.Vec.deref args
+    let b ← certcheck_mach.path_check.has_none s1
+    if b
+    then ok (false, ar1, ps, saved)
+    else
+      let b1 ← certcheck_mach.path_check.edge_into_handler f ins
+      if b1
+      then ok (false, ar1, ps, saved)
+      else
+        let s2 := alloc.vec.Vec.deref args
+        let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
+        if ar2.overflow
+        then ok (false, ar2, ps, saved)
+        else
+          match s3.kind with
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+            let i := alloc.vec.Vec.len s3.defs
+            if i != 1#usize
+            then ok (false, ar2, ps, saved)
+            else
+              let (vi, i1) ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
+              if i1 = ssa_sym.sym.NONE
+              then ok (false, ar2, ps, saved)
+              else
+                let u ← lift (UScalar.cast .Usize vi)
+                let i2 := alloc.vec.Vec.len ps.env
+                if u >= i2
+                then ok (false, ar2, ps, saved)
+                else
+                  let i3 := alloc.vec.Vec.len ps.readable
+                  if u >= i3
+                  then ok (false, ar2, ps, saved)
+                  else
+                    let i4 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        ps.env u
+                    let saved1 ← alloc.vec.Vec.push saved (u, i4)
+                    let (_, index_mut_back) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        ps.env u
+                    let (_, index_mut_back1) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Bool)
+                        ps.readable u
+                    let v := index_mut_back i1
+                    let v1 := index_mut_back1 false
+                    ok (true, ar2, { ps with env := v, readable := v1 },
+                      saved1)
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible => ok (false, ar2, ps, saved)
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising => ok (false, ar2, ps, saved)
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect => ok (false, ar2, ps, saved)
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker => ok (true, ar2, ps, saved)
+          | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported => ok (false, ar2, ps, saved)
+
+/-- [beamc_core::certcheck_mach::path_check::ends_in_branch]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.ends_in_branch
+  (blk : BeamcCore.Opt.ssa.SsaBlock) : Result Bool := do
+  match blk.term with
+  | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.false_args_use_defs_loop0.body
+  (blk : BeamcCore.Opt.ssa.SsaBlock) (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec BeamcCore.Opt.ssa.ValId) × Std.Usize) (BeamcCore.Opt.ssa.SsaTerm ×
+    (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)))
+  := do
+  let i := alloc.vec.Vec.len blk.instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr)
+        blk.instrs k
+    let defs1 ← ssa.verify.instr_defs si defs
+    let k1 ← k + 1#usize
+    ok (cont (defs1, k1))
+  else ok (done (blk.term, defs))
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.false_args_use_defs_loop0
+  (blk : BeamcCore.Opt.ssa.SsaBlock) (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (k : Std.Usize) :
+  Result (BeamcCore.Opt.ssa.SsaTerm × (alloc.vec.Vec BeamcCore.Opt.ssa.ValId))
+  := do
+  loop
+    (fun (defs1, k1) =>
+      certcheck_mach.path_check.false_args_use_defs_loop0.body blk defs1 k1)
+    (defs, k)
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop body 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.false_args_use_defs_loop1_loop0.body
+  (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (else_args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  (i : Std.Usize) (hit : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len defs
+  if j < i1
+  then
+    if hit
+    then ok (done hit)
+    else
+      let vi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId)
+          defs j
+      let vi1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId)
+          else_args i
+      let j1 ← j + 1#usize
+      ok (cont (vi = vi1, j1))
+  else ok (done hit)
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.false_args_use_defs_loop1_loop0
+  (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (else_args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  (hit : Bool) (i : Std.Usize) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (hit1, j1) =>
+      certcheck_mach.path_check.false_args_use_defs_loop1_loop0.body defs
+      else_args i hit1 j1)
+    (hit, j)
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.false_args_use_defs_loop1.body
+  (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (else_args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  (hit : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len else_args
+  if i < i1
+  then
+    if hit
+    then ok (done hit)
+    else
+      let hit1 ←
+        certcheck_mach.path_check.false_args_use_defs_loop1_loop0 defs
+          else_args hit i 0#usize
+      let i2 ← i + 1#usize
+      ok (cont (hit1, i2))
+  else ok (done hit)
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.false_args_use_defs_loop1
+  (defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (else_args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  (hit : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (hit1, i1) => certcheck_mach.path_check.false_args_use_defs_loop1.body
+      defs else_args hit1 i1)
+    (hit, i)
+
+/-- [beamc_core::certcheck_mach::path_check::false_args_use_defs]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.false_args_use_defs
+  (blk : BeamcCore.Opt.ssa.SsaBlock) : Result Bool := do
+  let (st, defs) ←
+    certcheck_mach.path_check.false_args_use_defs_loop0 blk (alloc.vec.Vec.new
+      BeamcCore.Opt.ssa.ValId) 0#usize
+  match st with
+  | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ else_args =>
+    certcheck_mach.path_check.false_args_use_defs_loop1 defs else_args false
+      0#usize
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok true
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok true
+
+/-- [beamc_core::certcheck_mach::path_check::join_cond]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.join_cond_loop0.body
+  (fi : BeamcCore.Opt.ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : BeamcCore.Opt.ssa.CallConv) (v : alloc.vec.Vec BeamcCore.Opt.ssa.ValType)
+  (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (t : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (ps : certcheck_mach.path_check.P)
+  (saved : alloc.vec.Vec (Std.Usize × Std.U32)) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+    (alloc.vec.Vec (Std.Usize × Std.U32)) × Bool × Std.Usize)
+    (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × (alloc.vec.Vec
+    (Std.Usize × Std.U32)) × Bool))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock) v2
+      t
+  let i3 := alloc.vec.Vec.len sb.instrs
+  if k < i3
+  then
+    if ok1
+    then
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Opt.ssa.SsaInstr) sb.instrs k
+      let (ok2, ar1, ps1, saved1) ←
+        certcheck_mach.path_check.join_row ar
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } ps si saved
+      let k1 ← k + 1#usize
+      ok (cont (ar1, ps1, saved1, ok2, k1))
+    else ok (done (ar, ps, saved, ok1))
+  else ok (done (ar, ps, saved, ok1))
+
+/-- [beamc_core::certcheck_mach::path_check::join_cond]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.join_cond_loop0
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (fi : BeamcCore.Opt.ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : BeamcCore.Opt.ssa.CallConv) (v : alloc.vec.Vec BeamcCore.Opt.ssa.ValType)
+  (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (ps : certcheck_mach.path_check.P)
+  (t : Std.Usize) (saved : alloc.vec.Vec (Std.Usize × Std.U32)) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × (alloc.vec.Vec
+    (Std.Usize × Std.U32)) × Bool)
+  := do
+  loop
+    (fun (ar1, ps1, saved1, ok2, k1) =>
+      certcheck_mach.path_check.join_cond_loop0.body fi i i1 i2 cc v v1 v2 v3 t
+      ar1 ps1 saved1 ok2 k1)
+    (ar, ps, saved, ok1, k)
+
+/-- [beamc_core::certcheck_mach::path_check::join_cond]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.join_cond_loop1.body
+  (saved : alloc.vec.Vec (Std.Usize × Std.U32))
+  (ps : certcheck_mach.path_check.P) (j : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len saved
+  if j < i
+  then
+    let (i1, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize ×
+        Std.U32)) saved j
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i1
+    let j1 ← j + 1#usize
+    let v := index_mut_back ssa_sym.sym.NONE
+    ok (cont ({ ps with env := v }, j1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::join_cond]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.join_cond_loop1
+  (ps : certcheck_mach.path_check.P)
+  (saved : alloc.vec.Vec (Std.Usize × Std.U32)) (j : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, j1) => certcheck_mach.path_check.join_cond_loop1.body saved ps1
+      j1)
+    (ps, j)
+
+/-- [beamc_core::certcheck_mach::path_check::join_cond]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.join_cond
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction)
+  (ps : certcheck_mach.path_check.P) (b : Std.Usize)
+  (edges : Slice (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) :
+  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P)
+  := do
+  let (bi, v) ← Slice.index_usize edges 0#usize
+  let t ← lift (UScalar.cast .Usize bi)
+  let i := alloc.vec.Vec.len f.blocks
+  if t >= i
+  then ok (ssa_sym.sym.NONE, ar, ps)
+  else
+    if t = b
+    then ok (ssa_sym.sym.NONE, ar, ps)
+    else
+      let (bi1, _) ← Slice.index_usize edges 1#usize
+      let i1 ← lift (UScalar.cast .Usize bi1)
+      if t = i1
+      then ok (ssa_sym.sym.NONE, ar, ps)
+      else
+        let b1 ← alloc.vec.Vec.is_empty v
+        if b1
+        then
+          let sb ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Opt.ssa.SsaBlock) f.blocks t
+          let b2 ← alloc.vec.Vec.is_empty sb.params
+          if b2
+          then
+            let b3 ← certcheck_mach.path_check.ends_in_branch sb
+            if b3
+            then
+              let b4 ← certcheck_mach.path_check.false_args_use_defs sb
+              if b4
+              then ok (ssa_sym.sym.NONE, ar, ps)
+              else
+                let (ar1, ps1, saved, ok1) ←
+                  certcheck_mach.path_check.join_cond_loop0 ar f.id f.mod_atom
+                    f.fun_atom f.arity f.conv f.param_types f.ret_types
+                    f.blocks f.val_types ps t (alloc.vec.Vec.new (Std.Usize ×
+                    Std.U32)) true 0#usize
+                let (ar2, c2) ←
+                  if ok1
+                  then
+                    do
+                    let (v1, v2, i2, b5, i3) ←
+                      if ar1.overflow
+                      then
+                        ok (ar1.nodes, ar1.table, ar1.fresh, ar1.overflow,
+                          ssa_sym.sym.NONE)
+                      else
+                        do
+                        let sb1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            BeamcCore.Opt.ssa.SsaBlock) f.blocks t
+                        let uses ←
+                          ssa.verify.term_uses sb1.term (alloc.vec.Vec.new
+                            BeamcCore.Opt.ssa.ValId)
+                        let s := alloc.vec.Vec.deref uses
+                        let (ops, ar3) ←
+                          certcheck_mach.path_check.syms ar1 f ps1 s
+                        let i4 ←
+                          if ar3.overflow
+                          then ok ssa_sym.sym.NONE
+                          else
+                            do
+                            let s1 := alloc.vec.Vec.deref ops
+                            let b6 ← certcheck_mach.path_check.has_none s1
+                            if b6
+                            then ok ssa_sym.sym.NONE
+                            else
+                              let s2 := alloc.vec.Vec.deref ops
+                              let ts ← ssa_sym.ssa.term_sym sb1.term s2
+                              let p ← Slice.index_usize edges 1#usize
+                              certcheck_mach.path_check.branch_join ts p
+                        ok (ar3.nodes, ar3.table, ar3.fresh, ar3.overflow, i4)
+                    ok
+                      (({ nodes := v1, table := v2, fresh := i2, overflow := b5
+                        } : BeamcCore.Opt.ssa_sym.sym.Arena), i3)
+                  else ok (ar1, ssa_sym.sym.NONE)
+                let ps2 ←
+                  certcheck_mach.path_check.join_cond_loop1 ps1 saved 0#usize
+                ok (c2, ar2, ps2)
+            else ok (ssa_sym.sym.NONE, ar, ps)
+          else ok (ssa_sym.sym.NONE, ar, ps)
+        else ok (ssa_sym.sym.NONE, ar, ps)
+
+/-- [beamc_core::certcheck_mach::path_check::branch_join_step]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.branch_join_step
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+  (ps : certcheck_mach.path_check.P) (d : certfmt.Decision) (b : Std.Usize)
+  (edges : Slice (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) (arm : Std.U32)
+  (done1 : Bool) (work : Std.U64) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64)
+  := do
+  if done1
+  then ok (false, ar, ps, work)
+  else
+    if arm != 1#u32
+    then ok (false, ar, ps, work)
+    else
+      let i := Slice.len edges
+      if i != 2#usize
+      then ok (false, ar, ps, work)
+      else
+        let (c2, ar1, ps1) ←
+          certcheck_mach.path_check.join_cond ar f ps b edges
+        if c2 = ssa_sym.sym.NONE
+        then ok (false, ar1, ps1, work)
+        else
+          let (b1, ar2, work1) ←
+            certcheck_mach.path_check.justifies ar1 ps1 px d c2 false work
+          ok (b1, ar2, ps1, work1)
+
 /-- [beamc_core::certcheck_mach::path_check::self_tail_entry]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.self_tail_entry
@@ -44975,21 +45715,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45053,21 +45832,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45131,21 +45949,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45209,21 +46066,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45287,21 +46183,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45393,21 +46328,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45476,21 +46450,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45554,21 +46567,60 @@ def certcheck_mach.path_check.src_term
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    if justified
+                    let s3 := alloc.vec.Vec.deref edges
+                    let (joined, ar3, ps2, work2) ←
+                      certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
+                        b s3 arm justified work1
+                    if ar3.overflow
                     then
-                      let v ←
-                        alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
-                      let i3 ← lift (UScalar.cast .Usize arm)
-                      let (tb, a) ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                          × (alloc.vec.Vec Std.U32))) edges i3
-                      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                      ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
-                        { ps1 with decided := v }, work1)
-                    else
                       ok (certcheck_mach.path_check.SrcOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work1)
+                        opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                    else
+                      if justified
+                      then
+                        let ps3 ←
+                          if justified
+                          then
+                            do
+                            let v ←
+                              alloc.vec.Vec.push ps2.decided (cond, arm =
+                                0#u32)
+                            ok { ps2 with decided := v }
+                          else ok ps2
+                        let i3 ← lift (UScalar.cast .Usize arm)
+                        let (tb, a) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                            × (alloc.vec.Vec Std.U32))) edges i3
+                        let v ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                        ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                          ps3, work2)
+                      else
+                        if joined
+                        then
+                          let ps3 ←
+                            if justified
+                            then
+                              do
+                              let v ←
+                                alloc.vec.Vec.push ps2.decided (cond, arm =
+                                  0#u32)
+                              ok { ps2 with decided := v }
+                            else ok ps2
+                          let i3 ← lift (UScalar.cast .Usize arm)
+                          let (tb, a) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                              i3
+                          let v ←
+                            alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                          ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
+                            ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.SrcOut.Bad
+                            certcheck.CC_DECIDE, ar3, ps2, work2)
             else
               let i2 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
@@ -45664,235 +46716,6 @@ def certcheck_mach.path_check.ends_in_self_tail
   | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok false
   | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok false
   | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok false
-
-/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]: loop body 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop_body]
-def certcheck_mach.path_check.after_reduction_header_loop.body
-  (body : Slice BeamcCore.Opt.ssa.SsaInstr) (i : Std.Usize) (found : Option Std.Usize) :
-  Result (ControlFlow (Std.Usize × (Option Std.Usize)) (Option Std.Usize))
-  := do
-  let i1 := Slice.len body
-  if i < i1
-  then
-    let b := core.option.Option.is_none found
-    if b
-    then
-      let si ← Slice.index_usize body i
-      match si with
-      | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
-        let i2 ← i + 1#usize
-        ok (cont (i2, found))
-      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
-        let i2 ← i + 1#usize
-        ok (cont (i2, found))
-      | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (cont (i, some i))
-      | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok (cont (i, some i))
-    else ok (done found)
-  else ok (done found)
-
-/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]: loop 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop]
-def certcheck_mach.path_check.after_reduction_header_loop
-  (body : Slice BeamcCore.Opt.ssa.SsaInstr) (i : Std.Usize) (found : Option Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  loop
-    (fun (i1, found1) =>
-      certcheck_mach.path_check.after_reduction_header_loop.body body i1
-      found1)
-    (i, found)
-
-/-- [beamc_core::certcheck_mach::path_check::after_reduction_header]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[reducible]
-def certcheck_mach.path_check.after_reduction_header
-  (body : Slice BeamcCore.Opt.ssa.SsaInstr) : Result (Option Std.Usize) := do
-  certcheck_mach.path_check.after_reduction_header_loop body 0#usize none
-
-/-- [beamc_core::certcheck_mach::path_check::lands_on]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-def certcheck_mach.path_check.lands_on
-  (body : Slice BeamcCore.Opt.ssa.SsaInstr) («catch» : Bool) : Result Bool := do
-  let o ← certcheck_mach.path_check.after_reduction_header body
-  match o with
-  | none => ok false
-  | some i =>
-    let si ← Slice.index_usize body i
-    match si with
-    | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Prim _ po _ o1 =>
-      match po with
-      | BeamcCore.Opt.ssa.PrimOp.TypeTest _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok false
-      | BeamcCore.Opt.ssa.PrimOp.TestArity _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.Cmp _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok false
-      | BeamcCore.Opt.ssa.PrimOp.TupleSetElement _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok false
-      | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok false
-      | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok false
-      | BeamcCore.Opt.ssa.PrimOp.PutRecord _ _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.GetRecordElements _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.GetRecordField _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.GetException =>
-        match o1 with
-        | none => ok true
-        | some _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.CatchValue =>
-        match o1 with
-        | none => ok «catch»
-        | some _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok false
-      | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok false
-      | BeamcCore.Opt.ssa.PrimOp.Raise _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatArith _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok false
-      | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsTestTail _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsTestUnit _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsMatchString _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsEqual _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsGet _ _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsSkip _ _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok false
-      | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
-      | BeamcCore.Opt.ssa.PrimOp.NifStart => ok false
-
-/-- [beamc_core::certcheck_mach::path_check::handler_at]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs'
-    Visibility: public -/
-def certcheck_mach.path_check.handler_at
-  (f : BeamcCore.Opt.ssa.SsaFunction) (edge : Std.Usize) : Result Bool := do
-  let i := alloc.vec.Vec.len f.blocks
-  if edge >= i
-  then ok false
-  else
-    let row ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
-        f.blocks edge
-    let s := alloc.vec.Vec.deref row.instrs
-    let o ← certcheck_mach.path_check.after_reduction_header s
-    match o with
-    | none =>
-      match row.term with
-      | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.Jump target _ =>
-        let d ← lift (UScalar.cast .Usize target)
-        let i1 := alloc.vec.Vec.len f.blocks
-        if d < i1
-        then
-          let sb ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              BeamcCore.Opt.ssa.SsaBlock) f.blocks d
-          let s1 := alloc.vec.Vec.deref sb.instrs
-          certcheck_mach.path_check.lands_on s1 false
-        else ok false
-      | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok false
-      | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok false
-    | some _ =>
-      let s1 := alloc.vec.Vec.deref row.instrs
-      certcheck_mach.path_check.lands_on s1 true
-
-/-- [beamc_core::certcheck_mach::path_check::edge_into_handler]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-def certcheck_mach.path_check.edge_into_handler
-  (f : BeamcCore.Opt.ssa.SsaFunction) (ins : BeamcCore.Opt.ssa.SsaInstr) : Result Bool := do
-  let o ← ssa.verify.instr_edge ins
-  match o with
-  | none => ok false
-  | some e =>
-    let i ← lift (UScalar.cast .Usize e)
-    certcheck_mach.path_check.handler_at f i
 
 /-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/

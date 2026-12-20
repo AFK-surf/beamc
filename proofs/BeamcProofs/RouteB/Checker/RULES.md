@@ -247,6 +247,18 @@ Per word node `x` the domain value is (known-zero bits, known-one bits, `[slo, s
 
 Removed (main 12-16 09:28, P1; R11): on hello88 the oracle found no fork at any of 15460 src `Branch`es (segprod cuts at nearly every branch target, so no pure diamond with a non-cut merge lies between two cuts; census `fork4d` = `facts4b` = 2805, DECIDE 932 unchanged). `Decision::Fork`, `src_fork` and its arm walk are gone; P2's `fork_sound` (#1753) stays a Draft. A class that only a fork would close comes back with its data, and then the change is to cut placement, not a fork under the present cuts.
 
+### 6a. BRANCH-JOIN (a src Branch's false edge shared with its true successor's; R3, lead 12-17 20:25)
+
+**Rule.** At a src `Branch` on `c1` (block `b`) taking its false edge E (target F, argument symbols `a`) where `c1 = false` is not justified, E is taken without deciding `c1` iff (1) the true successor T is not `b` and not F, receives no arguments and has no parameters; (2) T holds only `Line` markers and pure one-def rows (any number); (3) T ends in a `Branch` on `c2` whose false edge is F with the same argument symbols `a`, none of them a value T defines; (4) the path's decision justifies `c2 = false` with the existing `justifies` over the unchanged Γ (any existing word rule or DERIVE row; nothing assumed). Nothing enters `ps.decided` (`c1` is not known). T's values are evaluated for the check only and are then unbound and not readable (a later read of one of them is refused; review B / B3 on #1820). Code: `branch_join_step` / `join_cond` / `join_row` / `false_args_use_defs` (`certcheck_mach.rs`).
+
+**Invariant.** Whichever value `c1` has, the src takes E with arguments `a`: `c1` false takes E; `c1` true runs T, which has no effect and defines only values E does not pass, and `c2` false takes T's false edge, which is E with the same arguments.
+
+**Not the removed Fork (§6):** (1) the Fork walked both arms of a `Branch` to a later non-cut merge and paired one target path with both; BRANCH-JOIN walks one edge and never enters T as a path. (2) The Fork needed a merge point between two cuts (none on hello88); BRANCH-JOIN's join is the edge itself, a local condition (BEAM's tests sharing one fail label). (3) The Fork's proof is arm-by-arm simulation (`fork_sound`); BRANCH-JOIN's is one lemma about the src step (T pure, `c2` false ⇒ E on both outcomes of `c1`), with no new DERIVE row, no `derive_replay` change and no fact entering Γ.
+
+**Degenerate cases.** T = `b` (a self-loop) or T = F: refused (`join_cond`). E's arguments naming a value T defines: refused (`false_args_use_defs`), even when its symbol equals `c1`'s argument's (test `branch_join_takes_a_fused_tuple_arity_test`).
+
+**Measured** (hello88, CUT census, main `c1eeae557` + this rule): 2642 → 2747 (+105, 0 lost, accepted set otherwise identical function by function). Earlier tree (2493 → 2595, +102, 0 lost): `c2` decided by `FromTgtWord` in all 102 (`W_HDR_ARITY`), by DERIVE in none; first-failing `c1`: `is_tuple` 100, `=:=` 1, `>=` 1. #1820's assumption form (pushing `(c1, true)` for the check) gave the same 102 and is not kept. Lean (B3, proved, 0 `sorry`): `SrcWalk.src_edge_sound`'s joined case (the src step: cond false takes the false edge; cond true runs the true successor's join rows, `join_rows_walk`, then its `c2`-false edge, same argument symbols, `JoinShape`) + `OkStepSrc.ok_src_join` (the walk's Branch case) (from `AssumeStep.lean`'s `branch_join_ok` / `same_syms_ok`).
+
 ### 7. NODE-ID self-check
 
 1. **A node means one thing.** No new node kind. Derived word facts are `SetCC` nodes interned with the walk's key; value facts reuse the src condition nodes as `instr_sym` builds them (keys include the result lane; `OP_BOX_BOOL` stays distinct).
