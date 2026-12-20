@@ -15,7 +15,7 @@ any heap view `hv` above the epoch's view (`Ew.view.Le hv`: at the exit, the mac
 `vword` in the last epoch is `wexpand`, else `alloc_word` (`W_ALLOC`). The two soundness facts
 used are named premises:
 * `WexpandSoundThm` (B3, `WordRule.lean`), as in rule 6;
-* **`AllocWordSound`** (row `W-ALLOC-SOUND`, OPEN): an accepted `alloc_word` word represents the
+* **`AllocWordSound`** (row `W-ALLOC-SOUND`, proved by `AllocWord.AllocWordSoundThm`): an accepted `alloc_word` word represents the
   fresh tuple / cons in a view holding the epoch's writes. It needs the ALLOC region facts
   (`RULES.md` §ALLOC: `[heap0, heap0 + room)` apart from the old view) and the target's writes
   (`ps.mem`) as they are in memory at the exit; stated here against `hv`.
@@ -44,11 +44,11 @@ theorem laneRepr_mono {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.Va
     {w : BitVec 64} {v : BeamcProofs.Spec.FullVal} (r : LaneRepr h t w v) : LaneRepr h' t w v := by
   cases t <;> first | exact FullRepr.mono le r | exact r
 
-/-- **`W-ALLOC-SOUND`** (named premise, OPEN, owner R3): an accepted `alloc_word` of the last epoch,
-framed in the end arena `ar'`, for a node whose value leaves are live, gives a word representing the
-node's value in `hv`. The per-run form; it is to be proved (R3, 12-22 04:00 UTC) under the run's facts
-plus the exit memory (`HoldsM.mem`: the epoch's entry memory with `ps.mem` applied) and `hv` reading
-that memory on `[ρ heap0, ρ heap)` (from `heapView` under `YOUNG-BELOW-HEAP0`, P3). -/
+/-- **`W-ALLOC-SOUND`** (per-run statement): an accepted `alloc_word` of the last epoch, framed in the
+end arena `ar'`, for a node whose value leaves are live, gives a word representing the node's value in
+`hv`. Proved by `AllocWord.AllocWordSoundThm` under the run's facts plus the exit memory (`HoldsM.mem`:
+the epoch's entry memory with `ps.mem` applied) and `hv` reading that memory on `[ρ heap0, ρ heap)`
+(from `heapView` under `YOUNG-BELOW-HEAP0`, P3). -/
 def AllocWordSound (V : BeamcProofs.SsaSym.Env) (Ew : WEnv) (ps : certcheck_mach.path_check.P)
     (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (hv : HeapView) : Prop :=
   ∀ (ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena) (v w : Std.U32) (work work1 : Std.U64),
