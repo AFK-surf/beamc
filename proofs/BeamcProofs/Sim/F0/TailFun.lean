@@ -7,7 +7,7 @@ Certificate row `tail_fun_row` (`crates/beamc-core/src/mach_verify/cert.rs`, `Ta
 `X(i)`, `A(1) ~ fun`, `A(2) = n` (`ctx` implicit), `TailMfaRowOk`'s continuation.
 
 `CallRt ApplyFun` is the collecting OSBODY row `osBodyRow true true excFields (fun _ => 0)
-.applyFun` (`entryOf (.rt .ApplyFun)`, R-RT-ApplyFun): a local closure of the call's arity returns
+(.applyFun exportOf)` (`entryOf (.rt .ApplyFun)`, R-RT-ApplyFun): a local closure of the call's arity returns
 its x-entry (the lambda with the closure's module and FunT index) with the arguments and then the
 captures in `x_regs`; a wrong arity is `badarity`, a non-closure `badfun` (return `0`, exception
 pending); no event (the source's `evFunCall` is internal).
@@ -27,7 +27,10 @@ every step the row allows, the call emits no event and
 as `xretNotEntry` for `beamc_xret`), `notLegacy` (the source fun is no `.legacy` one: a legacy fun
 only comes from ETF decoding, and a certified program's closures are built only by its own
 `MakeFun`, META-LOAD `ValidEntryValue.localFun`; `RowSem.applyFun` has no step for a non-local
-fun either), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the closure's function being the
+fun either), `notExport` (the source fun is no export fun: `RowSem.applyFun`'s export arm goes
+through the MFA loop `resolveMfa` (#1829), which is `tail_mfa`'s route, not this template's),
+`capsFit` (a local closure of the call's arity has its arguments and captures in `ctx.x_regs`:
+`ApplyFunCapsFit`, APPLYFUN-XEXTRA-WRITE, and no `system_limit`), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the closure's function being the
 source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that follows). `ApplyFun`'s admission
 (`CERTIFIED_RT_THUNKS`) stays closed (`U-LOAD-CLOSURE-KEY`, `U-RT-FUN-ROWS`).
 -/
@@ -84,18 +87,21 @@ theorem callFun_raise_top (runtime : Runtime W) (code : Program) (t : FullMachin
       rw [unwind.eq_def]
       simp [handlers, stack]
 
-/-- A closure `FullRepr` represents is local or a `.legacy` one (an embedded core `Val`). -/
+/-- A closure `FullRepr` represents is local, a `.legacy` one (an embedded core `Val`) or an
+export fun (`HDR_EXPORT`, `FullRepr.exportFun`). -/
 theorem FullRepr.fn_cases {h : HeapView} {w : BitVec 64} {k : FunRef} {caps : List FullVal}
     (r : FullRepr h w (.fn k caps)) :
-    (∃ m index arity, k = .local m index arity) ∨ ∃ e, k = .legacy e := by
+    (∃ m index arity, k = .local m index arity) ∨ (∃ e, k = .legacy e) ∨
+      ∃ m f arity, k = .exported m f arity := by
   cases r with
   | legacy hl _ =>
     obtain ⟨old, -, hof⟩ := hl
     cases old <;> simp [FullVal.ofVal] at hof
     first
-      | exact .inr ⟨_, hof.1.symm⟩
-      | exact .inr ⟨_, hof.1⟩
+      | exact .inr (.inl ⟨_, hof.1.symm⟩)
+      | exact .inr (.inl ⟨_, hof.1⟩)
   | closure => exact .inl ⟨_, _, _, rfl⟩
+  | exportFun => exact .inr (.inr ⟨_, _, _, rfl⟩)
 
 /-! ## The certificate -/
 
@@ -165,13 +171,16 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
     (funcAtZero : prog.funcAt 0 = none)
     {fn : ssa.ValId} {args : List ssa.ValId} {fv : FullVal}
     (notLegacy : ∀ e caps, fv ≠ .fn (.legacy e) caps)
+    (notExport : ∀ m f arity caps, fv ≠ .fn (.exported m f arity) caps)
     (ok : TailFunRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc fn args)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callClosure (operand fc.entry fn) (args.map (operand fc.entry)) .tail)))
     (rf : (operand fc.entry fn).read t.frame.regs = some fv)
     {vals : List FullVal}
-    (reads : (args.map (operand fc.entry)).mapM (Operand.read t.frame.regs) = some vals) :
+    (reads : (args.map (operand fc.entry)).mapM (Operand.read t.frame.regs) = some vals)
+    (capsFit : ∀ m index arity caps, fv = .fn (.local m index arity) caps → arity = vals.length →
+      vals.length + caps.length ≤ abi.xRegs) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
     FullSsa.step runtime code t = callFun runtime code.exports code.funs t fv vals .tail ∧
     ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
@@ -250,7 +259,7 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
     show FullRepr (heapView arch prog { s with m := m1 }) (srcWord arch m1 (.reg a1)) fv
     rw [w, view1]; exact lane
   have argsRep : ArgsRepr (heapView arch prog sc)
-      ((List.range vals.length).map (fun i => ctxWord abi sc (.xReg i))) vals := by
+      ((List.range vals.length).map (fun i => xWord abi sc i)) vals := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
     refine List.forall₂_iff_get.mpr ⟨by simp, fun i h1 h2 => ?_⟩
     simp only [List.length_map, List.length_range] at h1
@@ -273,23 +282,22 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
       rw [← this]
       show _ = m1.mem.read64 (m1.regs arch.ctxReg + _)
       rw [keep1 _ ctxP, rel.ctx.1]
-    rw [word]
+    rw [xWord_lt hix, word]
     show FullRepr (heapView arch prog { s with m := m1 }) _ _
     rw [view1]; exact lane
   have pre : (tbl.row (.rt .ApplyFun)).sem.pre arch abi prog sc := by
-    show RowSem.pre arch abi prog .applyFun sc
-    refine ⟨fv, vals, fnRep, arg2, by rw [lenVals]; exact ok.argsLe, argsRep, ?_⟩
-    -- A closure the resolver can hold is local (`FullRepr` of a closure cell), not a `.legacy` one.
-    intro kk caps hfv
-    rw [hfv] at fnRep
-    rcases FullRepr.fn_cases fnRep with h | ⟨e, rfl⟩
-    · exact h
-    · exact absurd hfv (notLegacy e caps)
+    show RowSem.pre arch abi prog (.applyFun exportOf) sc
+    refine ⟨fv, vals, fnRep, arg2, Nat.le_trans (by rw [lenVals]; exact ok.argsLe) abi.xRegs_le,
+      argsRep, ?_, ?_, notLegacy⟩
+    -- the captures land in `ctx.x_regs` (`capsFit`)
+    · exact fun m index arity caps hfv har _ => Or.inr (capsFit m index arity caps hfv har)
+    -- no export fun (`notExport`)
+    · exact fun m f arity caps hfv _ => absurd hfv (notExport m f arity caps)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
-      (osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun) sc tr sr
+      (osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) (.applyFun exportOf)) sc tr sr
       from sat)
   obtain ⟨fv', vals', fnRep', hlen', -, argsRep', branch⟩ := holds
   obtain rfl : fv = fv' := functional _ _ _ _ fnRep fnRep'
@@ -463,7 +471,17 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
       simp only at branch
       by_cases har : arity = vals.length
       · rw [if_pos har] at branch
-        obtain ⟨htr, -, -, f, hmf, hidx, hentry, xs⟩ := branch
+        have hfit := capsFit m index arity caps hfv har
+        rw [if_neg (Nat.not_lt.mpr (Nat.le_trans hfit abi.xRegs_le))] at branch
+        obtain ⟨-, htr, -, f, hmf, hidx, hentry, xs⟩ := branch
+        -- the arguments and captures are in `ctx.x_regs` (`capsFit`)
+        have xsC : ArgsRepr (heapView arch prog sr)
+            ((List.range (vals.length + caps.length)).map (fun i => ctxWord abi sr (.xReg i)))
+            (vals ++ caps) := by
+          have hmap : (List.range (vals.length + caps.length)).map (fun i => xWord abi sr i) =
+              (List.range (vals.length + caps.length)).map (fun i => ctxWord abi sr (.xReg i)) :=
+            List.map_congr_left (fun i hi => xWord_lt (by have := List.mem_range.mp hi; omega))
+          rw [← hmap]; exact xs
         refine ⟨htr, ?_⟩
         simp only [if_pos har]
         have hnz : sr.m.regs arch.retReg ≠ 0 := by
@@ -502,7 +520,7 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
             ra6, sp6, f, hmf, hidx, by show prog.funcAt (m6.regs arch.retReg) = _; rw [ret6]; exact hentry, ?_⟩
           rw [viewE]
           simp only [xE]
-          exact xs
+          exact xsC
       · rw [if_neg har] at branch
         obtain ⟨htr, -, hzero, hexc⟩ := branch
         obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
@@ -512,7 +530,8 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
         rw [srcStep, hfv]
         exact callFun_raise_top runtime code t
           (.inr ⟨m, index, arity, caps, rfl, Ne.symm har, rfl⟩) handlers stack
-    | _ => simp only at branch
+    | exported m f arity => exact absurd hfv (notExport m f arity caps)
+    | legacy e => exact absurd hfv (notLegacy e caps)
   | _ =>
     rw [hfv] at branch
     obtain ⟨htr, -, hzero, hexc⟩ := branch

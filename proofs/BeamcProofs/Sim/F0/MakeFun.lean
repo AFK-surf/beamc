@@ -250,7 +250,7 @@ theorem make_fun_hop (runtime : Runtime W)
     have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
     simpa using this.symm
   -- The captures in the `ctx` x registers represent the source's values.
-  have xWord : ∀ j a l, free[j]? = some a → j < abi.xRegs → fc.loc t.frame.point.pc a = some l →
+  have xW : ∀ j a l, free[j]? = some a → j < abi.xRegs → fc.loc t.frame.point.pc a = some l →
       movesSrc arch m2 (.ctxw (xOff abi j)) = .ctxw (xOff abi j) →
       movesSrc arch m0 (.ctxw (xOff abi j)) = Src.ofVLoc l →
       ctxWord abi sc (.xReg j) = vlocWord arch s l := by
@@ -266,7 +266,7 @@ theorem make_fun_hop (runtime : Runtime W)
     show _ = m2'.mem.read64 (m2'.regs arch.ctxReg + _)
     rw [pin2 _ ctxP, rel.ctx.1]
   have capsRep : ArgsRepr (heapView arch prog sc)
-      ((List.range caps.length).map (fun i => ctxWord abi sc (.xReg i))) caps := by
+      ((List.range caps.length).map (fun i => xWord abi sc i)) caps := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
     refine List.forall₂_iff_get.mpr ⟨by simp, fun i h1 h2 => ?_⟩
     simp only [List.length_map, List.length_range] at h1
@@ -281,12 +281,12 @@ theorem make_fun_hop (runtime : Runtime W)
     obtain ⟨ty, hty, lane⟩ := vals0 free[i] caps[i] l readI hl
     obtain rfl : ty = .Term :=
       Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from hterm))
-    rw [xWord i free[i] l ha hix hl h2' h0, viewC]
+    rw [xWord_lt hix, xW i free[i] l ha hix hl h2' h0, viewC]
     exact lane
   have nSmall : free.length < 2 ^ 64 := by have := ok.freeLe; omega
   have pre : (tbl.row (.rt .MakeFun)).sem.pre arch abi prog sc := by
     show RowSem.pre arch abi prog .makeFun sc
-    refine ⟨callee, key, caps, ?_, link.funIndex, ?_, by rw [lenCaps]; exact ok.freeLe, capsRep, ?_⟩
+    refine ⟨callee, key, caps, ?_, link.funIndex, ?_, Nat.le_trans (by rw [lenCaps]; exact ok.freeLe) abi.xRegs_le, capsRep, ?_⟩
     · rw [arg1]; exact link.xentry cg hcg
     · rw [arg3, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nSmall, lenCaps]
     · rw [arg2, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := ok.arityLt; omega)]
