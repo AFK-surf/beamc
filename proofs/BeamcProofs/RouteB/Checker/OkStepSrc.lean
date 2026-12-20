@@ -599,21 +599,6 @@ theorem Ok.intern {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {A A' : BeamcCor
   refine ⟨Ok.grow (SrcGrowW.of_abs r.pre (r.newSrc src)) (r.wf wf below)
     (by simp [absArena] at bound; omega) ok ty envT, r⟩
 
-open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
-theorem switchKey_intern {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {key : BeamcCore.Opt.ssa.SwitchKey}
-    {k : Std.U32} (h : certcheck_mach.path_check.switch_key_node A key = ok (k, A')) :
-    ∃ n, ssa_sym.sym.Arena.intern A n = ok (k, A') ∧ IsLeafNode (absNode n) ∧ SrcNode (absNode n) ∧
-      (∀ (E : Env), denote [absNode n] E 0 = some (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey key)) ∧
-      (∀ g, laneOf g [absNode n] 0 = some .Term) := by
-  unfold certcheck_mach.path_check.switch_key_node at h
-  cases key with
-  | Small x => exact ⟨_, h, by simp [absNode, IsLeafNode], by simp [absNode, SrcNode],
-      fun E => by simp [absNode, denote, BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey],
-      fun g => by simp [absNode, laneOf_single]⟩
-  | Atom x => exact ⟨_, h, by simp [absNode, IsLeafNode], by simp [absNode, SrcNode],
-      fun E => by simp [absNode, denote, BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey],
-      fun g => by simp [absNode, laneOf_single]⟩
-
 local macro "bindv " h:ident " as " x:rcasesPat " with " hx:ident : tactic =>
   `(tactic| obtain ⟨$x, $hx:ident, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident)
 
@@ -626,6 +611,31 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
   `(tactic| (by_cases $hc:ident : $c
              · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
              replace $h:ident := BeamcProofs.SsaSym.Ext.iteP_f $hc:ident $h:ident))
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- `switch_cond` of an exact switch (`ta = false`, U2's `src_switch`): the case key's leaf, then
+the compare node `Op(OP_CMP, v, k)` over it. -/
+theorem switchCond_exact {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {key : BeamcCore.Opt.ssa.SwitchKey}
+    {v cond : Std.U32} (h : certcheck_mach.path_check.switch_cond A false v key = ok (cond, A')) :
+    ∃ (k : Std.U32) (A1 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : BeamcCore.Opt.ssa_sym.sym.Node),
+      ssa_sym.sym.Arena.intern A n = ok (k, A1) ∧ IsLeafNode (absNode n) ∧ SrcNode (absNode n) ∧
+      (∀ (E : Env), denote [absNode n] E 0 = some (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey key)) ∧
+      (∀ g, laneOf g [absNode n] 0 = some .Term) ∧
+      ssa_sym.sym.Arena.intern A1 (.Op ssa_sym.ssa.OP_CMP v k) = ok (cond, A') := by
+  unfold certcheck_mach.path_check.switch_cond at h
+  cases key with
+  | Small x =>
+    replace h := iteB_f rfl h
+    bindv h as ⟨k, A1⟩ with hk
+    exact ⟨k, A1, _, hk, by simp [absNode, IsLeafNode], by simp [absNode, SrcNode],
+      fun E => by simp [absNode, denote, BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey],
+      fun g => by simp [absNode, laneOf_single], iteB_f rfl h⟩
+  | Atom x =>
+    replace h := iteB_f rfl h
+    bindv h as ⟨k, A1⟩ with hk
+    exact ⟨k, A1, _, hk, by simp [absNode, IsLeafNode], by simp [absNode, SrcNode],
+      fun E => by simp [absNode, denote, BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey],
+      fun g => by simp [absNode, laneOf_single], h⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 theorem denoteFails_op {A : Arena} {E : Env} {i o a b : Nat} (h : A[i]? = some (.op o a b)) :
@@ -654,8 +664,8 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     {ps : certcheck_mach.path_check.P} {work : Std.U64} {j : Std.Usize}
     {n1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {t1 : alloc.vec.Vec Std.U32} {i1 : Std.U32}
     {ps1 : certcheck_mach.path_check.P} {w1 : Std.U64} {j1 : Std.Usize}
-    (h : certcheck_mach.path_check.src_switch_loop.body px cases a vsym last v1 v2 i false ps work j true =
-      ok (ControlFlow.cont (n1, t1, i1, false, ps1, w1, j1, true)))
+    (h : certcheck_mach.path_check.src_switch_loop.body px cases false a vsym last v1 v2 i false ps work true j =
+      ok (ControlFlow.cont (n1, t1, i1, false, ps1, w1, true, j1)))
     (bound : (absArena ⟨n1, t1, i1, false⟩).length < NONE)
     (vlt : vsym.val < (absArena ⟨v1, v2, i, false⟩).length)
     (vlane : (laneOf f (absArena ⟨v1, v2, i, false⟩) vsym.val).map valTypeCode = some (valTypeCode .Term))
@@ -682,9 +692,8 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   · have e := Result.ok_injective (iteP_f hjl h); simp at e
   replace h := iteP_t hjl h
   bindv h as sc with hsc
-  bindv h as ⟨k, ar⟩ with hk
-  bindv h as ⟨cond, ar1⟩ with hc
-  bindv h as ⟨o, ps2⟩ with hnd
+  bindv h as ⟨cond, ar1⟩ with hc0
+  obtain ⟨k, ar, kn, hki, kleaf, ksrc, kden, klane, hc⟩ := switchCond_exact hc0
   bindv h as ⟨ar2, psx, work1, ok2⟩ with hjs
   bindv h as ok3 with hok3
   bindv h as j2 with hj2
@@ -694,6 +703,12 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have ar2eq : ar2 = ⟨n1, t1, i1, false⟩ := by
     cases ar2; simp only at en et ei eo; subst en et ei eo; rfl
   subst ar2eq
+  by_cases hcn : cond = ssa_sym.sym.NONE
+  · rw [if_pos hcn] at hjs
+    have := Result.ok_injective hjs; simp at this; obtain ⟨-, -, -, rfl⟩ := this
+    simp at hok3
+  rw [if_neg hcn] at hjs
+  bindv hjs as ⟨o, ps2⟩ with hnd
   -- the decision was taken and justified
   rcases o with _ | d
   · have := Result.ok_injective hjs; simp at this; obtain ⟨-, -, -, rfl⟩ := this
@@ -722,7 +737,6 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have l13 := pre13.length_le
   have bound1 : (absArena ar1).length < NONE := by omega
   -- key and compare node
-  obtain ⟨kn, hki, kleaf, ksrc, kden, klane⟩ := switchKey_intern hk
   have novk : ar.overflow = false := by
     cases e : ar.overflow
     · rfl
@@ -779,8 +793,8 @@ theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slic
     {ps : certcheck_mach.path_check.P} {work : Std.U64} {j : Std.Usize}
     {n1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {t1 : alloc.vec.Vec Std.U32} {i1 : Std.U32}
     {ps1 : certcheck_mach.path_check.P} {w1 : Std.U64} {j1 : Std.Usize}
-    (h : certcheck_mach.path_check.src_switch_loop.body px cases a vsym last v1 v2 i b ps work j true =
-      ok (ControlFlow.cont (n1, t1, i1, false, ps1, w1, j1, true)))
+    (h : certcheck_mach.path_check.src_switch_loop.body px cases false a vsym last v1 v2 i b ps work true j =
+      ok (ControlFlow.cont (n1, t1, i1, false, ps1, w1, true, j1)))
     (bound : (absArena ⟨n1, t1, i1, false⟩).length < NONE)
     (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
@@ -794,9 +808,8 @@ theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slic
   · have e := Result.ok_injective (iteP_f hjl h); simp at e
   replace h := iteP_t hjl h
   bindv h as sc with hsc
-  bindv h as ⟨k, ar⟩ with hk
-  bindv h as ⟨cond, ar1⟩ with hc
-  bindv h as ⟨o, ps2⟩ with hnd
+  bindv h as ⟨cond, ar1⟩ with hc0
+  obtain ⟨k, ar, kn, hki, kleaf, ksrc, kden, klane, hc⟩ := switchCond_exact hc0
   bindv h as ⟨ar2, psx, work1, ok2⟩ with hjs
   bindv h as ok3 with hok3
   bindv h as j2 with hj2
@@ -806,6 +819,12 @@ theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slic
   have ar2eq : ar2 = ⟨n1, t1, i1, false⟩ := by
     cases ar2; simp only at en et ei eo; subst en et ei eo; rfl
   subst ar2eq
+  by_cases hcn : cond = ssa_sym.sym.NONE
+  · rw [if_pos hcn] at hjs
+    have := Result.ok_injective hjs; simp at this; obtain ⟨-, -, -, rfl⟩ := this
+    simp at hok3
+  rw [if_neg hcn] at hjs
+  bindv hjs as ⟨o, ps2⟩ with hnd
   rcases o with _ | d
   · have := Result.ok_injective hjs; simp at this; obtain ⟨-, -, -, rfl⟩ := this
     simp at hok3
@@ -830,7 +849,6 @@ theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slic
   clear hv3 hb2
   obtain ⟨pre13, -, nov1⟩ := jframe _ _ _ _ _ _ _ _ _ hjust rfl bound
   have bound1 : (absArena ar1).length < NONE := by have := pre13.length_le; omega
-  obtain ⟨kn, hki, -, -, -, -⟩ := switchKey_intern hk
   have novk : ar.overflow = false := by
     cases e : ar.overflow
     · rfl
@@ -868,7 +886,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
         ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < j.val) (hc : j' < cases.val.length),
           vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
             decide (j' = a.val)) →
-      certcheck_mach.path_check.src_switch_loop v1 v2 i b px ps cases work a vsym last j ok1 = ok r →
+      certcheck_mach.path_check.src_switch_loop v1 v2 i b px ps cases work false a vsym ok1 last j = ok r →
       (r.2.2.2.2.2.2 = true → r.2.2.2.1 = false →
         (absArena ⟨r.1, r.2.1, r.2.2.1, false⟩).length < NONE →
         FinUnder ⟨r.1, r.2.1, r.2.2.1, false⟩ →
@@ -881,12 +899,12 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   unfold certcheck_mach.path_check.src_switch_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
-        certcheck_mach.path_check.P × Std.U64 × Std.Usize × Bool) =>
-      st.2.2.2.2.2.2.2 = true → st.2.2.2.1 = false → (absArena ⟨st.1, st.2.1, st.2.2.1, false⟩).length < NONE →
+        certcheck_mach.path_check.P × Std.U64 × Bool × Std.Usize) =>
+      st.2.2.2.2.2.2.1 = true → st.2.2.2.1 = false → (absArena ⟨st.1, st.2.1, st.2.2.1, false⟩).length < NONE →
         FinUnder ⟨st.1, st.2.1, st.2.2.1, false⟩ →
         absArena A0 <+: absArena ⟨st.1, st.2.1, st.2.2.1, false⟩ ∧ Ok f V ⟨st.1, st.2.1, st.2.2.1, false⟩ st.2.2.2.2.1 ∧
-        (∃ n dv, st.2.2.2.2.1 = {ps0 with next_dec := n, decided := dv}) ∧ st.2.2.2.2.2.2.1.val ≤ last.val ∧
-        ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < st.2.2.2.2.2.2.1.val) (hc : j' < cases.val.length),
+        (∃ n dv, st.2.2.2.2.1 = {ps0 with next_dec := n, decided := dv}) ∧ st.2.2.2.2.2.2.2.val ≤ last.val ∧
+        ∀ vval, denote (absArena A0) V vsym.val = some vval → ∀ j' (hj : j' < st.2.2.2.2.2.2.2.val) (hc : j' < cases.val.length),
           vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
             decide (j' = a.val))
     (fun (r : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
@@ -900,7 +918,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
           vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
             decide (j' = a.val))
     ?_ ?_ _ _ inv h
-  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨n1, t1, ni, nb, nps, nw, nj, nok⟩ inv1 step nok1 nb1 nbd nfin
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wok, wj⟩ ⟨n1, t1, ni, nb, nps, nw, nok, nj⟩ inv1 step nok1 nb1 nbd nfin
     simp only at inv1 nok1 nb1 nbd nfin ⊢
     subst nok1 nb1
     cases wok
@@ -929,7 +947,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
         constructor
         · rintro rfl; rfl
         · intro e; exact UScalar.eq_of_val_eq e
-  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨r1, r2, ri, rb, rps, rw', rok⟩ inv1 step rok1 rb1 rbd rfin
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wok, wj⟩ ⟨r1, r2, ri, rb, rps, rw', rok⟩ inv1 step rok1 rb1 rbd rfin
     simp only at inv1 rok1 rb1 rbd rfin ⊢
     unfold certcheck_mach.path_check.src_switch_loop.body at step
     cases wok
@@ -940,13 +958,7 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     replace step := iteB_t (c := true) rfl step
     by_cases hjl : wj < last
     · replace step := iteP_t hjl step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      repeat (obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step)
       have := Result.ok_injective step; simp at this
     · have e := Result.ok_injective (iteP_f hjl step)
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
@@ -959,13 +971,6 @@ theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
 
 deriving instance DecidableEq for BeamcCore.Opt.ssa.SwitchKind
 
-theorem skne (k : BeamcCore.Opt.ssa.SwitchKind) :
-    core.cmp.PartialEq.ne.trait_default ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind k
-      BeamcCore.Opt.ssa.SwitchKind.Exact = ok (decide (k ≠ .Exact)) := by
-  cases k <;> simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq, read_discriminant,
-    BeamcCore.Opt.ssa.SwitchKind.read_discriminant]
-
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`src_switch` taking an edge**: an exact switch on a `Term` value, the selector's symbol, the
 loop over cases `< last` accepted, and the edge's arguments symbolised. -/
@@ -975,6 +980,7 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {dflt : BeamcCore.Opt.ssa.BlockId}
     {dargs : Slice BeamcCore.Opt.ssa.ValId} {arm : Std.U32} {w w' : Std.U64}
     {tb : BeamcCore.Opt.ssa.BlockId} {ea : alloc.vec.Vec Std.U32}
+    (hk : kind = .Exact)
     (h : certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
       ok (.Edge tb ea, ar', ps', w')) :
     kind = .Exact ∧ hasType f val .Term = true ∧
@@ -984,20 +990,16 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
       certcheck_mach.path_check.src_val ar f ps val = ok (vsym, arv) ∧ arv.overflow = false ∧
       vsym ≠ ssa_sym.sym.NONE ∧
       last.val = (if a.val < cases.val.length then a.val + 1 else cases.val.length) ∧
-      certcheck_mach.path_check.src_switch_loop arv.nodes arv.table arv.fresh arv.overflow px ps cases w a
-        vsym last 0#usize true = ok (v1, v2, i, false, ps1, w1, true) ∧
+      certcheck_mach.path_check.src_switch_loop arv.nodes arv.table arv.fresh arv.overflow px ps cases w false a
+        vsym true last 0#usize = ok (v1, v2, i, false, ps1, w1, true) ∧
       ((∃ hlt : a.val < cases.val.length, tb = (cases.val[a.val]'hlt).target ∧
           targs = alloc.vec.Vec.deref (cases.val[a.val]'hlt).args) ∨
         (cases.val.length ≤ a.val ∧ tb = dflt ∧ targs = dargs)) ∧
       certcheck_mach.path_check.syms ⟨v1, v2, i, false⟩ f ps1 targs = ok (ea, ar') ∧
       ar'.overflow = false ∧ certcheck_mach.path_check.has_none ea.deref = ok false ∧ ps' = ps1 := by
   unfold certcheck_mach.path_check.src_switch at h
-  rw [skne] at h
+  subst hk
   simp only [Std.bind_ok] at h
-  by_cases hk : kind = .Exact
-  swap
-  · have e := Result.ok_injective (iteB_t (by simp [hk]) h); simp at e
-  replace h := iteB_f (by simp [hk]) h
   bindv h as vi with hvi
   bad_ifp vi >= alloc.vec.Vec.len f.val_types as cv in h
   bindv h as vt with hvt
@@ -1013,13 +1015,18 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
     unfold hasType valType
     rw [← viv, List.getElem?_eq_getElem vlt]
     simpa using hvtT
-  refine ⟨hk, hty, ?_⟩
+  refine ⟨rfl, hty, ?_⟩
   bindv h as a with ha
   have av := cast_usize_val ha
   bad_ifp a > Slice.len cases as c2 in h
   bindv h as ⟨vsym, arv⟩ with hsv
   bad_if arv.overflow as c3 in h
   bad_ifp vsym = ssa_sym.sym.NONE as c4 in h
+  bindv h as ⟨tok, arT, psT, wT⟩ with hit
+  have eT := Result.ok_injective (iteB_f rfl (by unfold certcheck_mach.path_check.switch_is_tuple at hit; exact hit))
+  simp only [Prod.mk.injEq] at eT
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := eT
+  replace h := iteB_f c3 h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i1, b2, ps1, w1, ok1⟩ with hlp
   bad_if b2 as c5 in h
@@ -1101,6 +1108,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {dflt : BeamcCore.Opt.ssa.BlockId}
     {dargs : Slice BeamcCore.Opt.ssa.ValId} {arm : Std.U32} {w w' : Std.U64}
     {tb : BeamcCore.Opt.ssa.BlockId} {ea : alloc.vec.Vec Std.U32}
+    (hk : kind = .Exact)
     (h : certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
       ok (.Edge tb ea, ar', ps', w'))
     (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
@@ -1133,7 +1141,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
           (absArena ar1).WF ∧ absArena arv <+: absArena ar1 ∧ ar1.overflow = false ∧
           certcheck_mach.path_check.syms ar1 f ps' targs = ok (ea, ar') := by
   obtain ⟨-, hty, a, vsym, arv, last, v1, v2, i1, ps1, w1, targs, av, alen, hsv, novv, vne, hlast, hlp,
-    htg, hea, -, -, rfl⟩ := src_switch_edge h
+    htg, hea, -, -, rfl⟩ := src_switch_edge hk h
   -- `syms`: the loop's arena grows to `ar'`
   have gS : SGrow f ⟨v1, v2, i1, false⟩ ar' := by
     unfold certcheck_mach.path_check.syms at hea
