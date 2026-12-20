@@ -1966,7 +1966,8 @@ theorem loadsImage_live :
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
-    linkData := NativeModel.LinkData.of_eq fun _ => rfl }
+    linkData := NativeModel.LinkData.of_eq fun _ => rfl
+    litLoaded := fun _ h => by cases h }
 
 /-- **The row domain is not degenerate on the witness** (`THUNK-RETURN-ROWPRE`, Fable P2 of #1873):
 every `MachEv` call state that enters `liveState` (the `ApplyMfaPacked` call of `module_info/0`,

@@ -98,7 +98,7 @@ pub(super) fn check(snap: &LitSnapshot, view: &CompiledProgram, outside: &[alloc
 /// `beamc_pure_literals` (`.rodata`) and the area header (`.relro`) exist once; for a packed
 /// area `beamc_literal_storage` exists once at the start of `.bss` and spans it, else not at
 /// all; none of these names is a `.text` symbol.
-fn area_symbols(view: &CompiledProgram) -> Result<(), CompileError> {
+pub(super) fn area_symbols(view: &CompiledProgram) -> Result<(), CompileError> {
     let mut pure = 0usize;
     let mut hdr = 0usize;
     let mut storage = 0usize;
@@ -284,7 +284,7 @@ fn literal_or_area(name: &str) -> bool {
 
 /// A referenced literal symbol is one the object defines (area symbols: `area_symbols`).
 /// The literal names core's `.text` relocations carry (`snapshot`'s `refs`).
-fn image_refs(img: &CompiledProgram) -> Vec<alloc::string::String> {
+pub(super) fn image_refs(img: &CompiledProgram) -> Vec<alloc::string::String> {
     let mut refs: Vec<alloc::string::String> = Vec::new();
     let mut k = 0;
     while k < img.relocs.len() {
@@ -299,7 +299,7 @@ fn image_refs(img: &CompiledProgram) -> Vec<alloc::string::String> {
 /// Every literal name a relocation of core's code carries is the name of a symbol the object
 /// defines (the driver prunes only literal symbols no relocation names), compared byte for byte.
 /// `at[n]` is one plus the index of the object's symbol with literal number `n` (`n < bound`).
-fn refs_defined(view: &CompiledProgram, refs: &[alloc::string::String], bound: usize) -> Result<(), CompileError> {
+pub(super) fn refs_defined(view: &CompiledProgram, refs: &[alloc::string::String], bound: usize) -> Result<(), CompileError> {
     let mut at: Vec<usize> = Vec::new();
     at.resize(bound, 0);
     let mut i = 0;

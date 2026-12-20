@@ -455,6 +455,18 @@ fn has_prefix(b: &[u8]) -> bool {
     ok
 }
 
+/// The export table's header (`beamc_export_table`, its `extra` word at `+4..+8`) ends at or before
+/// the literal area: `finish_checked` links the reflection table after this check by rewriting that
+/// word and appending to `.rodata` (`module_reflection::link_reflection`), so the final image's
+/// literal areas are the bytes checked here. The encoder lays the literal area out after the atom
+/// and export tables, so no real image is refused.
+fn export_header_before(out: &CompiledProgram, pure: u32) -> bool {
+    match super::export_table_offset(out) {
+        Some(eo) => eo <= pure as usize && pure as usize - eo >= 8,
+        None => true,
+    }
+}
+
 /// The name the encoder gives literal `l` (`sym_ref_name`, the name its relocations carry) is a
 /// literal symbol name that `literal_index` reads back as `l`.
 fn names_literal(prog: &PhysMachProgram, l: u32) -> bool {
@@ -503,7 +515,7 @@ pub(super) fn check(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(),
         Some(pi) => out.symbols[pi].offset,
         None => return Err(verr("missing literal area")),
     };
-    let mut ok = true;
+    let mut ok = export_header_before(out, pure);
     let mut i = 0;
     while i < out.symbols.len() && ok {
         ok = bind_symbol(lits, out, &mut c, &mut seen, i, pure);
@@ -542,6 +554,13 @@ pub(super) fn check(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(),
     if !ok {
         return Err(verr("literal object or symbol differs"));
     }
+    // Every literal name the code's relocations carry is a symbol of the image itself (the same
+    // check `objlits` makes on the written object; the certified image's own symbols then name
+    // every literal the code materialises, `litSees_of_run`).
+    super::objlits::refs_defined(out, &super::objlits::image_refs(out), n)?;
+    // The area symbols exist once, as `objlits` requires of the written object (the certified
+    // entry's snapshot of the image requires it too).
+    super::objlits::area_symbols(out)?;
     check_prims(prog, out)?;
     check_data_symbols(out)
 }

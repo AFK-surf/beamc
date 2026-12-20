@@ -11268,6 +11268,38 @@ def encode.verify.lits.has_prefix (b : Slice Std.U8) : Result Bool := do
   let i1 := Slice.len p
   encode.verify.lits.has_prefix_loop b p (i >= i1) 0#usize
 
+/-- [beamc_core::encode::verify::export_table_offset]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.export_table_offset
+  (out : encode.CompiledProgram) : Result (Option Std.Usize) := do
+  let i ← encode.verify.next_symbol out 0#usize beamc_core.abi.SYM_EXPORT_TABLE
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let i2 ← lift (UScalar.cast .Usize ds.offset)
+    ok (some i2)
+  else ok none
+
+/-- [beamc_core::encode::verify::lits::export_header_before]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.export_header_before
+  (out : encode.CompiledProgram) (pure : Std.U32) : Result Bool := do
+  let o ← encode.verify.export_table_offset out
+  match o with
+  | none => ok true
+  | some eo =>
+    let i ← lift (UScalar.cast .Usize pure)
+    if eo <= i
+    then
+      let i1 ← lift (UScalar.cast .Usize pure)
+      let i2 ← i1 - eo
+      ok (i2 >= 8#usize)
+    else ok false
+
 /-- [beamc_core::encode::verify::lits::literal_index]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 @[rust_loop_body]
@@ -11347,6 +11379,426 @@ def encode.verify.lits.names_literal
   match o with
   | none => ok false
   | some m => ok (m = l)
+
+/-- [beamc_core::encode::verify::objlits::ref_defined]:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+def encode.verify.objlits.ref_defined
+  (view : encode.CompiledProgram) («at» : Slice Std.Usize)
+  («name» : String) :
+  Result Bool
+  := do
+  let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref «name»
+  let o ← encode.verify.lits.literal_index s
+  match o with
+  | none => ok false
+  | some n =>
+    let li ← lift (UScalar.cast .Usize n)
+    let i := Slice.len «at»
+    if li < i
+    then
+      let i1 ← Slice.index_usize «at» li
+      if i1 != 0#usize
+      then
+        let i2 ← i1 - 1#usize
+        let ds ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            encode.DefinedSymbol) view.symbols i2
+        alloc.string.String.Insts.CoreCmpPartialEqString.eq ds.name «name»
+      else ok false
+    else ok false
+
+/-- [beamc_core::encode::verify::objlits::refs_defined]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop_body]
+def encode.verify.objlits.refs_defined_loop0.body
+  (view : encode.CompiledProgram) (bound : Std.Usize)
+  («at» : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (Target ×
+    (alloc.vec.Vec String) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
+    encode.Relocation) × (alloc.vec.Vec encode.CompiledFunc) × (alloc.vec.Vec
+    Std.U8) × (alloc.vec.Vec Std.U8) × Std.U32 × (alloc.vec.Vec
+    encode.Relocation) × (alloc.vec.Vec encode.DefinedSymbol) ×
+    (alloc.vec.Vec beamc_core.abi.StackMapEntry) × (alloc.vec.Vec beamc_core.abi.PclnEntry) ×
+    (alloc.vec.Vec String) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
+    (Std.U32 × Bool))) × (alloc.vec.Vec Std.Usize)))
+  := do
+  let i1 := alloc.vec.Vec.len view.symbols
+  if i < i1
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) view.symbols i
+    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref ds.name
+    let o ← encode.verify.lits.literal_index s
+    let at1 ←
+      match o with
+      | none => ok «at»
+      | some n =>
+        do
+        let li ← lift (UScalar.cast .Usize n)
+        if li < bound
+        then
+          let i2 ← i + 1#usize
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) «at» li
+          ok (index_mut_back i2)
+        else ok «at»
+    let i2 ← i + 1#usize
+    ok (cont (at1, i2))
+  else
+    ok (done (view.target, view.atom_table, view.text, view.relocs, view.funcs,
+      view.rodata, view.relro, view.literal_bss_size, view.relro_relocs,
+      view.symbols, view.stack_maps, view.pcln, view.reflection_atoms,
+      view.reds_sites, view.step_addrs, view.safepoint_rets, «at»))
+
+/-- [beamc_core::encode::verify::objlits::refs_defined]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop]
+def encode.verify.objlits.refs_defined_loop0
+  (view : encode.CompiledProgram) (bound : Std.Usize)
+  («at» : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
+  Result (Target × (alloc.vec.Vec String) × (alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.CompiledFunc) ×
+    (alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8) × Std.U32 ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.DefinedSymbol)
+    × (alloc.vec.Vec beamc_core.abi.StackMapEntry) × (alloc.vec.Vec beamc_core.abi.PclnEntry) ×
+    (alloc.vec.Vec String) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
+    (Std.U32 × Bool))) × (alloc.vec.Vec Std.Usize))
+  := do
+  loop
+    (fun (at1, i1) => encode.verify.objlits.refs_defined_loop0.body view bound
+      at1 i1)
+    («at», i)
+
+/-- [beamc_core::encode::verify::objlits::refs_defined]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop_body]
+def encode.verify.objlits.refs_defined_loop1.body
+  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec encode.Relocation)
+  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
+  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
+  (v6 : alloc.vec.Vec encode.Relocation)
+  (v7 : alloc.vec.Vec encode.DefinedSymbol)
+  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (refs : Slice String)
+  («at» : alloc.vec.Vec Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len refs
+  if k < i1
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref «at»
+      let s1 ← Slice.index_usize refs k
+      let ok2 ←
+        encode.verify.objlits.ref_defined
+          {
+            target := t,
+            atom_table := v,
+            text := v1,
+            relocs := v2,
+            funcs := v3,
+            rodata := v4,
+            relro := v5,
+            literal_bss_size := i,
+            relro_relocs := v6,
+            symbols := v7,
+            stack_maps := v8,
+            pcln := v9,
+            reflection_atoms := v10,
+            reds_sites := v11,
+            step_addrs := v12,
+            safepoint_rets := v13
+          } s s1
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::objlits::refs_defined]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop]
+def encode.verify.objlits.refs_defined_loop1
+  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec encode.Relocation)
+  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
+  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
+  (v6 : alloc.vec.Vec encode.Relocation)
+  (v7 : alloc.vec.Vec encode.DefinedSymbol)
+  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (refs : Slice String)
+  («at» : alloc.vec.Vec Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.objlits.refs_defined_loop1.body t v v1 v2
+      v3 v4 v5 i v6 v7 v8 v9 v10 v11 v12 v13 refs «at» ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::objlits::refs_defined]:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+def encode.verify.objlits.refs_defined
+  (view : encode.CompiledProgram) (refs : Slice String) (bound : Std.Usize) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let «at» ←
+    alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Std.Usize)
+      bound 0#usize
+  let (t, v, v1, v2, v3, v4, v5, i, v6, v7, v8, v9, v10, v11, v12, v13, at1)
+    ←
+    encode.verify.objlits.refs_defined_loop0 view bound «at» 0#usize
+  let ok1 ←
+    encode.verify.objlits.refs_defined_loop1 t v v1 v2 v3 v4 v5 i v6 v7 v8 v9
+      v10 v11 v12 v13 refs at1 true 0#usize
+  if ok1
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ←
+      encode.verify.verr (toStr
+        "object: a literal symbol core\'s code names is not defined in the object")
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::objlits::image_refs]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop_body]
+def encode.verify.objlits.image_refs_loop.body
+  (img : encode.CompiledProgram) (refs : alloc.vec.Vec String) (k : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec String) × Std.Usize) (alloc.vec.Vec
+    String))
+  := do
+  let i := alloc.vec.Vec.len img.relocs
+  if k < i
+  then
+    let r ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.Relocation) img.relocs k
+    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref r.symbol
+    let o ← encode.verify.lits.literal_index s
+    let b := core.option.Option.is_some o
+    let refs1 ←
+      if b
+      then
+        do
+        let s1 ← alloc.string.String.Insts.CoreCloneClone.clone r.symbol
+        alloc.vec.Vec.push refs s1
+      else ok refs
+    let k1 ← k + 1#usize
+    ok (cont (refs1, k1))
+  else ok (done refs)
+
+/-- [beamc_core::encode::verify::objlits::image_refs]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop]
+def encode.verify.objlits.image_refs_loop
+  (img : encode.CompiledProgram) (refs : alloc.vec.Vec String) (k : Std.Usize)
+  :
+  Result (alloc.vec.Vec String)
+  := do
+  loop
+    (fun (refs1, k1) => encode.verify.objlits.image_refs_loop.body img refs1
+      k1)
+    (refs, k)
+
+/-- [beamc_core::encode::verify::objlits::image_refs]:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[reducible]
+def encode.verify.objlits.image_refs
+  (img : encode.CompiledProgram) : Result (alloc.vec.Vec String) := do
+  encode.verify.objlits.image_refs_loop img (alloc.vec.Vec.new String) 0#usize
+
+/-- [beamc_core::encode::verify::objlits::STORAGE]
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[global_simps, irreducible]
+def encode.verify.objlits.STORAGE : Str := toStr "beamc_literal_storage"
+
+/-- [beamc_core::encode::verify::objlits::PURE]
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[global_simps, irreducible]
+def encode.verify.objlits.PURE : Str := toStr "beamc_pure_literals"
+
+/-- [beamc_core::encode::verify::objlits::area_symbol_kind]:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+def encode.verify.objlits.area_symbol_kind
+  (s : encode.DefinedSymbol) (bss_size : Std.U32) : Result Std.U8 := do
+  let b ←
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
+      encode.verify.objlits.PURE
+  if b
+  then
+    let b1 ←
+      encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+        encode.SymSection.Rodata
+    if b1
+    then if s.global
+         then ok 4#u8
+         else ok 1#u8
+    else ok 4#u8
+  else
+    let b1 ←
+      alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
+        beamc_core.abi.SYM_LITERALS
+    if b1
+    then
+      let b2 ←
+        encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+          encode.SymSection.Relro
+      if b2
+      then ok 2#u8
+      else ok 4#u8
+    else
+      let b2 ←
+        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
+          encode.verify.objlits.STORAGE
+      if b2
+      then
+        let b3 ←
+          encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+            encode.SymSection.Bss
+        if b3
+        then
+          if s.offset = 0#u32
+          then
+            if s.size = bss_size
+            then if s.global
+                 then ok 4#u8
+                 else ok 3#u8
+            else ok 4#u8
+          else ok 4#u8
+        else ok 4#u8
+      else
+        let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s.name
+        let o ← encode.verify.lits.literal_index s1
+        let b3 := core.option.Option.is_some o
+        if b3
+        then
+          let b4 ←
+            encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+              encode.SymSection.Rodata
+          if b4
+          then ok 0#u8
+          else
+            let b5 ←
+              encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+                encode.SymSection.Bss
+            if b5
+            then ok 0#u8
+            else ok 4#u8
+        else ok 0#u8
+
+/-- [beamc_core::encode::verify::objlits::area_symbols]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop_body]
+def encode.verify.objlits.area_symbols_loop.body
+  (view : encode.CompiledProgram) (pure : Std.Usize) (hdr : Std.Usize)
+  (storage : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize × Std.Usize × Bool ×
+    Std.Usize) (Std.U32 × Std.Usize × Std.Usize × Std.Usize × Bool))
+  := do
+  let i1 := alloc.vec.Vec.len view.symbols
+  if i < i1
+  then
+    if ok1
+    then
+      let ds ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.DefinedSymbol) view.symbols i
+      let k ← encode.verify.objlits.area_symbol_kind ds view.literal_bss_size
+      let (pure1, hdr1, storage1, ok2) ←
+        if k = 1#u8
+        then do
+             let pure2 ← pure + 1#usize
+             ok (pure2, hdr, storage, ok1)
+        else
+          do
+          let (i2, i3, b) ←
+            if k = 2#u8
+            then do
+                 let hdr2 ← hdr + 1#usize
+                 ok (hdr2, storage, ok1)
+            else
+              do
+              let (i4, b1) ←
+                if k = 3#u8
+                then do
+                     let storage2 ← storage + 1#usize
+                     ok (storage2, ok1)
+                else
+                  do
+                  let b2 ← if k = 4#u8
+                             then ok false
+                             else ok ok1
+                  ok (storage, b2)
+              ok (hdr, i4, b1)
+          ok (pure, i2, i3, b)
+      let i2 ← i + 1#usize
+      ok (cont (pure1, hdr1, storage1, ok2, i2))
+    else ok (done (view.literal_bss_size, pure, hdr, storage, ok1))
+  else ok (done (view.literal_bss_size, pure, hdr, storage, ok1))
+
+/-- [beamc_core::encode::verify::objlits::area_symbols]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+@[rust_loop]
+def encode.verify.objlits.area_symbols_loop
+  (view : encode.CompiledProgram) (pure : Std.Usize) (hdr : Std.Usize)
+  (storage : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (Std.U32 × Std.Usize × Std.Usize × Std.Usize × Bool)
+  := do
+  loop
+    (fun (pure1, hdr1, storage1, ok2, i1) =>
+      encode.verify.objlits.area_symbols_loop.body view pure1 hdr1 storage1 ok2
+      i1)
+    (pure, hdr, storage, ok1, i)
+
+/-- [beamc_core::encode::verify::objlits::area_symbols]:
+    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
+def encode.verify.objlits.area_symbols
+  (view : encode.CompiledProgram) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let (i, pure, hdr, storage, ok1) ←
+    encode.verify.objlits.area_symbols_loop view 0#usize 0#usize 0#usize true
+      0#usize
+  let want_storage ← if i = 0#u32
+                       then ok 0#usize
+                       else ok 1#usize
+  if ok1
+  then
+    if pure = 1#usize
+    then
+      if hdr = 1#usize
+      then
+        if storage = want_storage
+        then ok (core.result.Result.Ok ())
+        else
+          let ce ←
+            encode.verify.verr (toStr
+              "object: literal area symbols missing, repeated or misplaced")
+          ok (core.result.Result.Err ce)
+      else
+        let ce ←
+          encode.verify.verr (toStr
+            "object: literal area symbols missing, repeated or misplaced")
+        ok (core.result.Result.Err ce)
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "object: literal area symbols missing, repeated or misplaced")
+      ok (core.result.Result.Err ce)
+  else
+    let ce ←
+      encode.verify.verr (toStr
+        "object: literal area symbols missing, repeated or misplaced")
+    ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::lits::is_table]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -13090,36 +13542,53 @@ def encode.verify.lits.check
       let ds ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           encode.DefinedSymbol) out.symbols pi
-      let (c, seen1, ok1) ←
+      let ok1 ← encode.verify.lits.export_header_before out ds.offset
+      let (c, seen1, ok2) ←
         encode.verify.lits.check_loop0 out.target out.atom_table out.text
           out.relocs out.funcs out.rodata out.relro out.literal_bss_size
           out.relro_relocs out.symbols out.stack_maps out.pcln
           out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets
           prog.literals
           { areas := val, place := v, work := (alloc.vec.Vec.new Std.U32) }
-          seen ds.offset true 0#usize
-      let ok2 ←
-        encode.verify.lits.check_loop1 prog.functions prog.literals n seen1 ok1
-          0#usize
+          seen ds.offset ok1 0#usize
       let ok3 ←
+        encode.verify.lits.check_loop1 prog.functions prog.literals n seen1 ok2
+          0#usize
+      let ok4 ←
         encode.verify.lits.check_loop2 prog.atom_table prog.functions
-          prog.exports prog.literals prog.on_load prog.records n ok2 0#usize
-      let (c1, ok4) ←
-        if ok3
+          prog.exports prog.literals prog.on_load prog.records n ok3 0#usize
+      let (c1, ok5) ←
+        if ok4
         then
           do
           let s := alloc.vec.Vec.deref prog.literals
-          let (ok5, c2) ← encode.verify.lits.records s prog out c
-          ok (c2, ok5)
-        else ok (c, ok3)
-      let ok5 ← encode.verify.lits.check_loop3 prog.literals c1 ok4 0#usize
-      if ok5
+          let (ok6, c2) ← encode.verify.lits.records s prog out c
+          ok (c2, ok6)
+        else ok (c, ok4)
+      let ok6 ← encode.verify.lits.check_loop3 prog.literals c1 ok5 0#usize
+      if ok6
       then
-        let r1 ← encode.verify.lits.check_prims prog out
+        let v1 ← encode.verify.objlits.image_refs out
+        let s := alloc.vec.Vec.deref v1
+        let r1 ← encode.verify.objlits.refs_defined out s n
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          encode.verify.lits.check_data_symbols out
+          let r2 ← encode.verify.objlits.area_symbols out
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← encode.verify.lits.check_prims prog out
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              encode.verify.lits.check_data_symbols out
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
@@ -20952,16 +21421,6 @@ def encode.verify.objfile.data_view
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
       encode.verify.objfile.ObjView residual
 
-/-- [beamc_core::encode::verify::objlits::PURE]
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[global_simps, irreducible]
-def encode.verify.objlits.PURE : Str := toStr "beamc_pure_literals"
-
-/-- [beamc_core::encode::verify::objlits::STORAGE]
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[global_simps, irreducible]
-def encode.verify.objlits.STORAGE : Str := toStr "beamc_literal_storage"
-
 /-- [beamc_core::encode::verify::objlits::{impl core::clone::Clone for beamc_core::encode::verify::objlits::LitAt}::clone]:
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs'
     Visibility: public -/
@@ -20991,55 +21450,6 @@ def encode.verify.objlits.LitAt.Insts.CoreCmpPartialEqLitAt.eq
     encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq self.section
       other.section
   else ok false
-
-/-- [beamc_core::encode::verify::objlits::image_refs]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop_body]
-def encode.verify.objlits.image_refs_loop.body
-  (img : encode.CompiledProgram) (refs : alloc.vec.Vec String) (k : Std.Usize)
-  :
-  Result (ControlFlow ((alloc.vec.Vec String) × Std.Usize) (alloc.vec.Vec
-    String))
-  := do
-  let i := alloc.vec.Vec.len img.relocs
-  if k < i
-  then
-    let r ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.Relocation) img.relocs k
-    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref r.symbol
-    let o ← encode.verify.lits.literal_index s
-    let b := core.option.Option.is_some o
-    let refs1 ←
-      if b
-      then
-        do
-        let s1 ← alloc.string.String.Insts.CoreCloneClone.clone r.symbol
-        alloc.vec.Vec.push refs s1
-      else ok refs
-    let k1 ← k + 1#usize
-    ok (cont (refs1, k1))
-  else ok (done refs)
-
-/-- [beamc_core::encode::verify::objlits::image_refs]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop]
-def encode.verify.objlits.image_refs_loop
-  (img : encode.CompiledProgram) (refs : alloc.vec.Vec String) (k : Std.Usize)
-  :
-  Result (alloc.vec.Vec String)
-  := do
-  loop
-    (fun (refs1, k1) => encode.verify.objlits.image_refs_loop.body img refs1
-      k1)
-    (refs, k)
-
-/-- [beamc_core::encode::verify::objlits::image_refs]:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[reducible]
-def encode.verify.objlits.image_refs
-  (img : encode.CompiledProgram) : Result (alloc.vec.Vec String) := do
-  encode.verify.objlits.image_refs_loop img (alloc.vec.Vec.new String) 0#usize
 
 /-- [beamc_core::encode::verify::objlits::place_of]:
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
@@ -21283,180 +21693,6 @@ def encode.verify.objlits.header_relocs_ok
     else ok ok2
   else ok ok2
 
-/-- [beamc_core::encode::verify::objlits::area_symbol_kind]:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-def encode.verify.objlits.area_symbol_kind
-  (s : encode.DefinedSymbol) (bss_size : Std.U32) : Result Std.U8 := do
-  let b ←
-    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
-      encode.verify.objlits.PURE
-  if b
-  then
-    let b1 ←
-      encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
-        encode.SymSection.Rodata
-    if b1
-    then if s.global
-         then ok 4#u8
-         else ok 1#u8
-    else ok 4#u8
-  else
-    let b1 ←
-      alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
-        beamc_core.abi.SYM_LITERALS
-    if b1
-    then
-      let b2 ←
-        encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
-          encode.SymSection.Relro
-      if b2
-      then ok 2#u8
-      else ok 4#u8
-    else
-      let b2 ←
-        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
-          encode.verify.objlits.STORAGE
-      if b2
-      then
-        let b3 ←
-          encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
-            encode.SymSection.Bss
-        if b3
-        then
-          if s.offset = 0#u32
-          then
-            if s.size = bss_size
-            then if s.global
-                 then ok 4#u8
-                 else ok 3#u8
-            else ok 4#u8
-          else ok 4#u8
-        else ok 4#u8
-      else
-        let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s.name
-        let o ← encode.verify.lits.literal_index s1
-        let b3 := core.option.Option.is_some o
-        if b3
-        then
-          let b4 ←
-            encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
-              encode.SymSection.Rodata
-          if b4
-          then ok 0#u8
-          else
-            let b5 ←
-              encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
-                encode.SymSection.Bss
-            if b5
-            then ok 0#u8
-            else ok 4#u8
-        else ok 0#u8
-
-/-- [beamc_core::encode::verify::objlits::area_symbols]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop_body]
-def encode.verify.objlits.area_symbols_loop.body
-  (view : encode.CompiledProgram) (pure : Std.Usize) (hdr : Std.Usize)
-  (storage : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize × Std.Usize × Bool ×
-    Std.Usize) (Std.U32 × Std.Usize × Std.Usize × Std.Usize × Bool))
-  := do
-  let i1 := alloc.vec.Vec.len view.symbols
-  if i < i1
-  then
-    if ok1
-    then
-      let ds ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.DefinedSymbol) view.symbols i
-      let k ← encode.verify.objlits.area_symbol_kind ds view.literal_bss_size
-      let (pure1, hdr1, storage1, ok2) ←
-        if k = 1#u8
-        then do
-             let pure2 ← pure + 1#usize
-             ok (pure2, hdr, storage, ok1)
-        else
-          do
-          let (i2, i3, b) ←
-            if k = 2#u8
-            then do
-                 let hdr2 ← hdr + 1#usize
-                 ok (hdr2, storage, ok1)
-            else
-              do
-              let (i4, b1) ←
-                if k = 3#u8
-                then do
-                     let storage2 ← storage + 1#usize
-                     ok (storage2, ok1)
-                else
-                  do
-                  let b2 ← if k = 4#u8
-                             then ok false
-                             else ok ok1
-                  ok (storage, b2)
-              ok (hdr, i4, b1)
-          ok (pure, i2, i3, b)
-      let i2 ← i + 1#usize
-      ok (cont (pure1, hdr1, storage1, ok2, i2))
-    else ok (done (view.literal_bss_size, pure, hdr, storage, ok1))
-  else ok (done (view.literal_bss_size, pure, hdr, storage, ok1))
-
-/-- [beamc_core::encode::verify::objlits::area_symbols]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop]
-def encode.verify.objlits.area_symbols_loop
-  (view : encode.CompiledProgram) (pure : Std.Usize) (hdr : Std.Usize)
-  (storage : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
-  Result (Std.U32 × Std.Usize × Std.Usize × Std.Usize × Bool)
-  := do
-  loop
-    (fun (pure1, hdr1, storage1, ok2, i1) =>
-      encode.verify.objlits.area_symbols_loop.body view pure1 hdr1 storage1 ok2
-      i1)
-    (pure, hdr, storage, ok1, i)
-
-/-- [beamc_core::encode::verify::objlits::area_symbols]:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-def encode.verify.objlits.area_symbols
-  (view : encode.CompiledProgram) :
-  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
-  := do
-  let (i, pure, hdr, storage, ok1) ←
-    encode.verify.objlits.area_symbols_loop view 0#usize 0#usize 0#usize true
-      0#usize
-  let want_storage ← if i = 0#u32
-                       then ok 0#usize
-                       else ok 1#usize
-  if ok1
-  then
-    if pure = 1#usize
-    then
-      if hdr = 1#usize
-      then
-        if storage = want_storage
-        then ok (core.result.Result.Ok ())
-        else
-          let ce ←
-            encode.verify.verr (toStr
-              "object: literal area symbols missing, repeated or misplaced")
-          ok (core.result.Result.Err ce)
-      else
-        let ce ←
-          encode.verify.verr (toStr
-            "object: literal area symbols missing, repeated or misplaced")
-        ok (core.result.Result.Err ce)
-    else
-      let ce ←
-        encode.verify.verr (toStr
-          "object: literal area symbols missing, repeated or misplaced")
-      ok (core.result.Result.Err ce)
-  else
-    let ce ←
-      encode.verify.verr (toStr
-        "object: literal area symbols missing, repeated or misplaced")
-    ok (core.result.Result.Err ce)
-
 /-- [beamc_core::encode::verify::objlits::snapshot]:
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
 def encode.verify.objlits.snapshot
@@ -21505,193 +21741,6 @@ def encode.verify.objlits.snapshot
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       encode.verify.objlits.LitSnapshot (core.convert.FromSame BeamcCore.Opt.CompileError)
       residual
-
-/-- [beamc_core::encode::verify::objlits::ref_defined]:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-def encode.verify.objlits.ref_defined
-  (view : encode.CompiledProgram) («at» : Slice Std.Usize)
-  («name» : String) :
-  Result Bool
-  := do
-  let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref «name»
-  let o ← encode.verify.lits.literal_index s
-  match o with
-  | none => ok false
-  | some n =>
-    let li ← lift (UScalar.cast .Usize n)
-    let i := Slice.len «at»
-    if li < i
-    then
-      let i1 ← Slice.index_usize «at» li
-      if i1 != 0#usize
-      then
-        let i2 ← i1 - 1#usize
-        let ds ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            encode.DefinedSymbol) view.symbols i2
-        alloc.string.String.Insts.CoreCmpPartialEqString.eq ds.name «name»
-      else ok false
-    else ok false
-
-/-- [beamc_core::encode::verify::objlits::refs_defined]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop_body]
-def encode.verify.objlits.refs_defined_loop0.body
-  (view : encode.CompiledProgram) (bound : Std.Usize)
-  («at» : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (Target ×
-    (alloc.vec.Vec String) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
-    encode.Relocation) × (alloc.vec.Vec encode.CompiledFunc) × (alloc.vec.Vec
-    Std.U8) × (alloc.vec.Vec Std.U8) × Std.U32 × (alloc.vec.Vec
-    encode.Relocation) × (alloc.vec.Vec encode.DefinedSymbol) ×
-    (alloc.vec.Vec beamc_core.abi.StackMapEntry) × (alloc.vec.Vec beamc_core.abi.PclnEntry) ×
-    (alloc.vec.Vec String) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
-    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
-    (Std.U32 × Bool))) × (alloc.vec.Vec Std.Usize)))
-  := do
-  let i1 := alloc.vec.Vec.len view.symbols
-  if i < i1
-  then
-    let ds ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.DefinedSymbol) view.symbols i
-    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref ds.name
-    let o ← encode.verify.lits.literal_index s
-    let at1 ←
-      match o with
-      | none => ok «at»
-      | some n =>
-        do
-        let li ← lift (UScalar.cast .Usize n)
-        if li < bound
-        then
-          let i2 ← i + 1#usize
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.Usize) «at» li
-          ok (index_mut_back i2)
-        else ok «at»
-    let i2 ← i + 1#usize
-    ok (cont (at1, i2))
-  else
-    ok (done (view.target, view.atom_table, view.text, view.relocs, view.funcs,
-      view.rodata, view.relro, view.literal_bss_size, view.relro_relocs,
-      view.symbols, view.stack_maps, view.pcln, view.reflection_atoms,
-      view.reds_sites, view.step_addrs, view.safepoint_rets, «at»))
-
-/-- [beamc_core::encode::verify::objlits::refs_defined]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop]
-def encode.verify.objlits.refs_defined_loop0
-  (view : encode.CompiledProgram) (bound : Std.Usize)
-  («at» : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
-  Result (Target × (alloc.vec.Vec String) × (alloc.vec.Vec Std.U8) ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.CompiledFunc) ×
-    (alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8) × Std.U32 ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.DefinedSymbol)
-    × (alloc.vec.Vec beamc_core.abi.StackMapEntry) × (alloc.vec.Vec beamc_core.abi.PclnEntry) ×
-    (alloc.vec.Vec String) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
-    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
-    (Std.U32 × Bool))) × (alloc.vec.Vec Std.Usize))
-  := do
-  loop
-    (fun (at1, i1) => encode.verify.objlits.refs_defined_loop0.body view bound
-      at1 i1)
-    («at», i)
-
-/-- [beamc_core::encode::verify::objlits::refs_defined]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop_body]
-def encode.verify.objlits.refs_defined_loop1.body
-  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec encode.Relocation)
-  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
-  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
-  (v6 : alloc.vec.Vec encode.Relocation)
-  (v7 : alloc.vec.Vec encode.DefinedSymbol)
-  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
-  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (refs : Slice String)
-  («at» : alloc.vec.Vec Std.Usize) (ok1 : Bool) (k : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i1 := Slice.len refs
-  if k < i1
-  then
-    if ok1
-    then
-      let s := alloc.vec.Vec.deref «at»
-      let s1 ← Slice.index_usize refs k
-      let ok2 ←
-        encode.verify.objlits.ref_defined
-          {
-            target := t,
-            atom_table := v,
-            text := v1,
-            relocs := v2,
-            funcs := v3,
-            rodata := v4,
-            relro := v5,
-            literal_bss_size := i,
-            relro_relocs := v6,
-            symbols := v7,
-            stack_maps := v8,
-            pcln := v9,
-            reflection_atoms := v10,
-            reds_sites := v11,
-            step_addrs := v12,
-            safepoint_rets := v13
-          } s s1
-      let k1 ← k + 1#usize
-      ok (cont (ok2, k1))
-    else ok (done ok1)
-  else ok (done ok1)
-
-/-- [beamc_core::encode::verify::objlits::refs_defined]: loop 1:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[rust_loop]
-def encode.verify.objlits.refs_defined_loop1
-  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec encode.Relocation)
-  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
-  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
-  (v6 : alloc.vec.Vec encode.Relocation)
-  (v7 : alloc.vec.Vec encode.DefinedSymbol)
-  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
-  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (refs : Slice String)
-  («at» : alloc.vec.Vec Std.Usize) (ok1 : Bool) (k : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, k1) => encode.verify.objlits.refs_defined_loop1.body t v v1 v2
-      v3 v4 v5 i v6 v7 v8 v9 v10 v11 v12 v13 refs «at» ok2 k1)
-    (ok1, k)
-
-/-- [beamc_core::encode::verify::objlits::refs_defined]:
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-def encode.verify.objlits.refs_defined
-  (view : encode.CompiledProgram) (refs : Slice String) (bound : Std.Usize) :
-  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
-  := do
-  let «at» ←
-    alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Std.Usize)
-      bound 0#usize
-  let (t, v, v1, v2, v3, v4, v5, i, v6, v7, v8, v9, v10, v11, v12, v13, at1)
-    ←
-    encode.verify.objlits.refs_defined_loop0 view bound «at» 0#usize
-  let ok1 ←
-    encode.verify.objlits.refs_defined_loop1 t v v1 v2 v3 v4 v5 i v6 v7 v8 v9
-      v10 v11 v12 v13 refs at1 true 0#usize
-  if ok1
-  then ok (core.result.Result.Ok ())
-  else
-    let ce ←
-      encode.verify.verr (toStr
-        "object: a literal symbol core\'s code names is not defined in the object")
-    ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::objlits::referenced_defined]:
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
@@ -34824,21 +34873,5 @@ def encode.verify.verify_encoded_layout_certified
       encode.verify.verr (toStr
         "certified build: a step outside the certified rules")
     ok (core.result.Result.Err ce)
-
-/-- [beamc_core::encode::verify::export_table_offset]:
-    Source: 'crates/beamc-core/src/encode/verify.rs'
-    Visibility: public -/
-def encode.verify.export_table_offset
-  (out : encode.CompiledProgram) : Result (Option Std.Usize) := do
-  let i ← encode.verify.next_symbol out 0#usize beamc_core.abi.SYM_EXPORT_TABLE
-  let i1 := alloc.vec.Vec.len out.symbols
-  if i < i1
-  then
-    let ds ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.DefinedSymbol) out.symbols i
-    let i2 ← lift (UScalar.cast .Usize ds.offset)
-    ok (some i2)
-  else ok none
 
 end BeamcCore.Verify

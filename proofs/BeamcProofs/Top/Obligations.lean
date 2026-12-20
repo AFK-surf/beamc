@@ -103,6 +103,22 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   lowHop : StageResumable model.runtime external (some st.funIndex) st.optimized
     (loweredProgram st.optimized st.low)
 
+/-- **The object's literal data agrees with the image's** (`DriverAgrees`' literal clause, under
+`META-DRIVER`: the certified driver runs the object literal check on the bytes it writes,
+`objlits::verify_object_literals` after `write_object_with`, fail closed). Either the object's literal
+view and data symbols are the image's (the driver that returns the image, `checkedDriver`), or the
+object's literal view `vo`, whose data symbols the object's are, passed `objlits.check` against the
+image view's snapshot (`LIT-SYMS-POST-GLUE`, #1966 / #1975): the decoded literal areas are the
+image's, every literal symbol the object keeps is at the image's place relative to
+`beamc_pure_literals`, every literal reference resolves inside the object. The driver prunes
+unreferenced literal symbols, so the two symbol sets need not be equal. -/
+def LitAgrees (obj img : Image) : Prop :=
+  (obj.litProg = img.litProg ∧ obj.dataSyms = img.dataSyms) ∨
+  ∃ vo vi snap outside, obj.litProg = some vo ∧ img.litProg = some vi ∧
+    obj.dataSyms = (Image.ofProgram vo).dataSyms ∧
+    BeamcCore.Verify.encode.verify.objlits.snapshot vi = .ok (.Ok snap) ∧
+    BeamcCore.Verify.encode.verify.objlits.check snap vo outside = .ok (.Ok ())
+
 /-- **P-OBJ / driver**: the sections the production driver writes, as loaded, agree with the image
 `compile_program` returns, which the encoder obligations are about. The production `beamc-driver` does not call
 `compile_program`: it runs `pipeline.rs` (parallel per-function stages), the `v3_cache` and
@@ -135,13 +151,14 @@ entries, and so is the local fun signature table (`funs`, `IMAGE-DATA`: the rows
 (`localFuns`, FUNINDEX-OF-IMAGE: `((xentry, num_free, mod_atom), new_index)` of each 28-byte
 `LocalFunEntry`, which `Image.funIndexOf` and so `ProgOfImage.funIndexAt` read) are compared too:
 one more fact the driver is trusted with (`META-DRIVER`, #1823): it leaves those rows as
-`finish_checked` linked them, and the certified object-table check does not decode them. -/
+`finish_checked` linked them, and the certified object-table check does not decode them. The
+literal data agrees as `LitAgrees` says. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
       obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs ∧
-      obj.localFuns = img.localFuns
+      obj.localFuns = img.localFuns ∧ LitAgrees obj img
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a

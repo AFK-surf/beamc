@@ -227,6 +227,11 @@ structure Image where
   object's offsets differ from the image's (`LIT-SYMS-POST-GLUE`, closed by #1966 (`objlits`) with
   #1980 (area symbols in `dataSyms`, (1) proved on the written object)). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
   dataSyms : String → Option (Nat × Nat) := fun _ => none
+  /-- The object's data as the literal checks read it (`IMAGE-DATA`, read-only): the written
+  object's data view (`objfile::data_view`'s `CompiledProgram`), or for the compiled image the image
+  itself (`Image.ofProgram`). What `LitAreaLoaded` and `DriverAgrees`' `LitAgrees` read; nothing
+  in the native semantics reads it. -/
+  litProg : Option BeamcCore.Verify.encode.CompiledProgram := none
 
 /-- The object data symbols `Image.dataSyms` keeps (TCB-LINK's clause LINK-DATA): the literal
 symbols `beamc_lit_n` and the two literal-area symbols `beamc_pure_literals` (`.rodata`) and
@@ -420,7 +425,8 @@ read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
   { Image.ofCompiled (CompiledTables.ofProgram out) with
     funs := programFuns out
-    localFuns := (localFunIndexedRows out).getD [] }
+    localFuns := (localFunIndexedRows out).getD []
+    litProg := some out }
 
 /-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
 `new_index` of the linked local fun row at `g`'s x-entry (`Image.funcs`), as beamrt's

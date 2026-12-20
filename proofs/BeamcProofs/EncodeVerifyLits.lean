@@ -1536,24 +1536,26 @@ theorem bind_symbol_spec {lits : Slice ssa.LitNode} {out : encode.CompiledProgra
     exact ⟨s, hs, l, hl, hi, q, m.2.2.1 _ _ hq', hb⟩
 
 theorem symbols_loop_spec {out : encode.CompiledProgram} {lits : alloc.vec.Vec ssa.LitNode}
-    {pure : Std.U32} {c : LCheck} {seen : alloc.vec.Vec Bool} {r : LCheck × alloc.vec.Vec Bool × Bool}
+    {pure : Std.U32} {ok0 : Bool} {c : LCheck} {seen : alloc.vec.Vec Bool} {r : LCheck × alloc.vec.Vec Bool × Bool}
     (h : encode.verify.lits.check_loop0 out.target out.atom_table out.text out.relocs out.funcs
       out.rodata out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
-      out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets lits c seen pure true
+      out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets lits c seen pure ok0
       0#usize = ok r)
     (s0 : SeenOK out pure c seen.val) :
     KeepsState c r.1 ∧ r.2.1.val.length = seen.val.length ∧
-      (r.2.2 = true → SeenOK out pure r.1 r.2.1.val ∧ AllBound out pure r.1 out.symbols.val.length) := by
+      (r.2.2 = true → ok0 = true ∧ SeenOK out pure r.1 r.2.1.val ∧
+        AllBound out pure r.1 out.symbols.val.length) := by
   unfold encode.verify.lits.check_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (I := fun x : LCheck × alloc.vec.Vec Bool × Bool × Std.Usize => KeepsState c x.1 ∧
       x.2.1.val.length = seen.val.length ∧
-      (x.2.2.1 = true → SeenOK out pure x.1 x.2.1.val ∧ AllBound out pure x.1 x.2.2.2.val))
+      (x.2.2.1 = true → ok0 = true ∧ SeenOK out pure x.1 x.2.1.val ∧ AllBound out pure x.1 x.2.2.2.val))
     (Q := fun y : LCheck × alloc.vec.Vec Bool × Bool => KeepsState c y.1 ∧
       y.2.1.val.length = seen.val.length ∧
-      (y.2.2 = true → SeenOK out pure y.1 y.2.1.val ∧ AllBound out pure y.1 out.symbols.val.length))
-    _ ?_ ?_ (c, seen, true, 0#usize) r
-    ⟨⟨Mono.refl c, id⟩, rfl, fun _ => ⟨s0, fun j hj => by simp at hj⟩⟩ h
+      (y.2.2 = true → ok0 = true ∧ SeenOK out pure y.1 y.2.1.val ∧
+        AllBound out pure y.1 out.symbols.val.length))
+    _ ?_ ?_ (c, seen, ok0, 0#usize) r
+    ⟨⟨Mono.refl c, id⟩, rfl, fun h0 => ⟨h0, s0, fun j hj => by simp at hj⟩⟩ h
   · rintro ⟨c1, sn, o1, k⟩ ⟨c2, sn2, o2, k2⟩ ⟨ks, hl, hI⟩ hb
     try dsimp only at *
     unfold encode.verify.lits.check_loop0.body at hb
@@ -1568,12 +1570,12 @@ theorem symbols_loop_spec {out : encode.CompiledProgram} {lits : alloc.vec.Vec s
     simp only [lift, alloc.vec.Vec.deref_mut] at hd
     cases Result.ok_injective hd
     obtain ⟨ks3, hl3, hs3, hb3⟩ := bind_symbol_spec hbs
-    refine ⟨ks.trans ks3, by rw [← hl]; exact hl3, fun hbt => ⟨hs3 hbt (hI ho1).1, ?_⟩⟩
+    refine ⟨ks.trans ks3, by rw [← hl]; exact hl3, fun hbt => ⟨(hI ho1).1, hs3 hbt (hI ho1).2.1, ?_⟩⟩
     intro j hj s' hs' l hl'
     rw [add1_ok _ _ hk1] at hj
     by_cases e : j = k.val
     · subst e; exact hb3 hbt s' hs' l hl'
-    · exact ((hI ho1).2.mono ks3.1) j (by omega) s' hs' l hl'
+    · exact ((hI ho1).2.2.mono ks3.1) j (by omega) s' hs' l hl'
   · rintro ⟨c1, sn, o1, k⟩ y ⟨ks, hl, hI⟩ hb
     try dsimp only at *
     unfold encode.verify.lits.check_loop0.body at hb
@@ -1587,7 +1589,7 @@ theorem symbols_loop_spec {out : encode.CompiledProgram} {lits : alloc.vec.Vec s
       · cases Result.ok_injective hb; exact ⟨ks, hl, fun h => by simp_all⟩
     · rename_i hlt
       cases Result.ok_injective hb
-      refine ⟨ks, hl, fun ht => ⟨(hI ht).1, fun j hj => (hI ht).2 j ?_⟩⟩
+      refine ⟨ks, hl, fun ht => ⟨(hI ht).1, (hI ht).2.1, fun j hj => (hI ht).2.2 j ?_⟩⟩
       have : out.symbols.val.length ≤ k.val := by simpa [alloc.vec.Vec.len] using hlt
       omega
 
@@ -2089,7 +2091,12 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
           ∃ q, pl l.val = some q ∧ BoundAt s pure q) ∧
       (∀ l : Std.U32, l.val < prog.literals.val.length → NamesLit prog l) ∧
       (∀ f ∈ prog.functions.val, ∀ op ∈ f.ops.val, ∀ r (l : Std.U32),
-          op = .LeaSym r (.Literal l) → l.val < prog.literals.val.length) := by
+          op = .LeaSym r (.Literal l) → l.val < prog.literals.val.length) ∧
+      encode.verify.lits.export_header_before out pure = ok true ∧
+      (∃ refs, encode.verify.objlits.image_refs out = ok refs ∧
+        encode.verify.objlits.refs_defined out (alloc.vec.Vec.deref refs)
+          (alloc.vec.Vec.len prog.literals) = ok (.Ok ())) ∧
+      encode.verify.objlits.area_symbols out = ok (.Ok ()) := by
   unfold encode.verify.lits.check at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨r0, hr0, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cf, hcf, h⟩ := h
@@ -2113,6 +2120,7 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   | some pi =>
   simp only at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ds, hds, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨okH, hH, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨c, seen1, ok1⟩, h0, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok2, h1, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨okN, hN, h⟩ := h
@@ -2123,6 +2131,32 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   · replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
     cases Result.ok_injective h
   rename_i h4
+  have tail : (∃ refs, encode.verify.objlits.image_refs out = ok refs ∧
+        encode.verify.objlits.refs_defined out (alloc.vec.Vec.deref refs)
+          (alloc.vec.Vec.len prog.literals) = ok (.Ok ())) ∧
+      encode.verify.objlits.area_symbols out = ok (.Ok ()) := by
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨refs, hrefs, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨r1, hr1, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cf1, hcf1, h⟩ := h
+    cases r1 with
+    | Err e =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+      cases Result.ok_injective hcf1
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    | Ok u =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+    cases Result.ok_injective hcf1
+    simp only at h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨r2, hr2, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cf2, hcf2, h⟩ := h
+    cases r2 with
+    | Err e =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+      cases Result.ok_injective hcf2
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    | Ok u2 =>
+    cases u; cases u2
+    exact ⟨⟨refs, hrefs, hr1⟩, hr2⟩
   -- the start state: nothing bound, nothing seen
   have vval : v.val = List.replicate prog.literals.val.length encode.verify.lits.NOWHERE := by
     rw [resize_val _ (by rfl) hv]; simp [List.resize, alloc.vec.Vec.len]
@@ -2158,8 +2192,10 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   have hpure : encode.verify.objlits.pure_offset out = ok (.Ok ds.offset) := by
     unfold encode.verify.objlits.pure_offset encode.verify.objlits.PURE
     rw [ho]; simp only [bind_ok]; rw [hds, bind_ok]
+  have hH' : okH = true := ((hs hok1).1)
+  subst hH'
   refine ⟨plOf cF, ds.offset, hpure, fun j q node hq hn => ?_, fun s hsm l hl => ?_, names,
-    fun f hf op hop r l hl => (hlea f hf op hop r l hl).1⟩
+    fun f hf op hop r l hl => (hlea f hf op hop r l hl).1, hH, tail⟩
   · -- every bound literal is queued, and every queued one was checked
     obtain ⟨w, hw, hwj⟩ := gF.1 j q hq
     obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hw
@@ -2167,7 +2203,7 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
       (by rw [hwj]; exact hn)
     rw [hareas] at this
     exact this
-  · obtain ⟨-, allb⟩ := hs hok1
+  · obtain ⟨-, -, allb⟩ := hs hok1
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hsm
     obtain ⟨q, hq, hb⟩ := allb j (List.getElem?_eq_some_iff.mp hj).1 s hj l hl
     exact ⟨q, (m1.trans mF).2.2.1 _ _ hq, hb⟩

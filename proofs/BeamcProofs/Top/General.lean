@@ -75,7 +75,7 @@ noncomputable def checkedDriver (prod : Production) : Production :=
       prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
 
 theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
-  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
 
 theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=
@@ -100,6 +100,36 @@ theorem _root_.BeamcProofs.Top.NativeModel.LinkData.of_eq {St World : Type}
       (obj.dataSyms S).map fun p => model.link.dataBase p.1 + BitVec.ofNat 64 p.2) :
     model.LinkData obj :=
   fun S p hs => by simp [h S, hs]
+
+/-- The final linked address of an object data symbol (on the headline, `model.link.dataAddr`,
+placed by `LoadsImage.linkData` from the headline's `obj`, i.e. after the entry glue). -/
+noncomputable def _root_.BeamcProofs.Top.LitValue.symAddr (link : Frontend.Linkage) (S : String) : Option Nat :=
+  (link.dataAddr S).map (·.toNat)
+
+/-- The loaded value of a decoded word: an immediate as is, a reference as the final address of
+its area's symbol plus its offset (the offset carries the term's tag); `none` if that symbol is
+not linked. -/
+noncomputable def _root_.BeamcProofs.Top.LitValue.litWord (link : Frontend.Linkage) :
+    BeamcCore.Verify.encode.verify.lits.Word → Option Nat
+  | .Imm v => some v.val
+  | .Ref pl => (LitValue.symAddr link (if pl.readonly then "beamc_pure_literals" else "beamc_literal_storage")).map
+      (· + pl.offset.val)
+
+/-- **`LIT-AREA-LOADED`** (META-LOAD's named clause; the trusted half of LIT-VALUE-FROM-VERIFY (1)):
+memory `m` holds the literal areas as the extracted checker decodes them (`decode_areas`), at the
+**final** linked addresses of `beamc_pure_literals` / `beamc_literal_storage` (V5 P1-3),
+references resolved; each area 8-aligned and ending below `2^64` (V5 P1-4: where the loader maps
+it). -/
+def _root_.BeamcProofs.Top.LitValue.LitAreaLoaded (link : Frontend.Linkage)
+    (out : BeamcCore.Verify.encode.CompiledProgram) (m : Mem) : Prop :=
+  ∀ d, BeamcCore.Verify.encode.verify.lits.decode_areas out = .ok (.Ok d) →
+    (d.areas.ro.val ≠ [] → ∃ a, LitValue.symAddr link "beamc_pure_literals" = some a ∧ a % 8 = 0 ∧
+        a + 8 * d.areas.ro.val.length ≤ 2 ^ 64 ∧
+        ∀ i (w : Std.U64), d.areas.ro.val[i]? = some w → m (a + 8 * i) = some (UInt64.ofNat w.val)) ∧
+    (d.areas.storage.val ≠ [] → ∃ a, LitValue.symAddr link "beamc_literal_storage" = some a ∧ a % 8 = 0 ∧
+        a + 8 * d.areas.storage.val.length ≤ 2 ^ 64 ∧
+        ∀ i x, d.areas.storage.val[i]? = some x →
+          ∃ v, LitValue.litWord link x = some v ∧ v < 2 ^ 64 ∧ m (a + 8 * i) = some (UInt64.ofNat v))
 
 /-- **The runtime / loader conventions of the headline**, one named clause: what the native model of
 beamrt loading `obj` is assumed to satisfy, the same for every program. Nothing here is about the
@@ -136,6 +166,10 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to
   `dataAddr S` (`x86LTSR`'s data step). -/
   linkData : model.LinkData obj
+  /-- The loader maps the object's literal areas at the linked addresses of their symbols, as the
+  extracted checker decodes them from the object's literal view (`Image.litProg`), references
+  resolved (`LIT-AREA-LOADED`, META-LOAD's named clause; `litSees_of_run` reads it). -/
+  litLoaded : ∀ v, obj.litProg = some v → LitValue.LitAreaLoaded model.link v literals
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/

@@ -55,6 +55,8 @@ VERDICTS = {
         "C9: 352 bifDirect / 195 applyMfa calls with a non-FullRepr argument or result (hello88)"),
     "LoadsImage.linkData": ("model.LinkData obj", "untested:LINK-DATA-PROBE",
         "#1919 measured the production OTP boot hello image only (0 mismatches); the certified image closes it with twin.sh on twinlit within 12 h of #2012 (reason 69 lifted) on main (lead 12-20 09:53)"),
+    "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "untested:LIT-AREA-LOADED-CERT",
+        "the headline's loader field for TCB row LIT-AREA-LOADED (#2029); twin.sh twinlit on a certified image closes it (lead 12-20: within 12 h after #2012 lands)"),
     "RowSem.yield.1": ("tr = [.evYield]", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.yield.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.raise.1": ("tr = []", "probe:C6", ""),

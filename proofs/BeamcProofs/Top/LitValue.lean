@@ -47,7 +47,9 @@ linked image, after the entry glue). It is said once, of the constant area `prog
 `heapView` reads it where the young generation and `proc.off` do not cover the address
 (`MachEv.lean:621-625`); that the literal areas are not shadowed is the premise `sees`
 (`LIT-AREA-VISIBLE`), which `heapView_sees_literals` gives from `Separated` and `OffSeparated`.
-That the area symbols are the only ones of their names is OPEN `LIT-SYM-UNIQUE`. It sharpens META-LOAD's sentence on the constant area (#1698: beamrt materialises the packed
+That the area symbols are the only ones of their names is checked on the written object
+(`objlits` `area_symbols`) and on the image (`lits::check` runs `area_symbols` too; the literal
+symbols' uniqueness is its `seen` table), closed 12-20 (`LIT-SYM-UNIQUE`). `LitAreaLoaded` sharpens META-LOAD's sentence on the constant area (#1698: beamrt materialises the packed
 stream at program registration, `program/literals.rs` `register` → `materialize` → `restore`)
 and adds trust that sentence did not state (Fable 12-18 14:07, listed in the row): the content
 claim (beamrt's `restore` and the checker's `decode` agree word for word on every accepted
@@ -79,33 +81,8 @@ word `w` represents literal node `n`'s source value in heap view `h`. -/
 def LitWordRepr (h : HeapView) (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) (w : BitVec 64) : Prop :=
   ∀ v, (CoreToFullSsa.literalTable p)[n]? = some (some v) → FullRepr h w v
 
-/-- The final linked address of an object data symbol (on the headline, `model.link.dataAddr`,
-placed by `LoadsImage.linkData` from the headline's `obj`, i.e. after the entry glue). -/
-noncomputable def symAddr (link : Frontend.Linkage) (S : String) : Option Nat :=
-  (link.dataAddr S).map (·.toNat)
-
-/-- The loaded value of a decoded word: an immediate as is, a reference as the final address of
-its area's symbol plus its offset (the offset carries the term's tag); `none` if that symbol is
-not linked. -/
-noncomputable def litWord (link : Frontend.Linkage) : encode.verify.lits.Word → Option Nat
-  | .Imm v => some v.val
-  | .Ref pl => (symAddr link (if pl.readonly then "beamc_pure_literals" else "beamc_literal_storage")).map
-      (· + pl.offset.val)
-
-/-- **`LIT-AREA-LOADED`** (META-LOAD's named clause; the trusted half of LIT-VALUE-FROM-VERIFY (1)):
-memory `m` holds the literal areas as the extracted checker decodes them (`decode_areas`), at the
-**final** linked addresses of `beamc_pure_literals` / `beamc_literal_storage` (V5 P1-3),
-references resolved; each area 8-aligned and ending below `2^64` (V5 P1-4: where the loader maps
-it). -/
-def LitAreaLoaded (link : Frontend.Linkage) (out : encode.CompiledProgram) (m : Mem) : Prop :=
-  ∀ d, encode.verify.lits.decode_areas out = .ok (.Ok d) →
-    (d.areas.ro.val ≠ [] → ∃ a, symAddr link "beamc_pure_literals" = some a ∧ a % 8 = 0 ∧
-        a + 8 * d.areas.ro.val.length ≤ 2 ^ 64 ∧
-        ∀ i (w : Std.U64), d.areas.ro.val[i]? = some w → m (a + 8 * i) = some (UInt64.ofNat w.val)) ∧
-    (d.areas.storage.val ≠ [] → ∃ a, symAddr link "beamc_literal_storage" = some a ∧ a % 8 = 0 ∧
-        a + 8 * d.areas.storage.val.length ≤ 2 ^ 64 ∧
-        ∀ i x, d.areas.storage.val[i]? = some x →
-          ∃ v, litWord link x = some v ∧ v < 2 ^ 64 ∧ m (a + 8 * i) = some (UInt64.ofNat v))
+/-! `symAddr`, `litWord` and `LitAreaLoaded` (the trusted clause, `LoadsImage.litLoaded`) are
+defined in `Top/General.lean`, next to `LoadsImage`. -/
 
 /-! ## The object's data symbols -/
 
@@ -155,65 +132,51 @@ areas loaded that address represents its value.
   loop makes that name read back as `n` (`literal_index`, so a `beamc_lit_` name,
   `literal_index_prefix`), and `objlits`' `refs` makes the written object define a symbol of that
   exact name (`objlits_refs_defined`). -/
-theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
+theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
     {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {obj : Image}
-    {link : Frontend.Linkage} {h : HeapView} {n : Std.U32}
+    {link : Frontend.Linkage} {h : HeapView} {n : Std.U32} {nm : String}
     (lits : prog.literals = p.literals)
     (checked : encode.verify.lits.check prog out = .ok (.Ok ()))
-    {snap : encode.verify.objlits.LitSnapshot} {bytes : Slice Std.U8}
-    {v : encode.verify.objfile.ObjView}
-    (snapd : encode.verify.objlits.snapshot out = .ok (.Ok snap))
-    (viewed : encode.verify.objfile.data_view bytes = .ok (some v))
-    (objChecked : encode.verify.objlits.check snap v.data (alloc.vec.Vec.deref v.outside) = .ok (.Ok ()))
-    (fromObj : obj.dataSyms = (Image.ofProgram v.data).dataSyms)
+    {v : encode.CompiledProgram}
+    (vdec : ∃ dv, encode.verify.lits.decode_areas v = .ok (.Ok dv) ∧
+      ∀ di, encode.verify.lits.decode_areas out = .ok (.Ok di) →
+        dv.areas.ro.val = di.areas.ro.val ∧ dv.areas.storage.val = di.areas.storage.val)
+    (first : ∃ (i : Nat) (s : encode.DefinedSymbol), v.symbols.val[i]? = some s ∧ s.name = nm ∧
+      ∀ j < i, ∀ y, v.symbols.val[j]? = some y → y.name ≠ nm)
+    (place : ∀ s ∈ v.symbols.val, s.name = nm → ∀ pure,
+      encode.verify.objlits.pure_offset out = .ok (.Ok pure) →
+      ∃ pv t a, encode.verify.objlits.pure_offset v = .ok (.Ok pv) ∧ t ∈ out.symbols.val ∧
+        EncodeVerify.ObjLits.litIndexOf t = .ok (some n) ∧
+        encode.verify.objlits.place_of t pure = .ok (some a) ∧
+        encode.verify.objlits.place_of s pv = .ok (some a))
+    (astor : (∀ s ∈ v.symbols.val, beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+      s.section = .Bss ∧ s.offset = 0#u32) ∧
+      (v.literal_bss_size ≠ 0#u32 → ∃ s ∈ v.symbols.val,
+        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val))
+    (fromObj : obj.dataSyms = (Image.ofProgram v).dataSyms)
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
-    {area : Mem} (loaded : LitAreaLoaded link v.data area)
+    {area : Mem} (loaded : LitAreaLoaded link v area)
     (sees : ∀ a x, area a = some x → h.stable a = some x)
     (kinds : LitKindsCovered p n.val)
-    (used : ∃ f ∈ prog.functions.val, ∃ op ∈ f.ops.val, ∃ r, op = .LeaSym r (.Literal n))
-    (referenced : ∃ r ∈ out.relocs.val, r.symbol = symRefName prog (.Literal n)) :
-    ∃ a, link.dataAddr (symRefName prog (.Literal n)) = some a ∧ LitWordRepr h p n.val a := by
-  -- the name the encoder gives `n` reads back as `n` (`check`'s names loop) and is defined in the
-  -- written object (`objlits`' `refs`)
-  obtain ⟨-, -, -, -, -, -, -, names, leas⟩ := EncodeVerify.Lits.check_spec checked
-  have hlt : n.val < prog.literals.val.length := by
-    obtain ⟨f, hf, op, hop, r, hr⟩ := used; exact leas f hf op hop r n hr
-  obtain ⟨nm0, hnm0, hidx⟩ := names n hlt
-  have hsym : symRefName prog (.Literal n) = nm0 := BeamcProofs.Sim.symRefName_eq hnm0
-  have named : EncodeVerify.ObjLits.nameLit (symRefName prog (.Literal n)) = .ok (some n) ∧
-      "beamc_lit_".isPrefixOf (symRefName prog (.Literal n)) = true := by
-    rw [hsym]; exact ⟨hidx, EncodeVerify.Lits.literal_index_prefix hidx⟩
-  have defined : ∃ s ∈ v.data.symbols.val, s.name = symRefName prog (.Literal n) := by
-    obtain ⟨r, hr, hrs⟩ := referenced
-    obtain ⟨s, hs, e⟩ := EncodeVerify.ObjLits.objlits_refs_defined snapd objChecked r hr n
-      (by rw [hrs]; exact named.1)
-    exact ⟨s, hs, e.trans hrs⟩
-  clear used referenced
-  generalize symRefName prog (.Literal n) = nm at named defined ⊢
+    (named : EncodeVerify.ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true) :
+    ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
   -- the checker on the image
-  obtain ⟨areas, hdec, pl, pure, hpure, objs, allb, -, -⟩ := EncodeVerify.Lits.check_spec checked
+  obtain ⟨areas, hdec, pl, pure, hpure, objs, allb, -, -, -⟩ := EncodeVerify.Lits.check_spec checked
   obtain ⟨di, hdi, hdia⟩ := EncodeVerify.LitAreas.decode_areas_of_decode hdec
-  obtain ⟨di', dv, hdi', hdv, hsame, -, -⟩ := EncodeVerify.ObjLits.objlits_areas snapd objChecked
-  have edi : di' = di := by
-    have := Result.ok_injective (hdi'.symm.trans hdi); cases this; rfl
-  subst edi
-  obtain ⟨ero, est⟩ := EncodeVerify.LitAreas.same_areas_eq hsame
+  obtain ⟨dv, hdv, hsame⟩ := vdec
+  obtain ⟨ero, est⟩ := hsame di hdi
   obtain ⟨⟨i0, s0, hfind0, hs0, hsec0⟩, hrob, hstb, hstne⟩ := EncodeVerify.LitAreas.decode_areas_spec hdv
-  obtain ⟨pi, pv, hpi, hpv, places⟩ := EncodeVerify.ObjLits.objlits_places snapd objChecked
-  have epi : pi = pure := by
-    have := Result.ok_injective (hpi.symm.trans hpure); cases this; rfl
-  subst epi
-  -- the object's literal symbol for `n`, and the image's
-  obtain ⟨s, hs, hsname⟩ := defined
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hs
+  -- the object's symbol `nm`, the first of its name, and the image's symbol of `n`
+  obtain ⟨i, s, hi, hsname, before⟩ := first
+  have hs : s ∈ v.symbols.val := List.mem_of_getElem? hi
+  obtain ⟨pv, t, a, hpv, ht, htidx, hpt, hps⟩ := place s hs hsname pure hpure
   have nameIdx : ∀ y : encode.DefinedSymbol, y.name = nm →
       EncodeVerify.ObjLits.litIndexOf y = .ok (some n) := by
     intro y hy
     have := named.1
     unfold EncodeVerify.ObjLits.nameLit at this
     unfold EncodeVerify.ObjLits.litIndexOf; rw [hy]; exact this
-  obtain ⟨-, -, huniq, t, a, ht, htidx, hpt, hps⟩ := places i s n hi (nameIdx s hsname)
   obtain ⟨q, hq, hbnd⟩ := allb t ht n htidx
   have hpt' := EncodeVerify.LitAreas.place_of_spec hpt
   have hps' := EncodeVerify.LitAreas.place_of_spec hps
@@ -267,8 +230,7 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     · intro j hj y hy
       by_contra hpy
       have hpy' : y.name = nm := (by simpa using hpy : _ ∧ _).1
-      have := huniq j y hy (nameIdx y hpy')
-      omega
+      exact before j hj y hy hpy'
   refine ⟨_, linked nm _ dnm, fun val hv => ?_⟩
   -- the node of `n` and its first word: the address is inside its area
   have hlen : n.val < p.literals.val.length := by
@@ -328,8 +290,7 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     have stne : dv.areas.storage.val ≠ [] := by
       intro e
       unfold wordAt at hx0; rw [qro'] at hx0; simp [e] at hx0
-    obtain ⟨sall, sex⟩ := EncodeVerify.LitAreas.area_symbols_storage
-      (EncodeVerify.LitAreas.objlits_area_symbols objChecked)
+    obtain ⟨sall, sex⟩ := astor
     obtain ⟨ss, hss, hssn⟩ := sex (by
       intro e; apply hstne stne; rw [e]; rfl)
     have nmS : ∀ y : encode.DefinedSymbol, y.name = "beamc_literal_storage" →
@@ -340,7 +301,7 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
         unfold encode.verify.objlits.STORAGE; exact EncodeVerify.LitAreas.storage_bytes.symm))
     have dstor : obj.dataSyms "beamc_literal_storage" = some (3, 0) := by
       rw [fromObj, dataSyms_eq]
-      cases hf : v.data.symbols.val.find? (fun s => s.name == "beamc_literal_storage" &&
+      cases hf : v.symbols.val.find? (fun s => s.name == "beamc_literal_storage" &&
           Image.isDataSym "beamc_literal_storage" &&
           (match s.section with | .Text => false | _ => true)) with
       | none =>
