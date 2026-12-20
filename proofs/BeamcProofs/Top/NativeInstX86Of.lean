@@ -54,14 +54,14 @@ structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgra
   /-- Every export is the x-entry of a selected function. -/
   exportsAtEntries : ∀ m f a e, img.entries m f a = some e →
     ∃ g, g < st.mach.functions.val.length ∧ BitVec.ofNat 64 e = BitVec.ofNat 64 (x86XEntryOf out g)
-  frameFits : (instX86 st img out w addrs bootRet literals bifOfKey).prog.FrameFits Arch.x86
+  frameFits : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.FrameFits Arch.x86
 
 /-- **`instX86` is the instance of the run.** -/
 theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (L : InstX86Layout st img out w addrs bootRet literals bifOfKey) :
-    InstanceOf .LinuxX86_64 st img (instX86 st img out w addrs bootRet literals bifOfKey) where
+    InstanceOf .LinuxX86_64 st img (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) where
   arch := rfl
   abi := rfl
   thunkOf := rfl
@@ -72,7 +72,9 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   savedCsrMask := fun _ => rfl
   modAtom := fun _ => rfl
   atomName := fun _ => rfl
+  atomCount := rfl
   stackRoots := fun _ _ => rfl
+  denseTables := fun _ _ => rfl
   consts := fun _ => ⟨rfl, rfl, rfl, rfl⟩
   xretNotEntry := L.xretNotEntry
   xretNe := L.xretNe

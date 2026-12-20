@@ -7,11 +7,13 @@ import BeamcProofs.Top.LiftHopF0PrepareExports
 
 `check_narrow` refuses, fail closed, a module with an instruction outside `registers_narrow`: an X
 register at or beyond `MAX_REG`, an implicit X count beyond `MAX_REG`, a list inside an operand
-list, or a typed register in a `move`. From it:
+list, a typed register in a `move`, or a typed register in a `bs_match`'s command list. From it:
 
 * `CompileSpec.registersNarrow`: every instruction of every compiled module has its operands in
   `LayoutNarrow.XBelow`, its implicit X count at most 1024, and a `move` names no `TypedReg`
   (`srcPlain` / `dstPlain` of `LiftB0Frame.move_register_b0`);
+* `bsMatchUntyped_of_registers` / `placedRegisters_of_narrow`: no `bs_match` of a placed module has a
+  typed register in its command list, so its destinations are plain registers (`BSM-DST-PLAIN`);
 * `xNarrow_of_narrow`: at every frame placement of the real program, `nx ≤ 1024` (`xNarrow`),
   through `LayoutNarrow.placement_nx_le` with the function's arity read from its `func_info`.
 -/
@@ -32,12 +34,18 @@ private theorem vec_lt {α} (k : Usize) (v : alloc.vec.Vec α) :
 private theorem max_reg_val : beamc_core.beam.MAX_REG.val = 1024 := by
   simp [beamc_core.beam.MAX_REG]
 
+/-- An operand list names no typed register (`list_untyped`); any other operand qualifies. -/
+def ListUntyped : beamc_core.beam.BeamArg → Prop
+  | .List items => ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty
+  | _ => True
+
 /-- What `registers_narrow` guarantees of one instruction. -/
 def RegistersNarrow (ins : beamc_core.beam.BeamInstr) : Prop :=
   (∀ a ∈ ins.args.val, XBelow a) ∧
     (∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024) ∧
     (ins.opcode = beamc_core.beam.opcodes.OP_MOVE → ∀ a ∈ ins.args.val, ∀ r isY ty,
-      a ≠ .TypedReg r isY ty)
+      a ≠ .TypedReg r isY ty) ∧
+    (ins.opcode = beamc_core.beam.opcodes.OP_BS_MATCH → ∀ a ∈ ins.args.val, ListUntyped a)
 
 theorem x_item_narrow_true {a : beamc_core.beam.BeamArg}
     (h : BeamcCore.Lift.ssa.program.x_item_narrow a = ok true) : XFlat a := by
@@ -120,6 +128,59 @@ theorem typed_register_false {a : beamc_core.beam.BeamArg}
   subst e
   simp [BeamcCore.Lift.ssa.program.typed_register] at h
 
+/-- `list_untyped` answering `true`. -/
+theorem list_untyped_true {a : beamc_core.beam.BeamArg}
+    (h : BeamcCore.Lift.ssa.program.list_untyped a = ok true) : ListUntyped a := by
+  cases a <;> simp only [BeamcCore.Lift.ssa.program.list_untyped] at h <;> simp only [ListUntyped]
+  case List items =>
+    unfold BeamcCore.Lift.ssa.program.list_untyped_loop at h
+    refine loop_ind _ (fun (z : Bool × Usize) => items.val.length - z.2.val)
+      (fun z => z.1 = true → ∀ j (hj : j < z.2.val) (hl : j < items.val.length), ∀ r isY ty,
+        items.val[j]'hl ≠ .TypedReg r isY ty)
+      (fun y => y = true → ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty) ?_ (true, 0#usize) true
+      (fun _ j hj => absurd hj (by simp)) h rfl
+    rintro ⟨ok1, k⟩ hinv
+    dsimp only at hinv
+    dsimp only
+    simp only [BeamcCore.Lift.ssa.program.list_untyped_loop.body]
+    constructor
+    · intro y hy hyt
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        rw [vec_lt] at hge
+        intro b hb
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
+        exact hinv hyt j (by omega) hj
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        rw [vec_lt] at hlt
+        obtain ⟨ba, hba, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hk1v := add1_ok _ _ hk1
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        refine ⟨fun hok j hj hl => ?_, by dsimp only; omega⟩
+        dsimp only at hok hj
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hok
+        obtain ⟨_, hbav⟩ := vec_index_ok hba
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hj) with hj | rfl
+        · exact hinv hok.1 j hj hl
+        · rw [hok.2] at hb
+          rw [← hbav]
+          exact typed_register_false hb
+      · cases Result.ok_injective hx
+  all_goals trivial
+
 /-- `registers_narrow` answering `true`. -/
 theorem registers_narrow_true {ins : beamc_core.beam.BeamInstr}
     (h : BeamcCore.Lift.ssa.program.registers_narrow ins = ok true) : RegistersNarrow ins := by
@@ -129,24 +190,28 @@ theorem registers_narrow_true {ins : beamc_core.beam.BeamInstr}
   have key := loop_ind _ (fun (z : Bool × Usize) => ins.args.val.length - z.2.val)
     (fun z => z.1 = true → ix0.val ≤ 1024 ∧ ∀ j (hj : j < z.2.val) (hl : j < ins.args.val.length),
       XBelow (ins.args.val[j]'hl) ∧ (ins.opcode = beamc_core.beam.opcodes.OP_MOVE →
-        ∀ r isY ty, ins.args.val[j]'hl ≠ .TypedReg r isY ty))
+        ∀ r isY ty, ins.args.val[j]'hl ≠ .TypedReg r isY ty) ∧
+        (ins.opcode = beamc_core.beam.opcodes.OP_BS_MATCH → ListUntyped (ins.args.val[j]'hl)))
     (fun y => y = true → ix0.val ≤ 1024 ∧ ∀ j (hl : j < ins.args.val.length),
       XBelow (ins.args.val[j]'hl) ∧ (ins.opcode = beamc_core.beam.opcodes.OP_MOVE →
-        ∀ r isY ty, ins.args.val[j]'hl ≠ .TypedReg r isY ty)) ?_
+        ∀ r isY ty, ins.args.val[j]'hl ≠ .TypedReg r isY ty) ∧
+        (ins.opcode = beamc_core.beam.opcodes.OP_BS_MATCH → ListUntyped (ins.args.val[j]'hl))) ?_
     (decide (ix0 ≤ beamc_core.beam.MAX_REG), 0#usize) true
     (fun hd => ⟨by
         have : ix0.val ≤ beamc_core.beam.MAX_REG.val := by simpa using hd
         rw [max_reg_val] at this; exact this,
       fun j hj => absurd hj (by simp)⟩) h rfl
   · obtain ⟨hix, all⟩ := key
-    refine ⟨fun a ha => ?_, fun ix hix' => ?_, fun hop a ha r isY ty => ?_⟩
+    refine ⟨fun a ha => ?_, fun ix hix' => ?_, fun hop a ha r isY ty => ?_, fun hop a ha => ?_⟩
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
       exact (all j hj).1
     · rw [hix0] at hix'
       cases Result.ok_injective hix'
       exact hix
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
-      exact (all j hj).2 hop r isY ty
+      exact (all j hj).2.1 hop r isY ty
+    · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+      exact (all j hj).2.2 hop
   rintro ⟨ok1, k⟩ hinv
   dsimp only at hinv
   dsimp only
@@ -181,29 +246,41 @@ theorem registers_narrow_true {ins : beamc_core.beam.BeamInstr}
       refine ⟨fun hok => ?_, by dsimp only; omega⟩
       dsimp only at hok
       obtain ⟨_, hbav⟩ := vec_index_ok hba
-      -- the step's flags: the old flag, the operand's window and (on a move) its plainness
+      -- the step's flags: the old flag, the operand's window, (on a move) its plainness and (on a
+      -- `bs_match`) its untyped command list
       have step : ok1 = true ∧ b = true ∧ (ins.opcode = beamc_core.beam.opcodes.OP_MOVE →
-          BeamcCore.Lift.ssa.program.typed_register ba = ok false) := by
+          BeamcCore.Lift.ssa.program.typed_register ba = ok false) ∧ (ins.opcode = beamc_core.beam.opcodes.OP_BS_MATCH →
+          BeamcCore.Lift.ssa.program.list_untyped ba = ok true) := by
         split at hok2
         · rename_i hmove
           obtain ⟨b1, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
           cases Result.ok_injective hok2
           simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hok
           cases b1
-          · exact ⟨hok.1.1, hok.1.2, fun _ => hb1⟩
+          · refine ⟨hok.1.1, hok.1.2, fun _ => hb1, fun e => ?_⟩
+            have := hmove.symm.trans e
+            simp [beamc_core.beam.opcodes.OP_MOVE, beamc_core.beam.opcodes.OP_BS_MATCH] at this
           · simp at hok
-        · rename_i hmove
-          cases Result.ok_injective hok2
-          simp only [Bool.and_eq_true] at hok
-          exact ⟨hok.1, hok.2, fun e => absurd e hmove⟩
-      obtain ⟨hok1, hbt, hplain⟩ := step
+        · split at hok2
+          · rename_i hmove hbsm
+            obtain ⟨b1, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            cases Result.ok_injective hok2
+            simp only [Bool.and_eq_true] at hok
+            rw [hok.2] at hb1
+            exact ⟨hok.1.1, hok.1.2, fun e => absurd e hmove, fun _ => hb1⟩
+          · rename_i hmove hbsm
+            cases Result.ok_injective hok2
+            simp only [Bool.and_eq_true] at hok
+            exact ⟨hok.1, hok.2, fun e => absurd e hmove, fun e => absurd e hbsm⟩
+      obtain ⟨hok1, hbt, hplain, huntyped⟩ := step
       obtain ⟨h0, all⟩ := hinv hok1
       refine ⟨h0, fun j hj hl => ?_⟩
       rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hj) with hj | rfl
       · exact all j hj hl
       · rw [hbt] at hb
         rw [← hbav]
-        exact ⟨x_operand_narrow_true hb, fun hop => typed_register_false (hplain hop)⟩
+        exact ⟨x_operand_narrow_true hb, fun hop => typed_register_false (hplain hop),
+          fun hop => list_untyped_true (huntyped hop)⟩
     · cases Result.ok_injective hx
 
 /-- `module_registers_narrow` answering `true`: every instruction of `m` is `RegistersNarrow`. -/
@@ -448,6 +525,32 @@ theorem movePlain_of_narrow {World : Type} {runtime : BeamcProofs.Spec.Runtime W
     ∀ ins ∈ site.lifted.input.m.code.val, ins.opcode = beamc_core.beam.opcodes.OP_MOVE →
       ∀ a ∈ ins.args.val, ∀ r isY ty, a ≠ .TypedReg r isY ty :=
   fun ins hins hop =>
-    (registers_of_narrow narrow _ (LiftHopGeneric.placement_module_mem setting site) ins hins).2.2 hop
+    (registers_of_narrow narrow _ (LiftHopGeneric.placement_module_mem setting site) ins hins).2.2.1 hop
+
+/-- **`BSM-DST-PLAIN` from the register window** (`registers_narrow`'s `bs_match` clause): in a module
+whose instructions are all `RegistersNarrow`, no item of a `bs_match`'s command list is a typed
+register, so neither are its destinations (`integer` / `binary` at +5, `get_tail` at +3;
+`LiftHop.BsMatchDispatch.MatchPiecePlacement.continuing`). It reads only the register clause, not
+`check_narrow`'s opcode allow list (which refuses 182 today). -/
+theorem bsMatchUntyped_of_registers {m : beamc_core.beam.BeamModule}
+    (regs : ∀ ins ∈ m.code.val, RegistersNarrow ins) :
+    ∀ ins ∈ m.code.val, ins.opcode = 182#u16 →
+      ∀ items : alloc.vec.Vec beamc_core.beam.BeamArg, .List items ∈ ins.args.val →
+        ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty :=
+  fun ins hins hop items mem =>
+    (regs ins hins).2.2.2 (by rw [hop]; simp [beamc_core.beam.opcodes.OP_BS_MATCH]) _ mem
+
+/-- **The register window at a placement** (`check_narrow`, `first_wide_register_module`): every
+instruction of the placed module is `RegistersNarrow`. -/
+theorem placedRegisters_of_narrow {World : Type} {runtime : BeamcProofs.Spec.Runtime World}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {real : LiftHopGeneric.RealLift core} {lifted : BeamcProofs.Sim.BeamToSsa.LiftSsaExt.Program}
+    {folded : BeamcProofs.Sim.BeamToSsa.LiftGuard.SourceProgram}
+    {s t : BeamcProofs.Spec.FullMachine.Frame}
+    (setting : LiftHopGeneric.Setting runtime core real lifted folded)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (site : BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement core s t) :
+    ∀ ins ∈ site.lifted.input.m.code.val, RegistersNarrow ins :=
+  registers_of_narrow narrow _ (LiftHopGeneric.placement_module_mem setting site)
 
 end BeamcProofs.Top.NarrowRegisters

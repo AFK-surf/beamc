@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftClosureFaultStop
 import BeamcProofs.Top.TailSiteReturns
@@ -115,6 +116,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
     (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
     LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) := by
   have classes := (closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
+  have reverse := (closureTables runtime core real lifted folded setting allowed tailBif).2.2.2.2.2
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
@@ -130,13 +132,12 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
     have selected : real.tailSites s.frame.point = true := (exact tail tailRun).mpr (by scalar_tac)
     have returns := tail_site_returns setting allowed site clear caught found op tailRun pos
     have forwards : LiftIndirect.forwardingReturn real.canonical
-        { s.frame.point with pc := s.frame.point.pc + 1 } = true := by
-      simp [LiftIndirect.forwardingReturn, returns]
+        { s.frame.point with pc := s.frame.point.pc + 1 } = true := returns
     have isTail : instruction = .tailClosure fnSrc args := by
       rw [image]
       simp [LiftIndirect.foldInstruction, selected, forwards]
     rw [isTail] at fetched
-    exact LiftClosureFaultStop.tail_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes
+    exact LiftClosureFaultStop.tail_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes reverse
       clear targetClear stackClear agree sameModule noNext notStuck
   · -- a kept call row: the source keeps the call
     obtain ⟨⟨tail, tailRun, notPos⟩, dst, fetchedT⟩ := keepRow
@@ -148,7 +149,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
       rw [image]
       simp [LiftIndirect.foldInstruction, selected]
     rw [isKeep] at fetched
-    exact LiftClosureFaultStop.keep_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes
+    exact LiftClosureFaultStop.keep_closure_stop fetched fnRead funRead valuesRead targetRead fetchedT classes reverse
       clear targetClear stackClear agree sameModule noNext notStuck
 
 /-- Where the lifter tail-calls, the source's kept closure call is folded to `tailClosure`. -/
@@ -169,8 +170,8 @@ theorem fold_tail {World : Type} {runtime : Runtime World} {core : ssa.SsaProgra
   have selected : real.tailSites s.point = true :=
     (real.tailExact _ setting.prog s t site tail clear caught ⟨ins, found, opcode16⟩ tailRun).mpr (by scalar_tac)
   have returns := tail_site_returns setting allowed site clear caught found op tailRun pos
-  have forwards : LiftIndirect.forwardingReturn real.canonical { s.point with pc := s.point.pc + 1 } = true := by
-    simp [LiftIndirect.forwardingReturn, returns]
+  have forwards : LiftIndirect.forwardingReturn real.canonical
+        { s.point with pc := s.point.pc + 1 } = true := returns
   simp [LiftIndirect.foldInstruction, selected, forwards]
 
 /-- Where the lifter keeps the call, the source's kept closure call stays. -/
@@ -247,22 +248,25 @@ theorem closure2_const_stop {World : Type} {runtime : Runtime World} {core : ssa
   have behind := LiftClosureFaultStop.closure2_const_target (runtime := runtime) site setting.links
     (pi.inputs.uniqueIds core real) (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site)
     stopAt within found opcode16 args byte constant linked
-    (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-      xRun byte)
+    (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [args]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
     clear caught decoded fnRead valuesRead
   have classes := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
+  have reverse := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.2.2.2
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
-  obtain ⟨exc, fault⟩ := LiftClosureFaultStop.not_fn_faults folded.tables.exports folded.tables.funs values notFn
+  obtain ⟨exc, fault⟩ := LiftClosureFaultStop.not_fn_faults (runtime := runtime) folded.tables.exports folded.tables.funs values notFn
   obtain ⟨u, setup, funOp, operands, pre, funRead, targetRead, tailRow | keepRow⟩ := behind
   · obtain ⟨tail, tailRun, pos, fetchedT⟩ := tailRow
     rw [image, fold_tail setting allowed site clear caught found (.inr op) tailRun pos] at fetched
     exact LiftClosureFaultStop.fault_stop_behind pre
-      (.foldedClosure fetched clear rfl fnRead funRead valuesRead targetRead) fetchedT fault classes
+      (.foldedClosure fetched clear rfl fnRead funRead valuesRead targetRead) fetchedT fault classes reverse
       clear targetClear stackClear agree
   · obtain ⟨⟨tail, tailRun, notPos⟩, dst, fetchedT⟩ := keepRow
     rw [image, fold_keep setting site clear caught found (.inr op) tailRun notPos] at fetched
     exact LiftClosureFaultStop.fault_stop_behind pre
-      (.closure fetched fnRead funRead valuesRead targetRead) fetchedT fault classes
+      (.closure fetched fnRead funRead valuesRead targetRead) fetchedT fault classes reverse
       clear targetClear stackClear agree
 
 set_option maxHeartbeats 1600000 in
@@ -283,7 +287,8 @@ theorem placedStop_callFun : PlacedStop LiftAdmit.specCallFun := by
     (by rw [img]; exact fold_callFun_cases _ _ _ _ _) notStuck
   have target := LiftClosureFaultStop.closure_target site setting.links (pi.inputs.uniqueIds core real)
     (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-    args byte (LiftClosureFaultStop.placement_x_only setting allowed site) clear caught
+    args byte (LiftHopGeneric.placed_call_fun_bank setting allowed site stopAt within found opcode16 args byte)
+    clear caught
     (by simpa [FullBeam.Src.read] using fnRead) valuesRead
   exact closure_call_stop setting allowed tailBif pi.closureTables agree site found (.inl op) clear caught
     stackClear img fetched fnRead valuesRead target noNext notStuck
@@ -313,11 +318,16 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
       · simpa using srcOk.symm
       · simp [Frontend.immediate] at srcOk
     subst srcEq
+    have rBelow : r.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
+        stop stopAt within found (.XReg r) (by simp [args])
     have target := LiftClosureFaultStop.closure2_target site setting.links (pi.inputs.uniqueIds core real)
       (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-      args byte (LiftClosureFaultStop.placement_x_only setting allowed site)
-      (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-        xRun byte)
+      args byte rBelow
+      (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [args]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
       clear caught (by simpa [FullBeam.Src.read] using fnRead) valuesRead
     exact closure_call_stop setting allowed tailBif pi.closureTables agree site found (.inr op) clear caught
       stackClear img fetched fnRead valuesRead target noNext notStuck

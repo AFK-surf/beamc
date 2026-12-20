@@ -1,0 +1,450 @@
+import BeamcProofs.CertCheck.BootAccept
+import BeamcProofs.CertCheck.BootGlue
+import BeamcProofs.CertCheck.CutChecked
+import BeamcProofs.CertCheck.BootRegion
+import BeamcProofs.CertCheck.CutArgLoc
+import BeamcProofs.Opt.Extracted.SinkReads
+
+/-!
+# Rule 12 for one checked function: the boot state enters the entry cut (G7)
+
+`bootAt_cut`: at the boot state `s0` of the compiled function `X.func` (`MachEv.Init`, `BootOk`),
+with the source's run from the initial state safe (`SafeFrom`) and `check_mach_listed` accepting
+`X`'s certificate, the initial states are related by the cut hop's `Checked` instance
+(`cutChecked X …`) at the entry cut (`RelI … (.atCut e)`). The whole-program instance
+(`composeCut`, LV) takes the function `f = s0.func` and applies this to `X_f`.
+
+The entry cut's facts are read off the acceptance (`BootAccept.checkMach_entry`: no invariant
+facts, an entry cut at tgt position `0` and src block `0`, `entry_ok`); `boot_contract` /
+`boot_run` (P3) do the rest. Named premises:
+
+* `FcLink X fc` — the certificate's function record is `X`'s (built with `X_f`; LV).
+* `EntryAbi X` — the entry block's parameters are `X.entry`, distinct; the checker ABI's argument
+  locations are the arch's argument registers; `X.f` has unique definitions; the link's literals
+  are terms.
+* `EntryRegions X sp ctx` (`hrg`) — the entry regions lie in the machine's zones, for environments
+  pinned at the boot SP / `ctx`: P3's `BootRegion.entry_regionFacts` (with the `cut_abi` call-site
+  facts on `stack_lo` / `stack_hi` / `raPush`).
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.Checker.CutBoot
+
+open BeamcCore.CertCheck
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.RouteB.Checker
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.CutChecked
+open BeamcProofs.CertCheck.BootCoh (IsParam)
+open BeamcProofs.CertCheck.BootSrc (bootEs)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
+
+variable {World : Type}
+
+/-- The certificate's record of the function is `X`'s (LV: `X_f` is built from `cert.funcs f`). -/
+structure FcLink (X : CutCtx World) (fc : BeamcProofs.Sim.MachRel.FuncCert) : Prop where
+  fn : fc.fn = X.f
+  entry : fc.entry = X.entry
+  modAtom : fc.modAtom = X.m
+  base : fc.base = X.base
+
+/-- The entry's static facts (named premises). -/
+structure EntryAbi (X : CutCtx World) : Prop where
+  /-- The entry block's parameters are the entry list. -/
+  block0 : ∃ b0, X.f.blocks.val[0]? = some b0 ∧ b0.params.val = X.entry
+  /-- The entry parameters are distinct (`verify_function`). -/
+  nodup : (X.entry.map (fun e : U32 => e.val)).Nodup
+  /-- The checker ABI's argument registers are the arch's. -/
+  argRegs : ∀ (j : Nat) (r : U32), X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) →
+    X.arch.cArgs[j]? = some r.val
+  /-- Every argument location is a register. False for `cut_abi` past `|cArgs|` parameters (its
+  `CtxWord` locations): BOOT-ARGS-CTXWORDS (OPEN, G7), so `bootAt_cut` covers functions with at
+  most `|cArgs|` parameters. -/
+  inRegs : BeamcProofs.CertCheck.BootEntry.ArgsInRegs X.abi
+  /-- Every entry parameter has a register argument location (BOOT-ARGS-CTXWORDS). -/
+  hasLoc : ∀ j : Nat, j < X.entry.length → ∃ r : U32, X.abi.arg_locs.val[j]? = some (.Reg r)
+  /-- Each value has one definition (`verify_function`). -/
+  unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- The link's literals are terms. -/
+  litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
+
+/-- **`hrg`** (P3 `BootRegion.entry_regionFacts`): an entry start state's regions lie in the
+machine's zones, for an environment pinned at the boot SP and `ctx`. -/
+def EntryRegions (X : CutCtx World) (sp ctx : BitVec 64) : Prop :=
+  ∀ (E : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState),
+    E.spEntry = sp → E.ctx = ctx → st.room = 0#i64 → st.tags.val = [] →
+    st.stack_lo = X.abi.stack_lo → st.stack_hi = X.abi.stack_hi →
+    ∃ Zn, BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st
+
+/-- **`EntryRegions` on the real ABI** from P3's `BootRegion.entry_regionFacts_heapReg` (the
+machine's own zones, heap top at the heap register; BOOT-HEAP-TOP): the boot state's `Init`,
+`youngLo ≤ heapReg` (`BootRegion.boot_youngHp` at `bootView`) and the checker ABI's stack window
+(`hlo0` / `hhi`: ENTRY-STACK-WINDOW, the `cut_abi` call site; `hra`: `raPush ≤ 8`). -/
+theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.MachEv.State World}
+    (init : BeamcProofs.Sim.MachEv.Init X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog f s0)
+    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs X.arch.heapReg).toNat)
+    (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
+    (hra : X.arch.raPush ≤ 8) :
+    EntryRegions X (s0.m.regs X.arch.spReg) s0.proc.ctxAddr := by
+  intro E ρ st hsp hctx hroom htags hlo hhi'
+  exact ⟨_, BeamcProofs.CertCheck.BootRegion.entry_regionFacts_heapReg init hyh hsp hctx
+    hroom htags (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra⟩
+
+/-- **`ConstRegs` at the entry** (`boot_run`'s `hcr`): no constant row's definition dominates the
+function's first position, since the only definitions available there are the entry block's
+parameters and a value has one definition. -/
+theorem constRegs_entry {f : BeamcCore.Opt.ssa.SsaFunction}
+    (unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs f)
+    (E : BeamcProofs.SsaSym.Env) (entry : List BeamcCore.Opt.ssa.ValId) (regs : RegFile) :
+    BeamcProofs.SsaSym.Ext.ConstRegs f E entry regs (0, 0) := by
+  intro blk ins v n hblk hins hr hdom
+  exfalso
+  obtain ⟨b, p, hdef, hpd⟩ := hdom
+  -- the definition's site dominates `(0, 0)`: it is `(0, 0)` itself
+  have hsite : (b, BeamcProofs.Opt.Extracted.Sroa.site p) = ((0 : Nat), (0 : Nat)) := by
+    rcases hpd with h | h
+    · exact h
+    · exact (h Relation.ReflTransGen.refl).elim
+  simp only [Prod.mk.injEq] at hsite
+  obtain ⟨rfl, hs⟩ := hsite
+  have hp : p = none := by
+    cases p with
+    | none => rfl
+    | some k => simp [BeamcProofs.Opt.Extracted.Sroa.site] at hs
+  subst hp
+  -- the constant row is a second definition, at an instruction
+  obtain ⟨b', hb'⟩ := List.getElem_of_mem hblk
+  obtain ⟨k, hk⟩ := List.getElem_of_mem hins
+  obtain ⟨hb'l, rfl⟩ := hb'
+  obtain ⟨hkl, rfl⟩ := hk
+  have hdef' : BeamcProofs.Opt.Extracted.SinkLayout.Defines f v b' (some k) :=
+    ⟨_, _, List.getElem?_eq_getElem hb'l, List.getElem?_eq_getElem hkl, BeamcProofs.SsaSym.Ext.recipe_dst_mem hr⟩
+  have := (BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique unique hdef hdef').2
+  cases this
+
+/-- **Rule 12 for one checked function** (`BootOb` at `X_f`). -/
+theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
+    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat}
+    {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (acc : certcheck_mach.path_check.check_mach_listed ar X.f vals X.segs X.cert X.abi =
+      ok (opt_verify.VALID, ar'))
+    {s0 : BeamcProofs.Sim.MachEv.State World} {f : Nat}
+    (hf : f = X.func) (init : BeamcProofs.Sim.MachEv.Init X.arch mabi X.prog f s0)
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbi X)
+    {process : Process World} {args : List FullVal}
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args))
+    (hrg : EntryRegions X (s0.m.regs X.arch.spReg) s0.proc.ctxAddr) :
+    ∃ x, RelI (cutChecked X mabi paths M cutRank Exit) x
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+  obtain ⟨hfacts, e, he, hpc0, hb0e, hkl, hok⟩ :=
+    BeamcProofs.CertCheck.BootAccept.checkMach_entry acc
+  obtain ⟨b0, hb0, hps⟩ := ea.block0
+  have hloc := BeamcProofs.CertCheck.BootEntry.entry_ok_spec hb0 hok
+  rw [hps] at hloc
+  have hk : ∀ (hc : e < X.cert.contracts.val.length),
+      ∀ x ∈ (X.cert.contracts.val[e]).mach_locs.val,
+        BeamcProofs.CertCheck.BootEntry.EntryLocR X.entry X.abi.arg_locs.val x :=
+    fun _ x hx => BeamcProofs.CertCheck.BootEntry.entryLocR_of ea.inRegs hx (hloc x hx)
+  have hfe : ∀ (hi : e < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[e]).facts.val = [] :=
+    fun hi => hfacts e hi
+  have hcb : cutBlock X e = 0 := by
+    simp [cutBlock, List.getElem?_eq_getElem he, hb0e]
+  have hcp : cutPc X e = 0 := by
+    simp [cutPc, List.getElem?_eq_getElem he, hpc0]
+  obtain ⟨hfn, hent, hmod, hbase⟩ := link
+  have nd : (fc.entry.map (fun e : U32 => e.val)).Nodup := by
+    rw [hent]; exact ea.nodup
+  have harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32,
+      X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) := by
+    rw [hent]; exact ea.hasLoc
+  have hP := BeamcProofs.CertCheck.BootGlue.boot_hP (lit := X.link.literal)
+    (names := X.names.names) boot nd ea.argRegs harg
+  have hty := BeamcProofs.CertCheck.BootGlue.boot_hty boot ea.argRegs harg
+  have hw := BeamcProofs.CertCheck.BootGlue.boot_hw (regs := s0.m.regs) nd ea.argRegs
+  rw [hent, hfn] at hP
+  rw [hent, hfn] at hty
+  rw [hent] at hw
+  let pin : EntryPin := ⟨s0.m.regs X.arch.spReg, s0.proc.ctxAddr,
+    BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0⟩
+  refine ⟨.atCut e, ?_⟩
+  show ∃ entryCsr pin, CutContract X entryCsr pin e _ _
+  refine ⟨fun k => s0.m.regs k, pin, ?_⟩
+  refine BeamcProofs.CertCheck.BootContract.boot_contract he hcb
+    ⟨by show fc.modAtom = X.m; exact hmod,
+     by show fc.base = blockPc X.f X.base 0; simp [blockPc, hbase],
+     by rw [init.1, hf],
+     by rw [init.2.1, hcp]⟩ safe (viewLe_refl _) ?_
+  refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin)
+    (w := BeamcProofs.CertCheck.BootGlue.paramW X.entry X.arch.cArgs s0.m.regs)
+    hk hfe hP (fun u j r hj hr => hw u j r hj hr)
+    (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
+    (fun _ _ => rfl) ?_ hcb
+    (constRegs_entry ea.unique _ _ _) hty ea.litTerms
+  intro ar0 work work1 ar1 st env rd lits hsr _
+  obtain ⟨es, -, hlo, hhi⟩ :=
+    BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
+  exact hrg _ _ st rfl rfl es.room es.tags hlo hhi
+
+/-! ## Arguments past the argument registers (BOOT-ARGS-CTXWORDS, step 1: the statements)
+
+`cut_abi` gives argument `j ≥ |cArgs|` the `ctx` x-register word `j - |cArgs|` (`CtxWord`;
+`certcheck_mach.rs` `cut_abi`, `CertCheck.CutArgLoc.cut_abi_arg_locs`, #1934; `argLocsCut_of_cut_abi`). Step 2 proves
+`bootAt_cut` with `ArgLocsCut` in place of `EntryAbi.inRegs` / `hasLoc` and `BootCtxArgs` beside
+`BootOk`; both reduce to today's premises for functions with at most `|cArgs|` parameters
+(`argLocsCut_of_entryAbi`, `bootCtxArgs_of_short`). -/
+
+/-- **The boot facts of the arguments in `ctx` words**: argument `j ≥ |cArgs|` is represented by
+the boot state's `ctx` x-register word `j - |cArgs|`, in the parameter's lane (what `BootOk.argsRepr`
+says of the register arguments). -/
+def BootCtxArgs (arch : BeamcProofs.Sim.MachEv.Arch) (abi : BeamcProofs.Sim.MachEv.Abi)
+    (prog : BeamcProofs.Sim.MachEv.Prog) (s0 : BeamcProofs.Sim.MachEv.State World)
+    (fc : BeamcProofs.Sim.MachRel.FuncCert) (args : List FullVal) : Prop :=
+  ∀ (j : Nat) id v, fc.entry[j]? = some id → arch.cArgs.length ≤ j → args[j]? = some v →
+    ∃ ty, BeamcProofs.SsaSym.TyIs fc.fn id ty ∧
+      BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView arch prog s0) ty
+        (BeamcProofs.Sim.MachEv.ctxWord abi s0 (.xReg (j - arch.cArgs.length))) v
+
+/-- **The checker ABI's argument locations**, `cut_abi`'s: register `cArgs[j]` below `|cArgs|`,
+else the `ctx` word of x register `j - |cArgs|` (`CutArgLoc.argLoc`). -/
+def ArgLocsCut (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) : Prop :=
+  ∀ j, j < X.entry.length → ∃ l, X.abi.arg_locs.val[j]? = some l ∧
+    (j < X.arch.cArgs.length → ∃ r : U32, l = .Reg r ∧ X.arch.cArgs[j]? = some r.val) ∧
+    (X.arch.cArgs.length ≤ j → ∃ u : U32, l = .CtxWord u ∧
+      u.val = mabi.ctxOff (.xReg (j - X.arch.cArgs.length)))
+
+/-- Today's register-only premises are the special case. -/
+theorem argLocsCut_of_entryAbi {X : CutCtx World} (mabi : BeamcProofs.Sim.MachEv.Abi)
+    (ea : EntryAbi X) : ArgLocsCut X mabi := by
+  intro j hj
+  obtain ⟨r, hr⟩ := ea.hasLoc j hj
+  have hc := ea.argRegs j r hr
+  have hjc : j < X.arch.cArgs.length := (List.getElem?_eq_some_iff.mp hc).1
+  exact ⟨_, hr, fun _ => ⟨r, rfl, hc⟩, fun h => absurd h (Nat.not_le.mpr hjc)⟩
+
+/-- A function with at most `|cArgs|` parameters has no `ctx`-word argument. -/
+theorem bootCtxArgs_of_short {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {s0 : BeamcProofs.Sim.MachEv.State World}
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process World} {args : List FullVal}
+    (_boot : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
+    (short : fc.entry.length ≤ arch.cArgs.length) : BootCtxArgs arch abi prog s0 fc args := by
+  intro j id v hid hj hv
+  have : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
+  have : j < fc.entry.length := (List.getElem?_eq_some_iff.mp hid).1
+  omega
+
+/-- **`ArgLocsCut` from `cut_abi`** (`CutArgLoc.cut_abi_arg_locs`, #1934): the checker `Abi` that
+`cut_abi` builds for the function's `nparams` parameters, within `cut_args_fit`, on the real ABI. -/
+theorem argLocsCut_of_cut_abi {X : CutCtx World} {target : BeamcCore.Opt.Target}
+    {names : Slice String} {fs : Std.U32} {nparams : Std.Usize} {mask : Std.U8}
+    (h : certcheck_mach.path_check.cut_abi target names fs nparams mask = ok X.abi)
+    (hn : X.entry.length = nparams.val)
+    (hfit : nparams.val ≤ (CertCheck.CutArgLoc.regArgs target).length + 16)
+    (harch : X.arch.cArgs = CertCheck.CutArgLoc.regArgs target) :
+    ArgLocsCut X BeamcProofs.Sim.F0.AbiWitness.abiReal := by
+  obtain ⟨hlen, hall⟩ := CertCheck.CutArgLoc.cut_abi_arg_locs h hfit
+  intro j hj
+  have hjl : j < X.abi.arg_locs.val.length := by omega
+  have his := hall j hjl
+  refine ⟨_, List.getElem?_eq_getElem hjl, fun hreg => ?_, fun hctx => ?_⟩
+  · rw [harch] at hreg
+    have ha : CertCheck.CutArgLoc.argLoc (CertCheck.CutArgLoc.regArgs target) j =
+        .reg ((CertCheck.CutArgLoc.regArgs target).getD j 0) := by
+      simp [CertCheck.CutArgLoc.argLoc, hreg]
+    rw [ha] at his
+    revert his
+    cases X.abi.arg_locs.val[j] with
+    | Reg u =>
+      intro his
+      refine ⟨u, rfl, ?_⟩
+      rw [harch, List.getElem?_eq_getElem hreg]
+      simp only [CertCheck.CutArgLoc.ArgLoc.Is] at his
+      rw [his]; simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hreg]
+    | _ => intro his; exact his.elim
+  · rw [harch] at hctx
+    rw [CertCheck.CutArgLoc.argLoc_ctx_xReg hctx] at his
+    revert his
+    cases X.abi.arg_locs.val[j] with
+    | CtxWord u =>
+      intro his
+      exact ⟨u, rfl, by rw [harch]; exact his⟩
+    | _ => intro his; exact his.elim
+
+/-! ## Step 2: `bootAt_cut` with `ctx`-word arguments (BOOT-ARGS-CTXWORDS) -/
+
+/-- The entry's static facts with `cut_abi`'s locations (`ArgLocsCut`, registers and `ctx` words)
+in place of `EntryAbi.inRegs` / `hasLoc` / `argRegs`. -/
+structure EntryAbiCtx (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) : Prop where
+  block0 : ∃ b0, X.f.blocks.val[0]? = some b0 ∧ b0.params.val = X.entry
+  nodup : (X.entry.map (fun e : U32 => e.val)).Nodup
+  /-- `cut_abi`'s argument locations (`argLocsCut_of_cut_abi`). -/
+  locs : ArgLocsCut X mabi
+  /-- One location per entry parameter (`cut_abi` builds `nparams` of them). -/
+  locsLen : X.abi.arg_locs.val.length = X.entry.length
+  unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
+
+/-- The word of parameter `u`: its argument register below `|cArgs|`, else its `ctx` word. -/
+def paramWc (entry : List BeamcCore.Opt.ssa.ValId) (cArgs : List Nat) (regs : Nat → BitVec 64)
+    (cw : Nat → BitVec 64) (u : Nat) : BitVec 64 :=
+  match (entry.map (fun e : U32 => e.val)).idxOf? u with
+  | some j => if j < cArgs.length then regs (cArgs.getD j 0) else cw (j - cArgs.length)
+  | none => 0
+
+theorem paramWc_at {entry : List BeamcCore.Opt.ssa.ValId} {cArgs : List Nat}
+    {regs cw : Nat → BitVec 64} (nd : (entry.map (fun e : U32 => e.val)).Nodup) {j : Nat} {u : U32}
+    (hj : entry[j]? = some u) :
+    paramWc entry cArgs regs cw u.val =
+      if j < cArgs.length then regs (cArgs.getD j 0) else cw (j - cArgs.length) := by
+  have hm : (entry.map (fun e : U32 => e.val))[j]? = some u.val := by simp [hj]
+  simp [paramWc, BeamcProofs.CertCheck.BootGlue.idxOf?_nodup nd hm]
+
+/-- `ArgLocsCut` makes every argument location a register or a `ctx` word. -/
+theorem argsInRegsCtx_of {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
+    (ea : EntryAbiCtx X mabi) : BeamcProofs.CertCheck.BootEntry.ArgsInRegsCtx X.abi := by
+  intro l hl
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hl
+  obtain ⟨l', hl', hreg, hctx⟩ := ea.locs j (by rw [← ea.locsLen]; exact hj)
+  rw [List.getElem?_eq_getElem hj] at hl'
+  cases Option.some.inj hl'
+  by_cases hlt : j < X.arch.cArgs.length
+  · obtain ⟨r, hr, -⟩ := hreg hlt; exact .inl ⟨r, hr⟩
+  · obtain ⟨u, hu, -⟩ := hctx (Nat.le_of_not_lt hlt); exact .inr ⟨u, hu⟩
+
+/-- **Rule 12 for one checked function, `ctx`-word arguments included** (BOOT-ARGS-CTXWORDS
+step 2): `bootAt_cut` for any number of parameters within `cut_abi`'s locations, the arguments past
+`|cArgs|` represented by the boot state's `ctx` x-register words (`BootCtxArgs`). -/
+theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
+    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat}
+    {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (acc : certcheck_mach.path_check.check_mach_listed ar X.f vals X.segs X.cert X.abi =
+      ok (opt_verify.VALID, ar'))
+    {s0 : BeamcProofs.Sim.MachEv.State World} {f : Nat}
+    (hf : f = X.func) (init : BeamcProofs.Sim.MachEv.Init X.arch mabi X.prog f s0)
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbiCtx X mabi)
+    {process : Process World} {args : List FullVal}
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (bootCtx : BootCtxArgs X.arch mabi X.prog s0 fc args)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args))
+    (hrg : EntryRegions X (s0.m.regs X.arch.spReg) s0.proc.ctxAddr) :
+    ∃ x, RelI (cutChecked X mabi paths M cutRank Exit) x
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+  obtain ⟨hfacts, e, he, hpc0, hb0e, hkl, hok⟩ :=
+    BeamcProofs.CertCheck.BootAccept.checkMach_entry acc
+  obtain ⟨b0, hb0, hps⟩ := ea.block0
+  have hloc := BeamcProofs.CertCheck.BootEntry.entry_ok_spec hb0 hok
+  rw [hps] at hloc
+  have hk : ∀ (hc : e < X.cert.contracts.val.length),
+      ∀ x ∈ (X.cert.contracts.val[e]).mach_locs.val,
+        BeamcProofs.CertCheck.BootEntry.EntryLocR X.entry X.abi.arg_locs.val x :=
+    fun _ x hx => BeamcProofs.CertCheck.BootEntry.entryLocR_of_regsCtx (argsInRegsCtx_of ea) hx
+      (hloc x hx)
+  have hfe : ∀ (hi : e < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[e]).facts.val = [] :=
+    fun hi => hfacts e hi
+  have hcb : cutBlock X e = 0 := by
+    simp [cutBlock, List.getElem?_eq_getElem he, hb0e]
+  have hcp : cutPc X e = 0 := by
+    simp [cutPc, List.getElem?_eq_getElem he, hpc0]
+  obtain ⟨hfn, hent, hmod, hbase⟩ := link
+  let cw : Nat → BitVec 64 := fun k => BeamcProofs.Sim.MachEv.ctxWord mabi s0 (.xReg k)
+  let w := paramWc X.entry X.arch.cArgs s0.m.regs cw
+  -- the parameters' words and values
+  have hP : ∀ u, IsParam X.entry u → ∃ t x, X.f.val_types.val[u]? = some t ∧
+      (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u = some x ∧
+      BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0) t (w u) x := by
+    rintro u ⟨j, u', hj, rfl⟩
+    have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
+    obtain ⟨v, hv⟩ : ∃ v, args[j]? = some v :=
+      ⟨args[j]'(by rw [boot.count, hent]; exact hjl), List.getElem?_eq_getElem _⟩
+    have hjf : fc.entry[j]? = some u' := by rw [hent]; exact hj
+    have hes : (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u'.val
+        = some v := by
+      rw [BeamcProofs.CertCheck.BootSrc.bootEs_val u', BeamcProofs.CertCheck.BootGlue.slot_at ea.nodup hj]
+      exact hv
+    rw [show w u'.val = _ from paramWc_at ea.nodup hj]
+    by_cases hlt : j < X.arch.cArgs.length
+    · obtain ⟨r, hr⟩ : ∃ r, X.arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hlt⟩
+      obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j u' r v hjf hr hv
+      refine ⟨ty, v, by rw [← hfn]; exact hty, hes, ?_⟩
+      rw [if_pos hlt]
+      have : X.arch.cArgs.getD j 0 = r := by simp [List.getD_eq_getElem?_getD, hr]
+      rw [this]; exact hrep
+    · obtain ⟨ty, hty, hrep⟩ := bootCtx j u' v hjf (Nat.le_of_not_lt hlt) hv
+      refine ⟨ty, v, by rw [← hfn]; exact hty, hes, ?_⟩
+      rw [if_neg hlt]; exact hrep
+  have hty : ∀ (v : BeamcCore.Opt.ssa.ValId) t x, X.f.val_types.val[v.val]? = some t →
+      (fun n => args[n]?) (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x →
+      BeamcProofs.SsaSym.LaneValue t x := by
+    intro v t x ht hx
+    simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.slot] at hx
+    split at hx
+    · rename_i j hj
+      obtain ⟨hjl, hjv, -⟩ := List.idxOf?_eq_some_iff.mp hj
+      have hjf : fc.entry[j]? = some v := by rw [hent, List.getElem?_eq_getElem hjl, hjv]
+      by_cases hlt : j < X.arch.cArgs.length
+      · obtain ⟨r, hr⟩ : ∃ r, X.arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hlt⟩
+        obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j v r x hjf hr hx
+        have e : ty = t := Option.some.inj ((show fc.fn.val_types.val[v.val]? = some ty from hty).symm.trans (by rw [hfn]; exact ht))
+        subst e
+        exact BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep
+      · obtain ⟨ty, hty, hrep⟩ := bootCtx j v x hjf (Nat.le_of_not_lt hlt) hx
+        have e : ty = t := Option.some.inj ((show fc.fn.val_types.val[v.val]? = some ty from hty).symm.trans (by rw [hfn]; exact ht))
+        subst e
+        exact BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep
+    · have hge : args.length ≤ X.entry.length + v.val := by rw [boot.count, hent]; omega
+      simp [List.getElem?_eq_none hge] at hx
+  let pin : EntryPin := ⟨s0.m.regs X.arch.spReg, s0.proc.ctxAddr,
+    BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0⟩
+  -- the register and `ctx`-word locations
+  have hw : ∀ (u : U32) (j : Nat) (r : U32), X.entry[j]? = some u →
+      X.abi.arg_locs.val[j]? = some (.Reg r) → (BeamcProofs.SsaSym.W.Reads.ofState s0.m).reg r.val = w u.val := by
+    intro u j r hj hr
+    have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
+    obtain ⟨l, hl, hreg, hctx⟩ := ea.locs j hjl
+    rw [hr] at hl; cases hl
+    rw [show w u.val = _ from paramWc_at ea.nodup hj]
+    by_cases hlt : j < X.arch.cArgs.length
+    · obtain ⟨r', hr', hc⟩ := hreg hlt
+      cases hr'
+      rw [if_pos hlt]
+      have : X.arch.cArgs.getD j 0 = r.val := by simp [List.getD_eq_getElem?_getD, hc]
+      rw [this]; rfl
+    · obtain ⟨u', hu', -⟩ := hctx (Nat.le_of_not_lt hlt); cases hu'
+  have hwc : ∀ (u : U32) (j : Nat) (off : U32), X.entry[j]? = some u →
+      X.abi.arg_locs.val[j]? = some (.CtxWord off) →
+      (BeamcProofs.SsaSym.W.Reads.ofState s0.m).mem.read64 (pin.ctx + BitVec.ofNat 64 off.val) = w u.val := by
+    intro u j off hj ho
+    have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
+    obtain ⟨l, hl, hreg, hctx⟩ := ea.locs j hjl
+    rw [ho] at hl; cases hl
+    rw [show w u.val = _ from paramWc_at ea.nodup hj]
+    by_cases hlt : j < X.arch.cArgs.length
+    · obtain ⟨r', hr', -⟩ := hreg hlt; cases hr'
+    · obtain ⟨u', hu', hoff⟩ := hctx (Nat.le_of_not_lt hlt)
+      cases hu'
+      rw [if_neg hlt]
+      show s0.m.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 off.val) =
+        BeamcProofs.Sim.MachEv.ctxWord mabi s0 (.xReg (j - X.arch.cArgs.length))
+      unfold BeamcProofs.Sim.MachEv.ctxWord
+      rw [hoff]
+  refine ⟨.atCut e, ?_⟩
+  show ∃ entryCsr pin, CutContract X entryCsr pin e _ _
+  refine ⟨fun k => s0.m.regs k, pin, ?_⟩
+  refine BeamcProofs.CertCheck.BootContract.boot_contract he hcb
+    ⟨by show fc.modAtom = X.m; exact hmod,
+     by show fc.base = blockPc X.f X.base 0; simp [blockPc, hbase],
+     by rw [init.1, hf],
+     by rw [init.2.1, hcp]⟩ safe (viewLe_refl _) ?_
+  refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin) (w := w)
+    hk hfe hP hw hwc (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _) hty ea.litTerms
+  intro ar0 work work1 ar1 st env rd lits hsr _
+  obtain ⟨es, -, hlo, hhi⟩ :=
+    BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
+  exact hrg _ _ st rfl rfl es.room es.tags hlo hhi
+
+end BeamcProofs.RouteB.Checker.CutBoot

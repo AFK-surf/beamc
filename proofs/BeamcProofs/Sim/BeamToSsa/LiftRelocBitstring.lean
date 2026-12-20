@@ -78,17 +78,35 @@ private theorem emit_bit_primitive_relocates {base delta : U32} {input shiftedIn
     exact relocating_state (left := fun s => FnLift.prim0 s op args edge)
       (right := fun s => FnLift.prim0 s op args edge) prim0_relocated (done_step_relocates ())
 
-/-- Whether a size operand is the literal `all` / `undefined` reads only the module's atom
-table: it does not depend on the lift state, and relocation keeps the module. -/
+/-- Whether a size operand is a literal default size reads only the module's atom table (and
+its error, the module's name): it does not depend on the lift state, and relocation keeps the
+module. -/
 private theorem default_size_flag_eq {input shiftedInput : LiftInput} (sameCode : input.m = shiftedInput.m)
-    (state moved : FnLift) (arg : beam.BeamArg) :
-    FnLift.bs_default_size_flag state input arg = FnLift.bs_default_size_flag moved shiftedInput arg := by
-  unfold FnLift.bs_default_size_flag FnLift.atom_name
+    (state moved : FnLift) (arg : beam.BeamArg) (default : Option Str) (index : Usize) :
+    FnLift.bs_default_size_flag state input arg default index =
+      FnLift.bs_default_size_flag moved shiftedInput arg default index := by
+  unfold FnLift.bs_default_size_flag FnLift.atom_name FnLift.err
   rw [sameCode]
+
+private theorem atom_name_eq {input shiftedInput : LiftInput} (sameCode : input.m = shiftedInput.m)
+    (state moved : FnLift) (arg : beam.BeamArg) :
+    FnLift.atom_name state input arg = FnLift.atom_name moved shiftedInput arg := by
+  unfold FnLift.atom_name
+  rw [sameCode]
+
+private theorem default_size_flag_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (default : Option Str) (index : Usize) :
+    RelocatingStep base delta
+      (fun s => checkedStep (FnLift.bs_default_size_flag s input arg default index) s)
+      (fun s => checkedStep (FnLift.bs_default_size_flag s shiftedInput arg default index) s) := by
+  apply relocating_checked
+  intro source shifted _ _ _ run movedRun
+  rw [← default_size_flag_eq sameCode source shifted arg default index, run] at movedRun
+  exact core.result.Result.Ok.inj (Result.ok_injective movedRun).symm
 
 private def bitFieldEnd (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (kind : ssa.BsKind) (unitArg : Option Usize) (flagArg : Usize) (dest : Option Usize)
-    (sizeArg : Option beam.BeamArg) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    (sizeFlag : Option U32) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
     LiftResult Unit := do
   let failure ← Slice.index_usize operands 0#usize
   continueLift (FnLift.fail_edge state input failure index) fun edge ready => do
@@ -100,11 +118,9 @@ private def bitFieldEnd (state : FnLift) (input : LiftInput) (operands : Slice b
         ok (UScalar.cast .U32 unit)
     let flag ← Slice.index_usize operands flagArg
     continueLift (checkedStep (FnLift.bs_flags ready input flag index) ready) fun flags ready => do
-      let flags ← match sizeArg with
+      let flags ← match sizeFlag with
         | none => ok flags
-        | some arg => do
-          let sizeFlag ← FnLift.bs_default_size_flag ready input arg
-          ok (flags ||| sizeFlag)
+        | some sizeFlag => ok (flags ||| sizeFlag)
       let op := if dest.isSome then ssa.PrimOp.BsGet kind unit flags else .BsSkip kind unit flags
       emitBitPrimitive ready input operands dest op args edge index
 
@@ -113,11 +129,11 @@ private theorem bit_field_end_relocates {base delta : U32} {input shiftedInput :
     (sameAtoms : input.atoms = shiftedInput.atoms) (pool : DataPoolRelocation input shiftedInput base)
     (prepared : ∀ state key root, FnLift.lit_root state input key = ok root → root.val < base.val)
     (operands : Slice beam.BeamArg) (kind : ssa.BsKind) (unitArg : Option Usize)
-    (flagArg : Usize) (dest : Option Usize) (sizeArg : Option beam.BeamArg)
+    (flagArg : Usize) (dest : Option Usize) (sizeFlag : Option U32)
     (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
     RelocatingStep base delta
-      (fun s => bitFieldEnd s input operands kind unitArg flagArg dest sizeArg args index)
-      (fun s => bitFieldEnd s shiftedInput operands kind unitArg flagArg dest sizeArg args index) := by
+      (fun s => bitFieldEnd s input operands kind unitArg flagArg dest sizeFlag args index)
+      (fun s => bitFieldEnd s shiftedInput operands kind unitArg flagArg dest sizeFlag args index) := by
   unfold bitFieldEnd
   apply relocating_bind; intro failure
   apply relocating_continue (relocating_fail sameCode failure index); intro edge
@@ -129,26 +145,46 @@ private theorem bit_field_end_relocates {base delta : U32} {input shiftedInput :
   obtain ⟨full, combined, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨movedFull, movedCombined, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
   have fullEq : movedFull = full := by
-    cases sizeArg with
-    | none => exact Result.ok_injective (movedCombined.symm.trans combined)
-    | some arg =>
-      dsimp only at combined movedCombined
-      rw [← default_size_flag_eq sameCode source shifted arg] at movedCombined
-      exact Result.ok_injective (movedCombined.symm.trans combined)
+    cases sizeFlag <;> exact Result.ok_injective (movedCombined.symm.trans combined)
   subst movedFull
   let op := if dest.isSome then ssa.PrimOp.BsGet kind unit full else .BsSkip kind unit full
   exact emit_bit_primitive_relocates operands dest op args edge index paired run movedRun
 
-/-- A fixed-width field: the size operand also sets the default-size flag when it is the
-literal `all` / `undefined` (`lift.rs`, `bs_default_size_flag`). -/
+/-- A fixed-width field once its size operand is read: the default-size flag first (`lift.rs`,
+`bs_default_size_flag`: only `skip_bits2`'s literal `all` sets it, any other literal `all` /
+`undefined` is a compile error), then the context and the size. -/
+private def fixedBitBody (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+    (kind : ssa.BsKind) (get : Bool) (sizeArg : beam.BeamArg) (index : Usize) : LiftResult Unit :=
+  continueLift (checkedStep (FnLift.bs_default_size_flag state input sizeArg
+      (if get then none else some (toStr "all")) index) state) fun sizeFlag ready =>
+    continueLift (readBitOperand ready input operands 1#usize index) fun ctx ready =>
+      continueLift (FnLift.read ready input sizeArg index) fun size ready =>
+        bitFieldEnd ready input operands kind (some (if get then 4#usize else 3#usize))
+          (if get then 5#usize else 4#usize) (if get then some 6#usize else none) (some sizeFlag)
+          (twoValues ctx size) index
+
 private def fixedBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
-    (kind : ssa.BsKind) (get : Bool) (index : Usize) : LiftResult Unit :=
-  continueLift (readBitOperand state input operands 1#usize index) fun ctx ready => do
-    let sizeArg ← Slice.index_usize operands (if get then 3#usize else 2#usize)
-    continueLift (FnLift.read ready input sizeArg index) fun size ready =>
-      bitFieldEnd ready input operands kind (some (if get then 4#usize else 3#usize))
-        (if get then 5#usize else 4#usize) (if get then some 6#usize else none) (some sizeArg)
-        (twoValues ctx size) index
+    (kind : ssa.BsKind) (get : Bool) (index : Usize) : LiftResult Unit := do
+  let sizeArg ← Slice.index_usize operands (if get then 3#usize else 2#usize)
+  fixedBitBody state input operands kind get sizeArg index
+
+private theorem fixed_bit_body_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
+    (sameAtoms : input.atoms = shiftedInput.atoms) (pool : DataPoolRelocation input shiftedInput base)
+    (prepared : ∀ state key root, FnLift.lit_root state input key = ok root → root.val < base.val)
+    (operands : Slice beam.BeamArg) (kind : ssa.BsKind) (get : Bool) (sizeArg : beam.BeamArg)
+    (index : Usize) :
+    RelocatingStep base delta (fun s => fixedBitBody s input operands kind get sizeArg index)
+      (fun s => fixedBitBody s shiftedInput operands kind get sizeArg index) := by
+  unfold fixedBitBody
+  apply relocating_continue (default_size_flag_relocates sameCode sizeArg _ index)
+  intro sizeFlag
+  apply relocating_continue (read_bit_operand_relocates sameContext prepared operands 1#usize index)
+  intro ctx
+  apply relocating_continue (relocating_read sameContext prepared sizeArg index)
+  intro size
+  exact bit_field_end_relocates sameCode sameContext sameAtoms pool prepared operands kind _ _ _
+    (some sizeFlag) (twoValues ctx size) index
 
 private theorem fixed_bit_field_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
@@ -158,13 +194,8 @@ private theorem fixed_bit_field_relocates {base delta : U32} {input shiftedInput
     RelocatingStep base delta (fun s => fixedBitField s input operands kind get index)
       (fun s => fixedBitField s shiftedInput operands kind get index) := by
   unfold fixedBitField
-  apply relocating_continue (read_bit_operand_relocates sameContext prepared operands 1#usize index)
-  intro ctx
   apply relocating_bind; intro sizeArg
-  apply relocating_continue (relocating_read sameContext prepared sizeArg index)
-  intro size
-  exact bit_field_end_relocates sameCode sameContext sameAtoms pool prepared operands kind _ _ _
-    (some sizeArg) (twoValues ctx size) index
+  exact fixed_bit_body_relocates sameCode sameContext sameAtoms pool prepared operands kind get sizeArg index
 
 private theorem bit_test_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
@@ -242,19 +273,17 @@ private theorem binary_all_relocates {base delta : U32} {input shiftedInput : Li
   rw [binary_all_eq] at run movedRun
   exact binary_all_model_relocates sameCode sameContext prepared operands index paired run movedRun
 
-/-- `bs_get_binary2`: the literal size `all` / `undefined` takes the rest of the binary, any
-other size is a fixed-width field. -/
+/-- `bs_get_binary2`: the literal size `all` takes the rest of the binary, any other size is a
+fixed-width field (whose literal `undefined` is a compile error). -/
 private def binaryBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit := do
   let sizeArg ← Slice.index_usize operands 3#usize
-  let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
-  if sizeFlag != 0#u32 then
+  let sizeName ← FnLift.atom_name state input sizeArg
+  let all ← Str.Insts.CoreCmpPartialEqStr.eq sizeName (toStr "all")
+  if all then
     continueLift (FnLift.lift_bs_get_binary_all state input operands index) fun _ done => ok (.Ok (), done)
   else
-    continueLift (readBitOperand state input operands 1#usize index) fun ctx ready =>
-      continueLift (FnLift.read ready input sizeArg index) fun size ready =>
-        bitFieldEnd ready input operands .Binary (some 4#usize) 5#usize (some 6#usize) (some sizeArg)
-          (twoValues ctx size) index
+    fixedBitBody state input operands .Binary true sizeArg index
 
 private theorem binary_bit_field_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
@@ -268,17 +297,17 @@ private theorem binary_bit_field_relocates {base delta : U32} {input shiftedInpu
   unfold binaryBitField at run movedRun
   obtain ⟨sizeArg, sized, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [sized, bind_ok] at movedRun
-  obtain ⟨sizeFlag, flagged, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [← default_size_flag_eq sameCode source shifted sizeArg, flagged, bind_ok] at movedRun
-  by_cases literalAll : (sizeFlag != 0#u32) = true
+  obtain ⟨sizeName, named, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [← atom_name_eq sameCode source shifted sizeArg, named, bind_ok] at movedRun
+  obtain ⟨all, compared, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [compared, bind_ok] at movedRun
+  by_cases literalAll : all = true
   · rw [if_pos literalAll] at run movedRun
     exact relocating_continue (binary_all_relocates sameCode sameContext prepared operands index)
       (fun _ => done_step_relocates ()) paired run movedRun
   · rw [if_neg literalAll] at run movedRun
-    exact relocating_continue (read_bit_operand_relocates sameContext prepared operands 1#usize index)
-      (fun ctx => relocating_continue (relocating_read sameContext prepared sizeArg index)
-        (fun size => bit_field_end_relocates sameCode sameContext sameAtoms pool prepared operands .Binary
-          _ _ _ (some sizeArg) (twoValues ctx size) index)) paired run movedRun
+    exact fixed_bit_body_relocates sameCode sameContext sameAtoms pool prepared operands .Binary true sizeArg
+      index paired run movedRun
 
 private def utfBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (kind : ssa.BsKind) (get : Bool) (index : Usize) : LiftResult Unit :=
@@ -587,7 +616,7 @@ private theorem bitstring_family_eq (kind : BitstringOpcode) (state : FnLift) (i
     try change Std.bind (ok (_ : ssa.BsKind)) _ = _
     simp only [bitstringBody, fixedBsKind, utfBsKind, startBitMatch, startBitOperands, startWithValue,
       getBitPosition, setBitPosition, testBitSize, testBitString, testStringBytes, fixedBitField, utfBitField,
-      binaryBitField,
+      binaryBitField, fixedBitBody,
       readBitOperand, bitFieldEnd, emitBitPrimitive, primitiveWrite, writeResult, writeOperand, finishGuard,
       continueLift, checkedStep, uncurry_apply_pair, oneValue, twoValues, Option.isSome, Bool.false_eq_true, ite_true, ite_false,
       Std.bind_assoc, lift, bind_ok,

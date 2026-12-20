@@ -55,6 +55,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
     cases hp with
     | move => exact .source (.exec _ _ _ _ .move hf)
     | gcSafepoint w => exact .source (.exec _ _ _ _ (.gcSafepoint w) hf)
+    | nilFill n => exact .source (.exec _ _ _ _ (.nilFill n) hf)
   | callLocal spc args mode hm =>
     rcases hm with rfl | rfl
     · exact .source (.callLocal _ _ _ (.inl rfl))
@@ -79,6 +80,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
   | raiseFunctionClause => exact .source .raiseFunctionClause
   | ret r => exact .source (.ret _)
   | callExtTail m f args => exact .source (.callExtTail _ _ _)
+  | data d hd => exact .source (.data d hd)
 
 /-- `SourceImage` form of `image_fetched`. -/
 theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
@@ -87,7 +89,7 @@ theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core
   rw [image]
   exact h.image_fetched _ _ _ _ _
 
-/-- **`fetchShape`**: an admitted kind is one of seven reference shapes. -/
+/-- **`fetchShape`**: an admitted kind is one of seven reference shapes, or a data instruction. -/
 theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ pc, si = .reference (.jump pc)) ∨
     (∃ cls reason trace, si = .reference (.raise cls reason trace)) ∨
@@ -95,7 +97,8 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ op args dsts fail, si = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, si = .reference (.callExt m f args .tail)) ∨
     (∃ target args mode, si = .reference (.callLocal target args mode)) ∨
-    (∃ fn args, si = .reference (.callFun fn args (.keep 0))) := by
+    (∃ fn args, si = .reference (.callFun fn args (.keep 0))) ∨
+    (∃ d, si = .data d ∧ AdmittedDataOp d.op) := by
   cases h with
   | jump pc => exact .inl ⟨_, rfl⟩
   | raiseFunctionClause => exact .inr (.inl ⟨_, _, _, rfl⟩)
@@ -105,12 +108,15 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
   | typeTest t srcs pc => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | callExtTail m f args => exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
   | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
-  | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))
+  | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))
+  | data d hd => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, rfl, hd⟩))))))
 
-/-- An admitted kind is a reference instruction. -/
-theorem reference {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
-    ∃ ins, si = .reference ins := by
-  cases h <;> exact ⟨_, rfl⟩
+/-- An admitted kind is a reference instruction or an admitted data instruction. -/
+theorem reference_or_data {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
+    (∃ ins, si = .reference ins) ∨ ∃ d, si = .data d ∧ AdmittedDataOp d.op := by
+  cases h with
+  | data d hd => exact .inr ⟨d, rfl, hd⟩
+  | _ => exact .inl ⟨_, rfl⟩
 
 end AdmittedSource
 

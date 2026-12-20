@@ -313,10 +313,10 @@ theorem pushW_returnCall (s : State World) (mode : CallMode) (v : FullVal) :
     PushW W (fReturnCall s mode v) := by
   unfold fReturnCall; split <;> exact pushW_of_nil rfl
 
-theorem pushW_invokeExport {runtime : Runtime World} {exports : Exports} {s : State World}
+theorem pushW_invokeResolved {runtime : Runtime World} {exports : Exports} {s : State World}
     {ma fa : Nat} {args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
-    PushW W (fInvokeExport runtime exports s ma fa args mode) := by
-  unfold fInvokeExport
+    PushW W (fInvokeResolved runtime exports s ma fa args mode) := by
+  unfold fInvokeResolved
   split
   · exact pushW_enterCall hw
   · apply pushW_prepend
@@ -325,22 +325,48 @@ theorem pushW_invokeExport {runtime : Runtime World} {exports : Exports} {s : St
     · exact pushW_unwind _ _ _
   · exact pushW_unwind _ _ _
 
+theorem pushW_enterLocalFun {runtime : Runtime World} {funs : FunEntries} {s : State World} {funVal : FullVal}
+    {m index arity : Nat} {captures args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
+    PushW W (fEnterLocalFun runtime funs s funVal m index arity captures args mode) := by
+  unfold fEnterLocalFun
+  split
+  · exact pushW_unwind _ _ _
+  · split
+    · split
+      · exact pushW_enterCall hw
+      · exact pushW_unwind _ _ _
+    · exact pushW_unwind _ _ _
+
+theorem pushW_invokeExport {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s : State World} {ma fa : Nat} {args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
+    PushW W (fInvokeExport runtime exports funs s ma fa args mode) := by
+  unfold fInvokeExport
+  split
+  · split
+    · dsimp only
+      exact pushW_prepend _ (pushW_prepend _ (pushW_invokeResolved hw))
+    · dsimp only
+      exact pushW_prepend _ (pushW_prepend _ (pushW_enterLocalFun hw))
+    · dsimp only
+      exact pushW_prepend _ (pushW_prepend _ (pushW_unwind _ _ _))
+  · exact pushW_invokeResolved hw
+
 theorem pushW_callLocal {runtime : Runtime World} {s : State World} {pc : Nat} {args : List FullVal}
     {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) : PushW W (fCallLocal runtime s pc args mode) := by
   unfold fCallLocal State.charge
   dsimp only
   exact pushW_prepend _ (pushW_enterCall hw)
 
-theorem pushW_callExt {runtime : Runtime World} {exports : Exports} {s : State World}
+theorem pushW_callExt {runtime : Runtime World} {exports : Exports} {funs : FunEntries} {s : State World}
     {ma fa : Nat} {args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
-    PushW W (fCallExt runtime exports s ma fa args mode) := by
+    PushW W (fCallExt runtime exports funs s ma fa args mode) := by
   unfold fCallExt State.charge
   dsimp only
   exact pushW_prepend _ (pushW_invokeExport hw)
 
-theorem pushW_apply {runtime : Runtime World} {exports : Exports} {s : State World}
+theorem pushW_apply {runtime : Runtime World} {exports : Exports} {funs : FunEntries} {s : State World}
     {mv fv : FullVal} {args : List FullVal} {mode : CallMode} (hw : ∀ d ∈ mode.writes, d ∈ W) :
-    PushW W (fApply runtime exports s mv fv args mode) := by
+    PushW W (fApply runtime exports funs s mv fv args mode) := by
   unfold fApply State.charge
   dsimp only
   apply pushW_prepend
@@ -362,12 +388,12 @@ theorem pushW_callFun {runtime : Runtime World} {exports : Exports} {funs : FunE
       · split
         · split
           · exact pushW_enterCall hw
-          · exact pushW_of_nil rfl
-        · exact pushW_of_nil rfl
+          · exact pushW_unwind _ _ _
+        · exact pushW_unwind _ _ _
     · split
       · exact pushW_invokeExport hw
       · exact pushW_unwind _ _ _
-    · exact pushW_of_nil rfl
+    · exact pushW_unwind _ _ _
   · exact pushW_unwind _ _ _
 
 theorem pushW_waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (v : FullVal) :

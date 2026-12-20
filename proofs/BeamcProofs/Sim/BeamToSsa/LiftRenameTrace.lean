@@ -184,7 +184,12 @@ def siteOperation (names : ModuleNames) (runtime : Runtime World) (s : State Wor
       ∀ actual, args.mapM (FullBeam.Src.read s.frame.regs) = some actual →
         PrimCompatible (forward names) runtime s.currentModule s.process actual op canonical worldMap
   | .reference (.callFun fn _ _) | .tailClosure fn _ =>
-    ∀ v, fn.read s.frame.regs = some v → CallableNamed names v
+    ∀ v, fn.read s.frame.regs = some v → CallableNamed names v ∧ ExportNotApply runtime v
+  | .reference (.callExt m f args _) | .reference (.nifStart m f args) =>
+    ∀ actual, args.mapM (FullBeam.Src.read s.frame.regs) = some actual → runtime.isApply m f actual.length = false
+  | .reference (.apply mo fu args _) =>
+    ∀ m f actual, mo.read s.frame.regs = some (.atom m) → fu.read s.frame.regs = some (.atom f) →
+      args.mapM (FullBeam.Src.read s.frame.regs) = some actual → runtime.isApply m f actual.length = false
   | .select select =>
     ∀ v keys, select.operand.read s.frame.regs = some v → select.readCases s.frame.regs = some keys →
       ∀ key ∈ keys, LiftSsaExt.selectMatches select.kind v key.1 =
@@ -220,7 +225,7 @@ theorem SiteCondition.call_named {names : ModuleNames} {runtime : Runtime World}
   change s.frame.regs fn = some v at fetched
   rw [read] at fetched
   cases fetched
-  exact ⟨id, named⟩
+  exact ⟨⟨id, named⟩, trivial⟩
 
 def executeSource (runtime : Runtime World) (tables : FullBeam.Program) (s : State World) :
     SourceInstruction → TracedStep (State World)
@@ -306,7 +311,7 @@ private theorem reference_closure {names : ModuleNames} {runtime : Runtime World
     (compatible : EncodingCompatible (forward names) runtime worldMap)
     (unique : ∀ m, ((names m).map Prod.snd).Nodup)
     (literals : List.Forall (LiteralFixed (forward names)) (fn :: args))
-    (named : ∀ v, fn.read s.frame.regs = some v → CallableNamed names v) :
+    (named : ∀ v, fn.read s.frame.regs = some v → CallableNamed names v ∧ ExportNotApply runtime v) :
     FullBeam.exec runtime (canonicalModules names source).tables (stateWith (forward names) worldMap s) (.callFun fn args mode) =
       outcomeWith (forward names) worldMap (FullBeam.exec runtime source.tables s (.callFun fn args mode)) := by
   obtain ⟨head, rest⟩ := forall_cons.mp literals
@@ -317,7 +322,7 @@ private theorem reference_closure {names : ModuleNames} {runtime : Runtime World
   simp only [FullBeam.exec, fnRead, argsRead]
   cases resolved : fn.read s.frame.regs <;> cases args.mapM (FullBeam.Src.read s.frame.regs)
   case some.some v args =>
-    exact call_fun_renamed compatible source unique s v args mode (named v resolved)
+    exact call_fun_renamed compatible source unique s v args mode (named v resolved).1 (named v resolved).2
   all_goals rfl
 
 private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
@@ -370,9 +375,10 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
   | callExt m f args mode =>
     have reads := readArgs (src := args) site.literals
     simp only [canonicalInstruction, executeSource, FullBeam.exec, reads, canonical_exports]
-    cases args.mapM (FullBeam.Src.read s.frame.regs) with
+    cases read : args.mapM (FullBeam.Src.read s.frame.regs) with
     | none => rfl
-    | some actual => exact call_ext_renamed compatible source.tables.exports s m f actual mode
+    | some actual =>
+      exact call_ext_renamed compatible source.tables.exports _ _ s m f actual mode (site.operation actual read)
   | callFun fn args mode =>
     exact reference_closure compatible unique site.literals site.operation
   | apply module funName args mode =>
@@ -382,8 +388,11 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
     have funRead := readArg b
     have argsRead := readArgs c
     simp only [canonicalInstruction, executeSource, FullBeam.exec, modRead, funRead, argsRead, canonical_exports]
-    cases module.read s.frame.regs <;> cases funName.read s.frame.regs <;> cases args.mapM (FullBeam.Src.read s.frame.regs)
-    case some.some.some m f actual => exact apply_renamed compatible source.tables.exports s m f actual mode
+    cases mr : module.read s.frame.regs <;> cases fr : funName.read s.frame.regs <;>
+      cases ar : args.mapM (FullBeam.Src.read s.frame.regs)
+    case some.some.some m f actual =>
+      exact apply_renamed compatible source.tables.exports _ _ s m f actual mode
+        (fun a b ea eb => site.operation a b actual (by rw [mr, ea]) (by rw [fr, eb]) ar)
     all_goals rfl
   | waitTimeout resume timeout =>
     have read := readArg (forall_cons.mp site.literals).1
@@ -405,10 +414,11 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
     simp only [canonicalInstruction, executeSource, FullBeam.exec, reads, loaded, handlers, nifTarget]
     split
     · split
-      · cases args.mapM (FullBeam.Src.read s.frame.regs) with
+      · cases ar : args.mapM (FullBeam.Src.read s.frame.regs) with
         | none => rfl
         | some actual =>
-          have := apply_renamed compatible nifExports s (.atom m) (.atom f) actual .tail
+          have := apply_renamed compatible nifExports nifFuns nifFuns s (.atom m) (.atom f) actual .tail
+            (fun a b ea eb => by cases ea; cases eb; exact site.operation actual ar)
           simpa only [nifCall, value, Option.map] using this
       · rfl
     · simp only [outcomeWith, state_advance, trace, List.map_nil]
@@ -507,10 +517,10 @@ theorem execute_renamed {names : ModuleNames} {runtime : Runtime World}
     | some v =>
       have same : guard.guard.test (value (forward names) v) = guard.guard.test v := by
         cases guard.guard <;> cases v <;>
-          simp [TypeGuard.test, TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, value]
+          simp [TypeGuard.test, TypeGuard.toTest, TypeTest.check, TypeTest.nonTermAnswer, FullVal.typeTestOperand, value]
       have sameDefined : guard.guard.defined (value (forward names) v) = guard.guard.defined v := by
         cases guard.guard <;> cases v <;>
-          simp [TypeGuard.defined, TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, value]
+          simp [TypeGuard.defined, TypeGuard.toTest, TypeTest.check, TypeTest.nonTermAnswer, FullVal.typeTestOperand, value]
       simp only [Option.map_some, same, sameDefined]
       split
       · split

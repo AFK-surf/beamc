@@ -78,7 +78,8 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
       fun _ _ rt => let ⟨_, tp⟩ := tailPost_exists arch u.m (prog.consts f.val)
         ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩,
       MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_of_op hop (by simp [Quiet]),
-      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp)),
+      preAt_of_none (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -106,7 +107,8 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
       MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_enter hop room top,
-      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp)),
+      preAt_of_none (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -228,7 +230,8 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
         init.2.2.2.2.2.2.2.2.1
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
-        (s := t) (owed := []) running callee site (chainHereF_grow callee) noExit (fun h => (h rfl).elim)
+        (s := t) (owed := []) running callee site (chainHereF_grow callee) trivial noExit
+        (fun h => (h rfl).elim)
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 2) (fun tr sr sat => by
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
           rcases body u pre (by rw [pcU]; exact bok) with c | ⟨b, h⟩
@@ -294,6 +297,7 @@ variable {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 post-state of the tail jump is the callee's boot state, from which its entry template completes
 the instance at its first boundary, the source having stepped into the callee's entry frame. -/
 theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
+    (exportsFree : ExportsApplyFree runtime code)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
@@ -345,7 +349,8 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thu
         have hexp' : code.exports m n vals.length = .function fc'.base := by rw [hl]; exact hexp
         subst hm
         simp only [FullSsa.step, State.currentModule, row', FullSsa.exec, FullSsa.execTerm, h,
-          callExt, State.charge, hc, invokeExport, hexp', enterCall, TracedStep.prepend,
+          callExt, State.charge, hc, invokeExport_of_not_apply _ _ _ _ _ (exportsFree _ _ _ _ hexp'),
+          invokeResolved, hexp', enterCall, TracedStep.prepend,
           List.append_nil, at_.stk]
         rfl
   have hlen : vals.length = args.length := by

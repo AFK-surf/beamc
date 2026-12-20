@@ -28,6 +28,8 @@ its owner (12-13 ruling table):
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Mach BeamcCore.Verify
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
@@ -37,7 +39,7 @@ open BeamcProofs.Top
 
 /-- **The x86-64 conclusion of a certified run.** -/
 theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {st : Stages}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {st : Stages}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {final out : encode.CompiledProgram} {w : encode.EncodeWitness} {sites steps rets}
@@ -54,7 +56,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
       literals obj.text.length bootRet.toNat)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj))
     -- `ProgOfImage` at the instance (LV `instX86_progOfImage`): the finished image's fields,
     -- the object, and V1b's rows (P-B2, `walked`)
@@ -67,34 +69,34 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     -- named: the layout (V1b, Front B)
     (xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none)
     (xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0)
-    (frameFits : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.FrameFits
+    (frameFits : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog.FrameFits
       Arch.x86)
     -- named: the engine's inputs at the instance
-    (D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep)
-    (P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
+    (D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog dep)
+    (P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
     (F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites Sim.F0.AbiWitness.abiReal
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world →
       IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms t.cpu →
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog ms t.cpu →
       TopRet Sim.F0.AbiWitness.abiReal dep
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms →
-      TopFacts dep (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms →
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog ms →
+      TopFacts dep (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog ms →
       Guard Arch.x86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World) ms →
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog.opAt
         ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi
+      ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.link.dataAddr model.abi
           model.runtime (x86RedsBackend (Image.ofProgram final).text) obj.redsSites)
           (EventFinal model.abi) n t u ∧
-        X86Exit (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi model.runtime
+        X86Exit (Image.ofProgram final).text (Image.ofProgram final).relocs model.link.dataAddr model.abi model.runtime
           (x86RedsBackend (Image.ofProgram final).text) obj.redsSites
           Sim.F0.AbiWitness.abiReal
-          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-          ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+          ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u)
     (noSite : obj.redsSites bootRet.toNat = none)
     -- the selected program's functions fit the x-entry's argument registers (main's strict
@@ -113,25 +115,25 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st (Image.ofProgram final) obj bootRet literals := by
   have progOf := ProgOfImageX86.instX86_progOfImage (W := World) (bootRet := bootRet)
-    (literals := literals) ht (certified_layout_same _ _ _ _ hv) hsmaps
+    (literals := literals) (dataAddr := model.link.dataAddr) ht (certified_layout_same _ _ _ _ hv) hsmaps
     hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
     (ExportsX86Cert.xentries_of_certified hv) hP hW csrRows frameFits rfl
   obtain ⟨⟨pad, hpad⟩, -, hent, -, extra, hrel, hextra, -, -⟩ := agrees
   have exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
       machFuncOfExport st.mach m f a = some g ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog.funcAt
         (BitVec.ofNat 64 e) = some g ∧
       (BitVec.ofNat 64 e).toNat = e ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.nparams g = a ∧
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog.nparams g = a ∧
       a ≤ Arch.x86.cArgs.length := by
     intro m f a e he
     rw [hent] at he
@@ -145,14 +147,14 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     rw [← hpad]; exact Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt)
   have th := thunks _ _ progOf
   rw [hpad, hrel] at th
-  have inner := nativeMachEvConcl_x86_of (funs := funs) (code := (Image.ofProgram final).text)
+  have inner := nativeMachEvConcl_x86_of (dataAddr := model.link.dataAddr) (funs := funs) (code := (Image.ofProgram final).text)
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
     rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
   rw [hpad] at inner
-  have outer := PrefixX86.nativeMachEvConcl_prefix (relocs := (Image.ofProgram final).relocs)
+  have outer := PrefixX86.nativeMachEvConcl_prefix (dataAddr := model.link.dataAddr) (relocs := (Image.ofProgram final).relocs)
     hextra inner
   rw [← hpad, ← hrel] at outer
   exact outer

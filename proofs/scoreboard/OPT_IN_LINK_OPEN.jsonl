@@ -3,4 +3,4 @@
 # of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
 #kind list keyed
 ["RecvTimeout", "RecvTimeout (lift.rs:2992) [F-A F6]"]
-["NifStart", "NifStart query [M,F,A]: programExt row ExtBlock.nifStart (oracle Runtime.nifLoaded, Front C NifStart PR); open until C3 links the row (instrExt_nifStart_query) into the lifted-program simulation (lift.rs:2622 lift_nif_start); the old marker [] is in programExt (#1007)"]
+["NifStart", "NifStart query [M,F,A]: programExt row ExtBlock.nifStart (oracle Runtime.nifLoaded). The row link is proved (#1930): CoreToFullSsa.RefFunctionNif admits the query rows, LiftSsaExt.instr installs the same row (instr_nifStart_query), and LiftF0ExtLink.f0_ext_link_nif gives LIFT-LINK / G1 / LIFT-PROJECT for functions with them. Open until the lift output is shown to consist of such rows (NIFSTART-EMIT, #1916's nifStartsQueried_of_lift) and the placed instance lands (LIFTHOP_OPEN NIFSTART-PLACED), owner C3; the old marker [] is in programExt (#1007)"]

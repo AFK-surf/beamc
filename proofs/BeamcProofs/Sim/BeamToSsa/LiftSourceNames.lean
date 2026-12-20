@@ -103,6 +103,29 @@ theorem resolveRecords_of_not_pending (table : Nat → Nat → Option RecordLayo
     | _ => rfl
   | _ => rfl
 
+/-- **The lifter's shadowed names on linked names** (`ssa::bifs::export_shadowed`, the same
+extracted function the lifter's `visible_exports` reads, `LiftVisibleExports.ShadowedN`): the
+module and function atoms `m` / `f` name an OTP BIF, a direct-BIF override, or one of the three
+closed-world overrides beamrt never resolves to the export (`is_override_shadowed`), arity `a`. For an
+OTP BIF, OTP's loader replaces a module's stub for the name with the BIF (`erlang:get_module_info/1,2`,
+`erlang:apply/2,3`, ...), so the module's own export of the name is never a call or spawn target. The
+set also holds 20 names OTP runs as Erlang code (17 `DIRECT_FAST_BIFS` such as
+`erlang:system_monitor/0,1,2`, and `erlang:garbage_collect/1,2`, `erlang:hibernate/0`): for those the
+module's export is replaced by beamc's builtin by design (TCB `META-LOAD`). -/
+def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
+  match link.names[m]?, link.names[f]? with
+  | some sm, some sf =>
+    if h : a < 2 ^ UScalarTy.U32.numBits then
+      let r : Aeneas.Std.Result Bool := do
+        let dm ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm
+        let df ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf
+        BeamcCore.Lift.ssa.bifs.export_shadowed dm df (UScalar.ofNatCore (ty := .U32) a h)
+      match r.match with
+      | .ok b => b
+      | _ => false
+    else false
+  | _, _ => false
+
 private def combine (link : Frontend.Linkage) (table : Nat → Nat → Option RecordLayout)
     (entries : List (Nat × (SourceProgram × Names))) :
     SourceProgram × ModuleNames :=
@@ -110,8 +133,16 @@ private def combine (link : Frontend.Linkage) (table : Nat → Nat → Option Re
     code := fun _ => #[]
     atomTable := link.names
     exports := fun m f a =>
+      -- A name the lifter shadows (`bifShadowed`, `visible_exports`) is not the module's export:
+      -- it resolves as for a module outside the program, as in the lifted program's link
+      -- (`linkExternal`). For an OTP BIF, OTP's loader replaces such stubs by the BIF (for the 17
+      -- direct-BIF overrides of Erlang code beamc's builtin replaces them, TCB `META-LOAD`); a program's `erlang`
+      -- module's `apply/2,3` stubs are never entered (beamrt unwraps `erlang:apply/2,3` before any
+      -- export, `exports.rs:1593`; the reference semantics in `invokeExport`).
       match entries.lookup m with
-      | some (p, _) => p.tables.exports m f a
+      | some (p, _) =>
+        if bifShadowed link m f a then (if link.builtin m f a then .builtin else .undefined)
+        else p.tables.exports m f a
       | none => if link.builtin m f a then .builtin else .undefined
     funs := fun m id => (entries.lookup m).bind fun (p, _) => p.tables.funs m id
   }
@@ -151,7 +182,9 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
     (inside : i < plan.prog.modules.val.length)
     (moduleRun : preparedModule link plan literals i = some (m, source, entries)) :
     raw.tables.funs m = source.tables.funs m ∧
-      raw.tables.exports m = source.tables.exports m ∧ names m = entries ∧
+      (∀ f a, raw.tables.exports m f a =
+        if bifShadowed link m f a then (if link.builtin m f a then .builtin else .undefined)
+        else source.tables.exports m f a) ∧ names m = entries ∧
       ∀ pc, raw.fetch ⟨m, pc⟩ =
         (source.fetch ⟨m, pc⟩).map (resolveRecords (programRecords link plan literals)) := by
   unfold projectModules at projected
@@ -188,7 +221,7 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
           simp [List.lookup, beq_eq_false_iff_ne.mpr different, ih distinct.2 later]
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
     refine ⟨by simp [SourceProgram.tables, found],
-      by simp [SourceProgram.tables, found], by simp [found], fun pc => ?_⟩
+      fun f a => by simp [SourceProgram.tables, found], by simp [found], fun pc => ?_⟩
     cases source <;> simp [found, code, SourceProgram.fetch, Array.getElem?_map, Option.map_map]
   · cases projected
 
@@ -205,7 +238,10 @@ theorem project_module_at {link : Frontend.Linkage} {plan : Plan}
     (forward : ((closureNames m mc).map Prod.fst).Nodup)
     (backward : ((closureNames m mc).map Prod.snd).Nodup) :
     raw.tables.funs mc.mod_atom.val = source.tables.funs mc.mod_atom.val ∧
-      raw.tables.exports mc.mod_atom.val = source.tables.exports mc.mod_atom.val ∧
+      (∀ f a, raw.tables.exports mc.mod_atom.val f a =
+        if bifShadowed link mc.mod_atom.val f a then
+          (if link.builtin mc.mod_atom.val f a then .builtin else .undefined)
+        else source.tables.exports mc.mod_atom.val f a) ∧
       names mc.mod_atom.val = closureNames m mc ∧
       ∀ pc, raw.fetch ⟨mc.mod_atom.val, pc⟩ =
         (source.fetch ⟨mc.mod_atom.val, pc⟩).map (resolveRecords (programRecords link plan literals)) :=

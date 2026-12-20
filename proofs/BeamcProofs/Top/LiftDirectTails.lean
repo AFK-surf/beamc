@@ -93,7 +93,7 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
       rcases op with o | o | o
       · obtain ⟨a, l', h, small⟩ := f0.call o
         exact ⟨a, l', by simp [h], small⟩
-      · obtain ⟨a, l', h, small⟩ := f0.callLast o
+      · obtain ⟨a, l', _, h, small⟩ := f0.callLast o
         exact ⟨a, l', by simp [h], small⟩
       · obtain ⟨a, l', h, small⟩ := f0.callOnly o
         exact ⟨a, l', by simp [h], small⟩

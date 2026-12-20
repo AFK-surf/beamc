@@ -204,3 +204,16 @@ opaque encode.native.expected_a64_stub
 /-- [beamc_core::encode::native::a64_cold_start]:
     Source: 'crates/beamc-core/src/encode/native.rs', lines 414:0-416:1 -/
 opaque encode.native.a64_cold_start : Slice mach.MachOp → Result Std.Usize
+
+namespace BeamcCore.Verify
+
+/-- `String::from_utf8` (`encode::verify::objfile::elf_name`): the Beam slice's model (valid UTF-8
+gives its text, anything else the rejected bytes), restated here so the Verify slice does not
+import the Beam slice's functions. -/
+def alloc.string.String.from_utf8 (v : alloc.vec.Vec Std.U8) :
+    Result (core.result.Result String alloc.string.FromUtf8Error) :=
+  match String.fromUTF8? ⟨(v.val.map (fun b => UInt8.ofNat b.val)).toArray⟩ with
+  | some s => ok (.Ok s)
+  | none => ok (.Err ⟨v⟩)
+
+end BeamcCore.Verify

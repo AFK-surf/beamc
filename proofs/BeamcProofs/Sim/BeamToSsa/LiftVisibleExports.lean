@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.ProgramTables
 import BeamcCore.Lift.Funs
+import BeamcProofs.Sim.BeamToSsa.LiftExportShadowed
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcProofs.Top.F0.External
 
@@ -7,12 +8,14 @@ import BeamcProofs.Top.F0.External
 # The program's exports leave out the names calls resolve BIF first (`visible_exports`)
 
 `ssa::program::program_tables` installs `visible_exports(names, export_rows(..))`: the export rows
-of the modules, without a row whose module and function name the compiler's BIF-first predicate
-`ssa::bifs::resolves_to_bif` accepts: an OTP BIF (`is_otp_bif`) or a direct-BIF override of an OTP
-library wrapper (`is_direct_fast_bif`, `maps:get/3`, ...). OTP's loader replaces a module's stub for
-an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve every such name
-BIF first (`resolve_import` in the lifter reads the same predicate, `lookup_target_miss` in
-beamrt), so the stub is never a call target.
+of the modules, without a row whose module and function name `ssa::bifs::export_shadowed` accepts:
+a name the compiler's BIF-first predicate `ssa::bifs::resolves_to_bif` accepts, an OTP BIF
+(`is_otp_bif`) or a direct-BIF override of an OTP library wrapper (`is_direct_fast_bif`,
+`maps:get/3`, ...), or one of the three closed-world overrides beamrt never resolves to the export
+(`abi_names::is_override_shadowed`: `erlang:garbage_collect/1,2`, `erlang:hibernate/0`). OTP's
+loader replaces a module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the
+BIF, and calls resolve every such name BIF first (`resolve_import` in the lifter, `lookup_target_miss`
+in beamrt through `bif_first`), so the stub is never a call target.
 
 * `visible_exports_filter`: the result is the input rows filtered by `¬ Shadowed`.
 * `not_exported_of_shadowed`: a shadowed name is no export of the program (`exportId = none`).
@@ -27,13 +30,14 @@ open BeamcProofs.Opt.Extracted (loop_partial)
 
 abbrev Row := U32 × U32 × U32 × ssa.FuncId
 
-/-- A row whose module and function names (`names`) the compiler's BIF-first predicate
-(`resolves_to_bif`) accepts. -/
+/-- A row whose module and function names (`names`) the lifter shadows (`export_shadowed`: a
+BIF-first name, `resolves_to_bif`, or one of the three closed-world overrides beamrt never resolves
+to the export, `is_override_shadowed`). -/
 def Shadowed (names : Slice String) (r : Row) : Prop :=
   ∃ sm sf dm df, names.val[r.1.val]? = some sm ∧ names.val[r.2.1.val]? = some sf ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
-    BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df r.2.2.1 = ok true
+    BeamcCore.Lift.ssa.bifs.export_shadowed dm df r.2.2.1 = ok true
 
 open Classical in
 /-- **`visible_exports` is a filter**: the rows it keeps are exactly the input rows that are not
@@ -173,12 +177,14 @@ def ApplyName (names : Slice String) (r : Row) : Prop :=
     (r.2.2.1.val = 2 ∨ r.2.2.1.val = 3)
 
 /-- **The dependency on the BIF table, as a named fact.** The runtime registers as a builtin every
-name the compiler's BIF-first predicate `resolves_to_bif` accepts (over the program's atom names):
-the union of the OTP BIFs (`is_otp_bif`, table `BIFS`) and the direct-BIF overrides of OTP library
-wrappers (`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`), what beamrt's `bif::lookup` resolves
-BIF first, except `erlang:apply/2,3` (`ApplyName`), which the resolver unwraps itself. A runtime
-assumption (README `R-RT-BIFTABLE`), checked for every row of both tables, with the same exception,
-by `crates/beamrt/tests/bif_registry.rs`. -/
+name the lifter shadows (`export_shadowed`, over the program's atom names): the union of the OTP
+BIFs (`is_otp_bif`, table `BIFS`), the direct-BIF overrides of OTP library wrappers
+(`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`) and the three `OVERRIDE_SHADOWED` overrides, what
+beamrt's `bif::lookup` resolves BIF first, except `erlang:apply/2,3` (`ApplyName`), which the
+resolver unwraps itself. A runtime assumption (README `R-RT-BIFTABLE`), checked for every row of
+both tables, with the same exception, by `crates/beamrt/tests/bif_registry.rs`, and for the three
+overrides by beamrt's `override_shadowed_never_fall_back`; it follows from `BifFirstExactN`
+(`otpBifTableN_of_exact`). -/
 def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
   ∀ r : Row, Shadowed names r → ¬ ApplyName names r →
     link.builtin r.1.val r.2.1.val r.2.2.1.val = true
@@ -190,9 +196,9 @@ def NamesAt (names : List String) (m f a : Nat) (dm df : Str) (ua : U32) : Prop 
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df
 
-/-- `Shadowed` over Nat indices: `resolves_to_bif` accepts the names at `m` / `f`, arity `a`. -/
+/-- `Shadowed` over Nat indices: `export_shadowed` accepts the names at `m` / `f`, arity `a`. -/
 def ShadowedN (names : List String) (m f a : Nat) : Prop :=
-  ∃ dm df ua, NamesAt names m f a dm df ua ∧ BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df ua = ok true
+  ∃ dm df ua, NamesAt names m f a dm df ua ∧ BeamcCore.Lift.ssa.bifs.export_shadowed dm df ua = ok true
 
 /-- `ApplyName` over Nat indices (`erlang:apply/2,3`). -/
 def ApplyNameN (names : List String) (m f a : Nat) : Prop :=
@@ -226,7 +232,7 @@ def BifFirstExactN (link : Frontend.Linkage) (names : List String) : Prop :=
 theorem otpBifTableN_of_exact {link : Frontend.Linkage} {names : List String}
     (hx : BifFirstExactN link names) : OtpBifTableN link names := by
   rintro m f a ⟨dm, df, ua, at_, hb⟩ notApply
-  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, .inl hb⟩, notApply⟩
+  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, LiftExportShadowed.bifFirst_of_export_shadowed hb⟩, notApply⟩
 
 /-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
 runtime's builtins (`linkExternal`), given that the program exports no shadowed row (the lifter's

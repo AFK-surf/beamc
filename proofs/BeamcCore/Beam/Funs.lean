@@ -40,6 +40,19 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
     Visibility: public -/
 @[global_simps, irreducible] def beam.etf.MAX_ETF_DEPTH : Std.U32 := 4096#u32
 
+/-- [beamc_core::beam::etf::BIG_ARITY_MAX]
+    Source: 'crates/beamc-core/src/beam/etf.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.etf.BIG_ARITY_MAX : Std.Usize := 65535#usize
+
+/-- [beamc_core::beam::etf::MAX_BIG_BYTES]
+    Source: 'crates/beamc-core/src/beam/etf.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.etf.MAX_BIG_BYTES : Result Std.Usize :=
+  beam.etf.BIG_ARITY_MAX * 8#usize
+
 /-- [beamc_core::{beamc_core::CompileError}::new]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -378,34 +391,78 @@ def beam.etf.EtfReader.big
   (self : beam.etf.EtfReader) (n : Std.Usize) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
   := do
-  let (r, self1) ← beam.etf.EtfReader.u8 self
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    if val > 1#u8
-    then
-      let ce ← beam.etf.etf_err (toStr "invalid bignum sign")
-      ok (core.result.Result.Err ce, self1)
-    else
-      let (r1, self2) ← beam.etf.EtfReader.take self1 n
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let len := alloc.vec.Vec.len val1
-        let (s, i, v, len1) ← beam.etf.EtfReader.big_loop0 self2 val1 len
-        if len1 <= 8#usize
-        then
-          let v1 ← beam.etf.EtfReader.big_loop1 val1 0#u64 len1
-          if val = 0#u8
+  let i ← beam.etf.MAX_BIG_BYTES
+  if n > i
+  then
+    let ce ← beam.etf.etf_err (toStr "bignum exceeds the integer size limit")
+    ok (core.result.Result.Err ce, self)
+  else
+    let (r, self1) ← beam.etf.EtfReader.u8 self
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      if val > 1#u8
+      then
+        let ce ← beam.etf.etf_err (toStr "invalid bignum sign")
+        ok (core.result.Result.Err ce, self1)
+      else
+        let (r1, self2) ← beam.etf.EtfReader.take self1 n
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let len := alloc.vec.Vec.len val1
+          let (s, i1, v, len1) ← beam.etf.EtfReader.big_loop0 self2 val1 len
+          if len1 <= 8#usize
           then
-            let i1 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
-            if v1 <= i1
+            let v1 ← beam.etf.EtfReader.big_loop1 val1 0#u64 len1
+            if val = 0#u8
             then
-              let i2 ← lift (UScalar.hcast .I64 v1)
-              let (i3, self3) ←
-                beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
-                  (beam.etf.EtfNode.Int i2)
-              ok (core.result.Result.Ok i3, self3)
+              let i2 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
+              if v1 <= i2
+              then
+                let i3 ← lift (UScalar.hcast .I64 v1)
+                let (i4, self3) ←
+                  beam.etf.EtfReader.push { data := s, pos := i1, nodes := v }
+                    (beam.etf.EtfNode.Int i3)
+                ok (core.result.Result.Ok i4, self3)
+              else
+                if val = 1#u8
+                then
+                  let i3 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
+                  let i4 ← i3 + 1#u64
+                  if v1 <= i4
+                  then
+                    let i5 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
+                    let i6 ← i5 + 1#u64
+                    let neg ←
+                      if v1 = i6
+                      then ok core.num.I64.MIN
+                      else do
+                           let i7 ← lift (UScalar.hcast .I64 v1)
+                           -. i7
+                    let (i7, self3) ←
+                      beam.etf.EtfReader.push
+                        { data := s, pos := i1, nodes := v }
+                        (beam.etf.EtfNode.Int neg)
+                    ok (core.result.Result.Ok i7, self3)
+                  else
+                    let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
+                    let trimmed1 ←
+                      beam.etf.EtfReader.big_loop2 val1 len1 trimmed 0#usize
+                    let (i5, self3) ←
+                      beam.etf.EtfReader.push
+                        { data := s, pos := i1, nodes := v }
+                        (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
+                    ok (core.result.Result.Ok i5, self3)
+                else
+                  let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
+                  let trimmed1 ←
+                    beam.etf.EtfReader.big_loop3 val1 len1 trimmed 0#usize
+                  let (i3, self3) ←
+                    beam.etf.EtfReader.push
+                      { data := s, pos := i1, nodes := v }
+                      (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
+                  ok (core.result.Result.Ok i3, self3)
             else
               if val = 1#u8
               then
@@ -422,78 +479,45 @@ def beam.etf.EtfReader.big
                          let i6 ← lift (UScalar.hcast .I64 v1)
                          -. i6
                   let (i6, self3) ←
-                    beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
+                    beam.etf.EtfReader.push
+                      { data := s, pos := i1, nodes := v }
                       (beam.etf.EtfNode.Int neg)
                   ok (core.result.Result.Ok i6, self3)
                 else
                   let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
                   let trimmed1 ←
-                    beam.etf.EtfReader.big_loop2 val1 len1 trimmed 0#usize
+                    beam.etf.EtfReader.big_loop4 val1 len1 trimmed 0#usize
                   let (i4, self3) ←
-                    beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
+                    beam.etf.EtfReader.push
+                      { data := s, pos := i1, nodes := v }
                       (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
                   ok (core.result.Result.Ok i4, self3)
               else
                 let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
                 let trimmed1 ←
-                  beam.etf.EtfReader.big_loop3 val1 len1 trimmed 0#usize
+                  beam.etf.EtfReader.big_loop5 val1 len1 trimmed 0#usize
                 let (i2, self3) ←
-                  beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
+                  beam.etf.EtfReader.push { data := s, pos := i1, nodes := v }
                     (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
                 ok (core.result.Result.Ok i2, self3)
           else
-            if val = 1#u8
-            then
-              let i1 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
-              let i2 ← i1 + 1#u64
-              if v1 <= i2
-              then
-                let i3 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
-                let i4 ← i3 + 1#u64
-                let neg ←
-                  if v1 = i4
-                  then ok core.num.I64.MIN
-                  else do
-                       let i5 ← lift (UScalar.hcast .I64 v1)
-                       -. i5
-                let (i5, self3) ←
-                  beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
-                    (beam.etf.EtfNode.Int neg)
-                ok (core.result.Result.Ok i5, self3)
-              else
-                let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
-                let trimmed1 ←
-                  beam.etf.EtfReader.big_loop4 val1 len1 trimmed 0#usize
-                let (i3, self3) ←
-                  beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
-                    (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
-                ok (core.result.Result.Ok i3, self3)
-            else
-              let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
-              let trimmed1 ←
-                beam.etf.EtfReader.big_loop5 val1 len1 trimmed 0#usize
-              let (i1, self3) ←
-                beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
-                  (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
-              ok (core.result.Result.Ok i1, self3)
-        else
-          let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
-          let trimmed1 ←
-            beam.etf.EtfReader.big_loop6 val1 len1 trimmed 0#usize
-          let (i1, self3) ←
-            beam.etf.EtfReader.push { data := s, pos := i, nodes := v }
-              (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
-          ok (core.result.Result.Ok i1, self3)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Std.U32 (core.convert.FromSame CompileError) residual
-        ok (r2, self2)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.U32 (core.convert.FromSame CompileError) residual
-    ok (r1, self1)
+            let trimmed := alloc.vec.Vec.with_capacity Std.U8 len1
+            let trimmed1 ←
+              beam.etf.EtfReader.big_loop6 val1 len1 trimmed 0#usize
+            let (i2, self3) ←
+              beam.etf.EtfReader.push { data := s, pos := i1, nodes := v }
+                (beam.etf.EtfNode.BigInt (val = 1#u8) trimmed1)
+            ok (core.result.Result.Ok i2, self3)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Std.U32 (core.convert.FromSame CompileError) residual
+          ok (r2, self2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Std.U32 (core.convert.FromSame CompileError) residual
+      ok (r1, self1)
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::term]: loop 0:
     Source: 'crates/beamc-core/src/beam/etf.rs' -/
@@ -783,10 +807,18 @@ def beam.etf.EtfReader.term
           | core.ops.control_flow.ControlFlow.Continue val2 =>
             let lo ← lift (UScalar.cast .U64 val2)
             let i ← hi <<< 32#i32
-            let i1 ← lift (i ||| lo)
-            let (i2, self4) ←
-              beam.etf.EtfReader.push self3 (beam.etf.EtfNode.FloatBits i1)
-            ok (core.result.Result.Ok i2, self4)
+            let bits ← lift (i ||| lo)
+            let i1 ← bits >>> 52#i32
+            let i2 ← lift (i1 &&& 2047#u64)
+            if i2 = 2047#u64
+            then
+              let ce ←
+                beam.etf.etf_err (toStr "non-finite NEW_FLOAT_EXT literal")
+              ok (core.result.Result.Err ce, self3)
+            else
+              let (i3, self4) ←
+                beam.etf.EtfReader.push self3 (beam.etf.EtfNode.FloatBits bits)
+              ok (core.result.Result.Ok i3, self4)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

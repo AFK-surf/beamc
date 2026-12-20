@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 6;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -82,6 +82,11 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Closed-world NIF loading (`b_load_nif`).
     Admitted { module: "erlang", function: "load_nif", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Always raises `error:Reason` (`b_nif_error`); the raise allocates the BIF frame
+    // (`attach_bif_stacktrace`), so it may collect. `may_exit` and the footprint are the
+    // conservative values (it leaves no pending exit and touches no world state).
+    Admitted { module: "erlang", function: "nif_error", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
@@ -141,6 +146,9 @@ pub enum RtKind {
     RtRecv,
     /// `CallRt Send` (Front C #1704).
     RtSend,
+    /// The shared primitive thunk (`beamrt_prim_thunk`): what one call does is the row of the
+    /// primitive it runs (`ADMITTED_PRIMS`, by the `PrimOp` its descriptor names).
+    PrimDispatch,
 }
 
 impl RtKind {
@@ -168,6 +176,43 @@ pub const CTX_EXC_TRACE: u16 = 1 << 8;
 /// The exception fields.
 pub const CTX_EXC: u16 = CTX_EXC_CLASS | CTX_EXC_REASON | CTX_EXC_TRACE;
 
+/// What a call of the entry leaves in `cret`, for the segment producer (`segprod`): the column
+/// that makes a row a producer pattern (`CallRt sym ⇒ Barrier{row}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RtResult {
+    /// The producer has its own rule for the entry (T5 / T6 / T8 / T9 / T13); the calling-
+    /// convention columns below are not read.
+    Own,
+    /// A code address: the following `CallInd` (to it) is the call, and the barrier. The first
+    /// `args - 1` machine arguments are the barrier's leading operands, the last one the
+    /// immediate count of x-register operands that follow them.
+    Resolver,
+    /// A fresh term (the barrier's result). Machine arguments: the callee's x-entry, an
+    /// immediate, the immediate count of x-register operands (`MakeFun`).
+    Fresh,
+    /// The shared primitive thunk: the row is the primitive's (`prim_row`), found by the
+    /// `PrimOp` of the descriptor the first machine argument names (`MachOp::PrimDesc`,
+    /// `PhysMachFunction::prims`). Machine arguments: the descriptor, the immediate count of
+    /// x-register operands. As `call_suspends` for a builtin through a dispatch thunk, the
+    /// thunk row carries only its own columns.
+    PrimDispatch,
+}
+
+/// What a call of an admitted primitive (`ADMITTED_PRIMS`) leaves in `cret`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimResult {
+    /// The value the row gives (a query): it reads the world, does not change it and emits no
+    /// event (Lean: the primitive's `RowSem` query arm, `tr = []`, `w₁ = world`). The result is
+    /// `cret` alone (no x-register results); the barrier's result.
+    Query,
+}
+
+/// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
+pub const BAR_CALL_APPLY: u32 = 3;
+pub const BAR_CALL_FUN: u32 = 5;
+pub const BAR_MAKE_FUN: u32 = 6;
+pub const BAR_PRIM: u32 = 7;
+
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RtEntry {
@@ -191,6 +236,20 @@ pub(crate) struct RtEntry {
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
+    // Calling-convention columns (the segment producer's; not mirrored in Lean until a
+    // statement reads them).
+    /// Machine arguments after `ctx`.
+    pub(crate) args: u8,
+    /// Results in `cret`.
+    pub(crate) results: u8,
+    /// What the result is (`RtResult`).
+    pub(crate) result: RtResult,
+    /// The entry may write the process heap.
+    pub(crate) writes_heap: bool,
+    /// The `cret` value that signals a pending exception (the T11 check after the call).
+    pub(crate) fail_sentinel: Option<u64>,
+    /// The source barrier (`BAR_*`) the producer pairs the call with; 0: none.
+    pub(crate) barrier: u32,
 }
 
 /// What one call through thunk row `t` to builtin row `b` may collect: either may.
@@ -206,36 +265,83 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
     t.suspends || b.suspends
 }
 
+/// Row `i` of `RT_ENTRIES` (a helper, so `rt_row`'s loop reads the constant table by value).
+fn rt_entry_at(i: usize) -> RtEntry {
+    RT_ENTRIES[i]
+}
+
+/// The row of runtime entry `k`, if the table has one: a scan of `RT_ENTRIES` (the shape of
+/// `f0_builtin`'s scan; a conditional assignment into an `Option` inside the loop does not
+/// translate, Aeneas "Could not match the contexts").
+pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
+    let mut i = 0;
+    loop {
+        if i >= RT_ENTRIES.len() {
+            break None;
+        }
+        let e = rt_entry_at(i);
+        if e.key == k {
+            break Some(e);
+        }
+        i += 1;
+    }
+}
+
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT).
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
+/// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false },
+        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // The dispatching thunks' `suspends` / `collects` are the thunk's own: a call's value is
     // `call_suspends` / `call_collects` with the builtin row it reaches (a builtin with no row
     // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
     // sfenv4/5).
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // `grow_stack_impl` reads no pending exit: it lowers the stack limit and returns, or ends the
     // process through `stack_exhausted` (`system_limit`), which is `STACK-EXIT`, not `may_exit`.
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
         ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: false,
-        admitted: false, fetch_local: true },
+        admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
+    // HARD GATE (lead and Fable, 12-17): before `admitted` turns true here,
+    // `closure_rows::check_linked_keys_unique` must stay in `compile_program_with` and
+    // TCB_UNTESTED `U-LOAD-CLOSURE-KEY` must be closed or restated. A certified build's local
+    // fun rows are exactly its MakeFun targets (`check_local_funs`), so admitting MakeFun is what
+    // lets a certified image carry rows; then that check is the only gate between the runtime's
+    // row of a closure (by x-entry) and the row `programFuns` takes (by module and FunT index).
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
+    // The shared primitive thunk (`beamrt_prim` -> `prim_impl`, `beamrt/src/prim.rs:1676-1718`;
+    // R-RT-ROW-DATA, `ADMITTED_PRIMS`): a dispatch row. Its columns are the dispatcher's
+    // own (`prim_impl`, `beamrt/src/prim.rs`), not a call's: what a call does is the row of the
+    // primitive its descriptor names (`ADMITTED_PRIMS`; `call_exc_value` reads that row's
+    // sentinel, `prim_fail_sentinel`, so the thunk row has none). Calling convention
+    // `ctx, desc, n` (`args: 2` the count's position), result `cret`. No `MachEv` row yet, so not
+    // admitted.
+    RtEntry { key: NativeThunk::Prim, kind: RtKind::PrimDispatch, footprint: FP_WORLD, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: None, barrier: BAR_PRIM },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
@@ -249,20 +355,122 @@ pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
     // false (no pending exit is read), fetch_local true (it does not read the inbound queue).
     RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD | FP_MAILBOX,
         collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
-        fetch_local: true },
+        fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvNext, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvRemove, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); no `MachEv` row, so
+    // not admitted.
+    RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
+        fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
+        fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
+    // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
+    // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
+    // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b). The
+    // segment producer has its own rule for it (T13, `RtResult::Own`: an `Own` row carries no calling-convention columns, `rt_entries_invariants`).
+    RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
+        fail_sentinel: None, barrier: 0 },
 ];
+
+/// One admitted primitive (R-RT-ROW-DATA, `ADMITTED_PRIMS`): the row of `CallRt Prim` for that
+/// opcode. A `Query` fixes the columns it has no field for: no suspend, no exit, no world change
+/// (`footprint` read-only), fetch-local, no failure sentinel (`prim_fail_sentinel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmittedPrim {
+    /// The serialized opcode, the `u32` `encode::serialize_prim` returns for the `PrimOp`
+    /// variant. Admitting an opcode admits every payload of it, but a call pairs only with a
+    /// source primitive of the same payload: the barrier's immediate is the whole descriptor
+    /// (`encode::prim_key`) on both sides.
+    pub code: u32,
+    /// What the call leaves in `cret`.
+    pub result: PrimResult,
+    /// The primitive may collect (it allocates, or may).
+    pub collects: bool,
+    /// The source barrier (`BAR_*`) the producer pairs the call with.
+    pub barrier: u32,
+}
+
+/// The primitives `CallRt Prim` may run (R-RT-ROW-DATA), one row per opcode: the per-primitive rows
+/// of the shared primitive thunk (`RtResult::PrimDispatch`), the one table of them. Mirrors
+/// `proofs/BeamcProofs/Spec/F0Builtins.lean` (`primAdmitted`) line by line on the opcode;
+/// `admitted_prims_match_the_lean_spec` compares them.
+///
+/// Adding a primitive (both files, same PR, same order):
+/// - one row per opcode, ascending code, with `// PrimOp::Variant (owner)` here and
+///   `code, -- PrimOp::Variant (owner)` in `primAdmitted`;
+/// - only once SF's per-opcode differential class for it is closed (its evidence link goes in
+///   R-RT-ROW-DATA with the row, and E reviews the row);
+/// - a primitive that can fail (an exception in `ctx`, a sentinel in `cret`) needs a
+///   `PrimResult` kind of its own with its sentinel in `prim_fail_sentinel`, not a `Query`;
+/// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
+///   runtime row family;
+/// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
+pub const ADMITTED_PRIMS: [AdmittedPrim; 0] = [
+    // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
+    //   // PrimOp::IsFunctionArity (example row, not admitted)
+];
+
+/// Row `i` of `ADMITTED_PRIMS` (by value, as `rt_entry_at`).
+fn admitted_prim_at(i: usize) -> AdmittedPrim {
+    ADMITTED_PRIMS[i]
+}
+
+/// The row of primitive opcode `code`, if admitted: a scan of `ADMITTED_PRIMS` (the shape of
+/// `rt_row`).
+pub fn prim_row(code: u32) -> Option<AdmittedPrim> {
+    let mut i = 0;
+    loop {
+        if i >= ADMITTED_PRIMS.len() {
+            break None;
+        }
+        let e = admitted_prim_at(i);
+        if e.code == code {
+            break Some(e);
+        }
+        i += 1;
+    }
+}
+
+/// Primitive opcode `code` is admitted (`ADMITTED_PRIMS`). A `match`, not `is_some` (the
+/// extraction's subset).
+#[allow(clippy::redundant_pattern_matching)]
+pub fn prim_admitted(code: u32) -> bool {
+    match prim_row(code) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The failure sentinel of a call of admitted primitive `r`: the `cret` value that signals an
+/// exception. A `Query` has none: its answer is `cret`, `0` (false) included.
+pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
+    match r.result {
+        PrimResult::Query => None,
+    }
+}
+
+/// Whether one call of the primitive thunk `t` running primitive row `b` may collect: either may.
+#[allow(dead_code)] // read by the collecting-row statement (R-RT-ROW-DATA), with the first collecting primitive
+pub(crate) fn prim_call_collects(t: RtEntry, b: AdmittedPrim) -> bool {
+    t.collects || b.collects
+}
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
 /// form branches to).

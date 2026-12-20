@@ -672,35 +672,32 @@ private theorem waitTimeout_on_successor (runtime : Runtime World) (state : Stat
   | some duration =>
     simp only [decoded] at takes
     split at takes
-    · obtain ⟨target, regs⟩ := jump_effect _ _ _ takes
-      exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
-    · split at takes
-      · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
-        exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
-      · rcases oracle : runtime.wait state.process.world state.process.pid duration
-          with ⟨result, world⟩
-        cases result with
-        | arrived messages =>
-          simp only [oracle] at takes
-          let process := { state.process with world }
-          let mailbox := messages.foldl
-            (fun mailbox (priority, message) => mailbox.enqueue priority message) process.mailbox
-          let next := { state with process := { process with mailbox } }
-          change (jump runtime next resume).prepend [.evYield] = .next trace after at takes
-          cases step : jump runtime next resume with
-          | stuck | done | blocked => simp [step, TracedStep.prepend] at takes
-          | next events resumed =>
-            simp only [step, TracedStep.prepend, TracedStep.next.injEq] at takes
-            obtain ⟨_, rfl⟩ := takes
-            obtain ⟨target, regs⟩ := jump_effect _ _ _ step
-            exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
-        | timedOut =>
-          simp only [oracle] at takes
-          split at takes
-          · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
-            exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
-          · cases takes
-        | blocked => simp [oracle] at takes
+    · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+      exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
+    · rcases oracle : runtime.wait state.process.world state.process.pid duration
+        with ⟨result, world⟩
+      cases result with
+      | arrived messages =>
+        simp only [oracle] at takes
+        let process := { state.process with world }
+        let mailbox := messages.foldl
+          (fun mailbox (priority, message) => mailbox.enqueue priority message) process.mailbox
+        let next := { state with process := { process with mailbox } }
+        change (jump runtime next resume).prepend [.evYield] = .next trace after at takes
+        cases step : jump runtime next resume with
+        | stuck | done | blocked => simp [step, TracedStep.prepend] at takes
+        | next events resumed =>
+          simp only [step, TracedStep.prepend, TracedStep.next.injEq] at takes
+          obtain ⟨_, rfl⟩ := takes
+          obtain ⟨target, regs⟩ := jump_effect _ _ _ step
+          exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
+      | timedOut =>
+        simp only [oracle] at takes
+        split at takes
+        · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+          exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
+        · cases takes
+      | blocked => simp [oracle] at takes
 
 private theorem execTerm_on_successor (runtime : Runtime World) (program : Program)
     (state : State World) (term : Term)
@@ -1133,27 +1130,23 @@ private theorem stackSuffix_wait (runtime : Runtime World) (state : State World)
   | none => exact stackSuffix_raise state _
   | some duration =>
     simp only
-    by_cases pending : state.process.mailbox.peek.isSome
-    · simp only [ite_eq_left pending]
-      exact stackSuffix_jump runtime state pc
-    · simp only [ite_eq_right pending]
-      by_cases immediate : duration = some 0
-      · simp only [ite_eq_left immediate]
-        exact ⟨[], rfl⟩
-      · simp only [ite_eq_right immediate]
-        cases waited : runtime.wait state.process.world state.process.pid duration with
-        | mk outcome world =>
-          simp only [waited]
-          cases outcome with
-          | arrived messages =>
-            rw [stackSuffix_prepend]
-            exact stackSuffix_jump runtime _ pc
-          | timedOut =>
-            by_cases finite : duration.isSome
-            · simp only [ite_eq_left finite]
-              exact ⟨[], rfl⟩
-            · simp only [ite_eq_right finite, stackSuffixResult]
-          | blocked => trivial
+    by_cases immediate : duration = some 0
+    · simp only [ite_eq_left immediate]
+      exact ⟨[], rfl⟩
+    · simp only [ite_eq_right immediate]
+      cases waited : runtime.wait state.process.world state.process.pid duration with
+      | mk outcome world =>
+        simp only [waited]
+        cases outcome with
+        | arrived messages =>
+          rw [stackSuffix_prepend]
+          exact stackSuffix_jump runtime _ pc
+        | timedOut =>
+          by_cases finite : duration.isSome
+          · simp only [ite_eq_left finite]
+            exact ⟨[], rfl⟩
+          · simp only [ite_eq_right finite, stackSuffixResult]
+        | blocked => trivial
 
 private theorem stackSuffix_control (runtime : Runtime World) (program : Program) (state : State World)
     (term : Term) (localPoint : ssaLocalBlock (.control term) = true) :
@@ -1448,16 +1441,16 @@ theorem FunctionEntries.reenterLocal_region {program : Program} {regions : List 
   obtain ⟨_, rfl⟩ := takes
   exact enteredRegion_atInitial declared rfl
 
-/-- Loading an exported entry starts its region with exactly the arity
+/-- Loading an exported entry (`invokeResolved`, after any `erlang:apply` unwrapping) starts its region with exactly the arity
 used to resolve the export. Builtin returns follow a different transition. -/
-theorem FunctionEntries.invokeExport_region {program : Program} {regions : List FunctionRegion}
+theorem FunctionEntries.invokeResolved_region {program : Program} {regions : List FunctionRegion}
     (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
     (resolved : program.exports modAtom funAtom args.length = .function pc)
-    (takes : invokeExport runtime program.exports before modAtom funAtom args mode = .next trace after) :
+    (takes : invokeResolved runtime program.exports before modAtom funAtom args mode = .next trace after) :
     EnteredRegion regions runtime program args after := by
   have entered : enterCall before ⟨modAtom, pc⟩ args mode = .next trace after := by
-    simpa only [invokeExport, resolved] using takes
+    simpa only [invokeResolved, resolved] using takes
   exact enteredRegion_of_enterCall (entries.exported resolved) entered
 
 /-- Resolving a local closure by logical index adds its captures after

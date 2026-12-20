@@ -138,7 +138,7 @@ theorem arm_at {choices : Slice Std.U32} {cur : certcheck_mach.Cursor} {i7 : Std
 /-- A branch returning a `Bad` event: `ok_inj` splits the `cont (ar, st, cur, ev, running)` tuple
 equation and `.2.2.2.1` is its event component (`ev'`), which `nb` excludes. -/
 local macro "bad" h:ident nb:ident : tactic =>
-  `(tactic| (ok_inj $h:ident; exact absurd $h:ident.2.2.2.1.symm ($nb:ident _)))
+  `(tactic| (ok_inj $h:ident; exact absurd $h:ident.2.2.2.1.symm ($nb:ident $h:ident.2.2.2.2.symm _)))
 
 /-- **The cursor follows the run.** -/
 theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -147,7 +147,7 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {cur' : certcheck_mach.Cursor} {ev' : certcheck_mach.Ev} {running' : Bool}
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (cont (ar', st', cur', ev', running')))
-    (nb : ∀ k, ev' ≠ .Bad k) {tr : List (Nat × Nat)} (run : CurRun s choices cur tr) :
+    (nb : running' = false → ∀ k, ev' ≠ .Bad k) {tr : List (Nat × Nat)} (run : CurRun s choices cur tr) :
     ∃ c tr', tr = (cur.step.val, c) :: tr' ∧
       ((running' = true ∧ CurRun s choices cur' tr') ∨
        (running' = false ∧ Moved ev' ∧
@@ -232,9 +232,31 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     · bad h nb
   · -- Barrier
     rename_i op imm args hk
+    split at h
+    · -- `B_BIFCMP` (BIFCMP-FLOAT-NOT-BARRIER): BITMAP-PROVENANCE on its arguments, the writes,
+      -- then a new epoch; a `Gc` event
+      peel_bind h as ⟨a, ar0, st0⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      peel_bind h as hb
+      split at h
+      · bad h nb
+      peel_bind h as ⟨b, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h
+      · peel_bind h as carry
+        peel_bind h as st2
+        ok_inj h
+        obtain ⟨-, -, rfl, rfl, rfl⟩ := h
+        obtain ⟨tr', rfl, r⟩ := inv_plain run hs (by rw [hk]; trivial)
+        exact ⟨0, tr', rfl, .inr (.inl ⟨rfl, .inr (.inr ⟨_, rfl⟩), .inl r⟩)⟩
+      · bad h nb
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h as b
+    split at h
+    · bad h nb
+    -- BITMAP-PROVENANCE: an argument holding a bitmap base is refused
+    peel_bind h as b1
     split at h
     · bad h nb
     peel_bind h as v
@@ -310,7 +332,11 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     peel_bind h as ⟨o1, ar1, st1⟩
     rcases o1 with _ | r
     · change ok _ = _ at h; bad h nb
-    change ok _ = _ at h
+    -- BITMAP-PROVENANCE: an end value holding a bitmap base is refused
+    change (Std.bind _ _) = _ at h
+    peel_bind h as b
+    split at h
+    · bad h nb
     ok_inj h
     obtain ⟨-, -, rfl, rfl, rfl⟩ := h
     exact ⟨0, [], rfl, .inr (.inr ⟨rfl, rfl, .inr ⟨_, rfl⟩, .inl rfl⟩)⟩

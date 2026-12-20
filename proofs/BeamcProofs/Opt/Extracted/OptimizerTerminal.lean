@@ -151,10 +151,10 @@ private theorem return_call_terminal (s : State World) (mode : CallMode) (val : 
   unfold returnCall
   split <;> first | exact return_terminal s [val] | rfl | trivial
 
-private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (s : State World)
+private theorem resolved_terminal (runtime : Runtime World) (exports : Exports) (s : State World)
     (m n : Nat) (args : List FullVal) (mode : CallMode) :
-    MarksFinal (invokeExport runtime exports s m n args mode) := by
-  unfold invokeExport
+    MarksFinal (invokeResolved runtime exports s m n args mode) := by
+  unfold invokeResolved
   split
   · rfl
   · generalize hr : runtime.callBif s.process s.currentModule m n args = r
@@ -167,13 +167,47 @@ private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (s
     · exact raise_terminal _ _
   · exact raise_terminal _ _
 
-private theorem apply_terminal (runtime : Runtime World) (exports : Exports) (s : State World)
+private theorem unwrap_terminal {evs : Trace} (h : ∀ e ∈ evs, e.IsUnwrap) : terminalEvents evs = [] := by
+  simp only [terminalEvents, List.filterMap_eq_nil_iff]
+  intro e he
+  have := h e he
+  cases e <;> simp_all [Event.IsUnwrap]
+
+private theorem local_terminal {runtime : Runtime World} (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (m index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
+    MarksFinal (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
+  unfold enterLocalFun
+  repeat first | rfl | trivial | exact raise_terminal _ _ | split
+
+private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m n : Nat) (args : List FullVal) (mode : CallMode) :
+    MarksFinal (invokeExport runtime exports funs s m n args mode) := by
+  unfold invokeExport
+  split
+  · have quiet := unwrapApply_events runtime m n args
+    cases h : unwrapApply runtime m n args with
+    | call m' f' xs evs cost =>
+      rw [h] at quiet
+      exact prepend_terminal (charge_terminal _ _ _)
+        (prepend_terminal (unwrap_terminal quiet) (resolved_terminal _ _ _ _ _ _ _))
+    | localFun funVal m' index arity captures xs evs cost =>
+      rw [h] at quiet
+      exact prepend_terminal (charge_terminal _ _ _)
+        (prepend_terminal (unwrap_terminal quiet) (local_terminal _ _ _ _ _ _ _ _ _))
+    | raise exc evs cost =>
+      rw [h] at quiet
+      exact prepend_terminal (charge_terminal _ _ _)
+        (prepend_terminal (unwrap_terminal quiet) (raise_terminal _ _))
+  · exact resolved_terminal _ _ _ _ _ _ _
+
+private theorem apply_terminal (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World)
     (m n : FullVal) (args : List FullVal) (mode : CallMode) :
-    MarksFinal (FullMachine.apply runtime exports s m n args mode) := by
+    MarksFinal (FullMachine.apply runtime exports funs s m n args mode) := by
   unfold FullMachine.apply
   apply prepend_terminal (charge_terminal _ _ _)
   split
-  · exact prepend_terminal rfl (invoke_terminal _ _ _ _ _ _ _)
+  · exact prepend_terminal rfl (invoke_terminal _ _ _ _ _ _ _ _)
   · exact raise_terminal _ _
 
 private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
@@ -186,9 +220,9 @@ private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) 
     split
     · repeat first | rfl | trivial | exact raise_terminal _ _ | split
     · split
-      · exact invoke_terminal _ _ _ _ _ _ _
+      · exact invoke_terminal _ _ _ _ _ _ _ _
       · exact raise_terminal _ _
-    · trivial
+    · exact raise_terminal _ _
   · exact raise_terminal _ _
 
 private theorem wait_terminal (runtime : Runtime World) (s : State World) (resume : Nat)
@@ -197,16 +231,14 @@ private theorem wait_terminal (runtime : Runtime World) (s : State World) (resum
   split
   · exact raise_terminal _ _
   · split
-    · exact jump_terminal _ _ _
+    · rfl
     · split
+      rename_i outcome _ _
+      cases outcome
+      · exact prepend_terminal (trace := [.evYield]) rfl (jump_terminal _ _ _)
+      · dsimp only
+        split <;> trivial
       · rfl
-      · split
-        rename_i outcome _ _
-        cases outcome
-        · exact prepend_terminal (trace := [.evYield]) rfl (jump_terminal _ _ _)
-        · dsimp only
-          split <;> trivial
-        · rfl
 
 private theorem term_terminal (runtime : Runtime World) (p : Program) (s : State World)
     (term : Term) : MarksFinal (execTerm runtime p s term) := by
@@ -218,8 +250,8 @@ private theorem term_terminal (runtime : Runtime World) (p : Program) (s : State
       | exact return_terminal _ _
       | exact pop_terminal _ _ _
       | exact prepend_terminal (charge_terminal _ _ _) (by rfl)
-      | exact prepend_terminal (charge_terminal _ _ _) (invoke_terminal _ _ _ _ _ _ _)
-      | exact apply_terminal _ _ _ _ _ _ _
+      | exact prepend_terminal (charge_terminal _ _ _) (invoke_terminal _ _ _ _ _ _ _ _)
+      | exact apply_terminal _ _ _ _ _ _ _ _
       | exact call_fun_terminal _ _ _ _ _ _ _
       | exact wait_terminal _ _ _ _
       | exact charge_terminal _ _ _
@@ -263,8 +295,8 @@ theorem beam_exec_terminal (runtime : Runtime World) (p : FullBeam.Program) (s :
       | exact return_terminal _ _
       | exact pop_terminal _ _ _
       | exact prepend_terminal (charge_terminal _ _ _) (by rfl)
-      | exact prepend_terminal (charge_terminal _ _ _) (invoke_terminal _ _ _ _ _ _ _)
-      | exact apply_terminal _ _ _ _ _ _ _
+      | exact prepend_terminal (charge_terminal _ _ _) (invoke_terminal _ _ _ _ _ _ _ _)
+      | exact apply_terminal _ _ _ _ _ _ _ _
       | exact call_fun_terminal _ _ _ _ _ _ _
       | exact wait_terminal _ _ _ _
       | exact charge_terminal _ _ _

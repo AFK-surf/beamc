@@ -326,10 +326,111 @@ fn is_nif_bitmap_base(ar: &Arena, b: u32) -> bool {
     }
 }
 
-/// Is `addr`'s base a bitmap base (`is_nif_bitmap_base`)?
+/// Does `addr` hold a bitmap base (`holds_bitmap_base`)? Then an access at it is an access of
+/// the bitmap, whatever arithmetic derives the address from the base (BITMAP-PROVENANCE).
 fn in_nif_bitmap(ar: &Arena, addr: u32) -> bool {
-    let (b, _) = base_off(ar, addr);
-    is_nif_bitmap_base(ar, b)
+    holds_bitmap_base(ar, addr)
+}
+
+/// Most nodes `holds_bitmap_base` visits (more: answered `true`, fail-closed).
+pub const BITMAP_WALK_MAX: usize = 256;
+
+/// **BITMAP-PROVENANCE** (`RULES.md`): does node `x` reach a bitmap base (`is_nif_bitmap_base`)
+/// through its operands? A value that does is used only inside a load address: it is never
+/// stored (`apply_writes`), held in a register at an epoch boundary (`gc_boundary`), passed to a
+/// barrier or out of the segment (`next_event`). Otherwise its provenance could be lost (a
+/// register bound fresh, a slot reread as `Load(slot, e')`) and a read through it taken as
+/// epoch-stable memory. A work list over the operands (`children`), at most `BITMAP_WALK_MAX`
+/// nodes; a longer walk answers `true`.
+pub fn holds_bitmap_base(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                if is_nif_bitmap_base(ar, n) {
+                    found = true;
+                } else {
+                    let ks = children(ar.get(n));
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// BIFCMP-NOT-LIVE-AT-CUT (lead 12-18 07:30 via P1, scope narrowing): does `x` reach a term
+/// comparison result (a segment's `term_cmp_seg` or the walk's resolved `TermCmp`), itself or
+/// through any operand (`children`)? A value derived from the comparison counts too. A work list,
+/// at most `BITMAP_WALK_MAX` nodes; a longer walk answers `true` (fail closed).
+pub fn holds_term_cmp(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                let nd = ar.get(n);
+                if term_cmp_seg_of(nd).is_some() || term_cmp_of(nd).is_some() {
+                    found = true;
+                } else {
+                    let ks = children(nd);
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Does any of `xs` reach a term comparison result (`holds_term_cmp`)?
+fn any_holds_term_cmp(ar: &Arena, xs: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < xs.len() && !found {
+        found = holds_term_cmp(ar, xs[i]);
+        i += 1;
+    }
+    found
+}
+
+/// Does any of `xs` hold a bitmap base (`holds_bitmap_base`)?
+fn any_holds_bitmap_base(ar: &Arena, xs: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < xs.len() && !found {
+        found = holds_bitmap_base(ar, xs[i]);
+        i += 1;
+    }
+    found
 }
 
 /// Is `p` the address of `Process.nif_modules`, `Ctx + NIF_MODULES_PTR`?
@@ -507,12 +608,75 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 /// else the epoch's entry memory; `NONE` when a write in between may alias it. A word of a
 /// bitmap base (`is_nif_bitmap_base`, concurrently mutable) is `NONE`: it has no word to name.
 /// An entry-memory fact (`st.mem_facts`) is no write: it gives its value at its own address
+/// **BITMAP-RT-LEAK** (`RULES.md`): does `addr` reach, through its operands, a word the runtime
+/// may have left: a `Fresh` that is not a term of this path (a register a barrier clobbered or a
+/// collection bound fresh, a register unbound at the path start), or a frame word reread after
+/// a boundary that did not carry it (`Load(SpEntry + k, e)`, not a term), or a context word
+/// (`Load(Ctx + k, e)`, not a term: the runtime writes the context, a pointer field there such as
+/// the scheduler's may point anywhere; an address base comes only from a term)? Such a word may point
+/// into memory another process writes (the `nif_modules` bitmap: the x86-64 call-cache fast path
+/// returns with it in `r10`), so a read through it is not taken as epoch-stable memory. A term
+/// result of a barrier (in `st.terms`) is a term, read as one. A work list over `children`, at
+/// most `BITMAP_WALK_MAX` nodes; a longer walk answers yes.
+pub fn runtime_left_addr(ar: &Arena, st: &MState, addr: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(addr);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                if runtime_left_leaf(ar, st, n) {
+                    found = true;
+                } else {
+                    let ks = children(ar.get(n));
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// One node of `runtime_left_addr`.
+fn runtime_left_leaf(ar: &Arena, st: &MState, n: u32) -> bool {
+    match ar.get(n) {
+        Node::Fresh(_) => !contains(&st.terms, n),
+        Node::Load(a, _) => {
+            let (ab, _) = base_off(ar, a);
+            if matches!(ar.get(ab), Node::SpEntry) || matches!(ar.get(ab), Node::Ctx) {
+                !contains(&st.terms, n)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 /// only, and never stops a read elsewhere from reading the entry memory.
 pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
     // A region whose contents may change concurrently is not memory-modelled: the read does not
     // resolve, as any read the checker cannot name (SEP-STATIC-FRESH; lead ruling 12-17 (iii),
     // census cost 0).
     if in_nif_bitmap(ar, addr) {
+        return NONE;
+    }
+    // BITMAP-RT-LEAK: an address built on a word the runtime may have left is not
+    // memory-modelled either (`runtime_left_addr`).
+    if runtime_left_addr(ar, st, addr) {
         return NONE;
     }
     let mut i = st.mem.len();
@@ -714,10 +878,13 @@ fn step_code(ar: &Arena, n0: usize, c: u8) -> u8 {
 
 /// The operand slots node `n`'s word shape reads (bit 0: `a`, bit 1: `b`), which
 /// `arena_facts_ok` requires to be a real earlier node (LV, P1 12-16 04:10: a slot may be `NONE`
-/// iff the shape does not read it; Lean `Arena.WF`, `SsaSym/DenoteW.lean`). `Op` / `Fails` keep
-/// both slots optional (value nodes, one-operand operations); the read leaves `in_reg` /
-/// `in_flags` read neither, `in_mem` reads `a`; `Add`..`Mul`, `SetCC` and any other `Opaque`
-/// read both; `Shift` / `Load` read `a`; the rest have no operands.
+/// iff the shape does not read it; Lean `Arena.WF`, `SsaSym/DenoteW.lean`). `Op` / `Fails` need
+/// their first operand, the second being the absent operand of a one-operand operation, except
+/// `Op(OP_MAKE_TUPLE, list, Int(n))`, whose element list is `NONE` for an empty tuple and whose
+/// arity is always there (the value side's `Arena.WF`, `SsaSym/Mirror.lean`, which reads it with
+/// its operands swapped; LV 12-19 FIN-PRE-OF-FACTS); the read leaves `in_reg` / `in_flags` read
+/// neither, `in_mem` reads `a`; `Add`..`Mul`, `SetCC` and any other `Opaque` read both; `Shift` /
+/// `Load` read `a`; the rest have no operands.
 fn kids_needed(n: Node) -> u32 {
     match n {
         Node::Add(_, _) | Node::Sub(_, _) | Node::And(_, _) => 3,
@@ -725,6 +892,14 @@ fn kids_needed(n: Node) -> u32 {
         Node::SetCC(_, _, _) => 3,
         Node::Shift(_, _, _) => 1,
         Node::Load(_, _) => 1,
+        Node::Op(o, _, _) => {
+            if o == crate::ssa_sym::ssa::OP_MAKE_TUPLE {
+                2
+            } else {
+                1
+            }
+        }
+        Node::Fails(_, _, _) => 1,
         Node::Opaque(_, _, _) => match leaf(n) {
             Some(Leaf::Reg(_)) => 0,
             Some(Leaf::Flags) => 0,
@@ -894,6 +1069,26 @@ fn writes_static(ar: &Arena, a: u32, w: &Write) -> bool {
     }
 }
 
+/// Is `w` a memory write of a value `v` that holds a bitmap base (BITMAP-PROVENANCE)? (A helper
+/// outside the loop of `apply_writes`, for Aeneas.)
+fn stores_bitmap_base(ar: &Arena, v: u32, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Mem { .. } => holds_bitmap_base(ar, v),
+        _ => false,
+    }
+}
+
+/// Does a register of `st` hold a bitmap base (BITMAP-PROVENANCE)?
+fn regs_hold_bitmap_base(ar: &Arena, st: &MState) -> bool {
+    let mut found = false;
+    let mut r = 0;
+    while r < st.regs.len() && !found {
+        found = holds_bitmap_base(ar, st.regs[r].1);
+        r += 1;
+    }
+    found
+}
+
 /// The heap register's node before this step (`NONE`: no heap register, or not yet read).
 fn heap_now(st: &MState) -> u32 {
     if st.heap_reg == NONE {
@@ -936,6 +1131,24 @@ fn store_region_ok(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
     at_or_above_heap(ar, st, a)
 }
 
+/// **SEG-NO-MAP-HDR**: a store into this epoch's allocation (`RG_ALLOC`) whose value is an
+/// immediate map header (`Imm(c)`, `c & 0x3F == HDR_MAP`). Compiled code writes object headers as
+/// immediates and builds no map object (maps come from runtime rows and literals), so such a
+/// store is refused: every map object `FullRepr` reaches in the heap view is the runtime's.
+fn stores_map_header(ar: &Arena, st: &MState, a: u32, v: u32, w: &Write) -> bool {
+    let width = match &w.loc {
+        Loc::Mem { width, .. } => *width,
+        _ => return false,
+    };
+    if region_of(ar, st, a, width) != RG_ALLOC {
+        return false;
+    }
+    match ar.get(v) {
+        Node::Imm(c) => c & 0x3F == crate::abi::HDR_MAP,
+        _ => false,
+    }
+}
+
 /// Is `k` a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`)?
 fn ctx_x_reg_offset(k: i64) -> bool {
     let x0 = crate::abi::CTX_OFF_X_REGS as i64;
@@ -966,8 +1179,10 @@ fn heap_reg_rises(ar: &Arena, st: &MState, v: u32, w: &Write) -> bool {
 }
 
 /// A new heap-register value inside this epoch's allocation: `heap0 + k` with `heap0` set (a
-/// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`.
-/// So the register neither falls nor passes the room the heap check gave (`Separated`, `vle`).
+/// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`,
+/// and `k - kc` a multiple of 8 (HEAP-BUMP-8: compiled code moves the heap register by whole
+/// words, so it stays 8-aligned from an aligned `heap0`). So the register neither falls nor
+/// passes the room the heap check gave (`Separated`, `vle`).
 fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     if st.heap0 == NONE || st.room <= 0 {
         return false;
@@ -978,7 +1193,7 @@ fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     }
     let (bv, kv) = base_off(ar, v);
     let (bc, kc) = base_off(ar, cur);
-    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room
+    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room && (kv - kc) % 8 == 0
 }
 
 /// Is `w`, a write at the resolved address `a`, a stack write at or above the entry stack
@@ -1048,9 +1263,15 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         } else if writes_static(ar, a, &ws[i]) {
             // Compiled code never writes a runtime static region (SEP clause 5).
             ok = false;
+        } else if stores_bitmap_base(ar, v, &ws[i]) {
+            // BITMAP-PROVENANCE: a bitmap pointer never goes to memory.
+            ok = false;
         } else if !store_region_ok(ar, st, a, &ws[i]) {
             ok = false;
         } else if !heap_reg_rises(ar, st, v, &ws[i]) {
+            ok = false;
+        } else if stores_map_header(ar, st, a, v, &ws[i]) {
+            // SEG-NO-MAP-HDR: compiled code builds no map object.
             ok = false;
         } else if writes_outside_frame(ar, a, &ws[i]) {
             // C2: compiled code writes the stack only below the entry stack pointer (its own
@@ -1189,6 +1410,11 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 /// The carried slots, or `None` when refused.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
 pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc], entered: bool) -> Option<Vec<(u32, u8, u32)>> {
+    // BITMAP-PROVENANCE: no register holds a bitmap pointer across the boundary (binding it
+    // fresh would lose its provenance).
+    if regs_hold_bitmap_base(ar, st) {
+        return None;
+    }
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
@@ -1412,7 +1638,10 @@ fn resolve_end(ar: &mut Arena, st: &mut MState, e: &SegEnd) -> Option<SegEnd> {
     match e {
         SegEnd::Edge { block, args } => {
             let a = resolve_all(ar, st, args);
-            if any_none(&a) {
+            // BIFCMP-NOT-LIVE-AT-CUT: an edge's words are the next cut's contract; a term
+            // comparison's result (or a word derived from it) is not carried there (fail closed;
+            // CMPMEM-COH keeps only the in-segment branch).
+            if any_none(&a) || any_holds_term_cmp(ar, &a) {
                 None
             } else {
                 Some(SegEnd::Edge { block: *block, args: a })
@@ -1458,6 +1687,39 @@ fn resolve_end(ar: &mut Arena, st: &mut MState, e: &SegEnd) -> Option<SegEnd> {
     }
 }
 
+/// Does a value of the resolved end `e`, or any register of `st`, hold a bitmap base
+/// (BITMAP-PROVENANCE)? An `Edge`'s values are only the target contract's locations: a register
+/// outside it would start the next path unbound (`reg_get` binds it fresh) and so lose the
+/// pointer's provenance; every register is checked at every end (Fable, #1875 P1).
+fn end_holds_bitmap_base(ar: &Arena, st: &MState, e: &SegEnd) -> bool {
+    if regs_hold_bitmap_base(ar, st) {
+        return true;
+    }
+    match e {
+        SegEnd::Edge { args, .. } => any_holds_bitmap_base(ar, args),
+        SegEnd::Return { vals } => any_holds_bitmap_base(ar, vals),
+        SegEnd::TailCall { callee, args, .. } => {
+            let cb = match callee {
+                crate::opt_verify::seg::Callee::Ind(x) => holds_bitmap_base(ar, *x),
+                _ => false,
+            };
+            if cb {
+                true
+            } else {
+                any_holds_bitmap_base(ar, args)
+            }
+        }
+        SegEnd::Raise { class, reason } => {
+            if holds_bitmap_base(ar, *class) {
+                true
+            } else {
+                holds_bitmap_base(ar, *reason)
+            }
+        }
+        SegEnd::Unreachable => false,
+    }
+}
+
 fn end_of(s: &Segment, step: u32) -> Option<SegEnd> {
     let mut out = None;
     let mut i = 0;
@@ -1473,6 +1735,10 @@ fn end_of(s: &Segment, step: u32) -> Option<SegEnd> {
 /// Advance the walk of segment `s` from `cur` to the next event, following `choices`
 /// (0 = `then` / no failure, 1 = `else` / failure exit). The segment must have passed
 /// `seg::check_segment` (indices increase, so the walk terminates).
+// Separate arms in the B_BIFCMP barrier (BITMAP-PROVENANCE, then the writes): two independent
+// refusal reasons, and `apply_writes` runs only when the first is false; the shape Aeneas
+// translates (no `||` of calls).
+#[allow(clippy::if_same_then_else)]
 pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32], cur: &mut Cursor) -> Ev {
     let mut ev = Ev::Bad(CM_SEGMENT);
     let mut running = true;
@@ -1524,13 +1790,47 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                 }
                 StepKind::Barrier { op, imm, args, .. } => {
-                    let a = resolve_all(ar, st, args);
-                    if any_none(&a) {
-                        ev = Ev::Bad(CM_ALIAS);
+                    if *op == crate::mach_verify::segprod::B_BIFCMP {
+                        // A target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the runtime's
+                        // comparison runs on the scheduler's OS stack and may write the process
+                        // context (`MachEv.osBodyRow`), but does not collect. Its writes (`cret` the
+                        // comparison, the clobbers) are resolved in the state before the call; then a
+                        // new epoch starts: memory facts are dropped, register nodes are kept, the
+                        // flags are unknown. No source event pairs with it.
+                        // BITMAP-PROVENANCE covers it as every barrier: no argument (`a`, `b`, the
+                        // flag word, the call's stack pointer) may hold a bitmap base
+                        // (`holds_bitmap_base` is NONE-safe: an unresolved argument holds nothing).
+                        let a = resolve_all(ar, st, args);
+                        if any_holds_bitmap_base(ar, &a) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else if !apply_writes(ar, st, &stp.writes) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else {
+                            st.flags = NONE;
+                            // NONCOLLECT-FRAME-CARRY: the stack writes of the current frame
+                            // survive a barrier whose row neither collects nor writes a slot.
+                            let carry = noncollect_frame_carry(ar, st, *op, args);
+                            new_epoch(st);
+                            st.mem_facts = carry.len();
+                            st.mem = carry;
+                            ev = Ev::Gc { step: i };
+                            cur.step = stp.next;
+                        }
+                        running = false;
+
                     } else {
-                        ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
+                        let a = resolve_all(ar, st, args);
+                        if any_none(&a) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else if any_holds_bitmap_base(ar, &a) {
+                            // BITMAP-PROVENANCE: no bitmap pointer is passed to a barrier.
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else {
+                            ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
+                        }
+                        running = false;
+
                     }
-                    running = false;
                 }
                 StepKind::Gc { sp, roots, kept, room } => {
                     // The stack-growth step (`sp == NONE`) collects outside the frame.
@@ -1562,7 +1862,14 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 StepKind::End => {
                     match end_of(s, i) {
                         Some(e) => match resolve_end(ar, st, &e) {
-                            Some(r) => ev = Ev::End { step: i, end: r },
+                            Some(r) => {
+                                if end_holds_bitmap_base(ar, st, &r) {
+                                    // BITMAP-PROVENANCE: no bitmap pointer leaves the segment.
+                                    ev = Ev::Bad(CM_ALIAS);
+                                } else {
+                                    ev = Ev::End { step: i, end: r };
+                                }
+                            }
                             None => ev = Ev::Bad(CM_ALIAS),
                         },
                         None => ev = Ev::Bad(CM_SEGMENT),
@@ -1575,14 +1882,84 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
     ev
 }
 
+/// The barriers whose runtime row neither collects nor writes a frame slot
+/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY). Today only
+/// `B_BIFCMP` (R-RT-BifCmp). Keyed by the barrier today (BIFCMP-ROW-TRUSTED 2): this is the place
+/// to switch to the row (`osBodyRow { collects = false, writtenSlots = [] }`) once it is in the tree
+/// (NONCOLLECT-FRAME-CARRY).
+pub fn barrier_keeps_frame(op: u32) -> bool {
+    !barrier_collects(op) && op == crate::mach_verify::segprod::B_BIFCMP
+}
+
+/// NONCOLLECT-FRAME-CARRY: the stack writes a barrier that keeps the frame (`barrier_keeps_frame`)
+/// carries into its new epoch as entry-memory facts (`mem_facts`). A write is carried when its
+/// address is `SpEntry`-based, in the stack region (`region_of`), at or above the stack pointer at
+/// the call (`args[3]`, `SpEntry + sp`) and below `SpEntry + 8`, and no later write of the epoch
+/// may overlap it (`disjoint_in`, region-aware). Writes to the process context, the heap or below the stack pointer
+/// are dropped, as is everything for any other barrier.
+pub fn noncollect_frame_carry(ar: &Arena, st: &MState, op: u32, args: &[u32]) -> Vec<(u32, u8, u32)> {
+    let mut out: Vec<(u32, u8, u32)> = Vec::new();
+    if !barrier_keeps_frame(op) || args.len() < 4 {
+        return out;
+    }
+    let (sb, sk) = base_off(ar, args[3]);
+    if !is_sp_entry(ar, sb) {
+        return out;
+    }
+    let mut i = 0;
+    while i < st.mem.len() {
+        let (a, w, v) = st.mem[i];
+        if frame_write_kept(ar, st, i, a, w, v, sk) {
+            out.push((a, w, v));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Is node `b` the entry stack pointer?
+fn is_sp_entry(ar: &Arena, b: u32) -> bool {
+    match ar.get(b) {
+        Node::SpEntry => true,
+        _ => false,
+    }
+}
+
+/// Write `i` of `st.mem` (`(a, w, v)`) is carried by `noncollect_frame_carry` (stack pointer
+/// offset `sk` at the call).
+fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk: i64) -> bool {
+    if v == NONE {
+        return false;
+    }
+    let (b, k) = base_off(ar, a);
+    if !is_sp_entry(ar, b) {
+        return false;
+    }
+    if region_of(ar, st, a, w) != RG_STACK {
+        return false;
+    }
+    if k < sk {
+        return false;
+    }
+    if k.saturating_add(w as i64) > 8 {
+        return false;
+    }
+    let mut keep = true;
+    let mut j = i + 1;
+    while keep && j < st.mem.len() {
+        keep = disjoint_in(ar, st, a, w, st.mem[j].0, st.mem[j].1);
+        j += 1;
+    }
+    keep
+}
+
 /// May the barrier `op` (Mach side) collect garbage? Every call barrier: a direct call to a
 /// compiled function (T7), a BIF reached through the `CallBifDirect` thunk (the thunk itself
 /// collects, `collect_wanted_at_call`) or through apply, an indirect call, a send. Without the
 /// runtime-entry table (K2's `RT_ENTRIES`) nothing is known not to collect, so every barrier
 /// does (fail-closed); a barrier that does not collect must carry no roots.
 pub fn barrier_collects(op: u32) -> bool {
-    let _ = op;
-    true
+    op != crate::mach_verify::segprod::B_BIFCMP
 }
 
 /// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
@@ -1651,7 +2028,7 @@ fn write_is_at(w: &Write, l: &Loc) -> bool {
 fn reg_keeps(ar: &mut Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: u32, epoch: u32, entered: bool) -> bool {
     let c = csr_leaf(ar, v);
     if c != NONE {
-        return csr_leaf_kept(st, l, c, entered);
+        return csr_leaf_kept(st, saved, l, c, entered);
     }
     if loc_in(roots, l) {
         return root_word_kept(ar, st, v);
@@ -1726,9 +2103,15 @@ pub fn csr_home_slot(st: &MState, r: u32, entered: bool) -> u32 {
 /// A register `l` holding the leaf `Csr(r)` ("the caller's CSR `r` word", which the collector
 /// relocates at its home only: beamrt `scan_stack_roots`' `csr_locs`) keeps it iff `l` is
 /// `Reg r` and `Reg r` is the home (no save slot holds the word). Any other register (a copy,
-/// or `Reg r` once the frame saved r) becomes fresh (P1 12-15, ruling 2).
-fn csr_leaf_kept(st: &MState, l: &Loc, r: u32, entered: bool) -> bool {
+/// or `Reg r` once the frame saved r) becomes fresh (P1 12-15, ruling 2). `Reg r` must also be
+/// a location the boundary preserves (`saved`: the step's kept registers and the CSRs,
+/// `with_csrs`): a contract may claim `EntryWord` at any register (`entry_ok`), and a
+/// caller-saved register is clobbered by the runtime call (CSR-LEAF-SAVED, V2 12-17).
+fn csr_leaf_kept(st: &MState, saved: &[Loc], l: &Loc, r: u32, entered: bool) -> bool {
     if *l != Loc::Reg(r) {
+        return false;
+    }
+    if !loc_in(saved, l) {
         return false;
     }
     csr_home_slot(st, r, entered) == NONE
@@ -1961,6 +2344,21 @@ mod tests {
         leaves.nodes.push(Node::Opaque(OPQ_IN_MEM + 8, a, NONE));
         leaves.nodes.push(Node::Op(2, a, NONE));
         assert!(arena_facts_ok(&leaves));
+        // A value node's operand that is always there may not be `NONE` (LV 12-19): `Op` /
+        // `Fails` need their first operand, `Op(OP_MAKE_TUPLE, list, Int(n))` its arity; the
+        // empty tuple's element list stays `NONE`.
+        let mk = crate::ssa_sym::ssa::OP_MAKE_TUPLE;
+        for bad in [Node::Op(2, NONE, NONE), Node::Op(2, NONE, a), Node::Fails(3, NONE, a), Node::Op(mk, a, NONE)] {
+            let (mut v, _) = built();
+            v.nodes.push(bad);
+            assert!(!arena_facts_ok(&v), "{bad:?}");
+        }
+        let (mut tup, a) = built();
+        let n = tup.intern(Node::Int(0));
+        tup.nodes.push(Node::Op(mk, NONE, n));
+        tup.nodes.push(Node::Op(mk, a, n));
+        tup.nodes.push(Node::Fails(3, a, NONE));
+        assert!(arena_facts_ok(&tup));
     }
 
     /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`
@@ -2026,6 +2424,90 @@ mod tests {
     /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
     /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
     /// keep their epoch, and the branch takes the sign test of exactly that node.
+    /// BIFCMP-FLOAT-NOT-BARRIER: the `B_BIFCMP` barrier is a target-only, non-collecting epoch
+    /// boundary: `cret` is the comparison resolved before it (epoch 0, after the one write), then
+    /// the memory facts are gone (a new epoch: the slot reads the new epoch's entry memory) while
+    /// the registers keep their nodes; the walk reports it as a boundary, not a pairable barrier.
+    #[test]
+    fn bifcmp_is_a_non_collecting_epoch_boundary() {
+        let mut ar = Arena::new();
+        let r1 = ar.intern(in_reg(1));
+        let r2n = ar.intern(in_reg(2));
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm((-8i64) as u64);
+        let slot = ar.add(sp, k, false);
+        let tc = ar.intern(term_cmp_seg(0, r1, r2n));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 1),
+                step(
+                    StepKind::Barrier { op: crate::mach_verify::segprod::B_BIFCMP, imm: alloc::vec![0], args: alloc::vec![r1, r2n, r1], roots: Vec::new() },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: tc }, Write { loc: Loc::Reg(3), val: NONE }, Write { loc: Loc::Flags, val: NONE }],
+                    2,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(2, SegEnd::Unreachable)],
+        };
+        let a = ar.val(10);
+        let b = ar.val(11);
+        let mut st = MState::new();
+        // A stack region, so the frame-slot store passes STORE-REGION (`region_of`).
+        st.stack_lo = 32;
+        reg_set(&mut st, 1, a);
+        reg_set(&mut st, 2, b);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let ev = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        assert_eq!(ev, Ev::Gc { step: 1 });
+        assert_eq!(st.epoch, 1);
+        let t = reg_get(&mut ar, &mut st, 0);
+        assert_eq!(term_cmp_of(ar.get(t)), Some((0, a, b, 0, 1)));
+        assert_eq!(reg_get(&mut ar, &mut st, 1), a);
+        assert_ne!(mem_read(&mut ar, &st, slot, 8), a);
+        assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
+    }
+
+    /// NONCOLLECT-FRAME-CARRY: a barrier whose row neither collects nor writes a slot keeps the
+    /// current frame's stack writes (at or above the stack pointer at the call, below SpEntry + 8,
+    /// not overwritten later); a context word, a heap word and a slot below the stack pointer are
+    /// dropped; a collecting barrier, or one without the stack-pointer argument, keeps nothing.
+    #[test]
+    fn noncollect_frame_carry_keeps_the_frame() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let at = |ar: &mut Arena, b: u32, k: i64| {
+            let kk = ar.imm(k as u64);
+            ar.add(b, kk, false)
+        };
+        let sp_call = at(&mut ar, sp, -32);
+        let s16 = at(&mut ar, sp, -16);
+        let s24 = at(&mut ar, sp, -24);
+        let s40 = at(&mut ar, sp, -40);
+        let ctx = ar.intern(Node::Ctx);
+        let c8 = at(&mut ar, ctx, crate::abi::CTX_OFF_HEAP_TOP as i64);
+        let t = ar.val(7);
+        let h = at(&mut ar, t, -2);
+        let (v1, v2, v3, v4, v5, v6) = (ar.val(1), ar.val(2), ar.val(3), ar.val(4), ar.val(5), ar.val(6));
+        let mut st = MState::new();
+        st.stack_lo = 64;
+        st.stack_hi = 8;
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st.mem = alloc::vec![(s16, 8, v1), (s24, 8, v2), (s40, 8, v3), (c8, 8, v4), (h, 8, v5), (s24, 8, v6)];
+        let r = ar.intern(in_reg(1));
+        let bif = crate::mach_verify::segprod::B_BIFCMP;
+        let kept = noncollect_frame_carry(&ar, &st, bif, &[r, r, r, sp_call]);
+        // The frame slot at -16, and the later write of -24 (the earlier one is overwritten).
+        assert_eq!(kept, alloc::vec![(s16, 8, v1), (s24, 8, v6)]);
+        // Below the stack pointer, the context and the heap: not kept.
+        assert!(!kept.iter().any(|e| e.0 == s40 || e.0 == c8 || e.0 == h));
+        // A collecting barrier, or no stack-pointer argument: nothing.
+        assert!(noncollect_frame_carry(&ar, &st, crate::mach_verify::segprod::B_SEND, &[r, r, r, sp_call]).is_empty());
+        assert!(noncollect_frame_carry(&ar, &st, bif, &[r, r, r]).is_empty());
+        assert!(barrier_keeps_frame(bif));
+        assert!(!barrier_keeps_frame(crate::mach_verify::segprod::B_SEND));
+    }
+
     #[test]
     fn term_cmp_reads_the_current_memory() {
         use crate::opt_verify::seg::check_segment;
@@ -2162,28 +2644,37 @@ mod tests {
         let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
         let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
         // `<` holds when the literal holds; `>=` when it does not.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0, 0));
         // Operands in order only.
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0, 0));
         // `==` needs the non-exact comparison, `=:=` the exact one.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0, 0));
         // The sign test against 0 only; another kind of node, no.
         let one = ar.imm(1);
         let l_one = ar.intern(Node::SetCC(lt, t0, one));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0, 0));
         let l_word = ar.intern(Node::SetCC(lt, a, b));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0, 0));
         // A comparison of an earlier epoch than the literal's: refused (NODE-ID 2).
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1, 1));
         let t_e1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
         let l_e1 = ar.intern(Node::SetCC(lt, t_e1, z));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0, 0));
+        // BIFCMP-EPOCH-CARRY: a comparison of an earlier epoch with no collection since (the
+        // floor at or below it: only non-collecting `B_BIFCMP` boundaries between) holds, one or
+        // two epochs on; a collection after it (floor above it) refuses it.
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 1));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 2));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1, 2));
+        assert_eq!(path_check::gc_floor(&[], 3), 0);
+        assert_eq!(path_check::gc_floor(&[2, 5], 3), 2);
+        assert_eq!(path_check::gc_floor(&[2, 5], 1), 0);
     }
 
 
@@ -2354,6 +2845,69 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         assert!(check_segment(&ar, &fr));
+    }
+
+    /// SEG-NO-MAP-HDR: an immediate map header is not stored into this epoch's allocation; a
+    /// tuple header there is.
+    #[test]
+    fn map_header_is_not_stored_in_alloc() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let map_hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_MAP, 2));
+        let tup_hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
+        let store = |val: u32| Write { loc: Loc::Mem { addr: h, width: 8 }, val };
+        let mut st1 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st1, &[store(tup_hdr)]));
+        let mut st2 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[store(map_hdr)]));
+    }
+
+    /// HEAP-BUMP-8: a write of the heap register moves it by a whole number of words.
+    #[test]
+    fn heap_register_moves_by_words() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let bump = |ar: &mut Arena, k: u64| {
+            let kk = ar.imm(k);
+            ar.intern(Node::Add(h, kk))
+        };
+        let b16 = bump(&mut ar, 16);
+        let b12 = bump(&mut ar, 12);
+        let b20 = bump(&mut ar, 20);
+        let mut st1 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st1, &[Write { loc: Loc::Reg(13), val: b16 }]));
+        let mut st2 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Reg(13), val: b12 }]));
+        // From 16, a 4-byte step to 20 is refused too (the step, not the offset, is checked).
+        let mut st3 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Reg(13), val: b20 }]));
+    }
+
+    /// TermFactsRooted (#1733): a term fact survives a collection only about a root-held `Val`;
+    /// an immediate or `SpEntry` (GC-stable, kept in a saved register) loses its term fact, its
+    /// tag fact stays.
+    #[test]
+    fn gc_keeps_term_facts_only_of_rooted_values() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let imm = ar.imm(0x3b);
+        let sp = ar.intern(Node::SpEntry);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        reg_set(&mut st, 4, imm);
+        st.terms.push(live);
+        st.terms.push(imm);
+        st.terms.push(sp);
+        st.tags.push((imm, crate::abi::TAG_PRIMARY_IMMED));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[Loc::Reg(4)], 0, true));
+        assert_eq!(st.terms, alloc::vec![live]);
+        assert_eq!(st.tags, alloc::vec![(imm, crate::abi::TAG_PRIMARY_IMMED)]);
     }
 
     /// STORE-REGION: a store goes to the stack, a ctx x register, or this epoch's allocation at or
@@ -2705,9 +3259,10 @@ mod tests {
         assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &[res], &mut cur2));
     }
 
-    /// SEP clause 5, `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` is its own region,
-    /// apart from a stack slot; an access with a bitmap base has no region, its reads are fresh
-    /// whatever the offset or width, and compiled code may write neither.
+    /// SEP clause 5, `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` has no region
+    /// (`RG_NONE`), so it is not proved apart from a stack slot, and reads as ordinary memory;
+    /// an access with a bitmap base has no region and its read does not resolve (`NONE`)
+    /// whatever the offset or width; compiled code may write neither.
     #[test]
     fn nif_bitmap_regions_are_apart_and_read_only() {
         let mut ar = Arena::new();
@@ -2740,9 +3295,107 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st, pa, 8), mem_read(&mut ar, &st, pa, 8));
     }
 
-    /// A kept location's node must not depend on the heap the GC moves: an interior pointer
-    /// into a value or a current-epoch load is refused, frame / context arithmetic and an
-    /// earlier-epoch load are not.
+    /// BITMAP-RT-LEAK: a read through an address built on a `Fresh` that is not a term, on a
+    /// frame word reread in a later epoch, or on a context word that is not a term, does not
+    /// resolve; a term's field still does.
+    #[test]
+    fn runtime_left_words_are_not_memory() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let f = ar.fresh();
+        let k8 = ar.imm(8);
+        let via_fresh = ar.add(f, k8, false);
+        assert_eq!(mem_read(&mut ar, &st, via_fresh, 8), NONE);
+        let idx = ar.val(2);
+        let via_fresh_idx = ar.intern(Node::Add(f, idx));
+        assert_eq!(mem_read(&mut ar, &st, via_fresh_idx, 8), NONE);
+        let sp = ar.intern(Node::SpEntry);
+        let km = ar.imm((-16i64) as u64);
+        let slot = ar.add(sp, km, false);
+        let reread = ar.intern(Node::Load(slot, 1));
+        let via_slot = ar.add(reread, k8, false);
+        assert_eq!(mem_read(&mut ar, &st, via_slot, 8), NONE);
+        // A context word that is not a term (a pointer field the runtime wrote) is no base; one
+        // that is a term (an x register in the context) is.
+        let ctx = ar.intern(Node::Ctx);
+        let kc = ar.imm(64);
+        let cw = ar.add(ctx, kc, false);
+        let ctx_word = ar.intern(Node::Load(cw, 0));
+        let via_ctx = ar.add(ctx_word, k8, false);
+        assert!(runtime_left_addr(&ar, &st, via_ctx));
+        assert_eq!(mem_read(&mut ar, &st, via_ctx, 8), NONE);
+        st.terms.push(ctx_word);
+        assert!(!runtime_left_addr(&ar, &st, via_ctx));
+        // A term result of a barrier is read as a term.
+        st.terms.push(f);
+        assert_ne!(mem_read(&mut ar, &st, via_fresh, 8), NONE);
+    }
+
+    /// CSR-LEAF-SAVED: an entry-word leaf `Csr(r)` survives a collection only in `Reg r` when the
+    /// boundary preserves `Reg r` (a CSR, or a kept register); in a caller-saved register the
+    /// runtime call clobbers it, so it becomes fresh.
+    #[test]
+    fn csr_leaf_survives_a_collection_only_in_a_saved_register() {
+        let mut ar = Arena::new();
+        let csr = crate::mach::X86_CSR[0] as u32;
+        assert!(!crate::mach::X86_CSR.contains(&0));
+        let c0 = ar.intern(Node::Csr(0));
+        let cc = ar.intern(Node::Csr(csr as u8));
+        let mut st = MState::new();
+        reg_set(&mut st, 0, c0);
+        reg_set(&mut st, csr, cc);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
+        assert_ne!(reg_get(&mut ar, &mut st, 0), c0);
+        assert_eq!(reg_get(&mut ar, &mut st, csr), cc);
+    }
+
+    /// BITMAP-PROVENANCE: a value holding a bitmap base is used only inside a load address. An
+    /// address derived from it by any arithmetic reads `NONE`; storing it (to the frame), holding
+    /// it in a register at a collection, or passing it to a barrier or out of the segment is
+    /// refused. Holding it in a register inside the epoch is not.
+    #[test]
+    fn bitmap_pointer_stays_inside_load_addresses() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let kp = ar.imm(crate::abi_names::nif::NIF_MODULES_PTR as u64);
+        let pa = ar.add(ctx, kp, false);
+        let ptr = ar.intern(Node::Load(pa, 0));
+        let idx = ar.fresh();
+        let scaled = ar.intern(Node::Shift(0, idx, 3));
+        let word = ar.intern(Node::Add(ptr, scaled));
+        let k8 = ar.imm(8);
+        let masked = ar.intern(Node::And(ptr, k8));
+        let sp = ar.intern(Node::SpEntry);
+        let km = ar.imm((-16i64) as u64);
+        let slot = ar.add(sp, km, false);
+        let mut st = MState::new();
+        st.stack_lo = 256;
+        st.stack_hi = 256;
+        assert!(holds_bitmap_base(&ar, word) && holds_bitmap_base(&ar, masked));
+        assert!(!holds_bitmap_base(&ar, pa) && !holds_bitmap_base(&ar, slot));
+        // A non-constant offset from the base: still the bitmap.
+        assert_eq!(mem_read(&mut ar, &st, word, 8), NONE);
+        // The frame takes an ordinary word but not the pointer, nor a word derived from it.
+        let v = ar.val(1);
+        assert!(apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: v }]));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: ptr }]));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: masked }]));
+        // A register may hold it inside the epoch, not across a collection.
+        reg_set(&mut st, 3, ptr);
+        let mut st2 = st.clone();
+        assert!(!apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0, true));
+        reg_set(&mut st, 3, v);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0, true));
+        // Not out of the segment: neither as an end value nor in any register at the end (an
+        // `Edge` names only the target contract's locations).
+        let clean = MState::new();
+        assert!(end_holds_bitmap_base(&ar, &clean, &SegEnd::Return { vals: alloc::vec![masked] }));
+        assert!(!end_holds_bitmap_base(&ar, &clean, &SegEnd::Return { vals: alloc::vec![v] }));
+        let mut held = MState::new();
+        reg_set(&mut held, 7, word);
+        assert!(end_holds_bitmap_base(&ar, &held, &SegEnd::Edge { block: 0, args: alloc::vec![v] }));
+    }
+
     /// SEP clause 3 across a collection: a term survives only as a `Val` a root keeps. A barrier's
     /// `Fresh` result in a saved (non-root) register is GC-stable and keeps its node, but not its
     /// term status or size: after the Gc step its old word is no `RG_HEAP` base. A `Val` term in
@@ -2775,6 +3428,9 @@ mod tests {
         assert_eq!(region_of(&ar, &st, v_tail, 8), RG_HEAP);
     }
 
+    /// A kept location's node must not depend on the heap the GC moves: an interior pointer
+    /// into a value or a current-epoch load is refused, frame / context arithmetic and an
+    /// earlier-epoch load are not.
     #[test]
     fn gc_stable_refuses_heap_dependent_words() {
         let mut ar = Arena::new();
@@ -3184,6 +3840,23 @@ mod path_check {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
             SsaInstr::Send { dst, .. } => Some(*dst),
+            // Runtime-table producer rows (T14): `MakeFun`, paired by `barrier_key` (`B_MAKE_FUN`).
+            // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
+            // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
+            SsaInstr::MakeFun { dst, .. } => Some(*dst),
+            // An admitted query primitive with one result and no failure edge (`B_PRIM`).
+            SsaInstr::Prim { dsts, op, fail: None, .. } => {
+                match prim_query_key(op) {
+                    Some(_) => {
+                        if dsts.len() == 1 {
+                            Some(dsts[0])
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                }
+            }
             _ => None,
         };
         if let Some(d) = dst {
@@ -3201,6 +3874,21 @@ mod path_check {
     pub const B_SEND: u32 = 4;
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
+    pub const B_PRIM: u32 = 7;
+
+    /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
+    /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
+    /// a `CallRt Prim` the E2 producer pairs with a `B_PRIM` barrier of the same key (T14,
+    /// `RtResult::PrimDispatch`).
+    pub fn prim_query_key(op: &crate::ssa::PrimOp) -> Option<Vec<u64>> {
+        let (code, key) = crate::encode::prim_key(op);
+        match crate::mach_verify::linear::table::prim_row(code) {
+            Some(r) => match r.result {
+                crate::mach_verify::linear::table::PrimResult::Query => Some(key),
+            },
+            None => None,
+        }
+    }
 
     /// The entry convention (trusted ABI data, `mach::reg_info`): parameter `i` arrives in
     /// `arg_locs[i]`.
@@ -3368,6 +4056,15 @@ mod path_check {
                 imm.push(callee.0 as u64);
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
+            SsaInstr::Prim { dsts, op, args, fail: None } => {
+                if dsts.len() != 1 {
+                    return None;
+                }
+                match prim_query_key(op) {
+                    Some(imm) => Some((B_PRIM, imm, args.clone())),
+                    None => None,
+                }
+            }
             _ => None,
         }
     }
@@ -3402,8 +4099,10 @@ mod path_check {
         mem: Vec<(u32, u8, u32)>,
         /// The heap-top register's word at the end of the target walk (`NONE`: unknown).
         heap: u32,
-        /// The heap-top register's word when the last epoch began (`NONE`: unknown).
+        /// The last epoch's fresh young-heap region `[heap0, heap0 + room)` (`MState.heap0` /
+        /// `MState.room`, set by the epoch's `Gc` step; `heap0 == NONE` / `room == 0`: none).
         heap0: u32,
+        room: i64,
         /// Result nodes of the paired tgt barriers, by tgt step (`paired_results`).
         bar_res: Vec<(u32, Vec<u32>)>,
         /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far.
@@ -3411,6 +4110,10 @@ mod path_check {
         /// The paired results that are `Term`-lane values (`f.val_types[dst] == Term`): only
         /// these enter `st.terms` (`finish_barrier`), so every `Val` there is a term.
         term_res: Vec<u32>,
+        /// The epochs a collection started on this path (a `Gc` step or a collecting barrier;
+        /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
+        /// is unchanged from one of them until the next.
+        gc_epochs: Vec<u32>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -3431,6 +4134,11 @@ mod path_check {
 
     /// The value node of a contract expression over the src start values (`NONE`: kinds this
     /// side does not support yet, fail-closed).
+    ///
+    /// Kept in step with `mark_readable` (CUT-PAIR-STALE, Fable 12-18): every form that builds on
+    /// a value `Val(u)` here (today `Val` and `Const`) must mark `u` readable there, so that `u`
+    /// enters `paired_results`' seed (`start_named`); a new form (`UnboxI64`, `TupleField`, ...)
+    /// that names `u` without marking it would let a paired result share the start's node again.
     fn val_expr(ar: &mut Arena, f: &SsaFunction, e: &ValExpr) -> u32 {
         match e {
             ValExpr::Val(u) => ar.val(*u),
@@ -3480,6 +4188,9 @@ mod path_check {
         }
     }
 
+    /// The values the start contract names (every `Val(u)` / `Const(u)` meaning): readable by
+    /// `src_val`, and the seed of `paired_results` (CUT-PAIR-STALE). Must cover every form
+    /// `val_expr` builds on a value (see there).
     fn mark_readable(f: &SsaFunction, k: &ContractExt, readable: &mut Vec<bool>) {
         let mut i = 0;
         while i < k.mach_locs.len() {
@@ -3512,6 +4223,49 @@ mod path_check {
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
     /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
     /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
+    /// `u` is a parameter of block 0.
+    fn is_entry_param(f: &SsaFunction, u: u32) -> bool {
+        let ps = &f.blocks[0].params;
+        let mut found = false;
+        let mut j = 0;
+        while j < ps.len() {
+            if ps[j].0 == u {
+                found = true;
+            }
+            j += 1;
+        }
+        found
+    }
+
+    /// SELF-TAIL-ENTRY (B / Fable P2, 12-17): the contract of block 0's label cut (a cut other
+    /// than the entry that starts block 0) names only block 0's parameters, constants and
+    /// entry words. The self tail call's edge reaches it after a frame replacement, where no
+    /// other value of the old activation exists; refusing other items keeps the cut relation
+    /// at that cut a statement about the parameters alone (fail-closed).
+    fn label0_ok(f: &SsaFunction, k: &ContractExt) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while i < k.mach_locs.len() && ok {
+            let (_, mng) = &k.mach_locs[i];
+            ok = match mng {
+                LocMeaning::EntryWord { .. } => true,
+                LocMeaning::Val { e, .. } => match e {
+                    ValExpr::Const(_) => true,
+                    ValExpr::Val(u) => is_entry_param(f, *u),
+                    ValExpr::UnboxI64(u) => is_entry_param(f, *u),
+                    ValExpr::BoxI64(u) => is_entry_param(f, *u),
+                    ValExpr::UnboxF64(u) => is_entry_param(f, *u),
+                    ValExpr::BoxF64(u) => is_entry_param(f, *u),
+                    ValExpr::TupleField(u, _) => is_entry_param(f, *u),
+                    ValExpr::MatchCtx(u) => is_entry_param(f, *u),
+                    ValExpr::Pure(_) => false,
+                },
+            };
+            i += 1;
+        }
+        ok
+    }
+
     fn entry_ok(f: &SsaFunction, k: &ContractExt, abi: &Abi) -> bool {
         let ps = &f.blocks[0].params;
         let mut ok = ps.len() <= abi.arg_locs.len();
@@ -3670,11 +4424,23 @@ mod path_check {
         if low.functions.len() != n {
             return (0, CUT_NO_SEGMENTS);
         }
+        // The producer's signatures (`segprod::produce`'s `sigs`: T7 / T8 call arity, T14
+        // `MakeFun`'s closure arity): each function's parameter count is the source function's
+        // own (`entry_params`), and the selected program must say the same, else `CUT_ABI`
+        // (B 12-18 05:11: `nparams` alone is the machine's claim).
         let mut sigs = Vec::new();
         let mut k = 0;
+        let mut bad = n;
         while k < n {
-            sigs.push((mach.functions[k].nparams, mach.functions[k].nrets));
+            let np = entry_params(&low.functions[k].ssa);
+            if bad == n && mach.functions[k].nparams as usize != np {
+                bad = k;
+            }
+            sigs.push((np as u32, mach.functions[k].nrets));
             k += 1;
+        }
+        if bad < n {
+            return (bad, CUT_ABI);
         }
         let mut fi = 0;
         let mut code = VALID;
@@ -3757,6 +4523,12 @@ mod path_check {
     pub fn check_mach_listed(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let c = &cert.cut;
         let n = c.cuts.len();
+        // Cut indices are `u32` (`find_cut`, `path_of_cut`): more cuts than `u32::MAX` could alias
+        // two cuts. Refused here, on the checked side (fail-closed; CUTS-U32), not left to the
+        // decoder or to what produced the certificate.
+        if (n as u64) > (u32::MAX as u64) {
+            return CC_FORMAT;
+        }
         if vals.len() != f.val_types.len() {
             return CC_FORMAT;
         }
@@ -3784,7 +4556,9 @@ mod path_check {
                 code = CC_FORMAT;
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
-            } else if !locs_sorted(&cert.contracts[i]) {
+            } else if !locs_sorted(&cert.contracts[i])
+                || (c.cuts[i].1 == 0 && c.cuts[i].0 != 0 && !label0_ok(f, &cert.contracts[i]))
+            {
                 code = CC_FORMAT;
             }
             i += 1;
@@ -4060,9 +4834,11 @@ mod path_check {
             mem: Vec::new(),
             heap: NONE,
             heap0: NONE,
+            room: 0,
             bar_res: Vec::new(),
             decided: Vec::new(),
             term_res: Vec::new(),
+            gc_epochs: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -4070,7 +4846,7 @@ mod path_check {
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
-        match paired_results(ar, f, pc, px) {
+        match paired_results(ar, f, pc, px, &ps.readable) {
             Some(r) => ps.bar_res = r,
             None => return CC_SYNC,
         }
@@ -4103,13 +4879,8 @@ mod path_check {
         ps.epoch = st.epoch;
         ps.mem = st.mem.clone();
         ps.heap = if heap_reg == NONE { NONE } else { reg_get(ar, &mut st, heap_reg) };
-        ps.heap0 = if heap_reg == NONE {
-            NONE
-        } else {
-            let mut at0 = MState::new();
-            at0.regs = st.epoch_regs.clone();
-            reg_get(ar, &mut at0, heap_reg)
-        };
+        ps.heap0 = if heap_reg == NONE || st.room <= 0 { NONE } else { st.heap0 };
+        ps.room = if ps.heap0 == NONE { 0 } else { st.room };
         // 2. The src walk.
         let fo = src_walk(ar, f, cert, ci, px, pc, &mut ps, work);
         let (tb, targs) = match fo {
@@ -4279,9 +5050,14 @@ mod path_check {
     /// result, an unpaired barrier) keep fresh results. Relies on each `dst` being defined once
     /// on the path (SSA, a cut path never re-enters a block): a `dst` named twice is refused
     /// (`None`, fail closed).
-    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt) -> Option<Vec<(u32, Vec<u32>)>> {
+    ///
+    /// CUT-PAIR-STALE: `seen` starts with the values the start contract names (`readable`). A
+    /// `dst` the start contract already binds is last round's value of a loop around the cut;
+    /// `Val(dst)` would be the same node for both and an unstored new result would pass as the
+    /// old one. Such a pairing is refused (fail closed).
+    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt, readable: &[bool]) -> Option<Vec<(u32, Vec<u32>)>> {
         let mut out: Vec<(u32, Vec<u32>)> = Vec::new();
-        let mut seen: Vec<u32> = Vec::new();
+        let mut seen: Vec<u32> = start_named(readable);
         let mut ok = true;
         let mut i = 0;
         while i < px.pairs.len() && ok {
@@ -4298,6 +5074,19 @@ mod path_check {
         } else {
             None
         }
+    }
+
+    /// The value ids the start contract names (`readable` set by `mark_readable`).
+    fn start_named(readable: &[bool]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut u = 0;
+        while u < readable.len() {
+            if readable[u] {
+                out.push(u as u32);
+            }
+            u += 1;
+        }
+        out
     }
 
     /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
@@ -4479,6 +5268,7 @@ mod path_check {
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
+                        ps.gc_epochs.push(st.epoch);
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -4486,8 +5276,11 @@ mod path_check {
                     (CC_SYNC, None)
                 }
             }
-            Ev::Gc { .. } => {
+            Ev::Gc { step } => {
                 filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
+                if !bifcmp_step(seg, step) {
+                    ps.gc_epochs.push(st.epoch);
+                }
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -4626,7 +5419,14 @@ mod path_check {
                 None => NONE,
             },
         };
-        if got != want {
+        end_word_code(ar, got, want)
+    }
+
+    /// A cut's contract location holding `got` where its meaning is `want`: equal, and (BIFCMP-
+    /// NOT-LIVE-AT-CUT) not a term comparison result or a word derived from one: a comparison is
+    /// decided in the segment that makes it, never carried into a cut's contract (fail closed).
+    fn end_word_code(ar: &Arena, got: u32, want: u32) -> u8 {
+        if got != want || holds_term_cmp(ar, got) {
             CC_END
         } else {
             VALID
@@ -4788,6 +5588,31 @@ mod path_check {
         }
     }
 
+    /// Is step `i` of `seg` the `B_BIFCMP` boundary (non-collecting, BIFCMP-FLOAT-NOT-BARRIER)?
+    fn bifcmp_step(seg: &Segment, i: u32) -> bool {
+        if (i as usize) >= seg.steps.len() {
+            return false;
+        }
+        match &seg.steps[i as usize].kind {
+            StepKind::Barrier { op, .. } => *op == crate::mach_verify::segprod::B_BIFCMP,
+            _ => false,
+        }
+    }
+
+    /// The epoch of the last collection at or before epoch `ep` (`gc_epochs`; 0 when none): no
+    /// value moved between it and `ep` (BIFCMP-EPOCH-CARRY).
+    pub(super) fn gc_floor(gc_epochs: &[u32], ep: u32) -> u32 {
+        let mut f = 0;
+        let mut i = 0;
+        while i < gc_epochs.len() {
+            if gc_epochs[i] <= ep && gc_epochs[i] > f {
+                f = gc_epochs[i];
+            }
+            i += 1;
+        }
+        f
+    }
+
     /// The replayed state of a DERIVE derivation for `cond` (`None`: no epoch at `step`, steps
     /// out of range, or an overflowed arena). Γ: the path's literals of the epoch (source 1),
     /// the decided src conditions of the path (source 3, `ps.decided`).
@@ -4802,7 +5627,8 @@ mod path_check {
         if end > px.derive_steps.len() {
             return None;
         }
-        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let floor = gc_floor(&ps.gc_epochs, ep);
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -4936,7 +5762,7 @@ mod path_check {
     /// The comparison node must be of the literal's epoch `ep` (`TermCmp(.., y, n)` with
     /// `y == ep`): after a collection the operands' words are new addresses while `memAt y` is the
     /// old memory (NODE-ID 2).
-    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, ep: u32) -> bool {
+    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, floor: u32, ep: u32) -> bool {
         if op < OP_CMP || op > OP_CMP + 5 || wb == NONE {
             return false;
         }
@@ -4947,7 +5773,7 @@ mod path_check {
             _ => return false,
         };
         let shape = match term_cmp_of(ar.get(t)) {
-            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && y == ep,
+            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && floor <= y && y <= ep,
             None => false,
         };
         if !shape || ar.imm_of(z) != Some(0) {
@@ -5383,7 +6209,7 @@ mod path_check {
             // The comparison's runtime path, or one of its inline fast paths (two smalls: the
             // word order; an immediate operand of `=:=`: word equality): one decision, whichever
             // path the target took.
-            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, ep)
+            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, gc_floor(&ps.gc_epochs, ep), ep)
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
                 || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
@@ -5482,6 +6308,7 @@ mod path_check {
             ps.step += 1;
             k += 1;
         }
+        let by_term = left.is_none() && arm >= nfail;
         let res = match left {
             Some(x) => x,
             None => {
@@ -5494,10 +6321,13 @@ mod path_check {
                 }
             }
         };
+        // SELF-TAIL-ENTRY: the self tail call's edge replaces the frame, so it is the src
+        // path's last step (the walk never carries this activation's bindings into the next).
+        let last_only = by_term && ends_in_self_tail(f, b);
         match res {
             SrcOut::Edge(t, a) => {
                 if bi + 1 < pc.f_blocks.len() {
-                    if pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
+                    if last_only || pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
                         (SrcOut::Bad(CC_FORMAT), false)
                     } else {
                         (SrcOut::Edge(t, a), true)
@@ -5781,6 +6611,35 @@ mod path_check {
         }
     }
 
+    /// Block `b` ends in a direct tail call to the running function.
+    fn ends_in_self_tail(f: &SsaFunction, b: usize) -> bool {
+        match &f.blocks[b].term {
+            SsaTerm::TailCallDirect { callee, .. } => callee.0 == f.id.0,
+            _ => false,
+        }
+    }
+
+    /// SELF-TAIL-ENTRY (P1): a direct tail call to the running function with one argument per
+    /// parameter of its entry block is the edge to block 0 with the call's arguments as block 0's
+    /// parameters. In FullSsa the call replaces the frame with a fresh frame of the same function
+    /// entered at block 0 with the parameters bound to the arguments; nothing else is live at
+    /// block 0's entry, so the entry cut's contract (checked by the existing `Edge` path:
+    /// `find_cut` at block 0, the rank rule, `end_loc`) judges whatever the target does to get
+    /// there. Any other tail call is an exit, as before (a `TailJmpFunc self` target still ends as
+    /// `SegEnd::TailCall` and is refused against an edge: fail-closed).
+    fn self_tail_entry(f: &SsaFunction, ts: TermSym) -> SrcOut {
+        match ts {
+            TermSym::TailCall(callee, vs) => {
+                if callee == f.id.0 && !f.blocks.is_empty() && vs.len() == f.blocks[0].params.len() {
+                    SrcOut::Edge(0, vs)
+                } else {
+                    SrcOut::Exit(TermSym::TailCall(callee, vs))
+                }
+            }
+            other => SrcOut::Exit(other),
+        }
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -5857,7 +6716,7 @@ mod path_check {
                 if arm != 0 {
                     SrcOut::Bad(CC_FORMAT)
                 } else {
-                    SrcOut::Exit(ts)
+                    self_tail_entry(f, ts)
                 }
             }
             _ => match t {
@@ -5991,7 +6850,7 @@ mod path_check {
     /// to depth 8). `NONE` when no such allocation is there (fail-closed).
     fn alloc_word(ar: &mut Arena, ps: &P, v: u32, depth: u32, work: &mut u64) -> u32 {
         use crate::abi::{make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST};
-        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE {
+        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE || ps.room <= 0 {
             return NONE;
         }
         // The object's words at offsets 0, 8, ..., and its pointer tag.
@@ -6039,12 +6898,14 @@ mod path_check {
             let (h, off) = base_off(ar, a);
             // `a` = `h + off` is the object's start (its first word).
             if w == 8 && val == want[0] {
-                // The object `[a, a + size)` lies in the region this epoch pushed the heap top
-                // over: `top0 <= a` and `a + size <= top_final`, on one base.
+                // The object `[a, a + size)` lies in the epoch's fresh young-heap region
+                // `[heap0, heap0 + room)` its `Gc` step reserved, and below the final heap top
+                // (`a + size <= top_final`), all on one base.
                 let (tb, t0) = base_off(ar, ps.heap0);
                 let (fb, tf) = base_off(ar, ps.heap);
                 let rel = off.wrapping_sub(t0);
-                if h == tb && fb == tb && rel >= 0 && rel.saturating_add(size) <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
+                let end = rel.saturating_add(size);
+                if h == tb && fb == tb && rel >= 0 && rel % 8 == 0 && end <= ps.room && end <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
                     found = a;
                 }
             }
@@ -6417,6 +7278,134 @@ mod path_check {
             assert_eq!(csr_exit_ok(&mut ar, &mut st3, &TermSym::Unreachable), VALID);
         }
 
+        /// `loop(A, B) -> loop(B, A)`: block 0 tail-calls `callee` with `args` (value ids).
+        fn self_loop_fn(callee: u32, args: Vec<u32>) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: Vec::new(),
+                term: SsaTerm::TailCallDirect { callee: FuncId(callee), args: args.into_iter().map(ValId).collect() },
+            };
+            func(alloc::vec![b0], alloc::vec![ValType::I64, ValType::I64])
+        }
+
+        /// The target loop body: swap (or keep) `r0` / `r1`, then jump to the entry label 0.
+        fn self_loop_seg(ar: &mut Arena, swap: bool) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let r1 = ar.intern(in_reg(1));
+            let writes = if swap {
+                alloc::vec![Write { loc: Loc::Reg(0), val: r1 }, Write { loc: Loc::Reg(1), val: r0 }]
+            } else {
+                Vec::new()
+            };
+            Segment {
+                steps: alloc::vec![st(StepKind::Float, writes, 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Edge { block: 0, args: alloc::vec![r0, r1] })],
+            }
+        }
+
+        fn self_loop_cert() -> Cert {
+            let path = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(0) };
+            Cert {
+                cut: CutCert { cuts: alloc::vec![(0, 0)], paths: alloc::vec![path], inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }], pure: Vec::new() },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(Vec::new())],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        /// Two cuts start block 0: the entry (cut 0, arguments in `r0` / `r1`) and block 0's
+        /// label after the prologue (cut 9, the parameters in `r2` / `r3`). The entry reaches cut 9
+        /// with no SSA step (a stutter, rank 1 > 0); the self tail call loops on cut 9.
+        #[test]
+        fn self_tail_call_lands_on_the_label_cut() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let run = |swap: bool, ranks: Vec<u32>| {
+                let mut ar = Arena::new();
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let r2 = ar.intern(in_reg(2));
+                let r3 = ar.intern(in_reg(3));
+                let entry = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(2), val: r0 }, Write { loc: Loc::Reg(3), val: r1 }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 9, args: alloc::vec![r2, r3] })],
+                };
+                let ws = if swap {
+                    alloc::vec![Write { loc: Loc::Reg(2), val: r3 }, Write { loc: Loc::Reg(3), val: r2 }]
+                } else {
+                    Vec::new()
+                };
+                let body = Segment {
+                    steps: alloc::vec![st(StepKind::Float, ws, 1), st(StepKind::End, Vec::new(), NONE)],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 9, args: alloc::vec![r2, r3] })],
+                };
+                let stutter = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: Vec::new(), f_arms: Vec::new(), end: PathEnd::Block(0) };
+                let lp = PathCert { g_blocks: alloc::vec![9], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(0) };
+                let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (9, 0)], paths: alloc::vec![stutter, lp], inv: alloc::vec![inv(), inv()], pure: Vec::new() },
+                    contracts: alloc::vec![
+                        contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                        contract(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(1))]),
+                    ],
+                    paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                    cut_rank: ranks,
+                };
+                check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &abi())
+            };
+            assert_eq!(run(true, alloc::vec![1, 0]), VALID);
+            // The loop body leaves the arguments unswapped: refused at the label's cut.
+            assert_eq!(run(false, alloc::vec![1, 0]), CC_END);
+            // The stutter needs the entry ranked above the label's cut.
+            assert_eq!(run(true, alloc::vec![0, 0]), CC_RANK);
+        }
+
+        /// SELF-TAIL-ENTRY: a direct tail call to the running function is the edge to block 0
+        /// with the call's arguments as block 0's parameters; the entry cut's contract judges the
+        /// target's jump back to op 0. A tail call to another function, a wrong arity, or an
+        /// argument left in the wrong register is refused.
+        #[test]
+        fn self_tail_call_is_the_entry_edge() {
+            let run = |f: &SsaFunction, swap: bool| {
+                let mut ar = Arena::new();
+                let seg = self_loop_seg(&mut ar, swap);
+                check_mach(&mut ar, f, &any_facts(f), &[seg], &self_loop_cert(), &abi())
+            };
+            // loop(A, B) -> loop(B, A), target swaps the registers: accepted.
+            assert_eq!(run(&self_loop_fn(0, alloc::vec![1, 0]), true), VALID);
+            // The argument words left in the wrong registers: refused at the entry cut.
+            assert_eq!(run(&self_loop_fn(0, alloc::vec![1, 0]), false), CC_END);
+            // A tail call to another function stays an exit: not the edge.
+            assert_ne!(run(&self_loop_fn(1, alloc::vec![1, 0]), true), VALID);
+            // Wrong arity: stays an exit.
+            assert_ne!(run(&self_loop_fn(0, alloc::vec![1]), true), VALID);
+        }
+
+        /// Block 0's label cut names only block 0's parameters (and constants / entry words).
+        #[test]
+        fn label0_cut_names_only_parameters() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let k = |m: Vec<(MachLoc, LocMeaning)>| contract(m);
+            assert!(label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(1))])));
+            assert!(!label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(7))])));
+        }
+
+        /// The self tail call's edge replaces the frame: a src path that walks on past it into
+        /// block 0 again (carrying this activation's bindings) is refused.
+        #[test]
+        fn self_tail_edge_ends_the_src_path() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let mut ar = Arena::new();
+            let seg = self_loop_seg(&mut ar, false);
+            let mut cert = self_loop_cert();
+            cert.cut.paths[0].f_blocks = alloc::vec![0, 0];
+            cert.cut.paths[0].f_arms = alloc::vec![0, 0];
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi()), CC_FORMAT);
+        }
+
         #[test]
         fn accepts_max_and_rejects_wrong_return() {
             let f = max_fn();
@@ -6625,9 +7614,11 @@ mod path_check {
                 mem: Vec::new(),
                 heap: NONE,
                 heap0: NONE,
+                room: 0,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
+            gc_epochs: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -6661,9 +7652,11 @@ mod path_check {
                 mem: Vec::new(),
                 heap: NONE,
                 heap0: NONE,
+                room: 0,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
+            gc_epochs: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -7066,6 +8059,104 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
         }
 
+        /// BIFCMP-NOT-LIVE-AT-CUT: a word at the next cut's contract (`end_word_code`, and an
+        /// edge word at the segment end) that is a term comparison's result, or derived from one,
+        /// is refused; a plain register word passes.
+        #[test]
+        fn term_cmp_result_is_not_carried_to_a_cut() {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            let r1 = ar.intern(in_reg(1));
+            let r2 = ar.intern(in_reg(2));
+            let cmp = ar.intern(term_cmp_seg(0, r1, r2));
+            let one = ar.imm(1);
+            let derived = ar.intern(Node::Sub(cmp, one));
+            let edge = |a: u32| SegEnd::Edge { block: 1, args: alloc::vec![a] };
+            assert!(resolve_end(&mut ar, &mut st, &edge(cmp)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(derived)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(r1)).is_some());
+            // At the cut's contract (`end_loc`, every location of the next cut): a word equal to
+            // its meaning but reaching a comparison is refused; a plain equal word passes.
+            assert_eq!(end_word_code(&ar, cmp, cmp), CC_END);
+            assert_eq!(end_word_code(&ar, derived, derived), CC_END);
+            assert_eq!(end_word_code(&ar, r1, r1), VALID);
+            assert_eq!(end_word_code(&ar, r1, r2), CC_END);
+            // The resolved form (`TermCmp(exact, a, b, e, n)`) is refused too.
+            let resolved = ar.intern(Node::Opaque(OPQ_TERM_CMP, r1, r2));
+            assert!(holds_term_cmp(&ar, resolved));
+            assert!(!holds_term_cmp(&ar, r2));
+            // Not an edge: a return of the comparison is not this rule's.
+            assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
+        }
+
+        /// CUT-PAIR-STALE (lead 12-18 07:24, from Fable's read of #1792): a loop whose cut at
+        /// block 1 lies after the call `y = abs(x)` in block 2 and names `y` in `rbx`. Around the
+        /// loop the call runs again; its paired result is `Val(y)`, the same node as the start
+        /// contract's `rbx = Val(y)` (last round's `y`). A target that never stores the new result
+        /// into `rbx` must be refused: `rbx` still holds last round's word.
+        ///
+        /// `b0(x0): jump b2(x0)`; `b2(x): y = erlang:abs(x); jump b1`; `b1: jump b2(y)`.
+        #[test]
+        fn cut_pair_stale_result_is_refused() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(1)] } };
+            let b2 = SsaBlock {
+                id: BlockId(2),
+                params: alloc::vec![ValId(2)],
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(2)], exc: None }],
+                term: SsaTerm::Jump { target: BlockId(1), args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
+            let term = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            // `abs(arg_reg)` -> r0, then (when `store`) `rbx := r0`, then the edge to cut 1.
+            // `roots`: the barrier's GC roots (`rbx` when the loop keeps last round's `y` live
+            // across the call, as a frame-live callee-saved register is).
+            let seg = |ar: &mut Arena, arg_reg: u32, store: bool, roots: Vec<Loc>| {
+                let a = ar.intern(in_reg(arg_reg));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let bar = st(
+                    StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
+                    1,
+                );
+                let ws = if store { alloc::vec![Write { loc: Loc::Reg(3), val: r0 }] } else { Vec::new() };
+                Segment {
+                    steps: alloc::vec![bar, st(StepKind::Float, ws, 2), st(StepKind::End, Vec::new(), NONE)],
+                    ends: alloc::vec![(2, SegEnd::Edge { block: 1, args: Vec::new() })],
+                }
+            };
+            let run = |store_in_loop: bool, roots: Vec<Loc>| {
+                let mut ar = Arena::new();
+                let entry = seg(&mut ar, 0, true, Vec::new());
+                let body = seg(&mut ar, 3, store_in_loop, roots);
+                // The call is src step 1 on both paths (block 0 / 1's jump is step 0).
+                let mut p0 = px(Vec::new());
+                p0.pairs = alloc::vec![(0, 1)];
+                let mut p1 = px(Vec::new());
+                p1.pairs = alloc::vec![(0, 1)];
+                let into = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let round = PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (1, 1)], paths: alloc::vec![into, round], inv: alloc::vec![inv(), inv()], pure: Vec::new() },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0))]), contract(alloc::vec![(MachLoc::Reg(3), term(1))])],
+                    paths: alloc::vec![p0, p1],
+                    cut_rank: alloc::vec![0, 0],
+                };
+                check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &bif_abi())
+            };
+            // The target stores each round's result into `rbx`: the honest loop.
+            // Minimal fix (fail closed): a pairing whose `dst` the start contract names is
+            // refused, the honest loop too (CC_SYNC).
+            assert_eq!(run(true, Vec::new()), CC_SYNC);
+            assert_eq!(run(true, alloc::vec![Loc::Reg(3)]), CC_SYNC);
+            // The target keeps last round's `y` in `rbx` (a root across the call, so the stale
+            // word survives as `Val(y)`, or not a root): refused.
+            assert_eq!(run(false, Vec::new()), CC_SYNC);
+            assert_eq!(run(false, alloc::vec![Loc::Reg(3)]), CC_SYNC);
+        }
+
         #[test]
         fn call_bif_without_handler_pairs_with_its_barrier() {
             let f = bif_fn(0, 1, false);
@@ -7162,15 +8253,24 @@ mod path_check {
         /// r0 = h + 2; ret r0`, with the
         /// field writes as listed (`(offset, source register)`).
         fn tuple_seg(ar: &mut Arena, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            tuple_seg_at(ar, 13, fields, header, bump)
+            tuple_seg_at(ar, 13, fields, header, bump, 32)
         }
 
-        fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            let h = ar.intern(in_reg(base));
+        /// A GC reserving `room` bytes (roots `r0`, `r1`; `room == 0`: none), then the tuple's
+        /// writes at `base`, then the heap top bumped by `bump` and `r0` the tagged pointer.
+        fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
+            tuple_seg_from(ar, base, 0, fields, header, bump, room)
+        }
+
+        /// `tuple_seg_at` with the object starting at `base + start`.
+        fn tuple_seg_from(ar: &mut Arena, base: u32, start: u64, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
+            let h0 = ar.intern(in_reg(base));
+            let ks = ar.imm(start);
+            let h = if start == 0 { h0 } else { ar.add(h0, ks, false) };
             let mut steps = Vec::new();
             // The heap check before the allocation (STORE-REGION: the object's words are written
             // in this epoch's fresh room, at or above the heap register).
-            steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room: 32 }, Vec::new(), 1));
+            steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room }, Vec::new(), 1));
             for &(off, r) in fields {
                 let k = ar.imm(off);
                 let a = ar.add(h, k, false);
@@ -7182,9 +8282,9 @@ mod path_check {
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: h, width: 8 }, val: hv }], next));
             let kb = ar.imm(bump);
-            let top = ar.add(h, kb, false);
-            let k2 = ar.imm(2);
-            let ptr = ar.add(h, k2, false);
+            let top = ar.add(h0, kb, false);
+            let k2 = ar.imm(start + 2);
+            let ptr = ar.add(h0, k2, false);
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
             let end = steps.len() as u32;
@@ -7222,8 +8322,27 @@ mod path_check {
             // Built at another register's address (not the heap top), the heap top then moved
             // past it: not a fresh object; STORE-REGION refuses the stores themselves.
             let mut ar = Arena::new();
-            let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24);
+            let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24, 32);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13)), CM_ALIAS);
+            // W_ALLOC-ROOM: the object lies in `[heap0, heap0 + room)`. Room 24 fits the 24-byte
+            // tuple; with room 16 or none, STORE-REGION already refuses the field stores past it.
+            let at = |room: u32, bump: u64| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg_at(&mut ar, 13, &[(8, 0), (16, 1)], hdr, bump, room);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13))
+            };
+            assert_eq!(at(24, 24), VALID);
+            // The object starts on a word of the room: at `heap0 + 8` it is the tuple, at
+            // `heap0 + 4` (unaligned) it is not (`rel % 8 == 0`).
+            let from = |start: u64| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg_from(&mut ar, 13, start, &[(8, 0), (16, 1)], hdr, 32, 40);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13))
+            };
+            assert_eq!(from(8), VALID);
+            assert_ne!(from(4), VALID);
+            assert_eq!(at(16, 24), CM_ALIAS);
+            assert_eq!(at(0, 24), CM_ALIAS);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
@@ -7837,6 +8956,38 @@ mod cut_tests {
             records: Vec::new(),
         };
         assert_eq!(check_program_cut(&low, crate::Target::LinuxX86_64, &one_fn_mach(), &[]), (0, CUT_NO_SEGMENTS));
+    }
+
+    /// The selected function's `nparams` must be the source function's entry parameter count
+    /// (the producer's `sigs` come from the source, B 12-18 05:11): a mismatch is `CUT_ABI`.
+    #[test]
+    fn machine_arity_must_be_the_sources() {
+        use crate::ssa::{BlockId, CallConv, FuncId as SFuncId, SsaBlock, SsaFunction, SsaTerm, ValType};
+        let ssa = SsaFunction {
+            id: SFuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock { id: BlockId(0), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable }],
+            val_types: Vec::new(),
+        };
+        let low = crate::lower_rt::LowProgram {
+            atom_table: Vec::new(),
+            functions: alloc::vec![crate::lower_rt::LowFunction { ssa, safepoints: Vec::new() }],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut mach = one_fn_mach();
+        mach.functions[0].nparams = 1;
+        assert_eq!(check_program_cut(&low, crate::Target::LinuxX86_64, &mach, &[]), (0, CUT_ABI));
+        // The same arity on both sides gets past the check (and stops later: no certificate).
+        mach.functions[0].nparams = 0;
+        assert_ne!(check_program_cut(&low, crate::Target::LinuxX86_64, &mach, &[]).1, CUT_ABI);
     }
 
     /// The certificate's cut labels must be the producer's exactly and in order; the second

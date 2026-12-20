@@ -225,7 +225,7 @@ theorem execTerm_congr' {R : Regs} {Rs : List Regs} (rel : RegRel R)
     simp only [rewriteTerm, execTerm]
     rw [mem (fun o m => by simp [termReads, m])]
     split
-    · exact callExt_congr rel runtime _ m f _ mode h
+    · exact callExt_congr rel runtime _ _ m f _ mode h
     · exact .same trivial
   | callClosure fn args mode =>
     simp only [rewriteTerm, execTerm]
@@ -238,7 +238,7 @@ theorem execTerm_congr' {R : Regs} {Rs : List Regs} (rel : RegRel R)
     rw [reads m (by simp [termReads]), reads fn (by simp [termReads]),
       mem (fun o m => by simp [termReads, m])]
     split
-    · exact apply_congr rel runtime _ _ _ _ mode h
+    · exact apply_congr rel runtime _ _ _ _ _ mode h
     · exact .same trivial
   | recvWait resume timeout =>
     simp only [rewriteTerm, execTerm]
@@ -555,7 +555,7 @@ theorem execExt_congr' {R : Regs} {Rs : List Regs} (rel : RegRel R)
             cases (args.map rd₂).mapM (Operand.read r₂) with
             | none => exact .same trivial
             | some values =>
-              exact apply_congr rel runtime nifExports _ _ values .tail (stateRelS_mk hr hst))
+              exact apply_congr rel runtime nifExports nifFuns _ _ values .tail (stateRelS_mk hr hst))
       | (have hb := bindResults_congr rel writes (writes.map fun _ => nifFalse boxed) hr
          revert hb
          generalize bindResults r₁ writes (writes.map fun _ => nifFalse boxed) = b₁

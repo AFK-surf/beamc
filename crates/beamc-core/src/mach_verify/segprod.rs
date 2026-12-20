@@ -49,6 +49,11 @@ use crate::Target;
 pub const B_CALL_DIRECT: u32 = 1;
 pub const B_CALL_BIF: u32 = 2;
 pub const B_SEND: u32 = 4;
+/// `CallRt BifCmp` (`beamrt_bif_cmp`): a runtime call on the scheduler's OS stack that may write
+/// the process context (`MachEv.osBodyRow`) but does not collect: a target-only epoch boundary
+/// carrying the comparison's result (BIFCMP-FLOAT-NOT-BARRIER, P1 12-16 11:39). Paired with no
+/// source event.
+pub const B_BIFCMP: u32 = 16;
 
 /// Native thunk ids (`abi_names::native_thunk`).
 const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
@@ -88,6 +93,10 @@ pub const ERR_GC_ROOTS: u16 = 22;
 /// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
 /// `-frame_size`, or a function that saves CSRs with no frame.
 pub const ERR_FRAME: u16 = 23;
+/// The non-tail packed-MFA resolver to a target that is not an admitted builtin (`f0_builtin` of
+/// the constant MFA): an export's callee runs at the `CallInd`, under its own safepoint, which
+/// the folded barrier does not describe (E2-APPLYMFA-RESTATE, Fable 12-18 01:31); refused.
+pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -113,6 +122,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
+        ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail-export",
         _ => "op",
     }
 }
@@ -121,6 +131,9 @@ pub fn err_name(c: u16) -> &'static str {
 /// steps that are a call's unfolded exception check (diagnostics).
 pub struct SegOut {
     pub cut_labels: Vec<u32>,
+    /// The SSA block each cut starts (the entry and the label after the prologue both start
+    /// block 0).
+    pub cut_blocks: Vec<u32>,
     pub segs: Vec<Segment>,
     pub exc_branches: Vec<Vec<u32>>,
 }
@@ -154,28 +167,35 @@ struct Stub {
 #[derive(Clone)]
 struct Regs {
     pool: Vec<u8>,
+    /// Allocatable FP registers (`mach::RegInfo::falloc`).
+    falloc: Vec<u8>,
     args: Vec<u8>,
     rets: Vec<u8>,
     s0: u8,
     s1: u8,
     sp: u8,
     ctx: u8,
+    reds: u8,
     heap: u8,
     cret: u8,
+    fs0: u8,
     fs1: u8,
 }
 
 fn regs_of(ri: &RegInfo) -> Regs {
     Regs {
         pool: ri.alloc.to_vec(),
+        falloc: ri.falloc.to_vec(),
         args: ri.args.to_vec(),
         rets: ri.rets.to_vec(),
         s0: ri.s0,
         s1: ri.s1,
         sp: ri.sp,
         ctx: ri.ctx,
+        reds: ri.reds,
         heap: ri.heap,
         cret: ri.cret,
+        fs0: ri.fs0,
         fs1: ri.fs1,
     }
 }
@@ -184,12 +204,23 @@ fn regs_of(ri: &RegInfo) -> Regs {
 struct Prod {
     ri: Regs,
     label_pos: Vec<usize>,
-    is_cut: Vec<bool>,
+    /// The cut a jump to each label ends at (`NONE`: not a cut). Every label a branch can
+    /// reach in the walk is its own cut, at that label's op. The entry is cut 0 at op 0, before
+    /// the prologue; a label whose id is the entry's gets a fresh cut id past every label (the
+    /// label is a different program point from the entry).
+    cut_of: Vec<u32>,
     /// The function's frame size (`FrameEnter`), if it has a frame.
     frame: Option<u32>,
     steps: Vec<SymStep>,
     ends: Vec<(u32, SegEnd)>,
     resolved: Option<(u32, u32, u32)>,
+    /// The op position of the resolver (`ApplyMfaPacked` or a `Resolver` row) whose call the
+    /// barrier at that position stands for; `NOPOS` once its `CallInd` has taken it. A `CallInd` uses it
+    /// only at exactly `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret`.
+    resolver_pos: usize,
+    /// The op position of the last `CallInd` that produced its barrier (its exception check,
+    /// `call_exc_value`).
+    last_callind: usize,
     exc_branches: Vec<u32>,
 }
 
@@ -233,18 +264,30 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         }
         i += 1;
     }
-    let mut is_cut: Vec<bool> = Vec::new();
-    is_cut.resize(label_pos.len(), false);
-    is_cut[0] = true;
+    let mut cut_of: Vec<u32> = Vec::new();
+    cut_of.resize(label_pos.len(), NONE);
+    // The entry: cut 0 at op 0, before the prologue.
     let mut cut_labels: Vec<u32> = Vec::new();
+    let mut cut_blocks: Vec<u32> = Vec::new();
     cut_labels.push(0);
+    cut_blocks.push(0);
+    // Every block label in the code is its own cut, at that label's op (ascending ids). Block
+    // 0's label (after the prologue) cannot take id 0, the entry's: it takes the fresh id `nl`,
+    // past every label, so it comes last.
     let mut b = 1;
     while b < nblocks {
         if label_pos[b] != NOPOS {
-            is_cut[b] = true;
+            cut_of[b] = b as u32;
             cut_labels.push(b as u32);
+            cut_blocks.push(b as u32);
         }
         b += 1;
+    }
+    if label_pos[0] != NOPOS {
+        cut_of[0] = nl as u32;
+        label_pos[nl] = label_pos[0];
+        cut_labels.push(nl as u32);
+        cut_blocks.push(0);
     }
     let mut frame: Option<u32> = None;
     let mut k = 0;
@@ -274,15 +317,17 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     let mut p = Prod {
         ri: regs_of(&ri),
         label_pos,
-        is_cut,
+        cut_of,
         frame,
         steps: Vec::new(),
         ends: Vec::new(),
         resolved: None,
+        resolver_pos: NOPOS,
+        last_callind: NOPOS,
         exc_branches: Vec::new(),
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
-    Ok(SegOut { cut_labels, segs, exc_branches: excs })
+    Ok(SegOut { cut_labels, cut_blocks, segs, exc_branches: excs })
 }
 
 /// Every segment, in cut order: segment `c` starts at op `starts[c]` with stack offset `sps[c]`.
@@ -566,12 +611,15 @@ fn saved_csrs(mf: &PhysMachFunction) -> Vec<u32> {
     out
 }
 
-/// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
-/// caller-saved allocatable register but `keep` (the ones the stub restores, or stack growth's
-/// argument registers) and the flags, whatever they hold (a GC keeps only roots; an `I64` in a
-/// caller-saved register is overwritten too).
-fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
-    let mut ws: Vec<Write> = Vec::new();
+/// What a call leaves NONE in: every register the callee may change, except `keep`: the
+/// caller-saved allocatable GPRs, the scratch GPRs `s0` / `s1`, the allocatable FP registers and
+/// the FP scratch registers `fs0` / `fs1` (System V: all of xmm0..15 are caller-saved), and, unless
+/// `pinned_kept`, the pinned `heap` (r13) and `reds` (r14): compiled code and allocating runtime
+/// entries return with them changed. `pinned_kept` only for an entry whose row is shown to return
+/// them unchanged (today `BifCmp`, BIFCMP-ROW-TRUSTED 4). Never written: the callee-saved
+/// registers, `sp` and `ctx`. RULES.md `CALL-CLOBBERS-ALL-CALLER-SAVED`: the checker keeps across
+/// a step every register the step does not write.
+fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32], pinned_kept: bool) {
     let mut j = 0;
     while j < p.ri.pool.len() {
         let r = p.ri.pool[j] as u32;
@@ -580,6 +628,46 @@ fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32])
         }
         j += 1;
     }
+    let s0 = p.ri.s0 as u32;
+    if !has_u32(keep, s0) {
+        ws.push(Write { loc: Loc::Reg(s0), val: NONE });
+    }
+    let s1 = p.ri.s1 as u32;
+    if !has_u32(keep, s1) {
+        ws.push(Write { loc: Loc::Reg(s1), val: NONE });
+    }
+    let mut k = 0;
+    while k < p.ri.falloc.len() {
+        let r = p.ri.falloc[k] as u32;
+        if !has_u32(keep, r) {
+            ws.push(Write { loc: Loc::Reg(r), val: NONE });
+        }
+        k += 1;
+    }
+    let f0 = p.ri.fs0 as u32;
+    if !has_u32(keep, f0) {
+        ws.push(Write { loc: Loc::Reg(f0), val: NONE });
+    }
+    let f1 = p.ri.fs1 as u32;
+    if !has_u32(keep, f1) {
+        ws.push(Write { loc: Loc::Reg(f1), val: NONE });
+    }
+    if !pinned_kept {
+        ws.push(Write { loc: Loc::Reg(p.ri.heap as u32), val: NONE });
+        ws.push(Write { loc: Loc::Reg(p.ri.reds as u32), val: NONE });
+    }
+}
+
+/// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
+/// caller-saved register (`push_caller_saved_none`) but `keep` (the ones the stub restores, or stack growth's
+/// argument registers) and the flags, whatever they hold (a GC keeps only roots; an `I64` in a
+/// caller-saved register is overwritten too).
+fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
+    let mut ws: Vec<Write> = Vec::new();
+    // `heap` / `reds` are not written here: the `Gc` step that follows (the stub's call) saves
+    // only the callee-saved registers, so it rebinds them fresh itself, and this Float step is
+    // checked by `apply_writes`, where a `heap` write must rise (`heap_reg_rises`).
+    push_caller_saved_none(p, &mut ws, keep, true);
     ws.push(flags_none());
     let i = push_step(p, StepKind::Float, ws)?;
     link(p, first, *prev, i);
@@ -662,8 +750,8 @@ fn call_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
     }
 }
 
-/// A call's writes: `rets` take the barrier's results, every other caller-saved allocatable
-/// register and the flags are clobbered.
+/// A call's writes: `rets` take the barrier's results, every other caller-saved register
+/// (`push_caller_saved_none`: allocatable, scratch, GP and FP) and the flags are clobbered.
 fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
     let mut ws = Vec::new();
     let placeholder = ar.imm(0);
@@ -672,14 +760,22 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
         ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
         i += 1;
     }
-    let mut j = 0;
-    while j < p.ri.pool.len() {
-        let r = p.ri.pool[j] as u32;
-        if !is_csr(r) && !has_u32(rets, r) {
-            ws.push(Write { loc: Loc::Reg(r), val: NONE });
-        }
-        j += 1;
+    push_caller_saved_none(p, &mut ws, rets, false);
+    ws.push(flags_none());
+    ws
+}
+
+/// `call_clobbers` for an entry whose row returns `heap` / `reds` unchanged (today only `BifCmp`,
+/// BIFCMP-ROW-TRUSTED 4): the same writes but those two.
+fn call_clobbers_pinned_kept(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
+    let mut ws = Vec::new();
+    let placeholder = ar.imm(0);
+    let mut i = 0;
+    while i < rets.len() {
+        ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
+        i += 1;
     }
+    push_caller_saved_none(p, &mut ws, rets, true);
     ws.push(flags_none());
     ws
 }
@@ -812,7 +908,7 @@ fn prop_block(p: &Prod, mf: &PhysMachFunction, l: u32) -> bool {
     while state < 3 && i < mf.ops.len() {
         match mf.ops[i] {
             MachOp::Label(x) => {
-                if cut_label(p, x) {
+                if cut_of(p, x) != NONE {
                     state = 4;
                 }
             }
@@ -866,9 +962,39 @@ fn call_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
                 k == nv
             }
         }
-        MachOp::CallInd { .. } => k == nv && p.resolved.is_some(),
+        MachOp::CallInd { .. } => k == nv && p.last_callind == at,
         MachOp::CallRt { sym: RtSym::Send, .. } => k == nv,
+        // A runtime-table row's failure sentinel (T14); through the shared primitive thunk, the
+        // primitive's (`prim_exc_value`).
+        MachOp::CallRt { sym, .. } => rt_exc_value(p, mf, at, sym, k),
         _ => false,
+    }
+}
+
+/// The runtime call `CallRt sym` at `at` signals an exception by result `k`: its row's failure
+/// sentinel; for a `PrimDispatch` row (the shared primitive thunk) the sentinel of the primitive
+/// its descriptor names, not the thunk's (a `Query`'s answer is `cret`, `0` included).
+fn rt_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, sym: RtSym, k: u64) -> bool {
+    use crate::mach_verify::linear::table::{rt_row, RtResult};
+    match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
+        Some(row) => match row.result {
+            RtResult::PrimDispatch => prim_exc_value(p, mf, at, k),
+            _ => row.fail_sentinel == Some(k),
+        },
+        None => false,
+    }
+}
+
+/// The `CallRt Prim` at `at` signals an exception by result `k`: the admitted primitive its
+/// descriptor names has failure sentinel `k` (`table::prim_fail_sentinel`). No descriptor or no
+/// row: false (the call itself is refused, `ERR_CALLRT`).
+fn prim_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
+    match prim_desc_before(mf, at, p.ri.args[1]) {
+        Some((code, _)) => match crate::mach_verify::linear::table::prim_row(code) {
+            Some(r) => crate::mach_verify::linear::table::prim_fail_sentinel(r) == Some(k),
+            None => false,
+        },
+        None => false,
     }
 }
 
@@ -988,7 +1114,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             let to = label_at(p, label);
             if !sc.called {
                 sc.ok = false;
-            } else if !sc.hopped && sc.loads.is_empty() && !cut_label(p, label) && to != NOPOS {
+            } else if !sc.hopped && sc.loads.is_empty() && cut_of(p, label) == NONE && to != NOPOS {
                 // Into another stub's shared restore tail (once): the scan goes on there.
                 sc.hopped = true;
                 sc.i = to;
@@ -998,7 +1124,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
         }
         // A label inside the stub (another stub's shared restore tail): not an instruction.
         MachOp::Label(x) => {
-            if cut_label(p, x) {
+            if cut_of(p, x) != NONE {
                 sc.ok = false;
             }
         }
@@ -1151,8 +1277,13 @@ fn push_edge(p: &mut Prod, mf: &PhysMachFunction, block: u32, s: i64) -> Result<
     push_end(p, SegEnd::Edge { block, args: Vec::new() })
 }
 
-fn cut_label(p: &Prod, l: u32) -> bool {
-    (l as usize) < p.is_cut.len() && p.is_cut[l as usize]
+/// The cut a jump to label `l` ends at, or `NONE`.
+fn cut_of(p: &Prod, l: u32) -> u32 {
+    if (l as usize) < p.cut_of.len() {
+        p.cut_of[l as usize]
+    } else {
+        NONE
+    }
 }
 
 /// One task: translate ops from `t.pos` until the task ends (an end, or a `Jcc` whose arms go
@@ -1205,8 +1336,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
     let s = *sp;
     match op {
         MachOp::Label(l) => {
-            if pos != start && *l != 0 && cut_label(p, *l) {
-                let e = push_edge(p, mf, *l, s)?;
+            let c = cut_of(p, *l);
+            if pos != start && c != NONE {
+                let e = push_edge(p, mf, c, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1414,6 +1546,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 None => return Err(ERR_PACKED_MFA),
             };
             p.resolved = Some(((packed & 0xFFFF) as u32, ((packed >> 16) & 0xFFFF) as u32, ((packed >> 32) & 0xFFFF) as u32));
+            p.resolver_pos = pos;
             if tail_mfa_at(p, mf, pos) {
                 // `TailMfa`: one `B_CALL_BIF` barrier on the X registers, then the return of
                 // its result.
@@ -1441,29 +1574,35 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
-            // The resolved code address: a clobber (no machine tree describes it).
-            let cret = p.ri.cret as u32;
-            let mut ws = Vec::new();
-            ws.push(Write { loc: Loc::Reg(cret), val: NONE });
-            let rest = call_clobbers(p, ar, &[]);
-            let mut i = 0;
-            while i < rest.len() {
-                ws.push(rest[i].clone());
-                i += 1;
+            // The non-tail resolver (E2-APPLYMFA-RESTATE): `ApplyMfaPacked; CmpRI cret, 0; Jcc Eq;
+            // CallInd cret` is one call. On a cache hit the resolver runs the BIF / NIF itself and
+            // returns `beamc_xret` (the `CallInd` only hands back `x_regs[0]`); otherwise it
+            // returns the callee's x-entry and the `CallInd` runs it. Either way the source call is
+            // the whole span: one `B_CALL_BIF [m, f]` barrier here, on the X registers; the
+            // `CallInd` adds no step (`call_ind`).
+            if !resolver_call_at(p, mf, pos) {
+                return Err(ERR_CALLIND_UNRESOLVED);
             }
-            Ok(Op::Step(StepKind::Float, ws))
-        }
-        MachOp::CallInd { .. } => {
             let (m, f, n) = match p.resolved {
                 Some(x) => x,
-                None => return Err(ERR_CALLIND_UNRESOLVED),
+                None => (0, 0, 0),
             };
+            // Only an admitted builtin target (the constant MFA in `ADMITTED`, `f0_builtin`: the
+            // model's builtin branch, `RowSem.applyMfa`'s `F0Builtin`, and the runtime gate's
+            // list, R-RT-BIF-GATE; every row is an OTP BIF, resolved before the exports): the call
+            // runs inside the resolver, collecting under the resolver's safepoint, and the
+            // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
+            // unknown target (`undef`): refused.
+            if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[f as usize], n as usize) {
+                return Err(ERR_PACKED_MFA_NONTAIL);
+            }
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
         }
+        MachOp::CallInd { reg, .. } => call_ind(p, mf, pos, *reg),
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
         // T7.
         MachOp::CallFunc { func, .. } => {
@@ -1483,8 +1622,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if at == NOPOS {
                 return Err(ERR_MISSING_LABEL);
             }
-            if cut_label(p, *label) {
-                let e = push_edge(p, mf, *label, s)?;
+            let c = cut_of(p, *label);
+            if c != NONE {
+                let e = push_edge(p, mf, c, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1532,9 +1672,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg), roots }, ws))
         }
         // T13: `beamrt_bif_cmp(ctx, a, b, exact)`: `cret`'s sign is the term order of `a` and
-        // `b` (`exact`: `=:=`); no collection, no heap write (R-RT-BifCmp). One `Float` step:
-        // `cret` the comparison in the current memory (`TermCmp`, no epoch boundary), the other
-        // caller-saved registers and the flags clobbered.
+        // `b` (`exact`: `=:=`). The call runs on the scheduler's OS stack and may write the
+        // process context (`MachEv.osBodyRow`, R-RT-OSBODY) but does not collect: one
+        // `Barrier { B_BIFCMP, [exact], [a, b, e] }` (`e` the flag register's word), a target-only
+        // epoch boundary (BIFCMP-FLOAT-NOT-BARRIER); its writes: `cret` the comparison
+        // (`TermCmp`, resolved before the boundary), the other caller-saved registers and the
+        // flags clobbered, `heap` / `reds` kept (`call_clobbers_pinned_kept`, BIFCMP-ROW-TRUSTED 4).
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
                 Some(0) => 0,
@@ -1543,14 +1686,225 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             };
             let a = reg(p, ar, p.ri.args[1], s);
             let b = reg(p, ar, p.ri.args[2], s);
+            // The flag register's node too, so the flag can be read off the segment's state.
+            let e = reg(p, ar, p.ri.args[3], s);
             let cret = p.ri.cret as u32;
-            let mut ws = call_clobbers(p, ar, &[cret]);
+            let mut ws = call_clobbers_pinned_kept(p, ar, &[cret]);
             ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
-            Ok(Op::Step(StepKind::Float, ws))
+            let mut args = Vec::new();
+            args.push(a);
+            args.push(b);
+            args.push(e);
+            // The stack pointer at the call (NONCOLLECT-FRAME-CARRY: the frame above it is kept).
+            args.push(sp_node(ar, s));
+            Ok(Op::Step(StepKind::Barrier { op: B_BIFCMP, imm: one(exact as u64), args, roots: Vec::new() }, ws))
         }
-        MachOp::CallRt { .. } => Err(ERR_CALLRT),
+        // T14: a runtime entry whose row in the runtime-entry table (`RT_ENTRIES`) is a producer
+        // pattern (`CallRt sym ⇒ Barrier{row}`).
+        MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
         _ => Err(ERR_OP),
     }
+}
+
+/// `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` from the resolver at `pos`: the shape a
+/// resolver's call has (E2-APPLYMFA-RESTATE). The `Jcc` is the resolver's failure check, folded
+/// by `p_prop` (its failure is the call's).
+fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 3 >= mf.ops.len() {
+        return false;
+    }
+    let cmp_ok = match mf.ops[pos + 1] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
+        _ => false,
+    };
+    // The failure branch goes exactly to the propagation block (the call's raise, `p_prop`).
+    let jcc_ok = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => prop_block(p, mf, label),
+        _ => false,
+    };
+    let call_ok = match mf.ops[pos + 3] {
+        MachOp::CallInd { reg, .. } => reg == p.ri.cret,
+        _ => false,
+    };
+    cmp_ok && jcc_ok && call_ok
+}
+
+/// `CallInd reg` at `pos`: the end of the call the resolver at `pos - 3` stands for (its barrier
+/// is at the resolver), taken (cleared) here; no step. Only `resolver; CmpRI cret, 0; Jcc Eq;
+/// CallInd cret` qualifies: the call's target is the resolver's result in `cret`, written by
+/// nothing in between.
+fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<Op, u16> {
+    let at = p.resolver_pos;
+    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || !resolver_call_at(p, mf, at) {
+        return Err(ERR_CALLIND_UNRESOLVED);
+    }
+    p.resolved = None;
+    p.resolver_pos = NOPOS;
+    p.last_callind = pos;
+    Ok(Op::Goto(pos + 1))
+}
+
+/// **T14**: `CallRt sym` by the runtime-entry table's row for `sym`
+/// (`mach_verify::linear::table::RT_ENTRIES`): a `Resolver` row is a clobbering step that
+/// records its barrier, leading operands (the machine arguments) and x-register count for the
+/// `CallInd` that follows; a `Fresh` row (`MakeFun`) is the barrier itself, its immediate the
+/// callee read off the `LeaSym` of the x-entry, its operands the x registers. No row, or an
+/// `Own` row (an entry with its own rule above): `ERR_CALLRT`. A `PrimDispatch` row (the shared
+/// primitive thunk) is the row of the primitive its descriptor names (`ADMITTED_PRIMS`): a
+/// `Query` primitive is the barrier `BAR_PRIM` (`prim_query_call`); an unadmitted one,
+/// `ERR_CALLRT`.
+fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
+    use crate::mach_verify::linear::table::{rt_row, RtResult};
+    let row = match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
+        Some(r) => r,
+        None => return Err(ERR_CALLRT),
+    };
+    let na = row.args as usize;
+    // A row that may switch the process out (`suspends`, K2's `call_suspends` thunk half) is
+    // not a barrier: the producer refuses it.
+    if row.barrier == 0 || row.suspends || na == 0 || na >= p.ri.args.len() {
+        return Err(ERR_CALLRT);
+    }
+    match row.result {
+        // A `Resolver` row (`ApplyMfa`, `ApplyFun`): refused for now. Its resolver runs the call
+        // itself on a builtin / NIF (`resolve_mfa_impl`), like the packed one, but the target is
+        // not a constant (dynamic `ApplyMfa`), and `ApplyFun` waits on R-RT-ApplyFun's admission
+        // (U-LOAD-CLOSURE-KEY, #1907) and writes captures into the x registers: each its own
+        // design (E2-APPLYMFA-RESTATE, Fable 12-18 01:31).
+        RtResult::Resolver => Err(ERR_CALLRT),
+        RtResult::Fresh => {
+            // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
+            let callee = match xentry_before(mf, pos, p.ri.args[1]) {
+                Some(f) => f,
+                None => return Err(ERR_CALLRT),
+            };
+            let n = match const_before(mf, pos, p.ri.args[na]) {
+                Some(k) if k <= 0xFFFF => k as u32,
+                _ => return Err(ERR_CALLRT),
+            };
+            // The user arity `k` (`args[2]`): the runtime builds the closure with it
+            // (`make_fun_impl(ctx, xentry, arity, nfree)`), so it must be the callee's parameter
+            // count minus its free variables (`mach.rs` `sel_make_fun`: `total - free.len()`);
+            // the barrier's source key carries no arity (B 12-18 04:29).
+            let k = match const_before(mf, pos, p.ri.args[2]) {
+                Some(k) => k,
+                None => return Err(ERR_CALLRT),
+            };
+            if (callee as usize) >= sigs.len() {
+                return Err(ERR_CALLRT);
+            }
+            let np = sigs[callee as usize].0;
+            if np < n || k != (np - n) as u64 {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: one(callee as u64), args, roots }, ws))
+        }
+        RtResult::PrimDispatch => {
+            // Arguments `ctx, desc, n`: the primitive's descriptor, the x-register count.
+            let (code, key) = match prim_desc_before(mf, pos, p.ri.args[1]) {
+                Some(c) => c,
+                None => return Err(ERR_CALLRT),
+            };
+            let prow = match crate::mach_verify::linear::table::prim_row(code) {
+                Some(r) => r,
+                None => return Err(ERR_CALLRT),
+            };
+            let n = match const_before(mf, pos, p.ri.args[na]) {
+                Some(k) if k <= 0xFFFF => k as u32,
+                _ => return Err(ERR_CALLRT),
+            };
+            prim_query_call(p, mf, ar, pos, s, prow, key, n)
+        }
+        RtResult::Own => Err(ERR_CALLRT),
+    }
+}
+
+/// A `CallRt Prim` running admitted primitive row `row` (descriptor key `key`,
+/// `encode::prim_key`: the opcode and its payload; `n` x-register operands): a `Query` row is
+/// the barrier itself (`BAR_PRIM`, its immediate the key, its operands the x registers, its
+/// result `cret`).
+#[allow(clippy::too_many_arguments)]
+fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64,
+        row: crate::mach_verify::linear::table::AdmittedPrim, key: Vec<u64>, n: u32) -> Result<Op, u16> {
+    use crate::mach_verify::linear::table::PrimResult;
+    match row.result {
+        PrimResult::Query => {
+            if row.barrier == 0 {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
+        }
+    }
+}
+
+/// The opcode and pairing key (`encode::prim_key`: opcode, then payload) of the primitive whose
+/// descriptor `PrimDesc r, local` sets `r` to on the straight line before `pos`
+/// (`PhysMachFunction::prims[local]`, coded by `encode::serialize_prim`, the one coding).
+fn prim_desc_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<(u32, Vec<u64>)> {
+    let mut out: Option<(u32, Vec<u64>)> = None;
+    let mut done = false;
+    let mut i = pos;
+    while i > 0 && !done {
+        i -= 1;
+        match &mf.ops[i] {
+            MachOp::PrimDesc { dst, local } => {
+                if *dst == r {
+                    if (*local as usize) < mf.prims.len() {
+                        out = Some(crate::encode::prim_key(&mf.prims[*local as usize]));
+                    }
+                    done = true;
+                }
+            }
+            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
+                done = true;
+            }
+            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
+                if *dst == r {
+                    done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The x-entry `LeaSym r, XEntry(f)` sets `r` to on the straight line before `pos`.
+fn xentry_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u32> {
+    let mut out: Option<u32> = None;
+    let mut done = false;
+    let mut i = pos;
+    while i > 0 && !done {
+        i -= 1;
+        match &mf.ops[i] {
+            MachOp::LeaSym { dst, sym } => {
+                if *dst == r {
+                    if let SymRef::XEntry(f) = sym {
+                        out = Some(*f);
+                    }
+                    done = true;
+                }
+            }
+            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
+                done = true;
+            }
+            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
+                if *dst == r {
+                    done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Result<Op, u16> {
@@ -1685,8 +2039,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
-        if cut_label(p, stub.back) && stub.back != 0 {
-            let e = push_edge(p, mf, stub.back, s)?;
+        let c = cut_of(p, stub.back);
+        if c != NONE {
+            let e = push_edge(p, mf, c, s)?;
             link(p, first, *prev, e);
             return Ok(Op::Done);
         }
@@ -1718,8 +2073,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         p.exc_branches.push(b);
     }
     link(p, first, *prev, b);
-    if cut_label(p, label) {
-        let e = push_edge(p, mf, label, s)?;
+    let c = cut_of(p, label);
+    if c != NONE {
+        let e = push_edge(p, mf, c, s)?;
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
             *then_step = e;
         }
@@ -1818,7 +2174,7 @@ mod tests {
     }
 
     #[test]
-    fn bif_cmp_is_one_float_step_with_the_comparison() {
+    fn bif_cmp_is_a_bifcmp_barrier_with_the_comparison() {
         let mut ar = Arena::new();
         let out = produce(&mut ar, &bif_cmp_fn(Some(1)), Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
         let seg = &out.segs[0];
@@ -1831,7 +2187,17 @@ mod tests {
                 if w.loc == Loc::Reg(0) && w.val != NONE {
                     if let Node::Opaque(k, a, b) = ar.get(w.val) {
                         if k == crate::certcheck_mach::OPQ_TERM_CMP_SEG + 1 {
-                            assert_eq!(st.kind, StepKind::Float);
+                            // A `B_BIFCMP` barrier (BIFCMP-FLOAT-NOT-BARRIER): `[exact]`, the two
+                            // operands and the flag register's word, no roots.
+                            match &st.kind {
+                                StepKind::Barrier { op, imm, args, roots } => {
+                                    assert_eq!(*op, B_BIFCMP);
+                                    assert_eq!(imm, &alloc::vec![1u64]);
+                                    assert_eq!(args.len(), 4);
+                                    assert!(roots.is_empty());
+                                }
+                                k => panic!("{k:?}"),
+                            }
                             assert!(st.writes.contains(&flags_none()));
                             // The C argument registers at the call (the walk resolves them).
                             assert_eq!(ar.get(a), crate::certcheck_mach::in_reg(ri.args[1] as u32));
@@ -1847,6 +2213,33 @@ mod tests {
         // `exact` not a known constant: refused.
         assert_eq!(run(&bif_cmp_fn(None)).err(), Some(ERR_BIFCMP_EXACT));
         assert_eq!(run(&bif_cmp_fn(Some(2))).err(), Some(ERR_BIFCMP_EXACT));
+    }
+
+    /// Block 0's label after the prologue is its own cut (fresh id `num_labels`, block 0),
+    /// apart from the entry at op 0: the entry segment ends there, and a jump back to label 0
+    /// (a self tail call) ends at the same cut, not at the entry.
+    #[test]
+    fn block0_label_is_its_own_cut() {
+        let m = mf(
+            alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::MovRR { dst: 3, src: 7 },
+                MachOp::Label(0),
+                MachOp::MovRR { dst: 7, src: 3 },
+                MachOp::Jmp { label: 0 },
+            ],
+            16,
+            1,
+            Vec::new(),
+        );
+        let out = run(&m).unwrap();
+        assert_eq!(out.cut_labels, alloc::vec![0, 8]);
+        assert_eq!(out.cut_blocks, alloc::vec![0, 0]);
+        // The entry: FrameEnter, the move, then the end at the label's cut.
+        assert!(matches!(out.segs[0].ends[0].1, SegEnd::Edge { block: 8, .. }));
+        // From the label: the move, then the jump back ends at the same cut.
+        assert_eq!(out.segs[1].ends.len(), 1);
+        assert!(matches!(out.segs[1].ends[0].1, SegEnd::Edge { block: 8, .. }));
     }
 
     #[test]
@@ -2299,6 +2692,25 @@ mod tests {
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(5), val: rbp }));
     }
 
+    /// The non-tail packed-MFA resolver outside its call shape (`ApplyMfaPacked` then `CallInd`
+    /// with no failure check between) is refused (E2-APPLYMFA-RESTATE: only `resolver; CmpRI
+    /// cret, 0; Jcc Eq; CallInd cret` is one call).
+    #[test]
+    fn nontail_packed_mfa_resolver_needs_its_call_shape() {
+        let packed: u64 = 1 | (2 << 16);
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRI { dst: 6, imm: packed },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CallInd { reg: 0, safepoint: 0 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        let m = mf(ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        let mut ar = Arena::new();
+        assert_eq!(produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_CALLIND_UNRESOLVED));
+    }
+
     fn heap_check_fn(words: u64) -> PhysMachFunction {
         let ops = alloc::vec![
             MachOp::FrameEnter { frame: 16 },
@@ -2335,6 +2747,305 @@ mod tests {
         assert_eq!(gc_room(&run(&heap_check_fn(3)).unwrap()), Some(24));
         // The stub asks for another size: no room known.
         assert_eq!(gc_room(&run(&heap_check_fn(2)).unwrap()), Some(0));
+    }
+
+    /// `FrameEnter; <body>; FrameExit; ret; L1: mov rax, NV; FrameExit; ret` (L1: the exact
+    /// propagation block every exception check folds into).
+    fn dyn_fn(body: Vec<MachOp>) -> PhysMachFunction {
+        let nv = TERM_THE_NON_VALUE;
+        let mut ops = alloc::vec![MachOp::FrameEnter { frame: 16 }];
+        ops.extend(body);
+        ops.extend(alloc::vec![
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: 0, imm: nv },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ]);
+        mf(ops, 16, 1, Vec::new())
+    }
+
+    /// The atoms of the packed-MFA tests: `erlang:display/1` is an admitted builtin, `m:f/2` is not.
+    fn mfa_atoms() -> Vec<String> {
+        alloc::vec![String::from("erlang"), String::from("display"), String::from("m"), String::from("f")]
+    }
+
+    fn run_atoms(m: &PhysMachFunction) -> Result<SegOut, u16> {
+        let mut ar = Arena::new();
+        produce(&mut ar, m, Target::LinuxX86_64, 1, &[(0, 1)], &mfa_atoms())
+    }
+
+    /// `mod:fun/n` (atom indices) through the packed-MFA resolver: the resolver, its check, the
+    /// `CallInd`, its check.
+    fn packed_call(m: u64, f: u64, n: u64) -> Vec<MachOp> {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        alloc::vec![
+            MachOp::MovRI { dst: ri.args[1], imm: m | (f << 16) | (n << 32) },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]
+    }
+
+    /// `erlang:display/1`, an admitted builtin.
+    fn builtin_call() -> Vec<MachOp> {
+        packed_call(0, 1, 1)
+    }
+
+    fn barrier_ops(s: &Segment) -> Vec<u32> {
+        let mut out = Vec::new();
+        for st in &s.steps {
+            if let StepKind::Barrier { op, .. } = st.kind {
+                out.push(op);
+            }
+        }
+        out
+    }
+
+    /// E2-APPLYMFA-RESTATE: a non-tail packed call to a builtin is one `B_CALL_BIF [m, f]`
+    /// barrier at the resolver; its `CallInd` adds no step; each call is its own barrier.
+    #[test]
+    fn packed_builtin_call_is_one_barrier_at_the_resolver() {
+        let out = run_atoms(&dyn_fn(builtin_call())).unwrap();
+        let seg = &out.segs[0];
+        assert_eq!(barrier_ops(seg), alloc::vec![B_CALL_BIF]);
+        let b = seg.steps.iter().find(|st| matches!(st.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { imm, args, .. } = &b.kind {
+            assert_eq!(imm, &alloc::vec![0, 1]);
+            assert_eq!(args.len(), 1);
+        }
+        let mut two = builtin_call();
+        two.extend(builtin_call());
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(two)).unwrap().segs[0]), alloc::vec![B_CALL_BIF, B_CALL_BIF]);
+    }
+
+    /// An export (`m:f/2`) or an atom outside the table: refused (its callee runs at the
+    /// `CallInd`, which the folded barrier does not describe).
+    #[test]
+    fn packed_call_to_an_export_is_refused() {
+        assert!(matches!(run_atoms(&dyn_fn(packed_call(2, 3, 2))), Err(ERR_PACKED_MFA_NONTAIL)));
+        assert!(matches!(run_atoms(&dyn_fn(packed_call(9, 1, 1))), Err(ERR_PACKED_MFA_NONTAIL)));
+    }
+
+    /// `MakeFun` (T14 `Fresh`): the user-arity immediate (`args[2]`) must be the callee's
+    /// parameter count minus the free variables (B 12-18 04:29); else refused.
+    #[test]
+    fn make_fun_checks_the_user_arity() {
+        use crate::mach_verify::linear::table::BAR_MAKE_FUN;
+        let ri = reg_info(Target::LinuxX86_64);
+        let body = |k: u64| {
+            alloc::vec![
+                MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
+                MachOp::MovRI { dst: ri.args[2], imm: k },
+                MachOp::MovRI { dst: ri.args[3], imm: 1 },
+                MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+            ]
+        };
+        // Callee 0 takes 3 parameters, 1 of them free: user arity 2.
+        let run3 = |m: &PhysMachFunction| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, 1, &[(3, 1)], &mfa_atoms())
+        };
+        assert_eq!(barrier_ops(&run3(&dyn_fn(body(2))).unwrap().segs[0]), alloc::vec![BAR_MAKE_FUN]);
+        assert!(matches!(run3(&dyn_fn(body(3))), Err(ERR_CALLRT)));
+        assert!(matches!(run3(&dyn_fn(body(1))), Err(ERR_CALLRT)));
+        // A wrong capture count (2 free: user arity 1, not 2).
+        let mut two_free = body(2);
+        two_free[2] = MachOp::MovRI { dst: ri.args[3], imm: 2 };
+        assert!(matches!(run3(&dyn_fn(two_free)), Err(ERR_CALLRT)));
+        // A non-constant arity (no `MovRI` into `args[2]`).
+        let no_k = alloc::vec![
+            MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
+            MachOp::MovRI { dst: ri.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::MakeFun, safepoint: 0 },
+        ];
+        assert!(matches!(run3(&dyn_fn(no_k)), Err(ERR_CALLRT)));
+    }
+
+    /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).
+    #[test]
+    fn resolver_rows_are_refused() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let body = alloc::vec![
+            MachOp::MovRI { dst: ri.args[2], imm: 1 },
+            MachOp::CallRt { sym: RtSym::ApplyFun, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+        ];
+        assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLRT)));
+    }
+
+    #[test]
+    fn callind_needs_the_resolver_right_before() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        // A second `CallInd` with no resolver of its own.
+        let mut bare = builtin_call();
+        bare.extend(alloc::vec![
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]);
+        assert!(matches!(run_atoms(&dyn_fn(bare)), Err(ERR_CALLIND_UNRESOLVED)));
+        // `cret` rewritten between the check and the call.
+        let mut moved = builtin_call();
+        moved.insert(4, MachOp::MovRI { dst: ri.cret, imm: 5 });
+        assert!(matches!(run_atoms(&dyn_fn(moved)), Err(ERR_CALLIND_UNRESOLVED)));
+        // The call through another register.
+        let mut other = builtin_call();
+        other[4] = MachOp::CallInd { reg: 1, safepoint: 0 };
+        assert!(matches!(run_atoms(&dyn_fn(other)), Err(ERR_CALLIND_UNRESOLVED)));
+        // The pattern itself is accepted.
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(builtin_call())).unwrap().segs[0]).len(), 1);
+    }
+
+    /// The two ops between the resolver and its `CallInd`, changed in place (the distance stays
+    /// 3): the check must be `CmpRI cret, 0` and the branch `Jcc Eq` to the propagation block,
+    /// else refused.
+    #[test]
+    fn callind_checks_the_compare_and_the_branch_in_place() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let other = if ri.cret == 1 { 2 } else { 1 };
+        let cases = [
+            (2, MachOp::MovRI { dst: ri.cret, imm: 5 }),
+            (2, MachOp::CmpRI { a: ri.cret, imm: 1 }),
+            (2, MachOp::CmpRI { a: other, imm: 0 }),
+            (3, MachOp::Jcc { cond: Cond::Ne, label: 1 }),
+        ];
+        for (k, op) in cases {
+            let mut body = builtin_call();
+            body[k] = op;
+            assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
+        }
+    }
+
+    /// `CallRt Prim` with descriptor `local` and `n` x-register operands.
+    fn prim_call(prims: Vec<crate::ssa::PrimOp>, n: u64) -> PhysMachFunction {
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut m = mf(alloc::vec![
+            MachOp::PrimDesc { dst: ri.args[1], local: 0 },
+            MachOp::MovRI { dst: ri.args[2], imm: n },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+            MachOp::Ret,
+        ], 0, 0, Vec::new());
+        m.prims = prims;
+        m
+    }
+
+    #[test]
+    fn prim_dispatch_refuses_an_unadmitted_primitive() {
+        use crate::mach_verify::linear::table::{rt_row, RtResult, BAR_PRIM, ADMITTED_PRIMS};
+        use crate::abi_names::native_thunk::NativeThunk;
+        let row = rt_row(NativeThunk::Prim).expect("the primitive thunk has a row");
+        assert_eq!(row.result, RtResult::PrimDispatch);
+        assert_eq!(row.barrier, BAR_PRIM);
+        // `certcheck_mach::path_check::B_PRIM`.
+        assert_eq!(BAR_PRIM, 7);
+        assert!(ADMITTED_PRIMS.is_empty());
+        // `IsFunctionArity` (opcode 2) is not admitted: no barrier.
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        assert!(matches!(run(&m), Err(ERR_CALLRT)));
+        // No descriptor before the call.
+        let ri = reg_info(Target::LinuxX86_64);
+        let bare = mf(alloc::vec![MachOp::MovRI { dst: ri.args[2], imm: 1 }, MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
+        assert!(matches!(run(&bare), Err(ERR_CALLRT)));
+    }
+
+    #[test]
+    fn prim_key_carries_the_payload() {
+        use crate::ssa::{PrimOp, TypeTest};
+        let (ca, ka) = crate::encode::prim_key(&PrimOp::TypeTest(TypeTest::Atom));
+        let (ci, ki) = crate::encode::prim_key(&PrimOp::TypeTest(TypeTest::Integer));
+        // Same opcode (one `ADMITTED_PRIMS` row), different keys: never paired.
+        assert_eq!(ca, ci);
+        assert_ne!(ka, ki);
+        assert_eq!(ka[0], ca as u64);
+        // A payload-free primitive's key is its opcode alone.
+        assert_eq!(crate::encode::prim_key(&PrimOp::IsFunctionArity), (2, alloc::vec![2u64]));
+    }
+
+    #[test]
+    fn a_query_answer_of_zero_is_not_an_exception_check() {
+        use crate::mach_verify::linear::table::{rt_row, prim_fail_sentinel, AdmittedPrim, PrimResult, BAR_PRIM};
+        use crate::abi_names::native_thunk::NativeThunk;
+        // The thunk row has no sentinel of its own; a `Query` primitive has none.
+        assert_eq!(rt_row(NativeThunk::Prim).expect("row").fail_sentinel, None);
+        let q = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM };
+        assert_eq!(prim_fail_sentinel(q), None);
+        let ri = reg_info(Target::LinuxX86_64);
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        let p = Prod {
+            ri: regs_of(&ri),
+            label_pos: Vec::new(),
+            cut_of: Vec::new(),
+            frame: None,
+            steps: Vec::new(),
+            ends: Vec::new(),
+            resolved: None,
+            resolver_pos: NOPOS,
+            last_callind: NOPOS,
+            exc_branches: Vec::new(),
+        };
+        assert!(!call_exc_value(&p, &m, 2, 0));
+        assert!(!call_exc_value(&p, &m, 2, TERM_THE_NON_VALUE));
+    }
+
+    #[test]
+    fn prim_desc_before_reads_the_descriptor_opcode() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        assert_eq!(prim_desc_before(&m, 2, ri.args[1]), Some((2, alloc::vec![2u64])));
+        // A later write to the register hides it.
+        let mut w = m.clone();
+        w.ops.insert(1, MachOp::MovRI { dst: ri.args[1], imm: 0 });
+        assert_eq!(prim_desc_before(&w, 3, ri.args[1]), None);
+        // A descriptor index past `prims`.
+        let mut o = m.clone();
+        o.prims = Vec::new();
+        assert_eq!(prim_desc_before(&o, 2, ri.args[1]), None);
+    }
+
+    #[test]
+    fn a_query_primitive_is_the_prim_barrier() {
+        use crate::mach_verify::linear::table::{AdmittedPrim, PrimResult, BAR_PRIM};
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        let mut ar = Arena::new();
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut p = Prod {
+            ri: regs_of(&ri),
+            label_pos: Vec::new(),
+            cut_of: Vec::new(),
+            frame: None,
+            steps: Vec::new(),
+            ends: Vec::new(),
+            resolved: None,
+            resolver_pos: NOPOS,
+            last_callind: NOPOS,
+            exc_branches: Vec::new(),
+        };
+        let row = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM };
+        match prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 2) {
+            Ok(Op::Step(StepKind::Barrier { op, imm, args, .. }, ws)) => {
+                assert_eq!(op, BAR_PRIM);
+                assert_eq!(imm, one(2u64));
+                assert_eq!(args.len(), 2);
+                assert!(ws.iter().any(|w| w.loc == Loc::Reg(p.ri.cret as u32) && w.val != NONE));
+            }
+            Ok(_) => panic!("not a barrier step"),
+            Err(e) => panic!("refused: {e}"),
+        }
+        // A row with no barrier is refused.
+        let zero = AdmittedPrim { barrier: 0, ..row };
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, alloc::vec![2u64], 2), Err(ERR_CALLRT)));
+        // More operands than the x registers.
+        assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 17).is_err());
+        let _ = &mut p;
     }
 
     #[test]

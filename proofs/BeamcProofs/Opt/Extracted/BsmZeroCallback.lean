@@ -89,6 +89,38 @@ theorem failureReachable_ne_header {before after : ssa.SsaFunction}
 
 /-! ### 2. Unified In-Function Call & RedsCheck Discharge (`hoistInFunc_*`) -/
 
+private theorem zc_prepend_assoc (a b : Trace) (st : TracedStep (State World)) :
+    (st.prepend b).prepend a = st.prepend (a ++ b) := by
+  cases st <;> simp [TracedStep.prepend, List.append_assoc]
+
+private theorem hoistInFunc_raise_gen (runtime : Runtime World)
+    {source : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    {procS procT : Process World} {pre pre' : Trace} {exc : Exception}
+    (hmeta : HoistFrameMeta edit baseBefore baseAfter beforeEntry afterEntry extLayout s t)
+    (hpre : eraseInternalEvents pre = eraseInternalEvents pre')
+    (hleft : step runtime source s =
+      ({ s with process := procS }.raise exc).prepend pre) :
+    StrictMatchStep (step runtime source)
+      (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
+      (({ t with process := procT }.raise exc).prepend pre') := by
+  have ⟨hshS, hshT⟩ := hoistContRel_handlers_empty hmeta.2.1
+  have hsrc : step runtime source s =
+      .done (pre ++ ([.evExit exc])) (.exited exc) := by
+    rw [hleft]
+    simp only [State.raise, unwind_empty_handlers procS exc s.frame s.stack hmeta.2.2.1 hshS,
+      TracedStep.prepend]
+  have htgt : (({ t with process := procT }.raise exc).prepend pre') =
+      .done (pre' ++ ([.evExit exc])) (.exited exc) := by
+    simp only [State.raise, unwind_empty_handlers procT exc t.frame t.stack hmeta.2.2.2.1 hshT,
+      TracedStep.prepend]
+  rw [htgt]
+  refine ⟨[], _, s, .refl s, hsrc, ?_⟩
+  simp only [List.nil_append, eraseInternalEvents_append, hpre]
+
 private theorem hoistInFunc_raise_prepend_match (runtime : Runtime World)
     {source : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -102,35 +134,29 @@ private theorem hoistInFunc_raise_prepend_match (runtime : Runtime World)
     StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
       ((({ t with process := procT }.raise exc).prepend events).prepend (t.charge runtime 1).1) := by
-  have ⟨hshS, hshT⟩ := hoistContRel_handlers_empty hmeta.2.1
-  have hsrc : step runtime source s =
-      .done ((s.charge runtime 1).1 ++ (events ++ [.evExit exc])) (.exited exc) := by
-    rw [hleft]
-    simp only [State.raise, unwind_empty_handlers procS exc s.frame s.stack hmeta.2.2.1 hshS,
-      TracedStep.prepend]
-  have htgt : ((({ t with process := procT }.raise exc).prepend events).prepend (t.charge runtime 1).1) =
-      .done ((t.charge runtime 1).1 ++ (events ++ [.evExit exc])) (.exited exc) := by
-    simp only [State.raise, unwind_empty_handlers procT exc t.frame t.stack hmeta.2.2.2.1 hshT,
-      TracedStep.prepend]
-  rw [htgt]
-  refine ⟨[], _, s, .refl s, hsrc, ?_⟩
-  simp only [List.nil_append, eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+  have hpre : eraseInternalEvents ((s.charge runtime 1).1 ++ events) =
+      eraseInternalEvents ((t.charge runtime 1).1 ++ events) := by
+    simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+  rw [zc_prepend_assoc] at hleft
+  rw [zc_prepend_assoc]
+  exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
 
-private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
+private theorem hoistInFunc_return_gen (runtime : Runtime World)
     {source : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
     {extLayout : Relocation} {s t : State World}
-    {procS procT : Process World} {events : Trace} {val : FullVal}
+    {procS procT : Process World} {pre pre' : Trace} {val : FullVal}
     (hstack : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       s.stack t.stack)
     (hproc : SameProcess procS procT)
+    (hpre : eraseInternalEvents pre = eraseInternalEvents pre')
     (hleft : step runtime source s =
-      ((returnValue { s with process := procS } val).prepend events).prepend (s.charge runtime 1).1) :
+      (returnValue { s with process := procS } val).prepend pre) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
-      (((returnValue { t with process := procT } val).prepend events).prepend (t.charge runtime 1).1) := by
+      ((returnValue { t with process := procT } val).prepend pre') := by
   unfold returnValue at hleft ⊢
   cases hnilS : s.stack with
   | nil =>
@@ -141,7 +167,7 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
       simp only [hnilS, TracedStep.prepend] at hleft
       simp only [TracedStep.prepend]
       refine ⟨[], _, s, .refl s, hleft, ?_⟩
-      simp only [List.nil_append, eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+      simp only [List.nil_append, eraseInternalEvents_append, hpre]
     | cons _ _ => rw [hnilT] at hstack; cases hstack
   | cons cS restS =>
     rw [hnilS] at hstack
@@ -164,11 +190,11 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               (fun r (d, v) => r.write d v) cS.frame.regs
             let sn : State World := ⟨{ cS.frame with regs := rS' }, restS, procS⟩
             have hnextS : step runtime source s =
-                .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
+                .next (pre ++ ([])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_zero,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, hpre]
             · exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
                 (hvals.foldl_write dsts [val] hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
@@ -182,11 +208,11 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               (fun r (d, v) => r.write d v) cS.frame.regs
             let sn : State World := ⟨{ cS.frame with regs := rS' }, restS, procS⟩
             have hnextS : step runtime source s =
-                .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
+                .next (pre ++ ([])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_zero,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, hpre]
             · exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
                 hpcS hpcT (hvals.foldl_write dsts [val] hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
@@ -198,27 +224,48 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               hca.frame.regs.writeMany (extLayout.injective _ _) hca.destinations hwrT
             let sn : State World := ⟨{ cS.frame with regs := rS' }, restS, procS⟩
             have hnextS : step runtime source s =
-                .next ((s.charge runtime 1).1 ++ (events ++ [])) sn := by
+                .next (pre ++ ([])) sn := by
               rw [hleft]; unfold returnValues; simp only [hnilS, hwrS, TracedStep.prepend, sn]
             simp only [TracedStep.prepend]
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, hpre]
             · exact HoistStateRel.external
                 ⟨hca.frame.location, hregs', hca.frame.sourceHandlers, hca.frame.targetHandlers,
                   hca.frame.sourceCaught, hca.frame.targetCaught⟩
                 htail hproc
 
-/-- Unified `invokeExport` discharge for in-function calls (`main` or `failureRegion`) across
-ALL 3 export outcomes (`.exported`, `.builtin`, `.undefined`) and ALL 3 `CallMode`s (`.tail`,
-`.keep`, `.keepMany`). -/
-theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
+private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
+    {source : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    (edit : Hoist before after facts next fi h)
+    {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
+    {extLayout : Relocation} {s t : State World}
+    {procS procT : Process World} {events : Trace} {val : FullVal}
+    (hstack : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
+      s.stack t.stack)
+    (hproc : SameProcess procS procT)
+    (hleft : step runtime source s =
+      ((returnValue { s with process := procS } val).prepend events).prepend (s.charge runtime 1).1) :
+    StrictMatchStep (step runtime source)
+      (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
+      (((returnValue { t with process := procT } val).prepend events).prepend (t.charge runtime 1).1) := by
+  have hpre : eraseInternalEvents ((s.charge runtime 1).1 ++ events) =
+      eraseInternalEvents ((t.charge runtime 1).1 ++ events) := by
+    simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+  rw [zc_prepend_assoc] at hleft
+  rw [zc_prepend_assoc]
+  exact hoistInFunc_return_gen runtime edit hstack hproc hpre hleft
+
+/-- `hoistInFunc_invokeExport_match` for `invokeResolved` from re-charged states, behind prefixes with
+the same observable events (`APPLY-VIA-CALLFUN`, Bsm ruling B). -/
+theorem hoistInFunc_invokeResolved_gen (runtime : Runtime World)
     {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
     (lay : HoistExtProgramLayout source target edit)
     {inFail : Bool} {b : Usize} {row : Nat} {s t : State World}
     {m n : Nat} {args : List FullVal} {sm tm : CallMode}
-    {dsts : List ssa.ValId} {events : Trace}
+    {dsts : List ssa.ValId} {rs rt : Nat} {pre pre' : Trace}
     (hfailReach : inFail = true → FailureReachable before h (UScalar.cast .Usize edit.fail) b)
     (hnoShiftFail : inFail = true → b.val ≠ h.val)
     (hblkRow : sm ≠ .tail → ∃ blk, before.blocks.val[b.val]? = some blk ∧ row < blk.instrs.val.length)
@@ -243,14 +290,15 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         tds = dsts.map (CoreToFullSsa.slot lay.proj.entryBlkT.params.val) ∧
         ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
+    (hpre : eraseInternalEvents pre = eraseInternalEvents pre')
     (hleft : step runtime source s =
-      ((invokeExport runtime source.exports (s.charge runtime 1).2 m n args sm).prepend events).prepend
-        (s.charge runtime 1).1) :
+      (invokeResolved runtime source.exports { s with process := { s.process with reds := rs } }
+        m n args sm).prepend pre) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout) s
-      (((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
-        (t.charge runtime 1).1) := by
+      ((invokeResolved runtime target.exports { t with process := { t.process with reds := rt } }
+        m n args tm).prepend pre') := by
   have hsaved : List.Forall₂
       (HoistContRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
@@ -280,22 +328,25 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         exact hoistContRel_push_return edit inFail hfailReach hnoShiftFail
           (hblkRow (by intro hc; cases hc)) hnotHeaderPrefix
           hmeta hpcS hpcT hvals (dsts := dsts) (by simp [hsds]) (by simp [htds]) hpres
+  have hproc0 : SameProcess { s.process with reds := rs } { t.process with reds := rt } := by
+    unfold SameProcess at hproc ⊢; simpa using hproc
   obtain ⟨hbif, hundef, hfnS, _⟩ := lay.exportsRel m n args.length
   cases hsrcExp : source.exports m n args.length with
   | function pcS =>
     obtain ⟨pcT, htgtExp, hrel⟩ := hfnS pcS hsrcExp
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
-    exact hoistStateRel_charged_entry runtime edit hproc
-      (hoistProgram_calleeEntry lay hrel) hsaved hleft
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
+    exact hoistStateRel_entry_gen runtime edit (s0 := { s with process := { s.process with reds := rs } })
+      (t0 := { t with process := { t.process with reds := rt } }) ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ hproc0
+      (hoistProgram_calleeEntry lay hrel) hsaved hpre hleft
   | builtin =>
     have htgtExp : target.exports m n args.length = .builtin := hbif.mp hsrcExp
     have hsp : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } := hproc
     have hworlds : s.process.world = t.process.world := by simpa using congrArg Process.world hsp
     have hmodEq : s.frame.point.modAtom = t.frame.point.modAtom := hmeta.1
     let res := runtime.bifStep t.process.world t.frame.point.modAtom m n args
-    let procS' : Process World := { (s.charge runtime 1).2.process with world := res.2.1 }
-    let procT' : Process World := { (t.charge runtime 1).2.process with world := res.2.1 }
+    let procS' : Process World := { s.process with reds := rs, world := res.2.1 }
+    let procT' : Process World := { t.process with reds := rt, world := res.2.1 }
     have hprocOut : SameProcess procS' procT' := by
       have hhe : s.process.heap = t.process.heap := by simpa using congrArg Process.heap hsp
       have hpid : s.process.pid = t.process.pid := by simpa using congrArg Process.pid hsp
@@ -306,23 +357,22 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         cases htP : t.process with
         | mk pT rT hT mbT wT =>
           simp only [hsP, htP] at hhe hpid hmb
-          simp [procS', procT', State.charge, hsP, htP, hhe, hpid, hmb]
+          simp [procS', procT', hsP, htP, hhe, hpid, hmb]
     have hprependAssoc : ∀ (a b : Trace) (step' : TracedStep (State World)),
         (step'.prepend b).prepend a = step'.prepend (a ++ b) := by
       intro a b step'; cases step' <;> simp [TracedStep.prepend, List.append_assoc]
     have hleftBif : step runtime source s =
-        (((match res.1 with
+        ((match res.1 with
           | .returned val =>
             match sm with
             | .tail => returnValue { s with process := procS' } val
             | .keep sd => .next [] (({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val))
             | .keepMany [sd] => .next [] (({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val))
             | .keepMany _ => .stuck
-          | .raised exc => { s with process := procS' }.raise exc).prepend (events ++ res.2.2))).prepend
-          (s.charge runtime 1).1 := by
+          | .raised exc => { s with process := procS' }.raise exc).prepend (pre ++ res.2.2)) := by
       rw [hleft]
       dsimp only [res, procS']
-      simp only [invokeExport, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, hsrcExp, Runtime.callBif_bifStep, State.currentModule,
         hworlds, hmodEq, hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -336,19 +386,18 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
           | cons sd rest => cases rest <;> rfl
       | raised exc => rfl
     have hrightBif :
-        ((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
-          (t.charge runtime 1).1 =
-        (((match res.1 with
+        (invokeResolved runtime target.exports { t with process := { t.process with reds := rt } }
+          m n args tm).prepend pre' =
+        ((match res.1 with
           | .returned val =>
             match tm with
             | .tail => returnValue { t with process := procT' } val
             | .keep td => .next [] (({ t with process := procT' }).advance.withRegs (t.frame.regs.write td val))
             | .keepMany [td] => .next [] (({ t with process := procT' }).advance.withRegs (t.frame.regs.write td val))
             | .keepMany _ => .stuck
-          | .raised exc => { t with process := procT' }.raise exc).prepend (events ++ res.2.2))).prepend
-          (t.charge runtime 1).1 := by
+          | .raised exc => { t with process := procT' }.raise exc).prepend (pre' ++ res.2.2)) := by
       dsimp only [res, procT']
-      simp only [invokeExport, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, htgtExp, Runtime.callBif_bifStep, State.currentModule,
         hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -361,6 +410,8 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
           | nil => rfl
           | cons td rest => cases rest <;> rfl
       | raised exc => rfl
+    have hpreBif : eraseInternalEvents (pre ++ res.2.2) = eraseInternalEvents (pre' ++ res.2.2) := by
+      simp only [eraseInternalEvents_append, hpre]
     rw [hrightBif]
     have hmkRel : ∀ (hnt : sm ≠ .tail) (val : FullVal) (d : ssa.ValId)
         (hpres : TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d),
@@ -410,13 +461,13 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
     cases hinv : res.1 with
     | raised exc =>
       rw [hinv] at hleftBif
-      exact hoistInFunc_raise_prepend_match runtime edit hmeta hleftBif
+      exact hoistInFunc_raise_gen runtime edit hmeta hpreBif hleftBif
     | returned val =>
       rw [hinv] at hleftBif
       cases sm with
       | tail =>
         cases tm with
-        | tail => exact hoistInFunc_return_prepend_match runtime edit hmeta.2.1 hprocOut hleftBif
+        | tail => exact hoistInFunc_return_gen runtime edit hmeta.2.1 hprocOut hpreBif hleftBif
         | keep _ => exact False.elim hmode
         | keepMany _ => exact False.elim hmode
       | keep sd =>
@@ -429,7 +480,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
             (s.frame.regs.write (CoreToFullSsa.slot lay.proj.entryBlkS.params.val d) val)
           simp only [TracedStep.prepend] at hleftBif ⊢
           refine StrictMatchStep.of_one_step hleftBif ?_ ?_
-          · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+          · simp only [eraseInternalEvents_append, hpreBif, List.append_nil]
           · exact hmkRel (by intro hc; cases hc) val d hpres
         | keepMany _ => exact False.elim hmode
       | keepMany sds =>
@@ -451,13 +502,166 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
                 (s.frame.regs.write (CoreToFullSsa.slot lay.proj.entryBlkS.params.val d) val)
               simp only [List.map_cons, List.map_nil, TracedStep.prepend] at hleftBif ⊢
               refine StrictMatchStep.of_one_step hleftBif ?_ ?_
-              · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
+              · simp only [eraseInternalEvents_append, hpreBif, List.append_nil]
               · exact hmkRel (by intro hc; cases hc) val d (hpres d (List.mem_cons_self ..))
   | undefined =>
     have htgtExp : target.exports m n args.length = .undefined := hundef.mp hsrcExp
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
-    exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
+    exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
+
+/-- Unified `invokeExport` discharge for in-function calls (`main` or `failureRegion`) across
+ALL 3 export outcomes (`.exported`, `.builtin`, `.undefined`) and ALL 3 `CallMode`s (`.tail`,
+`.keep`, `.keepMany`). -/
+theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
+    {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit)
+    {inFail : Bool} {b : Usize} {row : Nat} {s t : State World}
+    {m n : Nat} {args : List FullVal} {sm tm : CallMode}
+    {dsts : List ssa.ValId} {events : Trace}
+    (hfailReach : inFail = true → FailureReachable before h (UScalar.cast .Usize edit.fail) b)
+    (hnoShiftFail : inFail = true → b.val ≠ h.val)
+    (hblkRow : sm ≠ .tail → ∃ blk, before.blocks.val[b.val]? = some blk ∧ row < blk.instrs.val.length)
+    (hnotHeaderPrefix : b.val = h.val → edit.index.val < row)
+    (hmeta : HoistFrameMeta edit lay.proj.baseBefore lay.proj.baseAfter
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t)
+    (hproc : SameProcess s.process t.process)
+    (hpcS : s.frame.point.pc = CoreToFullSsa.blockPc before lay.proj.baseBefore b.val + row)
+    (hpcT : t.frame.point.pc = CoreToFullSsa.blockPc after lay.proj.baseAfter b.val +
+      (if b.val = h.val ∧ edit.index.val < row then row - 1 else row))
+    (hvals : ValuesExcept edit.rest (HoistExemptBy before edit inFail)
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val s.frame.regs t.frame.regs)
+    (hmode : match sm, tm with
+      | .tail, .tail => True
+      | .keep sd, .keep td =>
+        ∃ d, dsts = [d] ∧
+          sd = CoreToFullSsa.slot lay.proj.entryBlkS.params.val d ∧
+          td = CoreToFullSsa.slot lay.proj.entryBlkT.params.val d ∧
+          TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
+      | .keepMany sds, .keepMany tds =>
+        sds = dsts.map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val) ∧
+        tds = dsts.map (CoreToFullSsa.slot lay.proj.entryBlkT.params.val) ∧
+        ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
+      | _, _ => False)
+    (hleft : step runtime source s =
+      ((invokeExport runtime source.exports source.funs (s.charge runtime 1).2 m n args sm).prepend events).prepend
+        (s.charge runtime 1).1) :
+    StrictMatchStep (step runtime source)
+      (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
+        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout) s
+      (((invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n args tm).prepend events).prepend
+        (t.charge runtime 1).1) := by
+  have hsaved : List.Forall₂
+      (HoistContRel edit lay.proj.baseBefore lay.proj.baseAfter
+        lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
+      (callStack s sm) (callStack t tm) := by
+    cases sm with
+    | tail =>
+      cases tm with
+      | tail => exact hmeta.2.1
+      | keep _ => exact False.elim hmode
+      | keepMany _ => exact False.elim hmode
+    | keep sd =>
+      cases tm with
+      | tail => exact False.elim hmode
+      | keep td =>
+        obtain ⟨d, _, hsd, htd, hpres⟩ := hmode
+        exact hoistContRel_push_return edit inFail hfailReach hnoShiftFail
+          (hblkRow (by intro hc; cases hc)) hnotHeaderPrefix
+          hmeta hpcS hpcT hvals (dsts := [d]) (by simp [hsd]) (by simp [htd])
+          (fun x hx => by cases List.mem_singleton.mp hx; exact hpres)
+      | keepMany _ => exact False.elim hmode
+    | keepMany sds =>
+      cases tm with
+      | tail => exact False.elim hmode
+      | keep _ => exact False.elim hmode
+      | keepMany tds =>
+        obtain ⟨hsds, htds, hpres⟩ := hmode
+        exact hoistContRel_push_return edit inFail hfailReach hnoShiftFail
+          (hblkRow (by intro hc; cases hc)) hnotHeaderPrefix
+          hmeta hpcS hpcT hvals (dsts := dsts) (by simp [hsds]) (by simp [htds]) hpres
+  have hcharge : ∀ (u : State World) (cost : Nat),
+      (u.charge runtime cost).2 = { u with process := { u.process with reds := (u.charge runtime cost).2.process.reds } } := by
+    intro u cost; simp [State.charge]
+  have hcharge2 : ∀ (u : State World) (c1 c2 : Nat),
+      ((u.charge runtime c1).2.charge runtime c2).2 =
+        { u with process := { u.process with reds := ((u.charge runtime c1).2.charge runtime c2).2.process.reds } } := by
+    intro u c1 c2; simp [State.charge]
+  have hsilent : ∀ (u : State World) (cost : Nat), eraseInternalEvents (u.charge runtime cost).1 = [] := by
+    intro u cost; simp only [State.charge, charge_events_nil_zero]
+  have hsame : { s.process with reds := 0 } = { t.process with reds := 0 } := hproc
+  cases hApply : runtime.isApply m n args.length
+  · rw [invokeExport_of_not_apply _ _ _ _ _ hApply, zc_prepend_assoc, hcharge s 1] at hleft
+    rw [invokeExport_of_not_apply _ _ _ _ _ hApply, zc_prepend_assoc, hcharge t 1]
+    exact hoistInFunc_invokeResolved_gen runtime lay hfailReach hnoShiftFail hblkRow hnotHeaderPrefix
+      hmeta hproc hpcS hpcT hvals hmode (by simp only [eraseInternalEvents_append, hsilent]) hleft
+  · rw [invokeExport_of_apply _ _ _ _ _ hApply] at hleft
+    rw [invokeExport_of_apply _ _ _ _ _ hApply]
+    cases hu : unwrapApply runtime m n args with
+    | call m' f' xs evs cost =>
+      simp only [hu] at hleft ⊢
+      simp only [zc_prepend_assoc] at hleft ⊢
+      rw [hcharge2 s 1 cost] at hleft
+      rw [hcharge2 t 1 cost]
+      exact hoistInFunc_invokeResolved_gen runtime lay hfailReach hnoShiftFail hblkRow hnotHeaderPrefix
+        hmeta hproc hpcS hpcT hvals hmode (by simp only [eraseInternalEvents_append, hsilent]) hleft
+    | raise exc evs cost =>
+      simp only [hu] at hleft ⊢
+      simp only [zc_prepend_assoc] at hleft ⊢
+      rw [hcharge2 s 1 cost] at hleft
+      rw [hcharge2 t 1 cost]
+      exact hoistInFunc_raise_gen runtime edit hmeta
+        (by simp only [eraseInternalEvents_append, hsilent]) hleft
+    | localFun funVal m' index arity captures xs evs cost =>
+      simp only [hu] at hleft ⊢
+      simp only [zc_prepend_assoc] at hleft ⊢
+      rw [hcharge2 s 1 cost] at hleft
+      rw [hcharge2 t 1 cost]
+      have hpre : eraseInternalEvents ((s.charge runtime 1).1 ++ (events ++
+            (((s.charge runtime 1).2.charge runtime cost).1 ++ evs))) =
+          eraseInternalEvents ((t.charge runtime 1).1 ++ (events ++
+            (((t.charge runtime 1).2.charge runtime cost).1 ++ evs))) := by
+        simp only [eraseInternalEvents_append, hsilent]
+      unfold enterLocalFun at hleft ⊢
+      by_cases harity : xs.length ≠ arity
+      · rw [if_pos harity] at hleft
+        rw [if_pos harity]
+        exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
+      · rw [if_neg harity] at hleft
+        rw [if_neg harity]
+        have harity' : xs.length = arity := by simpa using harity
+        cases htgtFun : target.funs m' index with
+        | none =>
+          have hsrcNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := lay.funsRelSrc m' index se found
+              rw [htgtFun] at hte
+              cases hte
+          simp only [hsrcNone] at hleft
+          exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
+        | some te =>
+          by_cases hts : te.signature = ⟨arity, captures.length⟩
+          · obtain ⟨se, hsrcFun, hss, hcallRel⟩ := lay.funsRel m' index te htgtFun
+            have hlenApp : (xs ++ captures).length = te.signature.arity + te.signature.captures := by
+              rw [List.length_append, harity', hts]
+            simp only [hsrcFun, hss.trans hts, htgtFun, hts, ↓reduceIte] at hleft ⊢
+            have hproc0 : SameProcess
+                { s.process with reds := ((s.charge runtime 1).2.charge runtime cost).2.process.reds }
+                { t.process with reds := ((t.charge runtime 1).2.charge runtime cost).2.process.reds } := by
+              unfold SameProcess; simpa using hsame
+            exact hoistStateRel_entry_gen runtime edit
+              (s0 := { s with process := { s.process with reds := ((s.charge runtime 1).2.charge runtime cost).2.process.reds } })
+              (t0 := { t with process := { t.process with reds := ((t.charge runtime 1).2.charge runtime cost).2.process.reds } })
+              ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ hproc0 (hoistProgram_calleeEntry lay (hlenApp ▸ hcallRel)) hsaved hpre hleft
+          · obtain ⟨se, hsrcFun, hsig, _⟩ := lay.funsRel m' index te htgtFun
+            have hss : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hts (hsig.symm.trans h)
+            simp only [hsrcFun, hss, ↓reduceIte] at hleft
+            simp only [htgtFun, hts, ↓reduceIte]
+            exact hoistInFunc_raise_gen runtime edit hmeta hpre hleft
 
 /-- Constructive `callLocal` discharge for in-function calls (`.tail` and `.keepMany`). -/
 theorem hoistInFunc_callLocal_match (runtime : Runtime World)
@@ -564,19 +768,19 @@ theorem hoistInFunc_callExt_match (runtime : Runtime World)
         tds = dsts.map (CoreToFullSsa.slot lay.proj.entryBlkT.params.val) ∧
         ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
-    (hleft : step runtime source s = callExt runtime source.exports s m n vals sm) :
+    (hleft : step runtime source s = callExt runtime source.exports source.funs s m n vals sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
-      s (callExt runtime target.exports t m n vals tm) := by
+      s (callExt runtime target.exports target.funs t m n vals tm) := by
   have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
     cases st <;> rfl
   have hleft' : step runtime source s =
-      ((invokeExport runtime source.exports (s.charge runtime 1).2 m n vals sm).prepend []).prepend
+      ((invokeExport runtime source.exports source.funs (s.charge runtime 1).2 m n vals sm).prepend []).prepend
         (s.charge runtime 1).1 := by
     simpa only [callExt, hprependNil] using hleft
-  have hright' : callExt runtime target.exports t m n vals tm =
-      ((invokeExport runtime target.exports (t.charge runtime 1).2 m n vals tm).prepend []).prepend
+  have hright' : callExt runtime target.exports target.funs t m n vals tm =
+      ((invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n vals tm).prepend []).prepend
         (t.charge runtime 1).1 := by
     simp only [callExt, hprependNil]
   rw [hright']
@@ -624,7 +828,17 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
     | «local» m i a =>
       by_cases harity : vals.length = a
       · cases htgtFun : target.funs m i with
-        | none => simp [callFun, harity, htgtFun, TracedStep.prepend, StrictMatchStep]
+        | none =>
+          have hsrcNone : source.funs m i = none := by
+            cases found : source.funs m i with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := lay.funsRelSrc m i se found
+              rw [htgtFun] at hte
+              cases hte
+          simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, hsrcNone] at hleft
+          simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun]
+          exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
         | some te =>
           by_cases hts : te.signature = ⟨a, captures.length⟩
           · obtain ⟨se, hsrcFun, hsig, hrel⟩ := lay.funsRel m i te htgtFun
@@ -656,7 +870,11 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
               simpa only [hts, harity, List.length_append] using hrel
             exact hoistStateRel_callFun_match runtime edit hproc harity hsrcFun htgtFun hss hts
               (hoistProgram_calleeEntry lay hrel') hsaved hleft
-          · simp [callFun, harity, htgtFun, hts, TracedStep.prepend, StrictMatchStep]
+          · obtain ⟨se, hsrcFun, hsig, _⟩ := lay.funsRel m i te htgtFun
+            have hss : ¬ se.signature = ⟨a, captures.length⟩ := fun h => hts (hsig.symm.trans h)
+            simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, hsrcFun, hss] at hleft
+            simp only [callFun, harity, ne_eq, not_true_eq_false, ↓reduceIte, htgtFun, hts]
+            exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
       · simp only [callFun, harity, ne_eq, not_false_eq_true, ↓reduceIte] at hleft ⊢
         exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
     | exported m n a =>
@@ -667,7 +885,9 @@ theorem hoistInFunc_callFun_match (runtime : Runtime World)
           (by cases sm <;> cases tm <;> first | exact hmode | exact False.elim hmode) hleft
       · simp only [callFun, harity, ↓reduceIte] at hleft ⊢
         exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
-    | legacy _ => simp [callFun, TracedStep.prepend, StrictMatchStep]
+    | legacy _ =>
+      simp only [callFun] at hleft ⊢
+      exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
   | _ =>
     simp only [callFun] at hleft ⊢
     rw [← hprependNil ((t.charge runtime 1).2.raise _)]
@@ -702,11 +922,11 @@ theorem hoistInFunc_apply_match (runtime : Runtime World)
           td = CoreToFullSsa.slot lay.proj.entryBlkT.params.val d ∧
           TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
-    (hleft : step runtime source s = apply runtime source.exports s mv fv vals sm) :
+    (hleft : step runtime source s = apply runtime source.exports source.funs s mv fv vals sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
-      s (apply runtime target.exports t mv fv vals tm) := by
+      s (apply runtime target.exports target.funs t mv fv vals tm) := by
   have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
     cases st <;> rfl
   cases mv with

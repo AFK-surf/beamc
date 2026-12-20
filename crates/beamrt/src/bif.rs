@@ -4890,6 +4890,20 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
 mod tests {
     use super::*;
 
+    /// APPLY-NO-NIF (`R-RT-ApplyMfaPacked`, E's P1 on #1926): every family named `erlang` carries
+    /// no NIF library (`preloaded_nif = None`), so `nif::builtin_library("erlang")` is `None` and a
+    /// certified `load_nif("erlang", …)` ends at `fatal::gated`. Covers every family beamrt defines
+    /// (the module families and the `control_families!` ones), not only the first `find` reaches.
+    #[test]
+    fn no_erlang_family_carries_a_nif_library() {
+        let all: Vec<&BifFamily> = [MODULE_BIF_FAMILIES.as_slice(), CONTROL_FAMILIES].concat();
+        let erlang: Vec<&&BifFamily> = all.iter().filter(|f| f.module == "erlang").collect();
+        assert!(!erlang.is_empty());
+        for f in erlang {
+            assert!(f.preloaded_nif.is_none(), "an erlang family carries a NIF library");
+        }
+    }
+
     #[test]
     fn continuation_ids_are_distinct() {
         let mut ids = CONTINUATION_IDS.to_vec();

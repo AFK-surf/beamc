@@ -191,31 +191,6 @@ theorem recv_wait_idle (runtime : Runtime World) (p : Program) (state : State Wo
     simp [exec, execWait, read, waitExpires, waitTimeout, valid, empty, positive, waiting,
       State.atPc, State.advance]
 
-private theorem exec_wait_ready (runtime : Runtime World) (p : Program) (state : State World)
-    {value : FullVal} {ticks timeout : Option Nat} {resumeEdge : FullSsa.Edge}
-    (valid : timeoutValue runtime value = some ticks)
-    (ready : state.process.mailbox.peek.isSome = true)
-    (resume : p.fetch state.advance.frame.point =
-      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    execWait runtime p state value timeout = FullSsa.execEdge runtime state.advance resumeEdge := by
-  have waited : waitTimeout runtime state state.advance.frame.point.pc value = .next [] state.advance := by
-    simp [waitTimeout, valid, ready, jump, State.advance, State.atPc]
-  cases ticks <;> simp [execWait, waited, valid, waitExpires, ready, resume] <;>
-    cases FullSsa.execEdge runtime state.advance resumeEdge <;> rfl
-
-theorem recv_wait_ready (runtime : Runtime World) (p : Program) (state : State World)
-    {duration : FullSsa.Operand} {timeout : Nat} {value : FullVal} {ticks : Option Nat}
-    {resumeEdge : FullSsa.Edge}
-    (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
-    (read : duration.read state.frame.regs = some value)
-    (valid : timeoutValue runtime value = some ticks)
-    (ready : state.process.mailbox.peek.isSome = true)
-    (resume : p.fetch state.advance.frame.point =
-      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    step runtime p state = FullSsa.execEdge runtime state.advance resumeEdge := by
-  rw [step_of_fetch runtime p state fetched]
-  simpa only [exec, read] using exec_wait_ready runtime p state (timeout := some timeout) valid ready resume
-
 def recvArrivedState (state : State World) (messages : List (Bool × FullVal))
     (world : World) : State World :=
   let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
@@ -276,18 +251,6 @@ theorem recv_wait_forever_arrived (runtime : Runtime World) (p : Program) (state
   simpa only [exec] using exec_wait_arrived runtime p state
     (value := .atom runtime.infinityAtom) (ticks := none) (timeout := none)
     (by simp [timeoutValue]) (by decide) empty arrival resume
-
-theorem recv_wait_forever_ready (runtime : Runtime World) (p : Program) (state : State World)
-    {resumeEdge : FullSsa.Edge}
-    (fetched : p.fetch state.frame.point = some .recvWaitForever)
-    (ready : state.process.mailbox.peek.isSome = true)
-    (resume : p.fetch state.advance.frame.point =
-      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    step runtime p state = FullSsa.execEdge runtime state.advance resumeEdge := by
-  rw [step_of_fetch runtime p state fetched]
-  simpa only [exec] using exec_wait_ready runtime p state
-    (value := .atom runtime.infinityAtom) (ticks := none) (timeout := none)
-    (by simp [timeoutValue]) ready resume
 
 theorem recv_wait_forever_blocked (runtime : Runtime World) (p : Program) (state : State World)
     {world : World} (fetched : p.fetch state.frame.point = some .recvWaitForever)

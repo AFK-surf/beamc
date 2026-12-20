@@ -2,18 +2,18 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::resolves_to_bif;
+use super::bifs::{export_shadowed, resolves_to_bif};
 use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
     ValType,
 };
-use crate::abi_names::is_closed_world_override;
+use crate::abi_names::{is_closed_world_override, is_override_shadowed};
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
-    OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_MOVE,
-    OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
+    OP_BS_MATCH, OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
+    OP_MOVE, OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -995,8 +995,10 @@ fn export_rows(
     exports
 }
 
-/// The program's exports: `rows` without the names calls resolve BIF first (`resolves_to_bif`:
-/// OTP's BIFs and the direct-BIF overrides of OTP library wrappers). OTP's loader replaces a
+/// The program's exports: `rows` without the shadowed names (`export_shadowed`): those calls resolve
+/// BIF first (`resolves_to_bif`: OTP's BIFs and the direct-BIF overrides of OTP library wrappers) and
+/// the three closed-world overrides beamrt never resolves to the export (`is_override_shadowed`).
+/// OTP's loader replaces a
 /// module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
 /// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
 /// never a call target. beamrt still lists these names in `module_info(exports)`
@@ -1006,7 +1008,7 @@ fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u
     let mut e = 0;
     while e < rows.len() {
         let (m, f, a, id) = rows[e];
-        if !resolves_to_bif(&names[m as usize], &names[f as usize], a) {
+        if !export_shadowed(&names[m as usize], &names[f as usize], a) {
             out.push((m, f, a, id));
         }
         e += 1;
@@ -1220,9 +1222,10 @@ fn assemble_program(
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
 /// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
-/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115).
+/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
+/// (`LiftAdmit.specSwap`; a y operand waits for the frame family).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 75, 78, 153, 171, 178];
+pub const CERTIFIED_OPCODES: [u16; 20] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1239,6 +1242,18 @@ fn opcode_allowed(op: u16) -> bool {
 /// A `move` source of the narrow fragment (`LiftAdmit.moveShape`): an x register, an atom, `[]`,
 /// an integer that fits a small, or a module literal (`move {literal, i}`, `LiftB0Literal`).
 fn narrow_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::YReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// A closure operand of the narrow fragment (`LiftF0Rows.F0SrcX`: `call_fun2`'s function,
+/// `make_fun3`'s free variables): an x register, an atom, `[]`, a small integer or a module literal;
+/// not a y register (hello88: `make_fun3` with a y free variable at 108 sites in 72 functions,
+/// `call_fun2` 0: NARROW (1)). `call_fun2` also refuses a module literal (`callFun2Shape`).
+fn narrow_src_x(a: &BeamArg) -> bool {
     match a {
         BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
@@ -1261,11 +1276,16 @@ fn narrow_arg(a: &BeamArg) -> bool {
             | BeamArg::Nil
             | BeamArg::LiteralInt(_)
             | BeamArg::XReg(_)
+            | BeamArg::YReg(_)
             | BeamArg::Label(_)
             | BeamArg::LiteralRef(_)
     )
 }
 
+// Reminder of a HARD GATE (lead and Fable, 12-17): admitting `test_heap`'s alloc list here (F-A)
+// lets erlc's closures reach the linear check, which still refuses MakeFun; the gate itself is
+// at R-RT-MakeFun in `mach_verify/linear/table.rs` (TCB_UNTESTED `U-LOAD-CLOSURE-KEY`,
+// `closure_rows::check_linked_keys_unique`): read it before admitting MakeFun.
 fn narrow_args(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
@@ -1278,15 +1298,27 @@ fn narrow_args(args: &[BeamArg]) -> bool {
     all
 }
 
-/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
-/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
-/// destination would make `compute_layout` count y registers, `F0NoY`).
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and the operand shape
+/// of its admission-table entry (`LiftAdmit.admittedSpecs`): a `move` from a narrow source into a
+/// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts and
+/// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
+/// stay outside). The Y area is bounded by
+/// `NarrowStackY` (`ny <= 1024`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
         // free variables (narrow operands, `makeFunShape`), into an x register.
         make_fun_narrow(&ins.args)
-    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    } else if !opcode_allowed(ins.opcode) {
+        false
+    } else if ins.opcode == 172 {
+        // `init_yregs [y...]` (`LiftAdmit.initYregsShape`): one list of plain Y registers.
+        ins.args.len() == 1
+            && match &ins.args[0] {
+                BeamArg::List(items) => all_y(items),
+                _ => false,
+            }
+    } else if !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1297,9 +1329,15 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
                 _ => true,
             }
     } else if ins.opcode == 64 {
+        // `move Src Dst` (`LiftAdmit.moveShape`): a narrow source into a plain X or Y register; a
+        // module literal only into an X register.
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
-            && matches!(ins.args[1], BeamArg::XReg(_))
+            && plain_reg(&ins.args[1])
+            && (matches!(ins.args[1], BeamArg::XReg(_)) || !matches!(ins.args[0], BeamArg::LiteralRef(_)))
+    } else if ins.opcode == 169 {
+        // `swap R1 R2` between two x registers (`LiftAdmit.swapShape`).
+        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
@@ -1307,22 +1345,42 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
         ins.args.len() == 1 && arity_below(&ins.args[0])
     } else if ins.opcode == 178 {
-        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source that is
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a closure operand that is
         // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
         ins.args.len() == 3
             && arity_below(&ins.args[1])
-            && narrow_src(&ins.args[2])
+            && narrow_src_x(&ins.args[2])
             && !matches!(ins.args[2], BeamArg::LiteralRef(_))
     } else if ins.opcode == 5 {
-        // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
-        // `LiftAdmit.callLastShape`).
+        // `call_last Arity Label N`: a local tail call after `deallocate N`
+        // (`LiftAdmit.callLastShape`).
         ins.args.len() == 3
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
-            && matches!(ins.args[2], BeamArg::Unsigned(0))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 61 {
         // `jump Label` (`LiftAdmit.jumpShape`).
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
+    } else if ins.opcode == 12 {
+        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`).
+        ins.args.len() == 2
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+    } else if ins.opcode == 13 {
+        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list.
+        ins.args.len() == 3
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
+    } else if ins.opcode == 18 {
+        // `deallocate N`.
+        ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
+    } else if ins.opcode == 2 {
+        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`), the
+        // bound `CALL-ARITY-BELOW` already places on the calls (`arity_below`; registered once there,
+        // `proofs/scoreboard/ABI_ROWSAT.md`): OTP's own `MAX_ARG`, 0 hello88 functions refused. It
+        // makes a function's parameters fit the X area whatever its Y area (`EntryArityF0`).
+        ins.args.len() == 3 && arity_below(&ins.args[2])
     } else {
         true
     }
@@ -1345,7 +1403,25 @@ fn narrow_srcs(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
     while k < args.len() {
-        if !narrow_src(&args[k]) {
+        if !narrow_src_x(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A plain X or Y register (no typed register).
+fn plain_reg(a: &BeamArg) -> bool {
+    matches!(a, BeamArg::XReg(_) | BeamArg::YReg(_))
+}
+
+/// Every operand of the list is a plain Y register.
+fn all_y(items: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < items.len() {
+        if !matches!(items[k], BeamArg::YReg(_)) {
             all = false;
         }
         k += 1;
@@ -1415,13 +1491,15 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
+/// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too.
+/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
+        SsaInstr::CallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         SsaInstr::ConstSmall { dst, .. } => {
             let d = dst.0 as usize;
             if d < val_types.len() {
@@ -1440,10 +1518,42 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 true
             }
         }
-        SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
+        SsaInstr::CallBif {
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+            ..
+        } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+                || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
         _ => false,
+    }
+}
+
+/// A direct call's callee (`CallDirect`, `TailCallDirect`) whose own name (its module, function and
+/// arity) is shadowed (`export_shadowed`: BIF first, or an `is_override_shadowed` override), or a
+/// callee outside the program's functions (fail-closed). OTP's loader replaces a BIF's stub by the
+/// BIF (and rewrites `erlang:hibernate/0`'s recursive stub), so a local call to such a function
+/// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`). A cross-module
+/// direct call never names such a function (`visible_exports` drops its export), so this refuses
+/// the local calls to it. Scope narrowing: for the direct-BIF overrides of Erlang wrappers
+/// (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`) OTP runs the module's Erlang code too, so
+/// those local calls are refused without a mismatch (hello88: `binary:bin_to_list/2,3`).
+fn bif_named_callee(lifted: &SsaProgram, callee: FuncId) -> bool {
+    let c = callee.0 as usize;
+    if c < lifted.functions.len() {
+        let f = &lifted.functions[c];
+        let m = f.mod_atom as usize;
+        let n = f.fun_atom as usize;
+        if f.id == callee && m < lifted.atom_table.len() && n < lifted.atom_table.len() {
+            export_shadowed(&lifted.atom_table[m], &lifted.atom_table[n], f.arity as u32)
+        } else {
+            true
+        }
+    } else {
+        true
     }
 }
 
@@ -1462,8 +1572,9 @@ fn ids_below(ids: &[u32], k: usize) -> bool {
 
 /// A pool node the reference translation converts once its children have
 /// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
-/// a bitstring within its bytes, and no native record.
-fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
+/// a bitstring within its bytes, no native record, and no export fun `fun erlang:apply/2,3`
+/// (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH; LIT-POOL-NO-APPLY-FUN).
+fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
     match node {
         LitNode::Tuple(ids) => ids_below(ids, k),
         LitNode::Cons { head, tail } => (*head as usize) < k && (*tail as usize) < k,
@@ -1472,17 +1583,208 @@ fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
         }
         LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
         LitNode::NativeRecord { .. } => false,
+        LitNode::ExternalFun {
+            mod_atom,
+            fun_atom,
+            arity,
+        } => pool_fun_narrow(lifted, *mod_atom, *fun_atom, *arity),
         _ => true,
     }
 }
 
-/// Index of the first pool node outside `pool_node_narrow` (`len` if none): the whole pool then
-/// converts, in order (`CoreToFullSsa.literalTable`).
+/// An export-fun pool node other than `fun erlang:apply/2,3`.
+// Literal `false` / `true` branches rather than `!apply_bif(..)`: AGENTS.md §1.3 (a negated-bool
+// branch return hits Aeneas's `Prop` extraction bug).
+#[allow(clippy::needless_bool)]
+fn pool_fun_narrow(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: u32) -> bool {
+    if apply_bif(lifted, mod_atom, fun_atom, arity as usize) {
+        false
+    } else {
+        true
+    }
+}
+
+/// Whether the integer node `Small(v)` may be the same value as node `y`: a small is compared
+/// by value; a bignum is possibly any integer (`CoreToFullSsa.literalNode` reads it by value).
+fn small_same(v: i64, y: &LitNode) -> bool {
+    match y {
+        LitNode::Small(w) => v == *w,
+        LitNode::BigInt { .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether a bignum node may be the same value as node `y`: as any integer.
+// A `match` with literal results, the form Aeneas extracts (as in beam/validate.rs).
+#[allow(clippy::match_like_matches_macro)]
+fn big_same(y: &LitNode) -> bool {
+    match y {
+        LitNode::Small(_) => true,
+        LitNode::BigInt { .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether two bitstrings may be the same: equal sizes and equal whole bytes. A trailing partial
+/// byte is not compared (its unused bits are free), so it counts as possibly the same.
+fn bits_same(a: &[u8], sa: u64, b: &[u8], sb: u64) -> bool {
+    if sa != sb {
+        return false;
+    }
+    let whole = (sa / 8) as usize;
+    if whole > a.len() || whole > b.len() {
+        return true;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < whole {
+        if a[i] != b[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    same
+}
+
+/// Queue the child pairs `(xs[i], ys[i])` of nodes `x` and `y` and say whether they may be the
+/// same: unequal arities are not; a child not before its parent stops the walk as possibly the
+/// same (every queued pair then names earlier nodes, so `lit_same` ends).
+fn children_push(xs: &[u32], x: u32, ys: &[u32], y: u32, work: &mut Vec<(u32, u32)>) -> bool {
+    if xs.len() != ys.len() {
+        return false;
+    }
+    let mut ordered = true;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] >= x || ys[i] >= y {
+            ordered = false;
+        }
+        i += 1;
+    }
+    if ordered {
+        let mut j = 0;
+        while j < xs.len() {
+            work.push((xs[j], ys[j]));
+            j += 1;
+        }
+    }
+    true
+}
+
+/// One step of `lit_same` on nodes `x` and `y` (both in the pool): whether they may be the same
+/// on their own fields, their child pairs queued on `work`.
+#[allow(clippy::match_like_matches_macro)]
+fn node_same_push(pool: &[LitNode], x: u32, y: u32, work: &mut Vec<(u32, u32)>) -> bool {
+    let ny = &pool[y as usize];
+    match &pool[x as usize] {
+        LitNode::Small(v) => small_same(*v, ny),
+        LitNode::BigInt { .. } => big_same(ny),
+        LitNode::Atom(p) => match ny {
+            LitNode::Atom(q) => *p == *q,
+            _ => false,
+        },
+        LitNode::Nil => match ny {
+            LitNode::Nil => true,
+            _ => false,
+        },
+        LitNode::FloatBits(p) => match ny {
+            LitNode::FloatBits(q) => *p == *q,
+            _ => false,
+        },
+        LitNode::Tuple(xs) => match ny {
+            LitNode::Tuple(ys) => children_push(xs, x, ys, y, work),
+            _ => false,
+        },
+        LitNode::Cons { head, tail } => match ny {
+            LitNode::Cons {
+                head: head2,
+                tail: tail2,
+            } => {
+                let xs = [*head, *tail];
+                let ys = [*head2, *tail2];
+                children_push(&xs, x, &ys, y, work)
+            }
+            _ => false,
+        },
+        LitNode::Binary { bytes, bit_size } => match ny {
+            LitNode::Binary {
+                bytes: bytes2,
+                bit_size: bit_size2,
+            } => bits_same(bytes, *bit_size, bytes2, *bit_size2),
+            _ => false,
+        },
+        // A map denotes its bindings (`FullVal.canonPairs`), not their order: two maps are
+        // possibly the same.
+        LitNode::Map { .. } => match ny {
+            LitNode::Map { .. } => true,
+            _ => false,
+        },
+        LitNode::ExternalFun {
+            mod_atom,
+            fun_atom,
+            arity,
+        } => match ny {
+            LitNode::ExternalFun {
+                mod_atom: m2,
+                fun_atom: f2,
+                arity: a2,
+            } => *mod_atom == *m2 && *fun_atom == *f2 && *arity == *a2,
+            _ => false,
+        },
+        LitNode::NativeRecord { .. } => true,
+    }
+}
+
+/// Whether pool nodes `a` and `b` may denote the same value (fail-closed: `true` whenever
+/// `CoreToFullSsa.literalNode` gives them the same value with nested maps' bindings unordered).
+/// Iterative over a work list of node pairs (no recursion over the literal's depth).
+fn lit_same(pool: &[LitNode], a: u32, b: u32) -> bool {
+    let mut work: Vec<(u32, u32)> = Vec::new();
+    work.push((a, b));
+    let mut same = true;
+    let mut i = 0;
+    while same && i < work.len() {
+        let (x, y) = work[i];
+        i += 1;
+        if x != y && (x as usize) < pool.len() && (y as usize) < pool.len() {
+            same = node_same_push(pool, x, y, &mut work);
+        }
+    }
+    same
+}
+
+/// Whether pool node `k`, if a map, has pairwise distinct keys (`lit_same` false on every pair):
+/// the compiler's literal area owes `FullRepr.flatMap`'s `ks.Nodup` for a literal map (OTP 29
+/// `dec_term` rejects a repeated map key too).
+fn map_keys_distinct(pool: &[LitNode], k: usize) -> bool {
+    match &pool[k] {
+        LitNode::Map { keys, .. } => {
+            let mut distinct = true;
+            let mut i = 0;
+            while i < keys.len() && distinct {
+                let mut j = i + 1;
+                while j < keys.len() && distinct {
+                    distinct = !lit_same(pool, keys[i], keys[j]);
+                    j += 1;
+                }
+                i += 1;
+            }
+            distinct
+        }
+        _ => true,
+    }
+}
+
+/// Index of the first pool node outside `pool_node_narrow` or naming a map key twice
+/// (`map_keys_distinct`; `len` if none): the whole pool then converts, in order
+/// (`CoreToFullSsa.literalTable`), every literal map with distinct keys.
 fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
     let mut bad = lifted.literals.len();
     let mut k = 0;
     while k < lifted.literals.len() {
-        if bad == lifted.literals.len() && !pool_node_narrow(&lifted.literals[k], k) {
+        if bad == lifted.literals.len()
+            && !(pool_node_narrow(lifted, &lifted.literals[k], k) && map_keys_distinct(&lifted.literals, k))
+        {
             bad = k;
         }
         k += 1;
@@ -1498,6 +1800,7 @@ fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock
             fun_atom,
             args,
         } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
+        SsaTerm::TailCallDirect { callee, .. } => bif_named_callee(lifted, *callee),
         _ => false,
     };
     let mut k = 0;
@@ -1531,10 +1834,18 @@ fn first_refused_function(lifted: &SsaProgram) -> usize {
     bad
 }
 
+/// A line annotation (`line`, `executable_line`, `debug_line`): the only instructions
+/// `scan_functions`' back-scan crosses between a function's leading label and its `func_info`.
+fn line_op(op: u16) -> bool {
+    op == OP_LINE || op == OP_EXECUTABLE_LINE || op == OP_DEBUG_LINE
+}
+
 /// One function range of `build_module` (`start`, `info_idx`, `end`) in the shape
 /// `LiftF0Rows.F0Function` names (`F0-FUNCTION`): the leading label strictly before `func_info`
-/// and no other label up to it, the entry label right after `func_info` and strictly inside the
-/// range, no other `func_info` in the range, and `end + 2` inside `u32`.
+/// and only line annotations between them (`line_op`), the entry label right after `func_info`
+/// and strictly inside the range, no other `func_info` in the range, and `end + 2` inside `u32`.
+/// The function head's block (from `start` to `func_info`) then lifts no instruction that opens a
+/// block, so its cursor is the head block when `func_info` raises (`LiftF0Block`).
 fn range_ok(m: &BeamModule, start: usize, info_idx: usize, end: usize) -> bool {
     if start >= info_idx
         || info_idx + 1 >= end
@@ -1551,6 +1862,9 @@ fn range_ok(m: &BeamModule, start: usize, info_idx: usize, end: usize) -> bool {
                 ok = false;
             }
             if op == OP_LABEL && start < k && k <= info_idx {
+                ok = false;
+            }
+            if start < k && k < info_idx && !line_op(op) {
                 ok = false;
             }
             k += 1;
@@ -1584,17 +1898,27 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
-/// A module named `erlang` (its module atom, `atoms[0]`): the narrow build leaves a program's own
-/// `erlang` module out, since its exports would shadow builtins the runtime expands itself
-/// (`erlang:apply/2,3`).
-#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
-fn erlang_module(m: &BeamModule) -> bool {
-    m.atoms.len() > 0 && m.atoms[0] == "erlang"
+/// A closed-world override name that is not `is_override_shadowed`.
+// Literal `false` / `true` branches: AGENTS.md §1.3.
+#[allow(clippy::needless_bool)]
+fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
+    if is_closed_world_override(m, f, a) {
+        if is_override_shadowed(m, f, a) {
+            false
+        } else {
+            true
+        }
+    } else {
+        false
+    }
 }
 
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
-/// the export's function atom and arity), or an export whose function atom is out of range: the
-/// narrow build leaves such exports out, since the runtime expands those names itself.
+/// the export's function atom and arity) other than the three `visible_exports` drops
+/// (`is_override_shadowed`: beamrt never resolves them to the export), or an export whose function
+/// atom is out of range. The other override names stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
+/// narrowing): beamrt may run the program's export for them (a builtin's fallback, the OTP boot's
+/// export-first names), which the reference semantics does not model (RESOLVE-CALL-FALLBACK).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn exports_override(m: &BeamModule) -> bool {
     let mut found = false;
@@ -1603,7 +1927,7 @@ fn exports_override(m: &BeamModule) -> bool {
         let f = m.exports[e].fun_atom as usize;
         if m.atoms.len() == 0
             || f >= m.atoms.len()
-            || is_closed_world_override(&m.atoms[0], &m.atoms[f], m.exports[e].arity)
+            || override_unshadowed(&m.atoms[0], &m.atoms[f], m.exports[e].arity)
         {
             found = true;
         }
@@ -1612,16 +1936,15 @@ fn exports_override(m: &BeamModule) -> bool {
     found
 }
 
-/// Index of the first module with a function range outside `range_ok`, named `erlang`, or
-/// exporting a closed-world override (`len` if none).
+/// Index of the first module with a function range outside `range_ok` or exporting a closed-world
+/// override (`len` if none). A program's own `erlang` module is accepted: the lifter's
+/// `visible_exports` drops its `apply/2,3` (OTP BIFs), and the runtime and the reference semantics
+/// unwrap `erlang:apply/2,3` before any export lookup.
 fn first_unranged_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
     let mut i = 0;
     while bad == prog.modules.len() && i < prog.modules.len() {
-        if !function_ranges_ok(&prog.modules[i])
-            || erlang_module(&prog.modules[i])
-            || exports_override(&prog.modules[i])
-        {
+        if !function_ranges_ok(&prog.modules[i]) || exports_override(&prog.modules[i]) {
             bad = i;
         }
         i += 1;
@@ -1691,9 +2014,28 @@ fn typed_register(a: &BeamArg) -> bool {
     matches!(a, BeamArg::TypedReg { .. })
 }
 
+/// An operand list names no typed register (`TypedReg`); any other operand passes.
+fn list_untyped(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::List(items) => {
+            let mut ok = true;
+            let mut i = 0;
+            while i < items.len() {
+                ok &= !typed_register(&items[i]);
+                i += 1;
+            }
+            ok
+        }
+        _ => true,
+    }
+}
+
 /// An instruction the narrow build's register layout covers: its implicit X count and every X
 /// operand stay within `MAX_REG` (so `compute_layout` gives `nx <= MAX_REG`, below the reference
-/// Y window `1024 + i`), and a `move` names only plain registers (no `TypedReg`).
+/// Y window `1024 + i`), a `move` names only plain registers (no `TypedReg`), and a `bs_match`'s
+/// command list names no typed register (`BSM-DST-PLAIN`: its destinations, `integer` / `binary`
+/// at +5 and `get_tail` at +3, are plain X or Y registers; OTP 29's `beam_asm` types source
+/// operands only, and no `bs_match` of the OTP 29.1.2 library or of the fixtures has one there).
 fn registers_narrow(ins: &crate::beam::BeamInstr) -> bool {
     let mut ok = lift::implicit_x(ins) <= crate::beam::MAX_REG;
     let mut k = 0;
@@ -1701,6 +2043,8 @@ fn registers_narrow(ins: &crate::beam::BeamInstr) -> bool {
         ok &= x_operand_narrow(&ins.args[k]);
         if ins.opcode == OP_MOVE {
             ok &= !typed_register(&ins.args[k]);
+        } else if ins.opcode == OP_BS_MATCH {
+            ok &= list_untyped(&ins.args[k]);
         }
         k += 1;
     }
@@ -2239,13 +2583,17 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
-/// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
+/// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
+///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
-///   values, bitstrings within their bytes, no native record);
-/// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
-///   module exports a closed-world override name;
+///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no
+///   native record);
+/// - no direct call names a function whose own name resolves BIF first (`bif_named_callee`,
+///   `LOCAL-CALL-BIF-STUB`);
+/// - every function range passes `range_ok` (`F0-FUNCTION`), and no module exports a closed-world
+///   override name (a module named `erlang` is accepted);
 /// - no module's atom table names an atom twice (`U1`);
 /// - every module's tables pass `tables_narrow`: no lambda (`FunT`), native record declarations
 ///   (`Recs`), atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
@@ -2269,7 +2617,7 @@ pub fn check_narrow(
     }
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
-        return Err(lerr("function range, erlang module or override export outside the certified build's shape"));
+        return Err(lerr("function range or override export outside the certified build's shape"));
     }
     let a = first_repeated_atoms_module(prog);
     if a < prog.modules.len() {
@@ -2277,7 +2625,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -2293,7 +2641,7 @@ pub fn check_narrow(
     }
     let p = first_wide_pool_node(lifted);
     if p < lifted.literals.len() {
-        return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts, a bitstring beyond its bytes or a native record in the certified build"));
+        return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build"));
     }
     Ok(())
 }
@@ -2318,10 +2666,10 @@ pub struct NarrowReport {
 
 /// More than `u32::MAX` instructions.
 pub const NARROW_MOD_CODE_LEN: u8 = 1;
-/// An instruction outside every function range outside the narrow fragment, or falling
-/// through into a label there.
+/// An instruction outside every function range that fails one of the function-level checks
+/// (`NARROW_FN_*`) there.
 pub const NARROW_MOD_CODE: u8 = 2;
-/// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
+/// Exporting a closed-world override name (`first_unranged_module`).
 pub const NARROW_MOD_NAME: u8 = 4;
 /// An atom named twice in the atom table.
 pub const NARROW_MOD_ATOMS: u8 = 8;
@@ -2330,6 +2678,9 @@ pub const NARROW_MOD_ATOMS: u8 = 8;
 pub const NARROW_MOD_TABLES: u8 = 16;
 /// The function ranges cannot be cut (`scan_functions` fails).
 pub const NARROW_MOD_SCAN: u8 = 32;
+/// A literal of the module's literal table outside `record_free` / `literal_shapes`
+/// (`module_literals_keys_narrow`'s table half, `first_wide_literal_module`).
+pub const NARROW_MOD_LITERALS: u8 = 64;
 /// An instruction of the function outside the narrow fragment (`narrow_instr`).
 pub const NARROW_FN_INSTR: u8 = 1;
 /// Retired: `check_narrow` admits a fallthrough into a label (the lift hop covers it,
@@ -2340,6 +2691,40 @@ pub const NARROW_FN_FALLTHROUGH: u8 = 2;
 pub const NARROW_FN_RANGE: u8 = 4;
 /// An instruction of the function outside `registers_narrow` (`first_wide_register_module`).
 pub const NARROW_FN_REGS: u8 = 8;
+/// An instruction of the function outside `first_wide_literal_module`'s instruction checks: a
+/// select key outside small integers and atoms (`select_keys_narrow`), an `is_tagged_tuple` arity
+/// beyond `u32` (`tagged_arity_narrow`), or a label naming a try landing other than from `try` /
+/// `jump`, a `try` naming a non-landing, a `try_case` opening none (`module_labels_not_try`).
+pub const NARROW_FN_LITERAL: u8 = 16;
+
+/// Whether some literal of `m`'s literal table is outside `record_free` / `literal_shapes`
+/// (the table half of `module_literals_keys_narrow`; an undecodable literal passes, as there).
+fn literal_table_wide(m: &BeamModule) -> bool {
+    let mut wide = false;
+    let mut l = 0;
+    while l < m.literals.len() {
+        let ok = match decode_etf(&m.literals[l]) {
+            Ok(t) => record_free(&t) && literal_shapes(&t),
+            Err(_) => true,
+        };
+        if !ok {
+            wide = true;
+        }
+        l += 1;
+    }
+    wide
+}
+
+/// Whether instruction `k` of `m` passes the instruction half of `first_wide_literal_module`
+/// (`select_keys_narrow`, `tagged_arity_narrow`, and `module_labels_not_try`'s per-instruction
+/// checks against the module's try landings `landing`).
+fn literal_instr_narrow(landing: &[bool], code: &[crate::beam::BeamInstr], k: usize) -> bool {
+    select_keys_narrow(&code[k])
+        && tagged_arity_narrow(&code[k])
+        && labels_not_try(landing, &code[k])
+        && try_label_case(landing, &code[k])
+        && try_case_at_landing(code, k)
+}
 
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
@@ -2348,7 +2733,7 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     if m.code.len() > u32::MAX as usize {
         bits |= NARROW_MOD_CODE_LEN;
     }
-    if erlang_module(m) || exports_override(m) {
+    if exports_override(m) {
         bits |= NARROW_MOD_NAME;
     }
     if atoms_repeat(m) {
@@ -2356,6 +2741,9 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     }
     if !tables_narrow(m) || module_from(&prog.modules, i + 1, i) {
         bits |= NARROW_MOD_TABLES;
+    }
+    if literal_table_wide(m) {
+        bits |= NARROW_MOD_LITERALS;
     }
     let mut out: Vec<(usize, u8)> = Vec::new();
     match scan_functions(m) {
@@ -2375,6 +2763,7 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 f += 1;
             }
             let code = &m.code;
+            let landing = try_landings(m);
             // `r`: the range holding instruction `k` (`fns.len()` before the first one).
             let mut r = fns.len();
             let mut k = 0;
@@ -2389,6 +2778,9 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 }
                 if !registers_narrow(&code[k]) {
                     kb |= NARROW_FN_REGS;
+                }
+                if !literal_instr_narrow(&landing, code, k) {
+                    kb |= NARROW_FN_LITERAL;
                 }
                 if kb != 0 {
                     if r < out.len() {
@@ -2783,6 +3175,19 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+        // `bs_match Fail Ctx [Commands]`: no typed register among the commands (`BSM-DST-PLAIN`).
+        let bsm = |dst: BeamArg| BeamInstr {
+            opcode: OP_BS_MATCH,
+            args: alloc::vec![
+                BeamArg::Label(3),
+                BeamArg::XReg(0),
+                BeamArg::List(alloc::vec![BeamArg::Atom(1), BeamArg::XReg(1), BeamArg::Nil, BeamArg::Unsigned(8), BeamArg::Unsigned(1), dst]),
+            ],
+        };
+        assert!(registers_narrow(&bsm(BeamArg::XReg(2))));
+        assert!(registers_narrow(&bsm(BeamArg::YReg(0))));
+        assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 2, is_y: false, type_idx: 0 })));
+        assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 0, is_y: true, type_idx: 0 })));
     }
 
     /// Select keys outside small integers and atoms, and native record literals, are refused.
@@ -2857,7 +3262,8 @@ mod local_call_tests {
         )));
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(256), BeamArg::Label(7)])));
         assert!(!narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(1), BeamArg::XReg(0)])));
-        assert!(!narrow_instr(&ins(
+        // `call_last` with a frame: the deallocation count is any unsigned (the frames switch).
+        assert!(narrow_instr(&ins(
             5,
             alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(2)]
         )));
@@ -2907,18 +3313,24 @@ mod literal_move_tests {
     }
 
     /// The pool check behind `ConstLiteral`: children name earlier nodes, maps pair keys with
-    /// values, bitstrings fit their bytes, no native record.
+    /// values, bitstrings fit their bytes, no native record, no `fun erlang:apply/2,3`.
     #[test]
     fn pool_nodes_in_the_narrow_fragment() {
-        assert!(pool_node_narrow(&LitNode::Cons { head: 0, tail: 1 }, 2));
-        assert!(!pool_node_narrow(&LitNode::Cons { head: 0, tail: 2 }, 2));
-        assert!(pool_node_narrow(&LitNode::Tuple(alloc::vec![0, 1]), 2));
-        assert!(!pool_node_narrow(&LitNode::Tuple(alloc::vec![3]), 2));
-        assert!(pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
-        assert!(!pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
-        assert!(pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
-        assert!(!pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
+        let names = ["erlang", "apply", "lists", "map"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            ..SsaProgram::default()
+        };
+        assert!(pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 1 }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 2 }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![0, 1]), 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![3]), 2));
+        assert!(pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
+        assert!(!pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
         assert!(!pool_node_narrow(
+            &p,
             &LitNode::NativeRecord {
                 mod_atom: 0,
                 name_atom: 0,
@@ -2928,6 +3340,190 @@ mod literal_move_tests {
             },
             0
         ));
-        assert!(pool_node_narrow(&LitNode::Small(1), 0));
+        assert!(pool_node_narrow(&p, &LitNode::Small(1), 0));
+        // LIT-POOL-NO-APPLY-FUN: `fun erlang:apply/2,3` is refused, every other export fun kept
+        let ef = |m: u32, f: u32, a: u32| LitNode::ExternalFun { mod_atom: m, fun_atom: f, arity: a };
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 2), 0));
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 3), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 1), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 4), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+}
+
+#[cfg(test)]
+mod local_bif_call_tests {
+    use super::*;
+    use crate::ssa::{BlockId, CallConv, SsaBlock, ValId};
+
+    fn function(id: u32, m: u32, f: u32, arity: u16) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(id),
+            mod_atom: m,
+            fun_atom: f,
+            arity,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![],
+            ret_types: alloc::vec![],
+            blocks: alloc::vec![],
+            val_types: alloc::vec![],
+        }
+    }
+
+    /// LOCAL-CALL-BIF-STUB: a direct call (and a direct tail call) whose callee's own name resolves
+    /// BIF first (an OTP BIF or a direct-BIF override) is refused; any other callee is kept; a
+    /// callee outside the program's functions is refused (fail-closed).
+    #[test]
+    fn direct_calls_to_bif_named_functions_are_refused() {
+        let names = ["lists", "reverse", "m", "f", "binary", "bin_to_list"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            functions: alloc::vec![function(0, 0, 1, 2), function(1, 2, 3, 1), function(2, 4, 5, 3)],
+            ..SsaProgram::default()
+        };
+        let call = |c: u32| SsaInstr::CallDirect { dsts: alloc::vec![ValId(0)], callee: FuncId(c), args: alloc::vec![], exc: None };
+        assert!(refused_instr(&p, &[], &call(0)));
+        assert!(!refused_instr(&p, &[], &call(1)));
+        assert!(refused_instr(&p, &[], &call(2)));
+        assert!(refused_instr(&p, &[], &call(3)));
+        let tail = |c: u32| SsaBlock {
+            id: BlockId(0),
+            params: alloc::vec![],
+            instrs: alloc::vec![],
+            term: SsaTerm::TailCallDirect { callee: FuncId(c), args: alloc::vec![] },
+        };
+        assert!(refused_block(&p, &[], &tail(0)));
+        assert!(!refused_block(&p, &[], &tail(1)));
+        assert!(refused_block(&p, &[], &tail(2)));
+        // an override beamrt never resolves to the export is shadowed too: a local call to
+        // `erlang:hibernate/0` is refused (OTP's loader rewrites its recursive stub)
+        let names = ["erlang", "hibernate"];
+        let q = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            functions: alloc::vec![function(0, 0, 1, 0)],
+            ..SsaProgram::default()
+        };
+        assert!(refused_instr(&q, &[], &call(0)));
+    }
+
+    /// OVERRIDE-EXPORT-FALLBACK: a module exporting `erlang:garbage_collect/1,2` or
+    /// `erlang:hibernate/0` is accepted (`export_shadowed` drops them); any other closed-world
+    /// override still refuses its module.
+    #[test]
+    fn only_unshadowed_override_exports_refuse_their_module() {
+        assert!(!override_unshadowed("erlang", "garbage_collect", 1));
+        assert!(!override_unshadowed("erlang", "garbage_collect", 2));
+        assert!(!override_unshadowed("erlang", "hibernate", 0));
+        assert!(override_unshadowed("code", "which", 1));
+        assert!(override_unshadowed("prim_inet", "send", 2));
+        assert!(override_unshadowed("init", "get_argument", 1));
+        assert!(!override_unshadowed("erlang", "hibernate", 3));
+        assert!(export_shadowed("erlang", "hibernate", 0));
+        assert!(export_shadowed("lists", "reverse", 2));
+        assert!(!export_shadowed("code", "which", 1));
+        assert!(!export_shadowed("m", "f", 1));
+    }
+}
+
+#[cfg(test)]
+mod frames_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts, `move`
+    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
+    #[test]
+    fn frames_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{List, Unsigned, XReg, YReg};
+        assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(2), Unsigned(1)])));
+        assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
+        assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
+        assert!(narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(255)])));
+        assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
+        assert!(!narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));
+        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
+        assert!(narrow_instr(&ins(172, alloc::vec![List(alloc::vec![YReg(0), YReg(2)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));
+    }
+
+    /// R10 witness (`Top/FramesWitness.lean`): `erl_parse:ret_err/2` of hello88 (OTP 29.1.2
+    /// stdlib), a framed function, passes the narrow check instruction by instruction.
+    #[test]
+    fn frames_witness_ret_err() {
+        use BeamArg::{Atom, Label, Unsigned, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        let code = [
+            ins(153, alloc::vec![Unsigned(104)]),
+            ins(2, alloc::vec![Atom(0), Atom(115), Unsigned(2)]),
+            ins(1, alloc::vec![Unsigned(191)]),
+            ins(12, alloc::vec![Unsigned(1), Unsigned(2)]),
+            ins(64, alloc::vec![XReg(1), YReg(0)]),
+            ins(153, alloc::vec![Unsigned(105)]),
+            ins(4, alloc::vec![Unsigned(1), Label(210)]),
+            ins(64, alloc::vec![YReg(0), XReg(1)]),
+            ins(5, alloc::vec![Unsigned(2), Label(417), Unsigned(1)]),
+        ];
+        for i in code.iter() {
+            assert!(narrow_instr(i), "{:?}", i);
+        }
+    }
+
+    /// `map_keys_distinct`: a literal map naming the same key twice is refused, whether the two
+    /// keys are one node, equal nodes, the same integer as a small and a bignum, two maps (their
+    /// bindings are unordered) or tuples holding equal elements; distinct keys pass.
+    #[test]
+    fn literal_map_keys_distinct() {
+        let map = |keys: Vec<u32>| {
+            let values = keys.clone();
+            LitNode::Map { keys, values }
+        };
+        let mut pool = alloc::vec![
+            LitNode::Atom(1),                                              // 0
+            LitNode::Atom(2),                                              // 1
+            LitNode::Atom(1),                                              // 2
+            LitNode::Small(300),                                           // 3
+            LitNode::BigInt { negative: false, magnitude_le: alloc::vec![0x2C, 0x01, 0] }, // 4
+            LitNode::Tuple(alloc::vec![0, 3]),                             // 5
+            LitNode::Tuple(alloc::vec![2, 4]),                             // 6
+            LitNode::Tuple(alloc::vec![1, 3]),                             // 7
+            LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, // 8
+            LitNode::Map { keys: alloc::vec![1], values: alloc::vec![0] }, // 9
+            LitNode::Binary { bytes: alloc::vec![0xA0], bit_size: 3 },     // 10
+            LitNode::Binary { bytes: alloc::vec![0xBF], bit_size: 3 },     // 11
+            LitNode::BigInt { negative: true, magnitude_le: alloc::vec![0] }, // 12
+            LitNode::Small(0),                                             // 13
+        ];
+        let base = pool.len();
+        pool.push(map(alloc::vec![0, 1, 3])); // distinct
+        pool.push(map(alloc::vec![0, 0])); // one node twice
+        pool.push(map(alloc::vec![0, 2])); // equal atoms
+        pool.push(map(alloc::vec![3, 4])); // 300 as a small and a bignum
+        pool.push(map(alloc::vec![5, 6])); // equal tuples
+        pool.push(map(alloc::vec![5, 7])); // distinct tuples
+        pool.push(map(alloc::vec![8, 9])); // two maps
+        pool.push(map(alloc::vec![10, 11])); // equal partial bytes
+        pool.push(map(alloc::vec![12, 13])); // -0 and 0
+        let expect = [true, false, false, false, false, true, false, false, false];
+        let mut i = 0;
+        while i < expect.len() {
+            assert_eq!(map_keys_distinct(&pool, base + i), expect[i], "map {i}");
+            i += 1;
+        }
+        assert!(map_keys_distinct(&pool, 0));
+        // Two tuple keys whose children are not before them: the walk stops as possibly the same.
+        let k = pool.len() as u32;
+        pool.push(LitNode::Tuple(alloc::vec![k + 2]));
+        pool.push(LitNode::Tuple(alloc::vec![k + 3]));
+        pool.push(LitNode::Atom(1));
+        pool.push(LitNode::Atom(2));
+        pool.push(map(alloc::vec![k, k + 1]));
+        assert!(!map_keys_distinct(&pool, pool.len() - 1));
     }
 }

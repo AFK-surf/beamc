@@ -123,14 +123,14 @@ run. The certified build's `compose_all` composes `nativeMachEv_all` with the F0
 def Stmt.composeCut : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
     ∀ (_run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
-    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+    (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
     DriverAgrees obj img → model.Coherent →
-      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered
+      BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered
 
 /-- **Every other stage obligation of a CUT run** (`CUT-FRONT`, owner V5): given the backend
 composition at every backend interface, a CUT run on linux-x86_64 has the runtime's atom table, is
@@ -139,19 +139,19 @@ in the fragment, and meets `OpenObligations` at `cutMode`, as `imageAtoms_genera
 def Stmt.openCut : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (bootRet : BitVec 64) (literals : Mem),
     CertifiedRunCut prod raw .LinuxX86_64 witness st img →
     DriverAgrees obj img →
     LoadsImageX86 model obj.funs bootRet literals →
-    (∀ parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img
+    (∀ parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img
         obj (linkExternal model.link),
       DriverAgrees obj img → model.Coherent →
-        BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered) →
+        BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered) →
     model.link.names = st.core.atom_table.val ∧
     (∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) ∧
-    Nonempty (OpenObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    Nonempty (OpenObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       cutMode st witness img obj)
 
 /-- **The stage interfaces of the CUT build.** Not proved yet (`SCOPE-CUTSWITCH`). -/
@@ -195,7 +195,7 @@ theorem compilation_sound_at {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBa
 `FixedModelCut` for `FixedModel`. AArch64 is refused by the certified orchestration in both modes
 (`CERT-X86-ONLY`). -/
 def Stmt.endToEndCut : Prop :=
-  ∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+  ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
       (bootRet : BitVec 64) (literals : Mem),
     FixedModelCut prod .LinuxX86_64 →
@@ -207,16 +207,16 @@ def Stmt.endToEndCut : Prop :=
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source
 
 /-- linux-x86_64, CUT build: a `--cut-switch` driver run refines the source. -/
-theorem endToEndCut_x86 {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (C : CutObligations) (fixed : FixedModelCut prod .LinuxX86_64)
     {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source := by
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := fixed.driverChecked raw witness obj ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod cutMode (prod.canonicalOrder raw) .LinuxX86_64 witness img compiledImg
@@ -225,7 +225,7 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (x86LTSR obj.text obj
     C.front World prod raw witness st img obj model bootRet literals run agrees env
       (fun parts => C.compose World prod raw witness st img obj model obj.funs bootRet literals run parts env)
   obtain ⟨source, sourceOf, refines⟩ :=
-    compilation_sound_at (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block spec agrees
+    compilation_sound_at (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block spec agrees
       env.coherent inFragment env.interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 

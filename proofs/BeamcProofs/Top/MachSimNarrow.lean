@@ -147,10 +147,12 @@ structure InstVals (target : Target) (st : Stages) (i : MachEvInst) : Prop where
   savedCsrMask : ∀ g,
     i.prog.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
+  denseTables : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d
 
 theorem _root_.BeamcProofs.Top.InstanceOf.vals {target : Target} {st : Stages} {img : Image} {i : MachEvInst}
     (h : InstanceOf target st img i) : InstVals target st i :=
-  ⟨h.thunkOf, h.unpack, h.funcs, h.frameSize, h.modAtom, h.atomName, h.savedCsrMask, h.stackRoots⟩
+  ⟨h.thunkOf, h.unpack, h.funcs, h.frameSize, h.modAtom, h.atomName, h.savedCsrMask, h.stackRoots,
+    h.denseTables⟩
 
 /-- **`ProgChecked` for a certified run** in K2's instance. -/
 theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
@@ -166,7 +168,8 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
       f.blocks.val[row]? = some blk → blk.term = .TailCallDirect id args → id.val < (fnsOf st).length)
     (fnsSmall : (fnsOf st).length ≤ 2 ^ 32 - 5)
     (hexp : ∀ m f n, F0Builtin (i.prog.atomName m) (i.prog.atomName f) n →
-      code.exports m f n = .builtin) :
+      code.exports m f n = .builtin)
+    (noDense : ∀ f pc, i.prog.denseAt f pc = none) :
     ProgChecked (archOf target) i.prog (certOf mirror (lowOf st)) (lowOf st) code
       st.mach.atom_table.val (fnsOf st) i.thunkOf i.unpack := by
   have lenF : (fnsOf st).length = st.mach.functions.val.length := by
@@ -174,7 +177,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
   have rowOf : ∀ {g} (hg : g < st.mach.functions.val.length),
       (lowOf st).functions.val[g]? = some (fxOf mirror g hg).f := fun hg => by
     rw [lowOf_functions]; exact (fxOf_spec mirror hg).2.2.2.1
-  refine ⟨?_, ?_, ?_, ?_, ?_, hexp, ?_⟩
+  refine ⟨?_, noDense, ?_, ?_, ?_, ?_, hexp, ?_⟩
   · -- funcs
     intro g fc hfc
     by_cases hg : g < st.mach.functions.val.length
@@ -233,6 +236,18 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     · rw [certOf_none mirror _ hg] at hfc
       cases hfc
 
+/-- **No dense table dispatch in a strictly checked program** (MACHEV-JUMP-TABLE): the strict
+check refuses every function with jump tables (`certify`), and the instance's tables are the
+selected program's. -/
+theorem noDense_of_strict {target : Target} {st : Stages} {i : MachEvInst} {ctx : Slice U64}
+    (dense : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d)
+    (hstrict : BeamcCore.MachVerify.mach_verify.linear.check_program_strict st.low target st.mach ctx =
+      .ok (.Ok ())) :
+    ∀ f pc, i.prog.denseAt f pc = none :=
+  Prog.denseAt_none_of fun g d => by
+    rw [dense]
+    exact machDenseTables_none (CertBridge.check_program_strict_noTables hstrict) g d
+
 /-- **`ProgChecked` from the certified build's strict check** (E of `nativeMachEv_x86`'s `ahead` input): the strict
 check accepting the run's Mach program gives the shape facts (`sameLen`, `fnsSmall`,
 `check_program_strict_ok`); `rechecked` gives the lowered program's ids and tail targets. The
@@ -260,6 +275,7 @@ theorem progChecked_of_strict {target : Target} {st : Stages} {i : MachEvInst}
       (by rw [lowOf_functions] at h; exact h)
   exact progChecked_of_run inst mirror ids sameLen selHeader
     (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp
+    (noDense_of_strict inst.denseTables hstrict)
 
 /-- **The boot functions' entry parameters are terms** (`EntryParamsTerm`, V2's `bootOk`): every
 certificate's entry parameters have type `Term`, given that every function's entry block does
@@ -309,6 +325,9 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     (fnsSmall : (fnsOf st).length ≤ 2 ^ 32 - 5)
     (hexp : ∀ m f n, F0Builtin (i.prog.atomName m) (i.prog.atomName f) n →
       lowered.exports m f n = .builtin)
+    (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
+    (exportsFree : Sim.F0.ExportsApplyFree runtime lowered)
+    (noDense : ∀ f pc, i.prog.denseAt f pc = none)
     {s0 : MachEv.State W} {f : Nat} (init : Init i.arch i.abi i.prog f s0) {fc : FuncCert}
     (hfc : (certOf mirror (lowOf st)).funcs s0.func = some fc) {process : Process W}
     {args : List FullVal} (boot : BootOk i.arch i.abi i.prog s0 fc process args)
@@ -331,7 +350,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     RecheckFacts.recheck_ids rechecked (by simp [fnsOf] at fnsSmall; omega) i g
       (by rw [lowOf_functions] at h; exact h)
   have pc := progChecked_of_run (code := lowered) inst.vals mirror ids sameLen selHeader
-    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp
+    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp noDense
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) lowLinks pc
   rw [inst.abi] at init boot ⊢
@@ -340,7 +359,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by
     rw [inst.arch]; cases target <;> simp [archOf]
   exact machSim_narrow_live (archOk_of real) AbiWitness.abiOk_real real inst.xretNotEntry chk
-    inst.xretNe ⟨e, lowLinks⟩ traces init hfc boot safe
+    inst.xretNe ⟨e, lowLinks⟩ applyFree exportsFree traces init hfc boot safe
 
 /-- Wiring: `archOf` (K2's `InstanceOf`) and the Bridge's `archOfTarget` are the same map. To be
 merged into one definition (`archOf`) once both are on main (owner P1). -/

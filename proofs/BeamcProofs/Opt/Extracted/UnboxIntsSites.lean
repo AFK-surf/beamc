@@ -499,20 +499,22 @@ theorem unboxInts_return_step (runtime : Runtime World) (env : UnboxIntsEnv edit
         exact UnboxIntsEnv.UnboxIntsFrameRel.aligned b (pos + 1) oldBlk midBlk newBlk hbm htr
           hmodS hmodT hold hmid hnew (by omega) hpcS (by rw [hoffNext]; exact hpcT) hregs' hhsS hhsT hcS hcT
 
-/-- Invoking an export (`invokeExport`) from matched states preserves `UnboxIntsRel`. -/
-theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
+/-- The non-apply part of `unboxInts_invokeExport_step`: a call through the export table
+(`invokeResolved`) for any key and any state the relation holds at (the apply branch resolves a
+key after charging). -/
+theorem unboxInts_invokeResolved_step (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {s s1 t t1 : State World} (hsReach : ProgramReachable runtime source s)
     (hframe1 : env.UnboxIntsFrameRel s1.frame t1.frame)
     (hstk1 : List.Forall₂ (env.UnboxIntsContRel) s1.stack t1.stack)
     (hproc1 : t1.process = s1.process)
     {cm cn : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
     (hmodEq : s1.currentModule = t1.currentModule)
-    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports s1 cm cn vals mode).prepend tr)
-    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports t1 cm cn vals mode).prepend tr)
     (hcont : match mode with
       | .tail => True
       | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
       | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩)
+    (hS : FullSsa.step runtime source s = (invokeResolved runtime source.exports s1 cm cn vals mode).prepend tr)
+    (hT : FullSsa.step runtime target t = (invokeResolved runtime target.exports t1 cm cn vals mode).prepend tr)
     (hret1 : ∀ val, match mode with
       | .tail => True
       | .keep d => env.UnboxIntsFrameRel (s1.advance.withRegs (s1.frame.regs.write d val)).frame
@@ -562,7 +564,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
   cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId cm cn vals.length with
   | none =>
     obtain ⟨heS, heT⟩ := env.info.exportsEqExternal cm cn vals.length heid
-    simp only [invokeExport, heS] at hS; simp only [invokeExport, heT] at hT
+    simp only [invokeResolved, heS] at hS; simp only [invokeResolved, heT] at hT
     cases hev : external cm cn vals.length with
     | function pc =>
       simp only [hev, enterCall, TracedStep.prepend] at hS hT
@@ -638,8 +640,8 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
     | builtin => exact absurd hsE hnbS
     | function pcS =>
       obtain ⟨pcT, htE, hrelPc⟩ := hfnS pcS hsE
-      simp only [invokeExport, hsE, enterCall, TracedStep.prepend] at hS
-      simp only [invokeExport, htE, enterCall, TracedStep.prepend] at hT
+      simp only [invokeResolved, hsE, enterCall, TracedStep.prepend] at hS
+      simp only [invokeResolved, htE, enterCall, TracedStep.prepend] at hT
       have hfnF : env.UnboxIntsFrameRel
           ⟨⟨cm, pcS⟩, fun i => vals[i]?, [], none⟩ ⟨⟨cm, pcT⟩, fun i => vals[i]?, [], none⟩ := by
         rcases hrelPc with ⟨hmodC, rfl, rfl, hfiId⟩ | ⟨hdisj, rfl⟩
@@ -658,11 +660,127 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
     | undefined =>
       have htE : target.exports cm cn vals.length = .undefined := hundef.mp hsE
-      simp only [invokeExport, hsE] at hS; simp only [invokeExport, htE] at hT
+      simp only [invokeResolved, hsE] at hS; simp only [invokeResolved, htE] at hT
       rw [raise_eq_done hhsS1 hstkS1] at hS
       rw [raise_eq_done hhsT1 hstkT1] at hT
       simp only [TracedStep.prepend] at hS hT
       exact intStep_done runtime env hS hT rfl
+
+/-- Invoking an export (`invokeExport`) from matched states preserves `UnboxIntsRel`. -/
+theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
+    {s s1 t t1 : State World} (hsReach : ProgramReachable runtime source s)
+    (hframe1 : env.UnboxIntsFrameRel s1.frame t1.frame)
+    (hstk1 : List.Forall₂ (env.UnboxIntsContRel) s1.stack t1.stack)
+    (hproc1 : t1.process = s1.process)
+    {cm cn : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
+    (hmodEq : s1.currentModule = t1.currentModule)
+    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports source.funs s1 cm cn vals mode).prepend tr)
+    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports target.funs t1 cm cn vals mode).prepend tr)
+    (hcont : match mode with
+      | .tail => True
+      | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+      | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩)
+    (hret1 : ∀ val, match mode with
+      | .tail => True
+      | .keep d => env.UnboxIntsFrameRel (s1.advance.withRegs (s1.frame.regs.write d val)).frame
+          (t1.advance.withRegs (t1.frame.regs.write d val)).frame
+      | .keepMany dsts => match dsts with
+        | [d] => env.UnboxIntsFrameRel (s1.advance.withRegs (s1.frame.regs.write d val)).frame
+            (t1.advance.withRegs (t1.frame.regs.write d val)).frame
+        | _ => True) :
+    IntRankedStep runtime source target (env.UnboxIntsRel runtime) env.unboxIntsRank s t := by
+  have ⟨hhsS1, hhsT1⟩ := unboxIntsFrameRel_handlers env hframe1
+  have ⟨hstkS1, hstkT1⟩ := unboxIntsStack_handlers env hstk1
+  have hpreC : ∀ (tr1 tr2 : Trace) (st : TracedStep (State World)),
+      (st.prepend tr2).prepend tr1 = st.prepend (tr1 ++ tr2) := by
+    intro tr1 tr2 st; cases st <;> simp [TracedStep.prepend, List.append_assoc]
+  have hch : ∀ cost, (s1.charge runtime cost).1 = (t1.charge runtime cost).1 := by
+    intro cost; simp [State.charge, hproc1]
+  have hprocC : ∀ cost, (t1.charge runtime cost).2.process = (s1.charge runtime cost).2.process := by
+    intro cost; simp [State.charge, hproc1]
+  cases hApply : runtime.isApply cm cn vals.length with
+  | false =>
+    rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hS hT
+    exact unboxInts_invokeResolved_step runtime env hsReach hframe1 hstk1 hproc1 hmodEq (by cases mode <;> exact hcont) hS hT hret1
+  | true =>
+    rw [invokeExport_of_apply _ _ _ _ _ hApply] at hS hT
+    cases hu : unwrapApply runtime cm cn vals with
+    | call m' f' xs evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [hpreC, hpreC] at hS hT
+      rw [← hch cost] at hT
+      exact unboxInts_invokeResolved_step runtime env hsReach
+        (s1 := (s1.charge runtime cost).2) (t1 := (t1.charge runtime cost).2)
+        hframe1 hstk1 (hprocC cost) hmodEq (by cases mode <;> exact hcont) hS hT hret1
+    | raise exc evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+      rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+      rw [← hch cost] at hT
+      simp only [TracedStep.prepend] at hS hT
+      exact intStep_done runtime env hS hT rfl
+    | localFun funVal m' index arity captures xs evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [hpreC, hpreC] at hS hT
+      rw [← hch cost] at hT
+      unfold enterLocalFun at hS hT
+      by_cases har : xs.length ≠ arity
+      · rw [if_pos har] at hS hT
+        rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+        rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+        simp only [TracedStep.prepend] at hS hT
+        exact intStep_done runtime env hS hT rfl
+      · rw [if_neg har] at hS hT
+        cases hft : target.funs m' index with
+        | none =>
+          have hfsNone : source.funs m' index = none := by
+            cases found : source.funs m' index with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := env.info.funsRelS m' index se found
+              rw [hft] at hte
+              cases hte
+          simp only [hft] at hT
+          simp only [hfsNone] at hS
+          rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+          rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+          simp only [TracedStep.prepend] at hS hT
+          exact intStep_done runtime env hS hT rfl
+        | some te =>
+          obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m' index te hft
+          simp only [hfs, hsig] at hS
+          simp only [hft] at hT
+          by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
+          · simp only [hsigOk, ↓reduceIte, enterCall, TracedStep.prepend] at hS hT
+            have hlenApp : (xs ++ captures).length = te.signature.arity + te.signature.captures := by
+              have haEq : xs.length = arity := Classical.not_not.mp har
+              rw [List.length_append, haEq, hsigOk]
+            have hentryLen := hpwf.entryParamLenEq edit.analysis.original env.entryBlkS
+              edit.analysis.originalAt (by simpa [List.head?_eq_getElem?] using env.entryS)
+            have hfnF : env.UnboxIntsFrameRel
+                ⟨⟨m', se.pc⟩, fun i => (xs ++ captures)[i]?, [], none⟩
+                ⟨⟨m', te.pc⟩, fun i => (xs ++ captures)[i]?, [], none⟩ := by
+              rcases hrelPc with ⟨hmodC, hpcSe, hpcTe, _, hsum⟩ | ⟨hdisj, hpcTe⟩
+              · rw [hpcSe, hpcTe]
+                simpa only [hmodC] using
+                  unboxInts_entry_fi_frame env (le_of_eq (hlenApp.trans (hsum.trans hentryLen)))
+              · have hpts := Bsm.hoistExtRelocation_points_reloc
+                  (modAtom := env.modAtom) (baseBefore := env.base) (baseAfter := env.base)
+                  (lenBefore := env.lenS) (lenAfter := env.lenT) m' se.pc hdisj
+                exact unboxInts_entry_ext_frame env
+                  (by simpa only [UnboxIntsEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
+            cases mode with
+            | tail => exact intStep_one runtime env hS hT rfl ⟨hfnF, hstk1, hprocC cost, hsReach.next hS⟩
+            | keep d => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hprocC cost, hsReach.next hS⟩
+            | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hprocC cost, hsReach.next hS⟩
+          · simp only [hsigOk, ↓reduceIte] at hS hT
+            rw [raise_eq_done (s := (s1.charge runtime cost).2) hhsS1 hstkS1] at hS
+            rw [raise_eq_done (s := (t1.charge runtime cost).2) hhsT1 hstkT1] at hT
+            simp only [TracedStep.prepend] at hS hT
+            exact intStep_done runtime env hS hT rfl
 
 theorem unboxInts_parameterless_block_frame (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {fb : Nat} {oldFb : ssa.SsaBlock} {rS rT : RegFile}

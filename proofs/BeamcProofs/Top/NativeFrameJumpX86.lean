@@ -37,9 +37,9 @@ theorem filterMap_flocOf (csrs : List Nat) :
   funext l; congr 1; funext r; exact flocOf_eq_rootAbs csrs r
 
 /-- Every selected function sits in `instX86`'s program as the Bridge reads it. -/
-theorem mfIn_instX86 {st img out w addrs bootRet literals bifOfKey} (g : Nat)
+theorem mfIn_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr} (g : Nat)
     (hg : g < st.mach.functions.val.length) :
-    MfIn Arch.x86.csrs (instX86 st img out w addrs bootRet literals bifOfKey).prog g
+    MfIn Arch.x86.csrs (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g
       st.mach.functions.val[g] := by
   have hget : st.mach.functions.val[g]? = some st.mach.functions.val[g] :=
     List.getElem?_eq_getElem hg
@@ -104,8 +104,8 @@ theorem mfIn_instX86 {st img out w addrs bootRet literals bifOfKey} (g : Nat)
         rw [← filterMap_flocOf]
         exact List.mem_map.mpr ⟨row, List.mem_of_getElem? hr, rfl⟩
 
-theorem funcs_lt_instX86 {st img out w addrs bootRet literals bifOfKey} :
-    ∀ g ops, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[g]? = some ops →
+theorem funcs_lt_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr} :
+    ∀ g ops, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs[g]? = some ops →
       g < st.mach.functions.val.length := by
   intro g ops h
   change (st.mach.functions.val.map (·.ops.val))[g]? = some ops at h
@@ -117,16 +117,16 @@ theorem funcs_lt_instX86 {st img out w addrs bootRet literals bifOfKey} :
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {ctx : Slice Std.U64}
 
 /-- **`frame` at the instance** from the selected program's structural facts (`SelFactsX86`). -/
-theorem frame_instX86 {st img out w addrs bootRet literals bifOfKey}
+theorem frame_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr}
     (sf : General.SelFactsX86 st.mach) :
     ∀ f k fr,
-      ((instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.FrameEnter fr) ∨
-        (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.FrameExit fr)) →
-      FrameOk (instX86 st img out w addrs bootRet literals bifOfKey).prog
+      ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameEnter fr) ∨
+        (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameExit fr)) →
+      FrameOk (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog
         (fun f => (fnMask st.mach f).val) f fr := by
   intro f k fr hk
   obtain ⟨h1, h2, h3, h4, h5⟩ := sf.frameOk (fun g hg => mfIn_instX86 g hg) funcs_lt_instX86 hk
-  have hmask : (instX86 st img out w addrs bootRet literals bifOfKey).prog.savedCsrMask f =
+  have hmask : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.savedCsrMask f =
       (fnMask st.mach f).val := by
     show ((st.mach.functions.val[f]?).map (·.saved_csr_mask.val)).getD 0 = _
     unfold fnMask
@@ -136,17 +136,17 @@ theorem frame_instX86 {st img out w addrs bootRet literals bifOfKey}
 
 /-- **`movesJump` at the instance** from the selected program's structural facts (`SelFactsX86`),
 the validated layout and `MovesEnc`. -/
-theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey} {reds rets}
+theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr} {reds rets}
     (sf : General.SelFactsX86 st.mach)
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
-    (enc : MovesEnc (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog)
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog) :
-    MovesJump (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog)
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog := by
+    (enc : MovesEnc (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog) :
+    MovesJump (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog := by
   have hl := certified_layout_same _ _ _ _ hv
   have hw := EncInX86.narrowWit_of_certified hv
-  have haddr : ∀ g k, opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog g k =
+  have haddr : ∀ g k, opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k =
       encAddr out addrs g k := fun g k => by
     rw [instX86_opAddr]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   intro f ops k l j hf hk hj
@@ -155,7 +155,7 @@ theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey} {reds r
     List.getElem?_eq_getElem hg
   have hops : ops = st.mach.functions.val[f].ops.val := by
     have := (mfIn_instX86 (st := st) (img := img) (out := out) (w := w) (addrs := addrs)
-      (bootRet := bootRet) (literals := literals) (bifOfKey := bifOfKey) f hg).hops
+      (bootRet := bootRet) (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) f hg).hops
     rw [hf] at this; exact Option.some.inj this
   have mono : ∀ a b, a ≤ b → b ≤ ops.length → encAddr out addrs f a ≤ encAddr out addrs f b :=
     fun a b hab hb => VerifyLocalX86.encAddr_mono ht hl hw f _ hfg a b hab (hops ▸ hb)
@@ -167,10 +167,10 @@ theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey} {reds r
     have hne := enc f ops i op hf hi hnl (by
       rintro fr (rfl | rfl)
       · exact (frame_instX86 (img := img) (out := out) (w := w) (addrs := addrs) (bootRet := bootRet)
-          (literals := literals) (bifOfKey := bifOfKey) sf f i fr
+          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) sf f i fr
           (.inl (by simp [Prog.opAt, hf, hi]))).1
       · exact (frame_instX86 (img := img) (out := out) (w := w) (addrs := addrs) (bootRet := bootRet)
-          (literals := literals) (bifOfKey := bifOfKey) sf f i fr
+          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) sf f i fr
           (.inr (by simp [Prog.opAt, hf, hi]))).1)
     rw [haddr, haddr] at hne
     have := mono i (i + 1) (by omega) (by omega)

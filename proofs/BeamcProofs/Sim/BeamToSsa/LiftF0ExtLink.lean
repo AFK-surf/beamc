@@ -18,7 +18,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
+  RefFunctionNif NifStartQuery)
 open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
@@ -44,6 +45,47 @@ theorem mapM_reference {γ : Type} {ys : List γ} {g : γ → Option LiftSsaExt.
     obtain ⟨rs, hrs, grs⟩ := ih (fun z hz => each z (List.mem_cons_of_mem _ hz))
     exact ⟨r :: rs, by simp [List.mapM_cons, hr, hrs], by simp [List.mapM_cons, gr, grs]⟩
 
+/-- **The NifStart link** (`OPT_IN_LINK_OPEN` NifStart): a stub's query row is `instrExt`'s
+`nifStart` row, and the lifter's linker installs its `.reference`. -/
+theorem query_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    {i : ssa.SsaInstr} (query : NifStartQuery f i) :
+    ∃ r, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some (R r) := by
+  cases i with
+  | Prim dsts op args fail =>
+    cases op <;> cases fail <;> simp only [NifStartQuery] at query
+    obtain ⟨⟨m, fn, a, isArgs⟩, rep⟩ := query
+    obtain ⟨boxed, rep⟩ := Option.isSome_iff_exists.mp rep
+    exact ⟨_, CoreToFullSsa.instrExt_nifStart_query isArgs rep, LiftSsaExt.instr_nifStart_query isArgs rep⟩
+  | _ => simp only [NifStartQuery] at query
+
+/-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and the lift's `.reference` of them. -/
+theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) (resume : Option FullSsa.Edge) :
+    ∀ (is : List ssa.SsaInstr), (∀ i ∈ is, RefInstrNif link f i) →
+      ∃ rows, CoreToFullSsa.bodyExt names f base entry link resume is = some rows ∧
+        is.mapM (fun i => LiftSsaExt.instr names f base entry i link) = some (rows.map R)
+  | [], _ => ⟨[], by simp [CoreToFullSsa.bodyExt], rfl⟩
+  | i :: rest, ok => by
+    obtain ⟨rows, hrows, grows⟩ := body_pair (names := names) (base := base) (entry := entry) noHandler
+      resume rest (fun j hj => ok j (List.mem_cons_of_mem _ hj))
+    have each : ∃ r, CoreToFullSsa.instrExt names f base entry i link
+        (if rest.isEmpty then resume else none) = some r ∧
+        LiftSsaExt.instr names f base entry i link = some (R r) := by
+      rcases ok i List.mem_cons_self with ref | query
+      · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
+          (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
+        exact ⟨r, CoreToFullSsa.instrExt_of_instr noHandler run,
+          LiftSsaExt.instr_reference run (instr_edge_of_ref ref)⟩
+      · exact query_pair query
+    obtain ⟨r, hr, gr⟩ := each
+    refine ⟨r :: rows, ?_, by simp [List.mapM_cons, gr, grows]⟩
+    unfold CoreToFullSsa.bodyExt
+    rw [hr, hrows]
+    rfl
+
 /-- The terminator row: the same `FullSsa` row on both sides, `.reference` on the lift side. -/
 theorem termBlock_pair {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (pc : Nat) (ok : RefTermExt link f t) :
@@ -63,18 +105,11 @@ theorem termBlock_pair {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
 theorem block_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} (index : Nat)
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none)
-    (instrs : ∀ ins ∈ b.instrs.val, RefInstr link f ins) (last : RefTermExt link f b.term) :
+    (instrs : ∀ ins ∈ b.instrs.val, RefInstrNif link f ins) (last : RefTermExt link f b.term) :
     ∃ rows, CoreToFullSsa.blockExt names f base entry link b index = some rows ∧
       block names f base entry link b = some (rows.map R) := by
-  obtain ⟨body, bodyRun, liftRun⟩ := mapM_reference (ys := b.instrs.val)
-    (h := fun i => CoreToFullSsa.instr f base entry i link)
-    (g := fun i => LiftSsaExt.instr names f base entry i link)
-    (fun i member => by
-      obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
-        (CoreToFullSsa.instr_isSome (base := base) (entry := entry) (instrs i member))
-      exact ⟨r, run, LiftSsaExt.instr_reference run (instr_edge_of_ref (instrs i member))⟩)
-  have bodyExtRun := CoreToFullSsa.bodyExt_of_mapM (names := names)
-    (resume := CoreToFullSsa.resumeEdge f base entry b.term) noHandler bodyRun
+  obtain ⟨body, bodyExtRun, liftRun⟩ := body_pair (names := names) (base := base) (entry := entry)
+    (link := link) noHandler (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
   obtain ⟨tail, tailExt, tailLift⟩ := termBlock_pair (base := base) (entry := entry)
     (CoreToFullSsa.blockPc f base index + b.instrs.val.length) last
   refine ⟨body ++ [tail], ?_, ?_⟩
@@ -85,7 +120,7 @@ theorem zipIdx_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) :
     ∀ (xs : List ssa.SsaBlock) (n : Nat),
-      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, RefInstr link f ins) ∧ RefTermExt link f b.term) →
+      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermExt link f b.term) →
       ∃ rs, (xs.zipIdx n).mapM (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2) = some rs ∧
         xs.mapM (block names f base entry link) = some (rs.map (List.map R))
   | [], _, _ => ⟨[], rfl, rfl⟩
@@ -99,11 +134,11 @@ theorem zipIdx_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
 
 /-- A function: `functionExt`'s code, and the lift's `.reference` of it. -/
 theorem function_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
-    {link : CoreToFullSsa.Link} (ok : RefFunctionExt link f) :
+    {link : CoreToFullSsa.Link} (ok : RefFunctionNif link f) :
     ∃ code, CoreToFullSsa.functionExt names f base link = some code ∧
       LiftSsaExt.function names f base link = some (code.map R) := by
   obtain ⟨nonempty, rows⟩ := ok
-  have noHandler := CoreToFullSsa.noHandler_of_rows (fun b member => (rows b member).1)
+  have noHandler := CoreToFullSsa.noHandler_of_nif_rows (fun b member => (rows b member).1)
   cases hentry : f.blocks.val with
   | nil => exact absurd hentry nonempty
   | cons entry rest =>
@@ -133,7 +168,7 @@ theorem foldl_append_map {α β : Type} (F : α → β) :
 
 /-- A module: `moduleCodeExt`'s rows, and the lift's `.reference` of them. -/
 theorem module_pair {core : ssa.SsaProgram} {m : Nat}
-    (ok : ∀ f ∈ core.functions.val, RefFunctionExt (CoreToFullSsa.programLink core funIndex) f) :
+    (ok : ∀ f ∈ core.functions.val, RefFunctionNif (CoreToFullSsa.programLink core funIndex) f) :
     ∃ code, CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex) m = some (m, code) ∧
       moduleCode core m funIndex = some (m, code.map R) := by
   have each : ∀ fb ∈ moduleLayout core m, ∃ c,
@@ -181,8 +216,8 @@ theorem lookup_map {α : Type} (F : α → LiftSsaExt.Block) :
 /-- **`REFERENCE-F0-RAISE`, the link.** For F0 rows `programExt` accepts: the lifter's linked
 program exists, is representable, and projects to `programExt`'s program (`LIFT-LINK`, G1,
 `LIFT-PROJECT`). -/
-theorem f0_ext_link {core : ssa.SsaProgram} {external : Exports}
-    (ok : ∀ f ∈ core.functions.val, RefFunctionExt (CoreToFullSsa.programLink core funIndex) f) :
+theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
+    (ok : ∀ f ∈ core.functions.val, RefFunctionNif (CoreToFullSsa.programLink core funIndex) f) :
     ∃ input lifted, CoreToFullSsa.programExt core external funIndex = some input ∧
       LiftSsaExt.program core external funIndex = some lifted ∧ LiftVertical.Representable lifted ∧
       LiftVertical.project lifted = input := by
@@ -246,5 +281,13 @@ theorem f0_ext_link {core : ssa.SsaProgram} {external : Exports}
     · show ({ tables with blocks := fun m => (liftRows m).mapIdx fun pc b =>
           (LiftVertical.lowerBlock b pc).getD (.control (.ret (.param 0))) } : FullSsa.Program) = input
       rw [hb]
+
+/-- `f0_ext_link_nif` for functions without NifStart queries. -/
+theorem f0_ext_link {core : ssa.SsaProgram} {external : Exports}
+    (ok : ∀ f ∈ core.functions.val, RefFunctionExt (CoreToFullSsa.programLink core funIndex) f) :
+    ∃ input lifted, CoreToFullSsa.programExt core external funIndex = some input ∧
+      LiftSsaExt.program core external funIndex = some lifted ∧ LiftVertical.Representable lifted ∧
+      LiftVertical.project lifted = input :=
+  f0_ext_link_nif (fun f member => (ok f member).nif)
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink

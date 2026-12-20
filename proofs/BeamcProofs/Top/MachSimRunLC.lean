@@ -159,6 +159,8 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     (entryRet : i.prog.entryRet = bootRet)
     (entryNoRow : objRows i.arch obj bootRet.toNat = none)
     (linked : ∃ e, Opt.Extracted.CoreToFullSsa.programExt (lowOf st) e funIndex = some lowered)
+    (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
+    (exportsFree : Sim.F0.ExportsApplyFree runtime lowered)
     (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
     (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
@@ -195,7 +197,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
   simp only at harch habi
   subst harch habi
   exact machSim_narrow_live_glc (archOk_of (.inl rfl)) AbiWitness.abiOk_real xne chk
-    xn0 linked traces agree noRow noCmp inFrame safepointOf init hfc boot safe
+    xn0 linked applyFree exportsFree traces agree noRow noCmp inFrame safepointOf init hfc boot safe
 
 
 /-- **`MachSimAtBoot` with K2's first-hop guard** (x86-64): `compose_x86_first`'s `mach` for an
@@ -211,13 +213,15 @@ theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)
-    (entryNoRow : objRows i.arch obj bootRet.toNat = none) :
+    (entryNoRow : objRows i.arch obj bootRet.toNat = none)
+    (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
+    (exportsFree : Sim.F0.ExportsApplyFree runtime lowered) :
     ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
       runtime lowered := by
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot safe
-  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ (certified_noCmp run inst)
+  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ applyFree exportsFree (certified_noCmp run inst)
     (inFrame_of_run run inst built table) (safepointOf_machStackRoots inst) cert chk
     s0 f fc process args init hfc boot safe
 

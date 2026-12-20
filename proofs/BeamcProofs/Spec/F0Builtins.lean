@@ -16,7 +16,12 @@ row: entries are added in audited batches, each with its runtime row checked aga
 `suspends`, `may_exit`, `ctx_writes`, `footprint`, `unrepr`, `raises`, with their `file:line`
 sources). The checked values are the builtin columns of `ADMITTED`
 (`mach_verify::linear::table`):
-* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
+* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table,
+  and for `attributes` / `compile` decodes the module's `Attr` / `CInf` chunk with the generic
+  external-term decoder (`module_info_etf`), which would build funs from `NEW_FUN_EXT` /
+  `EXPORT_EXT`; the certified build accepts only `Attr` / `CInf` ETF of the allowlisted tags, none
+  of them a fun (#1732, `reflection_etf`, `compileProgram_etfAllowed`; META-RT
+  RT-MODULE-INFO-ETF), so in a certified image its result holds no fun (APPLY-VIA-CALLFUN-MACH).
 * `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
   and returns `true`; it never raises. The write is a world effect the oracle answers, observed as
   the call's `evBif` (it is not a pure-BIF table MFA). It charges reductions by text length
@@ -79,13 +84,30 @@ per-name files.
   `report_error` skips a report about the receiver itself (`system_logger.rs:76`), so the call
   causes no signal to the calling process; reports from other processes are arrivals (S1 / F2).
   Other flags fail-stop at the gate.
+
+NIF stubs (lead 12-17 23:26, NIF-ERROR batch; hello88 census pre-read on main `6f6bcc324`: b2 668 → 780 (+112), fn_only 726 → 1109: the bodies of the NIF stubs
+of `ets`, `binary`, `maps`, `os`, `lists`, `prim_file`, … are `erlang:nif_error(Reason)` tail calls):
+* `erlang:nif_error/1` (`b_nif_error`, `beamrt/src/bif.rs:2985-2987`): always raises `error:Reason`
+  with `Reason` its argument, by reference (`Exc::error(a[0])`: the term is not copied, whatever its
+  size or kind). It never returns, sends no signal, links, monitors, spawns, registers or hibernates,
+  reads no mailbox. The raise **allocates**: the error path
+  (`exports.rs:1240`, `attach_bif_stacktrace` `:1295-1372`; `bif_frame_on_error` is true for it,
+  `:1266-1277`) builds the BIF frame `{erlang, nif_error, [Reason], [{error_info, #{module =>
+  erl_erts_errors}}]}` on the process heap (`bif_error_module`, `:1282-1293`; a fixed number of words,
+  independent of `Reason`; none when `backtrace_depth` is 0). The rest of the trace stays raw as for
+  `Raise`, but unlike `Raise` (`exc_trace` NIL) the `exc_trace` word is that frame's tuple
+  (`exports.rs:1373`); both reach the model only through `abi.traceRepr`. So the row says `collects`. OTP 29.1.2 probe
+  (V2, 12-17 23:20): `erlang:nif_error(R)` raises `error:R` whose stack trace starts with exactly that
+  frame, for `R` an atom, a 200,000-element list (the frame holds the same list: `flat_size` 400,000,
+  not copied), a fun and a pid; a stub `f(_) -> erlang:nif_error(undef)` raises `error:undef` with
+  the frame on top of `{q, f, 1, _}`. `nif_error/2` (OTP: frame args `[Reason, Args]`) is not admitted.
 -/
 namespace BeamcProofs.Spec
 
 /-- `(module, function, arity)` of every builtin F0 may call. -/
 def f0Builtins : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
-    ("erlang", "halt", 2), ("erlang", "load_nif", 2)]
+    ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
@@ -96,5 +118,18 @@ instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
 /-- `erlang:display/1` is an F0 builtin (the call of the certified hello world,
 `main() -> erlang:display(hello).`). -/
 theorem f0Builtin_display : F0Builtin "erlang" "display" 1 := by decide
+
+/-- The primitives `CallRt Prim` may run (R-RT-ROW-DATA's `ADMITTED_PRIMS`, the A0 mechanism of the F0 builtins): their
+serialized opcodes (`beamc_core::encode::serialize_prim`'s return value). The Rust table is
+`mach_verify::linear::table::ADMITTED_PRIMS`, compared code by code by
+`admitted_prims_match_the_lean_spec`; its readers are the E2 producer (`segprod::rt_row_call`) and
+the source side of the pairing (`certcheck_mach::path_check::prim_query_key`). beamrt has no
+certified-mode gate on primitives. Admitted in audited batches (SF's
+per-opcode differential classes, linked from R-RT-ROW-DATA); a primitive outside the list has no
+`MachEv` behaviour. One line per opcode, ascending, `code, -- PrimOp::Variant (owner)`; the
+convention is at `ADMITTED_PRIMS`. -/
+def primAdmitted : List Nat := [
+  -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
+]
 
 end BeamcProofs.Spec

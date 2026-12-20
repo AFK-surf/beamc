@@ -203,20 +203,20 @@ private theorem MatchedCallContext.raises
     unwind_empty_handlers process exception ctx.newHandlers ctx.newSaved]
   exact .done _ _
 
-private theorem MatchedCallContext.invoke
+private theorem MatchedCallContext.resolved
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
     (runtime : Runtime World) (exports : Exports) (process : Process World)
     (modAtom funAtom : Nat) (args : List FullVal)
     (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩) :
-    MatchedMachineResult after (invokeExport runtime exports {source with process} modAtom funAtom args mode)
-      (invokeExport runtime (layout.exports exports) {target with process} modAtom funAtom args mode) := by
+    MatchedMachineResult after (invokeResolved runtime exports {source with process} modAtom funAtom args mode)
+      (invokeResolved runtime (layout.exports exports) {target with process} modAtom funAtom args mode) := by
   cases exported : exports modAtom funAtom args.length with
   | function pc =>
-    simp only [invokeExport, PcLayout.exports, exported]
+    simp only [invokeResolved, PcLayout.exports, exported]
     exact ctx.related.enterMatched ctx.adjacent ctx.post process ⟨modAtom, pc⟩ args
       (entries _ _ _ _ exported)
   | builtin =>
-    simp only [invokeExport, PcLayout.exports, exported, State.currentModule]
+    simp only [invokeResolved, PcLayout.exports, exported, State.currentModule]
     have moduleAt : target.frame.point.modAtom = source.frame.point.modAtom := ctx.related.moduleAtom
     rw [moduleAt]
     cases actual : runtime.callBif process source.frame.point.modAtom modAtom funAtom args with
@@ -228,8 +228,58 @@ private theorem MatchedCallContext.invoke
           exact (ctx.related.returnInline ctx.adjacent ctx.post next value).prepend event
         | raised exception => exact (ctx.raises next exception).prepend event
   | undefined =>
-    simp only [invokeExport, PcLayout.exports, exported]
+    simp only [invokeResolved, PcLayout.exports, exported]
     exact ctx.raises process _
+
+private theorem MatchedCallContext.enterLocal {runtime : Runtime World}
+    (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
+    (funs : FunEntries) (process : Process World) (funVal : FullVal) (modAtom id arity : Nat)
+    (captures args : List FullVal)
+    (closures : ∀ m id handle, funs m id = some handle → isEntry ⟨m, handle.pc⟩) :
+    MatchedMachineResult after
+      (enterLocalFun runtime funs {source with process} funVal modAtom id arity captures args mode)
+      (enterLocalFun runtime (layout.closures funs) {target with process} funVal modAtom id arity captures args mode) := by
+  by_cases count : args.length = arity
+  · simp only [enterLocalFun, count, ne_eq, not_true_eq_false, ite_false]
+    cases found : funs modAtom id with
+    | none =>
+      simp only [PcLayout.closures, found, Option.map_none]
+      exact ctx.raises process _
+    | some entry =>
+      simp only [PcLayout.closures, found, Option.map_some]
+      by_cases signature : entry.signature = ⟨arity, captures.length⟩
+      · simp only [ite_eq_left signature]
+        exact ctx.related.enterMatched ctx.adjacent ctx.post process ⟨modAtom, entry.pc⟩
+          (args ++ captures) (closures modAtom id entry found)
+      · simp only [ite_eq_right signature]
+        exact ctx.raises process _
+  · simp only [enterLocalFun, count, ne_eq, not_false_eq_true, ite_true]
+    exact ctx.raises process _
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike (the
+unwrap reads only the runtime and the arguments) and charge the same process. -/
+private theorem MatchedCallContext.invoke
+    (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (process : Process World)
+    (modAtom funAtom : Nat) (args : List FullVal)
+    (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩)
+    (closures : ∀ m id handle, funs m id = some handle → isEntry ⟨m, handle.pc⟩) :
+    MatchedMachineResult after
+      (invokeExport runtime exports funs {source with process} modAtom funAtom args mode)
+      (invokeExport runtime (layout.exports exports) (layout.closures funs) {target with process}
+        modAtom funAtom args mode) := by
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | call m f xs evs cost =>
+      exact ((ctx.resolved runtime exports (({source with process}.charge runtime cost).2.process)
+        m f xs entries).prepend evs).prepend _
+    | localFun funVal m id arity captures xs evs cost =>
+      exact ((ctx.enterLocal funs (({source with process}.charge runtime cost).2.process)
+        funVal m id arity captures xs closures).prepend evs).prepend _
+    | raise exc evs cost =>
+      exact ((ctx.raises (({source with process}.charge runtime cost).2.process) exc).prepend evs).prepend _
+  · exact ctx.resolved runtime exports process modAtom funAtom args entries
 
 private theorem StateAgreement.chargedProcess
     (related : StateAgreement layout mask masks source target) (runtime : Runtime World) (cost : Nat) :
@@ -253,19 +303,20 @@ theorem MatchedCallContext.localCall
 
 theorem MatchedCallContext.externalCall
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
-    (runtime : Runtime World) (exports : Exports) (m n : Nat) (args : List FullVal)
-    (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩) :
-    MatchedMachineResult after (callExt runtime exports source m n args mode)
-      (callExt runtime (layout.exports exports) target m n args mode) := by
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (m n : Nat) (args : List FullVal)
+    (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩)
+    (closures : ∀ m id handle, funs m id = some handle → isEntry ⟨m, handle.pc⟩) :
+    MatchedMachineResult after (callExt runtime exports funs source m n args mode)
+      (callExt runtime (layout.exports exports) (layout.closures funs) target m n args mode) := by
   unfold callExt
   change MatchedMachineResult after
-    ((invokeExport runtime exports {source with process := (source.charge runtime 1).2.process}
+    ((invokeExport runtime exports funs {source with process := (source.charge runtime 1).2.process}
       m n args mode).prepend (source.charge runtime 1).1)
-    ((invokeExport runtime (layout.exports exports)
+    ((invokeExport runtime (layout.exports exports) (layout.closures funs)
       {target with process := (target.charge runtime 1).2.process}
       m n args mode).prepend (target.charge runtime 1).1)
   rw [(ctx.related.charge runtime 1).1, ctx.related.chargedProcess runtime 1]
-  exact (ctx.invoke runtime exports _ m n args entries).prepend _
+  exact (ctx.invoke runtime exports funs _ m n args entries closures).prepend _
 
 /-- Match a static import while giving the continuation proof the actual
 export lookup and returned builtin value. Other callers use the ordinary
@@ -277,7 +328,8 @@ theorem static_import_matches
     (same : StateAgreement layout mask masks source target)
     (adjacent : mode ≠ .tail → layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
     (sourceHandlers : NoReferenceHandlers source) (targetHandlers : NoReferenceHandlers target)
-    (runtime : Runtime World) (exports : Exports) (m n : Nat) (args : List FullVal)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (m n : Nat) (args : List FullVal)
+    (notApply : runtime.isApply m n args.length = false)
     (entries : ∀ pc, exports m n args.length = .function pc → isEntry ⟨m, pc⟩)
     (entered : ∀ pc, exports m n args.length = .function pc →
       CallPost layout mask masks maskAt isEntry mode source target after)
@@ -294,8 +346,8 @@ theorem static_import_matches
       FullMachine.returnValues {source with process} [value] = .next trace a →
       FullMachine.returnValues {target with process} [value] = .next trace b →
       StateAgreement layout (masks.head?.getD mask) masks.tail a b → after a b) :
-    MatchedMachineResult after (callExt runtime exports source m n args mode)
-      (callExt runtime (layout.exports exports) target m n args mode) := by
+    MatchedMachineResult after (callExt runtime exports funs source m n args mode)
+      (callExt runtime (layout.exports exports) (layout.closures funs) target m n args mode) := by
   let charged := (source.charge runtime 1).2.process
   have raises (process : Process World) (exception : Exception) :
       MatchedMachineResult after ({source with process}.raise exception) ({target with process}.raise exception) := by
@@ -305,19 +357,20 @@ theorem static_import_matches
     exact .done _ _
   unfold callExt
   change MatchedMachineResult after
-    ((invokeExport runtime exports {source with process := charged} m n args mode).prepend
+    ((invokeExport runtime exports funs {source with process := charged} m n args mode).prepend
       (source.charge runtime 1).1)
-    ((invokeExport runtime (layout.exports exports)
+    ((invokeExport runtime (layout.exports exports) (layout.closures funs)
       {target with process := (target.charge runtime 1).2.process} m n args mode).prepend
       (target.charge runtime 1).1)
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeExport_of_not_apply _ _ _ _ _ notApply]
   rw [(same.charge runtime 1).1, same.chargedProcess runtime 1]
   apply MatchedMachineResult.prepend
   cases resolved : exports m n args.length with
   | function pc =>
-    simp only [invokeExport, PcLayout.exports, resolved]
+    simp only [invokeResolved, PcLayout.exports, resolved]
     exact same.enterMatched adjacent (entered pc resolved) charged ⟨m, pc⟩ args (entries pc resolved)
   | builtin =>
-    simp only [invokeExport, PcLayout.exports, resolved, State.currentModule]
+    simp only [invokeResolved, PcLayout.exports, resolved, State.currentModule]
     have moduleAt : target.frame.point.modAtom = source.frame.point.modAtom := same.moduleAtom
     rw [moduleAt]
     dsimp only [charged] at *
@@ -330,15 +383,17 @@ theorem static_import_matches
           (write process value event resolved returned) (tailReturn process value)).prepend event
       | raised exception => exact (raises process exception).prepend event
   | undefined =>
-    simp only [invokeExport, PcLayout.exports, resolved]
+    simp only [invokeResolved, PcLayout.exports, resolved]
     exact raises charged _
 
 theorem MatchedCallContext.applyCall
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
-    (runtime : Runtime World) (exports : Exports) (modVal funVal : FullVal) (args : List FullVal)
-    (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩) :
-    MatchedMachineResult after (FullMachine.apply runtime exports source modVal funVal args mode)
-      (FullMachine.apply runtime (layout.exports exports) target modVal funVal args mode) := by
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (modVal funVal : FullVal)
+    (args : List FullVal)
+    (entries : ∀ m n arity pc, exports m n arity = .function pc → isEntry ⟨m, pc⟩)
+    (closures : ∀ m id handle, funs m id = some handle → isEntry ⟨m, handle.pc⟩) :
+    MatchedMachineResult after (FullMachine.apply runtime exports funs source modVal funVal args mode)
+      (FullMachine.apply runtime (layout.exports exports) (layout.closures funs) target modVal funVal args mode) := by
   let process := (source.charge runtime 1).2.process
   have chargeTrace := (ctx.related.charge runtime 1).1
   have left : (source.charge runtime 1).2 = {source with process} := rfl
@@ -352,7 +407,7 @@ theorem MatchedCallContext.applyCall
   cases modVal <;> try exact ctx.raises process _
   case atom m =>
     cases funVal <;> try exact ctx.raises process _
-    case atom n => exact (ctx.invoke runtime exports process m n args entries).prepend _
+    case atom n => exact (ctx.invoke runtime exports funs process m n args entries closures).prepend _
 
 theorem MatchedCallContext.closureCall
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
@@ -376,11 +431,11 @@ theorem MatchedCallContext.closureCall
   case fn handle captures =>
     apply MatchedMachineResult.prepend
     cases handle with
-    | legacy _ => exact .stuck
+    | legacy _ => exact ctx.raises process _
     | exported modAtom funAtom arity =>
       by_cases arityFits : args.length = arity
       · simp only [ite_eq_left arityFits]
-        exact ctx.invoke runtime exports process modAtom funAtom args entries
+        exact ctx.invoke runtime exports funs process modAtom funAtom args entries closures
       · simp only [ite_eq_right arityFits]
         exact ctx.raises process _
     | «local» modAtom id arity =>
@@ -389,7 +444,7 @@ theorem MatchedCallContext.closureCall
         cases found : funs modAtom id with
         | none =>
           simp only [PcLayout.closures, found, Option.map_none]
-          exact .stuck
+          exact ctx.raises process _
         | some entry =>
           simp only [PcLayout.closures, found, Option.map_some]
           by_cases signature : entry.signature = ⟨arity, captures.length⟩
@@ -397,7 +452,7 @@ theorem MatchedCallContext.closureCall
             exact ctx.related.enterMatched ctx.adjacent ctx.post process ⟨modAtom, entry.pc⟩
               (args ++ captures) (closures modAtom id entry found)
           · simp only [ite_eq_right signature]
-            exact .stuck
+            exact ctx.raises process _
       · simp only [count, ne_eq, not_false_eq_true, ite_true]
         exact ctx.raises process _
 
@@ -492,9 +547,9 @@ theorem reference_nonlocal_matches {core : ssa.SsaProgram} {program relocated : 
     · exact .stuck
   case callImport m n args mode =>
     lowerRewrite
-    simp only [execTerm, mapM_read_agreement args reads, exports]
+    simp only [execTerm, mapM_read_agreement args reads, exports, closures]
     split
-    · exact (context _ rfl).externalCall runtime program.exports m n _ entries
+    · exact (context _ rfl).externalCall runtime program.exports program.funs m n _ entries closureEntries
     · exact .stuck
   case callClosure funArg args mode =>
     have fn := reads funArg (by simp [blockOperands, controlOperands])
@@ -511,9 +566,9 @@ theorem reference_nonlocal_matches {core : ssa.SsaProgram} {program relocated : 
     have arguments : ∀ a ∈ args, (rewrite a).read compared.frame.regs = a.read before.frame.regs :=
       fun a found => reads a (by simp [blockOperands, controlOperands, found])
     lowerRewrite
-    simp only [execTerm, modName, funName, mapM_read_agreement args arguments, exports]
+    simp only [execTerm, modName, funName, mapM_read_agreement args arguments, exports, closures]
     split
-    · exact (context _ rfl).applyCall runtime program.exports _ _ _ entries
+    · exact (context _ rfl).applyCall runtime program.exports program.funs _ _ _ entries closureEntries
     · exact .stuck
   case ret value =>
     have equal := reads value (by simp [blockOperands, controlOperands])

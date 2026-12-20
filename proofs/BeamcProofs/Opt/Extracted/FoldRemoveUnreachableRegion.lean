@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.OptFoldStaticStage
 import BeamcProofs.Opt.Extracted.OptimizerTerminal
 import BeamcProofs.Opt.Extracted.RemoveUnreachableRegionStage
 import BeamcProofs.Sim.EndToEnd.OptimizerRun
+import BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApplyNames
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -21,6 +22,10 @@ structure FoldRemoveUnreachableRegion (input output : ssa.SsaProgram) (fi : Usiz
   finalFacts : opt.facts.Facts
   fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts)
   foldChecks : OptFold.LiteralChecks input folded fi initialFacts
+  /-- No export of the input is named `erlang:apply/2,3` in the linked atom table (the lifter's
+  `visible_exports` drops it: `Top.LiftedNoApply.foldRemoveUnreachableRegion` builds a region on the
+  lifter's output with it from the lift). -/
+  exportsNotApply : FullPassSound.Fold.ExportsNotApplyNamed source.atomTable input
   selected : ssa.SsaFunction
   compacted : ssa.SsaFunction
   selectedAt : folded.functions.val[fi.val]? = some selected
@@ -43,12 +48,14 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {external : Exports}
   {source target : Program}
 
 theorem fold_stage (checked : FoldRemoveUnreachableRegion input output fi external source target) :
-    ProductionOptStage (fun _ => True) source checked.foldedCode :=
+    ProductionOptStage (fun runtime => runtime.atomNames = source.atomTable) source checked.foldedCode :=
   .ofFoldLiteralInputsWithBitmap checked.fold checked.foldChecks.selected
     checked.sourceLowered checked.foldedLowered checked.externalOutside
     checked.foldChecks.declarations checked.foldChecks.checked checked.foldChecks.structural
     checked.foldChecks.bounds checked.foldChecks.shapes checked.foldChecks.static
-    checked.foldChecks.ranges checked.foldChecks.literal (.inr checked.foldChecks.active)
+    checked.foldChecks.ranges checked.foldChecks.literal
+    (FullPassSound.Fold.ContractCalleesNotApply.of_atomNames checked.exportsNotApply)
+    (.inr checked.foldChecks.active)
 
 theorem relocated_region (checked : FoldRemoveUnreachableRegion input output fi external source target) :
     ∃ region : RelocatedCodeRegion checked.foldedCode target,
@@ -61,13 +68,14 @@ replays at that exported entry with its checked facts, then the closed
 region supplies the exact relocation of the adopted run. -/
 theorem refines_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveUnreachableRegion input output fi external source target)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldedCode = some point → checked.closed.inside point) :
     ∃ finalEntry, call.entry target = some finalEntry ∧
       ForwardRewrite.Refines runtime source target (State.initial entry process call.args)
         (State.initial finalEntry process call.args) := by
-  have folded := checked.fold_stage.sound runtime trivial
+  have folded := checked.fold_stage.sound runtime atoms
   obtain ⟨middle, middleEntry⟩ : ∃ point, call.entry checked.foldedCode = some point := by
     have available := folded.exports call
     rw [opened] at available
@@ -83,7 +91,7 @@ theorem refines_export {World : Type} {runtime : Runtime World}
     exact checked.closed.starts_initial (inside middle middleEntry) process call.args
   have foldRefines := forward_refines_of_observable
     (folded.finite runtimeLinked call process valid middleEntry opened)
-  have removalRefines := region.refines (runtime := runtime) start
+  have removalRefines := region.refines (runtime := runtime) (atoms.trans folded.atoms.symm) start
   rw [region.layout.initial] at removalRefines
   exact ⟨region.layout.point middle, selected, foldRefines.trans removalRefines⟩
 
@@ -92,14 +100,15 @@ top-level optimizer result. The compiler consumes this as a verified run. -/
 theorem verified_optimizer_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveUnreachableRegion input output fi external source target)
     {plan : witness.ProgramWitness} (run : Sim.EndToEnd.OptimizerResult input plan output)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldedCode = some point → checked.closed.inside point) :
     ∃ finalEntry, call.entry target = some finalEntry ∧
       Sim.EndToEnd.VerifiedOptimizerRun runtime input plan output source target
         (State.initial entry process call.args) (State.initial finalEntry process call.args) := by
   obtain ⟨finalEntry, finalExport, refinement⟩ :=
-    checked.refines_export runtimeLinked call process valid opened inside
+    checked.refines_export runtimeLinked atoms call process valid opened inside
   exact ⟨finalEntry, finalExport, ⟨run,
     ⟨external, external, source, State.initial entry process call.args,
       checked.sourceLowered, checked.targetLowered, Pipeline.refines_refl _ _ _, refinement⟩⟩⟩

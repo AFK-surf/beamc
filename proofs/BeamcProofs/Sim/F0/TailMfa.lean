@@ -43,12 +43,45 @@ variable {W : Type}
 
 /-! ## The source side -/
 
+/-- **No F0 builtin is `erlang:apply/2,3` to the runtime**: an MFA the Mach program names as an F0
+builtin is not unwrapped by the source's `invokeExport` (`Runtime.isApply`, by the runtime's atom
+names). It holds when the runtime's atom table is the program's (`RuntimeAtomsAgree.names`), since
+`f0Builtins` has no `erlang:apply`; the hop takes it as a premise. -/
+def F0ApplyFree (runtime : Runtime W) (prog : Prog) : Prop :=
+  ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → runtime.isApply m f n = false
+
+/-- **No export of the source program is `erlang:apply/2,3` to the runtime**: a direct tail call
+to a program export enters it (the runtime unwraps `erlang:apply/2,3` before the export table).
+In the certified build a program's `erlang:apply/2,3` export is shadowed (#1649:
+`source_export_not_apply`, `core_exports_not_shadowed`). -/
+def ExportsApplyFree (runtime : Runtime W) (code : Program) : Prop :=
+  ∀ m f n pc, code.exports m f n = .function pc → runtime.isApply m f n = false
+
+private theorem mapM_length {α β : Type} (f : α → Option β) :
+    ∀ (l : List α) {vs : List β}, l.mapM f = some vs → vs.length = l.length
+  | [], vs, h => by
+    simp only [List.mapM_nil] at h
+    cases h; rfl
+  | x :: xs, vs, h => by
+    rw [List.mapM_cons] at h
+    cases hx : f x with
+    | none => rw [hx] at h; simp at h
+    | some b =>
+      cases hxs : xs.mapM f with
+      | none => rw [hx, hxs] at h; simp at h
+      | some bs =>
+        rw [hx, hxs] at h
+        simp at h
+        subst h
+        simp [mapM_length f xs hxs]
+
 /-- The source step of a lowered top-level builtin tail call. -/
 theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
     {m f : Nat} {args : List Operand}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f args .tail)))
     {vals : List FullVal} (reads : args.mapM (Operand.read t.frame.regs) = some vals)
+    (notApply : runtime.isApply m f vals.length = false)
     (builtin : code.exports m f vals.length = .builtin)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseInternalEvents trc = [] ∧
@@ -61,7 +94,8 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
   refine ⟨tr, htr, ?_⟩
   intro result
   simp only [FullSsa.step, State.currentModule, row, exec, execTerm, reads, callExt,
-    State.charge, hc, invokeExport, builtin, Runtime.callBif_bifStep]
+    State.charge, hc, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin,
+    Runtime.callBif_bifStep]
   cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
   | mk outcome rest =>
     obtain ⟨w, bt⟩ := rest
@@ -133,6 +167,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     (ok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc m f args unpack)
     (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
     {vals : List FullVal}
@@ -150,6 +185,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .applyMfaPacked) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked) sc ∧
       ChainHereF arch prog tbl sc ∧
+      (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc ∧
       ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row (.thunk .applyMfaPacked)) sc tr
           sr →
         tr = result.2.2 ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
@@ -163,7 +199,10 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     cases hst : t.stack with
     | nil => rfl
     | cons c cs => rw [hst] at frames; simp [FramesRel] at frames
-  refine ⟨step_tail_bif runtime code t row reads builtin rel.plain.1 stack, ?_⟩
+  have notApply : runtime.isApply m f vals.length = false := by
+    rw [mapM_length _ _ reads, List.length_map]
+    exact applyFree m f _ f0
+  refine ⟨step_tail_bif runtime code t row reads notApply builtin rel.plain.1 stack, ?_⟩
   obtain ⟨ops, k, moves, thunk, sym, cret, cmp, cold, kCold, kTail, a1, packed, cm, kRet, hops,
     hk, laid, movesOk, hcall, hthunk, hcmp, hcmp0, hcretGpr, hcret, hjcc, hcold, exitOps, htail,
     ha1, hpacked, hunpack, argLocs, laidCold, cmOk, hcmRet, exitCold, hret, hcc⟩ := ok.ops
@@ -189,18 +228,62 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
       (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
-  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
-  intro tr sr sat
-  obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
-      (osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun _ => 0)
-        (.applyMfa unpack exportOf)) sc tr sr from sat)
   -- The request the resolver runs.
   have arg1 : arch.arg sc.m 1 = packed := by
     have := words1 (.reg a1) trivial (by rw [hpacked]; simp)
     rw [hpacked] at this
     simpa [Arch.arg, ha1, srcWord] using this
+  have lenVals : vals.length = args.length := by
+    have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+    simpa using this.symm
+  -- The arguments in the `ctx` x registers represent the source's values (`THUNK-RETURN-ROWPRE`'s
+  -- `ApplyMfaPacked` site: the moves put each argument's location in its x register).
+  have argsRep : ArgsRepr (heapView arch prog sc)
+      ((List.range args.length).map (fun i => xWord abi sc i)) vals := by
+    have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
+    refine List.forall₂_iff_get.mpr ⟨by simp [lenVals], fun i h1 h2 => ?_⟩
+    simp only [List.length_map, List.length_range] at h1
+    simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range]
+    have ha : args[i]? = some args[i] := List.getElem?_eq_getElem h1
+    obtain ⟨hix, hterm, l, hl, hsrc⟩ := argLocs i args[i] ha
+    have readI : (operand fc.entry args[i]).read t.frame.regs = some vals[i] := by
+      have := (List.forall₂_iff_get.mp rel1).2 i (by simp; omega) h2
+      simpa using this
+    obtain ⟨ty, hty, lane⟩ := vals0 args[i] vals[i] l readI hl
+    obtain rfl : ty = .Term :=
+      Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from hterm))
+    have word : ctxWord abi sc (.xReg i) = vlocWord arch s l := by
+      have := words1 (.ctxw (BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
+        ⟨i, hix, by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := abiOk.small (.xReg i) hix; omega)]⟩
+        (by rw [hsrc]; exact ofVLoc_ne_none l)
+      rw [hsrc, srcWord_ofVLoc] at this
+      show m1.mem.read64 _ = _
+      rw [← this]
+      show _ = m1.mem.read64 (m1.regs arch.ctxReg + _)
+      rw [keep1 _ ctxP, rel.ctx.1]
+    rw [xWord_lt hix, word]
+    show FullRepr (heapView arch prog { s with m := m1 }) _ _
+    rw [view1]; exact lane
+  have arityLe : args.length ≤ abi.xRegs := by
+    rcases Nat.eq_zero_or_pos args.length with h0 | hpos
+    · omega
+    · have ha : args[args.length - 1]? = some args[args.length - 1] :=
+        List.getElem?_eq_getElem (by omega)
+      have := (argLocs _ _ ha).1
+      omega
+  have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
+    show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe.trans abi.xRegs_le, ?_⟩
+    rw [if_pos f0]
+    exact ⟨vals, argsRep⟩
+  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
+  intro tr sr sat
+  obtain ⟨cr, w₁, holds, hworld⟩ :=
+    osBody_collect (fun _ _ _ _ h => h)
+      (show ((unpack (arch.arg sc.m 1)).map (·.2.2)).getD 0 ≤ abi.xRegs by simpa [arg1, hunpack] using arityLe) (show RowSat arch abi prog runtime tbl.signals
+      (osBodyRow true true [.excClass, .excReason, .excTrace]
+        (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0)
+        (.applyMfa unpack exportOf) xWritesX0) sc tr sr from sat)
   obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
@@ -208,9 +291,6 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   rw [if_pos f0] at branch
   obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
-  have lenVals : vals.length = args.length := by
-    have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
-    simpa using this.symm
   have sameVals : mvals = vals := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
     apply List.ext_getElem?
@@ -238,7 +318,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         have := (List.forall₂_iff_get.mp argsRepr).1; simp at this; omega
       have mrepr := (List.forall₂_iff_get.mp argsRepr).2 i (by simp; omega) hmi
       simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at mrepr
-      rw [word] at mrepr
+      rw [xWord_lt hix, word] at mrepr
       have lane' : FullRepr (heapView arch prog sc) (vlocWord arch s l) vals[i] := by
         show FullRepr (heapView arch prog { s with m := m1 }) _ _
         rw [view1]; exact lane

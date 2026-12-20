@@ -29,6 +29,31 @@ SYMS = {
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
+# C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra, the word after the x registers (abi.rs
+# CTX_OFF_X_EXTRA = 0x68 + CTX_X_REG_COUNT * 8), and its buffer of CTX_X_EXTRA_COUNT words
+CTX_OFF_X_EXTRA = CTX_BYTES
+X_EXTRA_COUNT = 240
+
+def xextra_state(ctx):
+    """The x_extra pin and a digest of its 240-word buffer, with the Process's stack_lo (layout.py)."""
+    import hashlib
+    xe = rd64(ctx + CTX_OFF_X_EXTRA)
+    lo = rd64(ctx + LAYOUT["stack_lo"]) if LAYOUT is not None and "stack_lo" in LAYOUT else None
+    buf = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
+    return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
+# C25 (U-APPLY-MFA-XEXTRA): an ApplyMfaPacked call of packed arity past x15. RowSem.applyMfa
+# (MachEv.lean `applyMfa`) reads argument j through `xWord` (j >= xRegs: `x_extra[j - 16]`) and the
+# row roots `x_extra[0..arity-16)` (liveX = arity) and writes no buffer word (bufWrites false).
+# The probe keeps the 240 buffer words, the terms of x0..arity-1 and a fingerprint of each rooted
+# buffer word, at the call and at its return.
+def xx_state(ctx_addr, arity, ctx_hex):
+    xe = rd64(ctx_addr + CTX_OFF_X_EXTRA)
+    raw = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
+    words = list(struct.unpack("<%dQ" % X_EXTRA_COUNT, raw)) if raw is not None else None
+    n = max(0, min(arity, CTX_X_MAX_ARGS) - 16)
+    fps = None if words is None else [fingerprint(w) if (w & 3) in (1, 2) else None for w in words[:n]]
+    return {"arity": arity, "x_extra": xe, "words": words, "fp": fps,
+            "x": x_values(ctx_hex, min(arity, CTX_X_MAX_ARGS), ctx_addr)}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
@@ -50,7 +75,14 @@ def snap():
     r = {k: int(fr.read_register(k)) & MASK for k in REGS}
     ctx = rd(r["r15"], CTX_BYTES)
     stk = rd(r["rsp"], STACK_BYTES)
-    return {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    out = {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
+    # the process's pending exit at every runtime entry and return (check.py's exit clause)
+    if LAYOUT is not None and "pending_exit" in LAYOUT:
+        pb = rd(r["r15"] + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
+        out["pe"] = pb.hex() if pb else None
+        if "id" in LAYOUT:
+            out["pid"] = rd64(r["r15"] + LAYOUT["id"])
+    return out
 
 def where(pc):
     if pc not in symcache:
@@ -81,6 +113,7 @@ def rd64(a):
 def decode(w):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
+    word = term_reader()
     kinds, work, n, trunc = set(), [(w, False)], 0, False
     while work:
         w, nested = work.pop()
@@ -97,18 +130,18 @@ def decode(w):
             kinds.add(("header-word", nested)); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 trunc = True; continue
             kinds.add(("cons", nested)); work += [(hd, True), (tl, True)]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             trunc = True; continue
         k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
         if k == "tuple":
             kinds.add(("tuple", nested))
             for i in range(hw >> 6):
-                e = rd64(p + 8 + 8 * i)
+                e = word(p + 8 + 8 * i)
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
@@ -130,6 +163,18 @@ def decode(w):
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
+        elif k == "ref":
+            # FullRepr.ref: only the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
+            # (`heap.rs` `make_ref`); the one- and four-word layouts are "ref?"
+            kinds.add(("ref" if hw >> 6 == 2 else "ref?", nested))
+        elif k == "export":
+            # FullRepr.exportFun: header arity 3, atoms, arity small below 256
+            m, f, aw = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if m is None or f is None or aw is None:
+                trunc = True; continue
+            ok = (hw >> 6 == 3 and m & 0x3F == 0x0B and f & 0x3F == 0x0B and aw & 0xF == 0xF
+                  and aw >> 4 < 256)
+            kinds.add(("export" if ok else "export?", nested))
         elif k == "subbin":
             offw, orig = rd64(p + 16), rd64(p + 24)
             rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
@@ -158,6 +203,7 @@ def value(w):
     `Prim.eval .add` raises `badarith` on any non-number whatever it holds,
     `mixedArithmetic_none_of_nonNumber`), None when truncated or unreadable. Iterative (explicit
     work stack, DEC_LIMIT nodes)."""
+    word = term_reader()
     root = [None]
     work, n = [(w, root, 0)], 0
     while work:
@@ -181,14 +227,14 @@ def value(w):
             return None
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             node = ["cons", None, None]
             slot[i] = node
             work += [(tl, node, 2), (hd, node, 1)]
             continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         k = HDR.get(hw & 0x3F)
@@ -197,18 +243,22 @@ def value(w):
             es = [None] * ar
             slot[i] = ["tuple", es]
             for j in range(ar - 1, -1, -1):
-                e = rd64(p + 8 + 8 * j)
+                e = word(p + 8 + 8 * j)
                 if e is None:
                     return None
                 work.append((e, es, j))
         elif k == "bignum":
-            limbs = [rd64(p + 8 + 8 * j) for j in range(ar)]
-            if any(l is None for l in limbs):
-                return None
-            mag = sum(l << (64 * j) for j, l in enumerate(limbs))
+            raw = rd(p + 8, 8 * ar) if ar else b""
+            if raw is None:
+                # Preserve the word-wise result if the bulk read failed.
+                limbs = [word(p + 8 + 8 * j) for j in range(ar)]
+                if any(limb is None for limb in limbs):
+                    return None
+                raw = struct.pack("<%dQ" % ar, *limbs)
+            mag = int.from_bytes(raw, "little")
             slot[i] = ["int", -mag if hw & 0x3F == 0x0C else mag]
         elif k == "float":
-            b = rd64(p + 8)
+            b = word(p + 8)
             if b is None:
                 return None
             slot[i] = ["float", b]
@@ -228,7 +278,24 @@ COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAll
 # DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
 import hashlib
 
+def term_reader():
+    """Read nearby heap words together, only for one traversal while the inferior is stopped."""
+    pages = {}
+
+    def word(addr):
+        base = addr & ~4095
+        if base not in pages:
+            pages[base] = rd(base, 4096)
+        page = pages[base]
+        # A block may straddle an unreadable region even when the word is readable.
+        if page is None or addr - base > 4096 - 8:
+            return rd64(addr)
+        return struct.unpack_from("<Q", page, addr - base)[0]
+
+    return word
+
 def fingerprint(w):
+    word = term_reader()
     h, work, n, opaque = hashlib.sha256(), [w], 0, [False]
     while work:
         w = work.pop()
@@ -240,17 +307,17 @@ def fingerprint(w):
             h.update(b"I%x;" % w); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             h.update(b"C"); work += [tl, hd]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         sub, ar = hw & 0x3F, hw >> 6
         if sub == 0x00:
             h.update(b"T%d" % ar)
-            es = [rd64(p + 8 + 8 * i) for i in range(ar)]
+            es = [word(p + 8 + 8 * i) for i in range(ar)]
             if any(e is None for e in es):
                 return None
             work += reversed(es)
@@ -513,7 +580,12 @@ def arm_restore(eid, sp0, c, ctx, post_word):
 # is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
 # `[ptr, heap_top)` and its old block, by field name from the runtime's debug info (the probe
 # build carries it; without it nothing here is decided and C10 counts the roots undecided).
-# Whether a collection ran during a call: `beamrt::gc::collect` hits counted around it.
+# Whether a collection ran during a call: `beamrt::gc::collect_inner` hits counted around it. Every
+# collection of a process runs `collect_inner` (gc.rs: `collect`'s two calls and its own retry are
+# its only callers) and it always evacuates the young block (a minor or a major pass); the entries
+# around it (`collect_at_call`, `collect_wanted_at_call`, `collect_at_suspend`, `collect`) may
+# return without collecting (`mapped_stack` false, `gc_wanted` false, a trap / dirty / NIF call
+# deferring it with `defer_gc`), so a hit there is no collection.
 gc_hits = {}
 
 class GcCount(gdb.Breakpoint):
@@ -597,7 +669,10 @@ def fun_cell(w):
         return {"kind": "unreadable"}
     sub = hw & 0x3F
     if sub == 0x1C:
-        return {"kind": "export"}
+        # HDR_EXPORT (`term.rs:17`, `heap.rs` `make_export`): header arity 3, the module atom, the
+        # function atom, the arity as a small (FullRepr.exportFun)
+        return {"kind": "export", "cell": p, "header_arity": hw >> 6, "m": rd64(p + 8),
+                "f": rd64(p + 16), "arity_word": rd64(p + 24)}
     if sub != 0x14:
         return {"kind": HDR.get(sub, "header?%#x" % sub)}
     ar = hw >> 6
@@ -638,9 +713,23 @@ def fun_regions(ctx):
             out["stack"] = [lo, hi]
     return out
 
-def x_values(ctx_hex, n):
+# `ctx.x_extra` (CTX_OFF_X_EXTRA above, the word after the x registers, outside the CTX_BYTES
+# snapshot): the x registers from 16 on, as `Process::x` reads them (process.rs:1132-1140;
+# MachEv `xWord` / `xExtraWord`); null until a process first needs them (`beamrt_ensure_x_extra`).
+# The pin is read from the live ctx (it is never written again once set, XExtraSep).
+CTX_X_MAX_ARGS = 256
+
+def x_values(ctx_hex, n, ctx_addr=None):
     ctx = bytes.fromhex(ctx_hex)
-    return [value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) if i < 16 else None for i in range(n)]
+    extra = (rd64(ctx_addr + CTX_OFF_X_EXTRA) or 0) if n > 16 and ctx_addr is not None else 0
+    def x(i):
+        if i < 16:
+            return value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0])
+        if not extra:
+            return None
+        w = rd64(extra + 8 * (i - 16))
+        return None if w is None else value(w)
+    return [x(i) for i in range(n)]
 
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
@@ -660,6 +749,13 @@ class Ret(gdb.Breakpoint):
             # a process has at most one Spec call in flight, so its ctx alone pairs it
             if r15 == s["regs"]["r15"] and (rsp == s["regs"]["rsp"] or sym in SPEC_ROWS):
                 del lst[i]
+                if pre.get("c5") and s["ctx"]:
+                    ctx = bytes.fromhex(s["ctx"])
+                    s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                                   "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                               for f in pre["c5"]}
+                    s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
+                    s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 if pre.get("c21r"):
                     s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]])} for c in pre["c21r"]]
                 if pre.get("c21") or pre.get("c21r"):
@@ -693,10 +789,10 @@ class Ret(gdb.Breakpoint):
                     if sym == "rt.ApplyFun" and fi.get("fun", {}).get("kind") == "fun":
                         nx += max(fi["fun"]["header_arity"] - 1, 0)
                     s["fun_out"] = {"rax": s["regs"]["rax"], "rax_sym": where(s["regs"]["rax"]) if s["regs"]["rax"] else None,
-                                    "x": x_values(s["ctx"], min(nx, 16)),
+                                    "x": x_values(s["ctx"], min(nx, CTX_X_MAX_ARGS), s["regs"]["r15"]),
                                     "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
-                                    "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
+                                    "heap_top": s["regs"]["r13"],
                                     "gc": gc_hits.get(s["regs"]["r15"], 0),
                                     "regions": fun_regions(s["regs"]["r15"])}
                     if sym == "rt.MakeFun":
@@ -706,6 +802,13 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
+                s["xextra"] = xextra_state(s["regs"]["r15"])
+                if pre.get("xx") and s["ctx"]:
+                    s["xx"] = xx_state(s["regs"]["r15"], pre["xx"]["arity"], s["ctx"])
+                if sym == "rt.GcAlloc" and s["ctx"]:
+                    s["gc_room"] = {"words": pre["regs"]["rsi"], "heap_top": s["regs"]["r13"],
+                                    "heap_limit": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]}
                 # C20 (R-RT-SEPARATED, U-RT-SEPARATED): the process's allocations at every return
                 s["regions"] = fun_regions(s["regs"]["r15"])
                 if s["ctx"]:
@@ -805,17 +908,34 @@ class Entry(gdb.Breakpoint):
                 s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
             elif s["ctx"]:
                 s["args"] = args_of(s["ctx"])
+            if self.callee == "thunk.applyMfaPacked" and s["ctx"]:
+                ar = (s["regs"]["rsi"] >> 32) & 0xFFFF
+                if ar > 16:
+                    s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"])
         if self.callee in FUN_ROWS and s["ctx"]:
             a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
             n = a3 if self.callee == "rt.MakeFun" else a2
-            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, 16)),
-                           "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
+            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS), s["regs"]["r15"]),
+                           # the heap top is the heap register (r13, `arch.heapReg`) at the call and at
+                           # the return, as the row reads it: ctx.heapTop is only what the last runtime
+                           # call stored back, so compiled-code allocations since then would read as the
+                           # row's own
+                           "n": n, "heap_top": s["regs"]["r13"],
                            "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
         purge_restores(rsp, s["regs"]["r15"])
+        s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:
+            # C5 relocated: the ctx exception fields a collection may move, compared as terms
+            if s["ctx"]:
+                ctx = bytes.fromhex(s["ctx"])
+                s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                               "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                           for f in ("excReason", "excTrace")}
+                s["c5_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
             slots = stack_slot_roots(ra, lambda o: rd64(sp0 + o), 8)
             if slots:
@@ -963,14 +1083,14 @@ _entries = [Entry(name) for name in SYMS]
 _missing = [b.location for b in _entries if b.pending or not b.locations]
 if _missing:
     ERR.write("probe: entry symbols not found: %s\n" % ", ".join(_missing)); ERR.flush()
-# `beamrt::gc::collect` must be found: without it no collection is ever seen and C10's stale-root
-# rule never fires (a probe error, run.sh exits 2); the other entries only add hits
+# `beamrt::gc::collect_inner` must be found: without it no collection is ever seen and C10's
+# stale-root rule never fires (a probe error, run.sh exits 2)
 try:
-    _bp = GcCount("beamrt::gc::collect", internal=True)
+    _bp = GcCount("beamrt::gc::collect_inner", internal=True)
     if _bp.pending or not _bp.locations:
-        ERR.write("C10: beamrt::gc::collect not found (breakpoint pending)\n"); ERR.flush()
+        ERR.write("C10: beamrt::gc::collect_inner not found (breakpoint pending)\n"); ERR.flush()
 except Exception as e:
-    ERR.write("C10: no breakpoint on beamrt::gc::collect (%s)\n" % e); ERR.flush()
+    ERR.write("C10: no breakpoint on beamrt::gc::collect_inner (%s)\n" % e); ERR.flush()
 SIGNAL_FUNS = []
 try:
     # by linkage name from the symbol table (the probed program has no debug info)
@@ -1012,11 +1132,6 @@ for _sb in ("beamrt_t2_suspend", "beamrt_ctx_switch_out"):
         SpecBlock(_sb, internal=True)
     except Exception as e:
         ERR.write("C15: no breakpoint on %s (%s)\n" % (_sb, e)); ERR.flush()
-for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
-    try:
-        GcCount(_gc, internal=True)
-    except Exception:
-        pass
 while True:
     try:
         gdb.execute("continue")

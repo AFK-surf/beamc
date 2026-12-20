@@ -576,8 +576,8 @@ def proc0 : Proc Unit where
   off _ := none
   bins _ := none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   pendingExit := none
@@ -697,6 +697,7 @@ theorem init0 :
 /-- **The hop for `module_info/0`**: with B3's three premises and the source's safety, `f0_hop` gives the simulation from the boot state `s0`. -/
 theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0)
     (safe : SafeFrom (FullSsa.step runtime code0)
       (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 [])) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
@@ -705,7 +706,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
+  f0_hop (hopOk0 hv functional notNonValue) applyFree exportsFree (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
 
 
 /-! ## The source is safe from its entry -/
@@ -771,7 +772,7 @@ theorem safe0 (runtime : Runtime Unit) :
       some [v] := by
     simp [t3, operand, FullSsa.Operand.read, FullMachine.State.withRegs, FullMachine.State.advance,
       FullMachine.State.atPc, RegFile.write]
-  obtain ⟨trc, -, h3⟩ := step_tail_bif runtime code0 t3 r7' reads rfl
+  obtain ⟨trc, -, h3⟩ := step_tail_bif runtime code0 t3 r7' reads (by simp [Runtime.isApply]) rfl
     (by show t2.frame.handlers = []; rw [hh2]; show t1.frame.handlers = []; rw [hh1]; rfl)
     (by show t2.stack = []; rw [hs2]; show t1.stack = []; rw [hs1]; rfl)
   obtain ⟨last, fin, hd⟩ : ∃ last fin, FullSsa.step runtime code0 t3 = .done last fin := by
@@ -800,20 +801,22 @@ theorem safe0 (runtime : Runtime Unit) :
 
 /-- **The hop for `module_info/0`, safety discharged**: only B3's three premises remain. -/
 theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
+  f0_hop_module_info0 hv functional notNonValue runtime applyFree exportsFree (safe0 runtime)
 
 
 /-- **Row 22 for `module_info/0`**: the hop's related states each step, end, or are at a
 permitted middle terminal (`f0_hop_live` with `traces0` and `frameEnterTotal_x86`). -/
 theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
@@ -826,7 +829,7 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ¬ MidStop Arch.x86 abi0 prog0 (tbl0 Unit) m →
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
-  f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
+  f0_hop_live (hopOk0 hv functional notNonValue) applyFree exportsFree traces0 (frameEnterTotal_x86 frameFits0)
     init0.1 init0.2.2 init0.2.1 (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness

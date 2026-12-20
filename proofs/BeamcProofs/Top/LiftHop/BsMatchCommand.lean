@@ -408,7 +408,7 @@ theorem integer_parts {state next : FnLift} {input : LiftInput} {commands : Slic
     (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
     ∃ (flags sizeFlag : U32) (size dst : ssa.ValId) (afterRead afterExc afterPrim : FnLift) (exc : Option ssa.BlockId),
       FnLift.bs_flags state input flagsArg idx = ok (.Ok flags) ∧
-      FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag ∧
+      FnLift.bs_default_size_flag state input sizeArg none idx = ok (.Ok sizeFlag) ∧
       FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
       FnLift.exc_edge afterRead input idx = ok (.Ok exc, afterExc) ∧
       FnLift.prim1 afterExc (.BsGet .Integer (UScalar.cast .U32 u) (flags ||| sizeFlag)) (twoValues ctx size)
@@ -430,6 +430,13 @@ theorem integer_parts {state next : FnLift} {input : LiftInput} {commands : Slic
   obtain ⟨_, eq, spelled⟩ := deref_small (s := "integer") (by decide +kernel)
   rw [atom_name_atom named, eq, bind_ok, kind_integer spelled, bind_ok] at run
   simp only [commandAction, runGet] at run
+  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
+  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨sizeFlag, sizeState, sizeStep, run⟩ := lift_continue_success run
+  simp only [checkedStep] at sizeStep
+  obtain ⟨sizeStatus, sizeFlagRun, sizeDone⟩ := (bind_eq_ok _ _ _).mp sizeStep
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective sizeDone)
   obtain ⟨flagsArg, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨flagsSlot, flagsSlotVal, flagsRead⟩ := offset_read flagsRun
   have flagsSlotEq : flagsSlot.val = k.val + 2 := by rw [flagsSlotVal]; rfl
@@ -439,10 +446,6 @@ theorem integer_parts {state next : FnLift} {input : LiftInput} {commands : Slic
   simp only [checkedStep] at flagsStep
   obtain ⟨flagsStatus, flagsRun, flagsDone⟩ := (bind_eq_ok _ _ _).mp flagsStep
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective flagsDone)
-  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
-  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
-  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [bind_ok] at run
   obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
   obtain ⟨unitArg, unitRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -485,7 +488,7 @@ theorem binary_parts {state next : FnLift} {input : LiftInput} {commands : Slice
     (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
     ∃ (flags sizeFlag : U32) (size dst : ssa.ValId) (afterRead afterExc afterPrim : FnLift) (exc : Option ssa.BlockId),
       FnLift.bs_flags state input flagsArg idx = ok (.Ok flags) ∧
-      FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag ∧
+      FnLift.bs_default_size_flag state input sizeArg none idx = ok (.Ok sizeFlag) ∧
       FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
       FnLift.exc_edge afterRead input idx = ok (.Ok exc, afterExc) ∧
       FnLift.prim1 afterExc (.BsGet .Binary (UScalar.cast .U32 u) (flags ||| sizeFlag)) (twoValues ctx size)
@@ -507,6 +510,13 @@ theorem binary_parts {state next : FnLift} {input : LiftInput} {commands : Slice
   obtain ⟨_, eq, spelled⟩ := deref_small (s := "binary") (by decide +kernel)
   rw [atom_name_atom named, eq, bind_ok, kind_binary spelled, bind_ok] at run
   simp only [commandAction, runGet] at run
+  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
+  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨sizeFlag, sizeState, sizeStep, run⟩ := lift_continue_success run
+  simp only [checkedStep] at sizeStep
+  obtain ⟨sizeStatus, sizeFlagRun, sizeDone⟩ := (bind_eq_ok _ _ _).mp sizeStep
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective sizeDone)
   obtain ⟨flagsArg, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨flagsSlot, flagsSlotVal, flagsRead⟩ := offset_read flagsRun
   have flagsSlotEq : flagsSlot.val = k.val + 2 := by rw [flagsSlotVal]; rfl
@@ -516,10 +526,6 @@ theorem binary_parts {state next : FnLift} {input : LiftInput} {commands : Slice
   simp only [checkedStep] at flagsStep
   obtain ⟨flagsStatus, flagsRun, flagsDone⟩ := (bind_eq_ok _ _ _).mp flagsStep
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective flagsDone)
-  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
-  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
-  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [bind_ok] at run
   obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
   obtain ⟨unitArg, unitRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -559,7 +565,7 @@ theorem skip_parts {state next : FnLift} {input : LiftInput} {commands : Slice b
     ∃ (size : ssa.ValId) (afterRead afterExc : FnLift) (exc : Option ssa.BlockId) (sizeFlag : U32),
       FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
       FnLift.exc_edge afterRead input idx = ok (.Ok exc, afterExc) ∧
-      FnLift.bs_default_size_flag afterExc input sizeArg = ok sizeFlag ∧
+      FnLift.bs_default_size_flag state input sizeArg none idx = ok (.Ok sizeFlag) ∧
       FnLift.prim0 afterExc (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) exc = ok next ∧
       k'.val = k.val + 2 := by
   rw [run_command_eq] at run
@@ -581,10 +587,13 @@ theorem skip_parts {state next : FnLift} {input : LiftInput} {commands : Slice b
   obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have sizeSlotEq : sizeSlot.val = k.val + 1 := by rw [usize_add_val sizeSlotRun]; rfl
   rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨sizeFlag, sizeState, sizeStep, run⟩ := lift_continue_success run
+  simp only [checkedStep] at sizeStep
+  obtain ⟨sizeStatus, sizeFlagRun, sizeDone⟩ := (bind_eq_ok _ _ _).mp sizeStep
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective sizeDone)
+  rw [bind_ok] at run
   obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
   obtain ⟨exc, afterExc, excRun, run⟩ := lift_continue_success run
-  rw [bind_ok] at run
-  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨after, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold advanceCommand at run
   obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run

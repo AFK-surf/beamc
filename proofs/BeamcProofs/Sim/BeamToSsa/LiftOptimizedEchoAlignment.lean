@@ -5,6 +5,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftEchoFixtureEmission
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Sim.BeamToSsa.LiftResumable
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
 
@@ -159,7 +160,7 @@ theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgram)
     rw [last]
     exact .done (.refl _) rfl ret rfl
 
-def echoLink : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
+def echoLink : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 
 theorem echoRawProjection (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (module : plan.prog.modules.val = [fixture])
@@ -192,7 +193,9 @@ theorem echoRawProjection (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (by simp [map]) (by simp [map])
   rw [named] at exports fetched
   refine ⟨raw, ids, projected, ?_, ?_⟩
-  · rw [exports]
+  · rw [exports, (LiftSourceShadow.bifShadowed_false (link := echoLink) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f") (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel)
+      (by decide +kernel))]
     with_unfolding_all rfl
   · exact ⟨(fetched 2).trans (by with_unfolding_all rfl), (fetched 3).trans (by with_unfolding_all rfl)⟩
 

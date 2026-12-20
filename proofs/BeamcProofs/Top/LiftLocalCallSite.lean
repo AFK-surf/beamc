@@ -107,7 +107,8 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
     rw [hmax] at total
     omega
   -- the source operation
-  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode]) lowered
+  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode])
+    (by simp [LiftAdmit.dataOpcodes, opcode]) lowered
   obtain rfl : is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
     cases is with
     | nil => simp at image
@@ -122,7 +123,10 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
   -- the X bank
   have wideX := wide runtime core real lifted folded s.frame t.frame setting site
   have xRun := x_args_of_collected (input := site.lifted.input) (index := site.bytecode) run.collected
-  have xBelow := xArgs runtime core real lifted folded s.frame t.frame site n run.args setting allowed xRun byte
+  have xBelow := xArgs runtime core real lifted folded s.frame t.frame site n run.args ins stop _ setting allowed
+    found stopAt within (ImplicitX.implicit_x_first (n := n) (.inl opcode16) (by simp [operands]))
+    (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+    (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte
   let cursor : DirectCallCursor folded lifted (s := s) (t := t) site :=
     { external := linkExternal real.link
       funIndex := real.funTable

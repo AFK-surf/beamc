@@ -24,6 +24,8 @@ import BeamcProofs.Sim.F0.HopAt
 
 namespace BeamcProofs.Top.F0
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -33,6 +35,8 @@ open BeamcProofs.Top
 open RunData
 
 namespace LiftHopAt
+
+variable {dataAddr : String → Option (BitVec 64)}
 
 open LinksWitness (f0Input f0_inputLinks)
 open LinkAny (f0InputAt f0_inputLinks_at)
@@ -70,8 +74,9 @@ end LiftHopAt
 
 /-- **`liftHop` of `f0_end_to_end`**, with the type of that parameter. -/
 theorem f0_liftHop_param_at {World : Type} {obj : Image}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
+    (notApply : model.runtime.isApply 25 34 1 = false ∧ model.runtime.isApply 25 34 2 = false)
     (f0RunSource : SourceFacts.F0RunSource model.link)
     (linkedStart : ExportedCall → Process World → State World)
     (entries : ∀ call process native, model.boot obj call process native →
@@ -96,6 +101,6 @@ theorem f0_liftHop_param_at {World : Type} {obj : Image}
   have builtins := LiftHopAt.builtin_at (L := model.link) linkBuiltins
   exact fun _ => LiftHop.f0_liftHop_on (LinkAny.f0InputAt model.link) (LiftHopAt.rows_at model.link)
     builtins.1 builtins.2 (f0RunSource plan raw names prepared projected) model.runtime
-    call process start (LiftHop.terms_of_entry entry) boot
+    notApply.1 notApply.2 call process start (LiftHop.terms_of_entry entry) boot
 
 end BeamcProofs.Top.F0

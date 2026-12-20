@@ -1,6 +1,10 @@
 import Batteries.Tactic.OpenPrivate
-import BeamcProofs.Top.LiftHop.BsMatchSites
+import BeamcProofs.Top.LiftHop.BsMatchTry
+import BeamcProofs.Top.ExcEdgeLanding
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
+import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Top.LiftAtomSite
+import BeamcProofs.Sim.BeamToSsa.LiftCaughtAtHead
 
 /-!
 G4-bsmatch: the pieces of the reference lowering of one `bs_match` command, read back
@@ -202,7 +206,7 @@ theorem prim1_kept {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Ve
 
 /-- `prim0` changes only the rows. -/
 theorem prim0_frame {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    (run : FnLift.prim0 state op args none = ok after) : after = { state with blocks := after.blocks } := by
+    {fail : Option ssa.BlockId} (run : FnLift.prim0 state op args fail = ok after) : after = { state with blocks := after.blocks } := by
   unfold FnLift.prim0 at run
   simp only [ssa.lift.effect_primitive, bind_ok] at run
   exact (LiftLiteral.emit_fields run).1
@@ -259,21 +263,127 @@ theorem MatchPiecePlacement.command_kept {core : ssa.SsaProgram} [ProgOf core] {
   rw [piece.site.lifted.types]
   exact piece.site.lifted.fits.1
 
-/-- The lifter's size flag is `0` or `BS_FLAG_DEFAULT_SIZE` (bit 8). -/
-theorem size_flag_cases {state : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {a : beam.BeamArg} {sf : U32}
-    (run : FnLift.bs_default_size_flag state input a = ok sf) : sf.val = 0 ∨ sf.val = 256 := by
+/-- A result primitive and its write only grow the emission. -/
+theorem prim1_write_grows {state afterPrim next : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {ty : ssa.ValType} {fail : Option ssa.BlockId} {dst : ssa.ValId} {input : BeamcCore.Lift.ssa.lift.LiftInput}
+    {dstArg : beam.BeamArg} {index : Usize}
+    (primRun : FnLift.prim1 state op args ty fail = ok (dst, afterPrim))
+    (writeRun : FnLift.write afterPrim input dstArg dst index = ok (.Ok (), next)) :
+    LiftEmissionGrowth.Grows state next :=
+  LiftEmissionGrowth.grows_of_keeps fun _ held => by
+    obtain ⟨named, kept, _⟩ := LiftEmissionGrowth.Worker.prim1 _ _ _ _ _ held _ primRun
+    exact (LiftEmissionGrowth.Worker.write _ _ _ _ _ kept named _ writeRun).1
+
+/-- An effect primitive only grows the emission. -/
+theorem prim0_grows {state next : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {fail : Option ssa.BlockId} (run : FnLift.prim0 state op args fail = ok next) :
+    LiftEmissionGrowth.Grows state next :=
+  LiftEmissionGrowth.grows_of_keeps fun _ held => (LiftEmissionGrowth.Worker.prim0 _ _ _ _ held _ run).1
+
+/-- The piece's state grew from the instruction start's: the context read, then the earlier
+commands. -/
+theorem MatchPiecePlacement.grows {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (piece : MatchPiecePlacement core s t) : LiftEmissionGrowth.Grows piece.site.state piece.state :=
+  (read_grows piece.contextRead).trans piece.emitted.grows
+
+/-- An operand read keeps the label table. -/
+theorem read_labels {state st : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {arg : beam.BeamArg}
+    {index : Usize} {v : ssa.ValId} (run : FnLift.read state input arg index = ok (.Ok v, st)) :
+    st.label_block = state.label_block := by
+  have b := LiftBoundsFields.Worker.read _ _ _ _ _ run
+  simp only [LiftBoundsFields.effectTable, Prod.mk.injEq] at b
+  exact b.2.2.1
+
+/-- With the lifter's handler stack nonempty and nothing caught, the source frame has a handler. -/
+theorem MatchPiecePlacement.source_handler {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (piece : MatchPiecePlacement core s t) (nonempty : piece.state.hstack.val ≠ []) (uncaught : s.caught = none) :
+    ∃ (handler : Handler) (outer : List Handler), s.handlers = handler :: outer := by
+  have rows := piece.handlers.1
+  cases hs : s.handlers with
+  | nil =>
+    exfalso
+    rw [hs, uncaught] at rows
+    simp at rows
+    exact nonempty rows
+  | cons handler outer => exact ⟨handler, outer, rfl⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **`EdgeLandsFrom` at a piece** (`exc_edge_landing_at`): for a lifter state `st` that grew from the
+piece's, keeps its handler stack, label table and cursor, and whose `exc_edge` state grows into the
+command's final state, the edge's row fits, and once reached is retained and named by a handler of
+the kind of the source's innermost handler. The function end is `FramePlacement.fi_end`. -/
+theorem MatchPiecePlacement.edge_lands_from {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [ProgOf core] {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded) (codeFits : F0CodeFits real)
+    {s t : Frame} (piece : MatchPiecePlacement core s t)
+    {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop)
+    {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
+    (uncaught : s.caught = none)
+    {k' : Usize} {next : FnLift}
+    (commandRun : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
+      piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
+    {st : FnLift} (grownSt : LiftEmissionGrowth.Grows piece.state st)
+    (stStack : st.hstack = piece.state.hstack) (stLabels : st.label_block = piece.state.label_block)
+    (stCur : st.cur = some piece.current)
+    (toNext : ∀ {st' : FnLift} {raw : ssa.BlockId},
+      FnLift.exc_edge st piece.site.lifted.input piece.site.bytecode = ok (.Ok (some raw), st') →
+      LiftEmissionGrowth.Grows st' next) :
+    piece.EdgeLandsFrom st handler := by
+  intro st' raw excRun
+  obtain ⟨k'', next', after, r, k, commandRun', rest, _, dispatch⟩ := piece.next_command stopAt within
+  rw [commandRun] at commandRun'
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective commandRun')
+  obtain ⟨index, _, emission⟩ :=
+    piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+  have grown : LiftEmissionGrowth.Grows st' after := (toNext excRun).trans rest.grows
+  have rowsFit := piece.site.lifted.rows
+  have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
+  have toEmitted := (grown.rows.trans (piece.site.lifted.emitsIn_retained emission)).length_le
+  have stToExc := exc_edge_rows excRun
+  obtain ⟨typesNext, _, small⟩ := piece.command_kept stopAt within commandRun
+  have typesLe := ((toNext excRun).types.trans typesNext).length_le
+  refine ⟨by omega, by omega, fun reached => ?_⟩
+  have tables := piece.tables
+  have agree : FrameHandlersAgree piece.site.context piece.site.state s t := by
+    have h := piece.handlers
+    unfold FrameHandlersAgree at h ⊢
+    rw [← tables.2.2.2.2.2]
+    exact h
+  have currentIn : piece.current.val < st.blocks.val.length := by
+    have := (List.getElem?_eq_some_iff.mp piece.prefixAt).1
+    have := grownSt.rows.length_le
+    omega
+  obtain ⟨dense, target, rank, found, kind, rAt⟩ :=
+    exc_edge_landing_at setting codeFits piece.site excRun (piece.grows.trans grownSt)
+      (stStack.trans tables.2.2.2.2.2) (stLabels.trans tables.1) stCur currentIn grown emission reached agree
+      active uncaught
+  refine ⟨rAt, fun dense' rank' => ⟨target, ?_, kind⟩⟩
+  have same : dense' = dense := UScalar.eq_of_val_eq (by rw [rank', rank])
+  rw [same]
+  exact found
+
+/-- A `bs_match` size flag is `0` (#1039): `bs_match` sizes are words, so the lifter gives no
+default size there (`default = none`); a literal `all` / `undefined` is a compile error, not a
+flag. -/
+theorem size_flag_none {state : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {a : beam.BeamArg}
+    {idx : Usize} {sf : U32}
+    (run : FnLift.bs_default_size_flag state input a none idx = ok (.Ok sf)) : sf = 0#u32 := by
   unfold FnLift.bs_default_size_flag at run
   obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
   split at run
-  · obtain rfl := (Result.ok_injective run).symm
-    right; first | rfl | with_unfolding_all rfl | simp [ssa.BS_FLAG_DEFAULT_SIZE]
   · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    dsimp only at run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
     split at run
-    · obtain rfl := (Result.ok_injective run).symm
-      right; first | rfl | with_unfolding_all rfl | simp [ssa.BS_FLAG_DEFAULT_SIZE]
-    · obtain rfl := (Result.ok_injective run).symm
-      left; rfl
+    · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+      split at run
+      · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+        cases Result.ok_injective run
+      · exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm
+  · exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm
 
 /-- Or-ing the size flag keeps the low flag bits. -/
 theorem or_size_low {w sf : U32} (size : sf.val = 0 ∨ sf.val = 256) {k : Nat} (low : k < 8) :
@@ -292,7 +402,7 @@ theorem integer_flags_agree {state : FnLift} {input : BeamcCore.Lift.ssa.lift.Li
     {at' : Usize} {flagsArg sizeArg : beam.BeamArg} {endian : Endian} {signed : Bool} {flags sizeFlag : U32}
     (literal : ∀ i, flagsArg ≠ .LiteralRef i) (decoded : bitsFlags ctx flagsArg = some (endian, signed))
     (flagsRun : FnLift.bs_flags state input flagsArg at' = ok (.Ok flags))
-    (sizeRun : FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag) :
+    (sizeRun : FnLift.bs_default_size_flag state input sizeArg none at' = ok (.Ok sizeFlag)) :
     CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed := by
   have word : ∃ w : U32, FnLift.bs_flags state input flagsArg at' = ok (.Ok w) ∧
       CoreToFullSsa.flagEndian w = endian ∧ w.val.testBit 2 = signed := by
@@ -303,7 +413,7 @@ theorem integer_flags_agree {state : FnLift} {input : BeamcCore.Lift.ssa.lift.Li
     | _ => simp [bitsFlags] at decoded
   obtain ⟨w, run, endianW, signedW⟩ := word
   cases Result.ok_injective (run.symm.trans flagsRun)
-  have size := size_flag_cases sizeRun
+  have size : sizeFlag.val = 0 ∨ sizeFlag.val = 256 := .inl (by rw [size_flag_none sizeRun]; rfl)
   rw [LiftBinaryEvalAgree.flagEndian_eq] at endianW ⊢
   rw [or_size_low size (by omega : 1 < 8), or_size_low size (by omega : 4 < 8),
     or_size_low size (by omega : 2 < 8)]
@@ -483,16 +593,10 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       (∃ i, flagsArg = .LiteralRef i) →
       bitsFlags piece.site.context flagsArg = some (endian, signed) →
       FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
-    (inTry : piece.state.hstack.val ≠ [] → ∀ (i : U32) (nm : String),
-      piece.commands.val[piece.cursor.val]? = some (.Atom i) →
-      piece.site.lifted.input.m.atoms.val[i.val]? = some nm →
-      (nm = "integer" ∨ nm = "binary" ∨ nm = "skip" ∨ nm = "get_tail") →
-      ∀ tr s', LiftGuard.sourceStep runtime folded s = .next tr s' →
-        ∃ raw t', ObservedSteps core runtime folded program s t tr raw s' t' ∧
-          LocalSpan folded (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-          SpanWidth none (LiftSsaExt.step runtime program) t raw t')
+    (codeFits : F0CodeFits real)
+    (uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none)
     (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
     (processes : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     ∀ tr s', LiftGuard.sourceStep runtime folded s = .next tr s' →
@@ -576,7 +680,65 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
     obtain ⟨rfl, tail, rfl⟩ := args
     by_cases empty : piece.state.hstack.val = []
     swap
-    · exact inTry empty i _ tagAt named (by simp) tr s' step
+    · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
+      have sizeAt : piece.commands.val[piece.cursor.val + 1]? = some size := by simpa using at_ 1
+      obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
+      obtain ⟨context, x, contextAt, sizeValue, rfl⟩ := read_snapshot_two read
+      rcases outcome with ⟨results, p, left, regs, eval, written⟩ | ⟨exc, p, left, eval⟩
+      · obtain rfl := writes_none written
+        have inRange := sizes size (.inl sizeAt)
+        obtain ⟨_, afterRead, afterExc, exc', _, readRun, excRun, _, primRun, _⟩ := skip_parts tagAt named sizeAt commandRun
+        obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
+          (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
+        have lands : piece.EdgeLands size handler := by
+          intro v' st' readRun'
+          rw [readRun] at readRun'
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
+          exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
+            (fun excRun' => by
+              rw [excRun] at excRun'
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
+              exact prim0_grows primRun)
+        obtain ⟨blocksFit, _, _⟩ := lands readRun excRun
+        obtain ⟨_, litsExc, typesExc, _⟩ := LiftExcEdge.exc_edge_frame excRun blocksFit
+        have nextEq := prim0_frame primRun
+        have kept : ∀ {v' : ssa.ValId} {st' : FnLift},
+            FnLift.read piece.state piece.site.lifted.input size piece.site.bytecode = ok (.Ok v', st') →
+            st'.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st'.val_types.val.length < 2 ^ 32 ∧
+            ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty →
+              piece.site.fn.val_types.val[id.val]? = some ty :=
+          kept_of_next (piece.command_kept stopAt within commandRun) readRun
+          ⟨typesExc, litsExc⟩ ⟨(congrArg FnLift.val_types nextEq).symm, (congrArg FnLift.new_lits nextEq).symm⟩
+        exact piece.skip_caught_step projected unique fits stopAt within empty tagAt named sizeAt decoded sizeValue
+          contextAt inRange linked kept lands sourceAt eval processes saved
+          (by rcases last with h | h
+              · exact .inl h
+              · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
+      · have inRange := sizes size (.inl sizeAt)
+        obtain ⟨_, afterRead, afterExc, exc', _, readRun, excRun, _, primRun, _⟩ := skip_parts tagAt named sizeAt commandRun
+        obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
+          (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
+        have lands : piece.EdgeLands size handler := by
+          intro v' st' readRun'
+          rw [readRun] at readRun'
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
+          exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
+            (fun excRun' => by
+              rw [excRun] at excRun'
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
+              exact prim0_grows primRun)
+        obtain ⟨blocksFit, _, _⟩ := lands readRun excRun
+        obtain ⟨_, litsExc, typesExc, _⟩ := LiftExcEdge.exc_edge_frame excRun blocksFit
+        have nextEq := prim0_frame primRun
+        obtain ⟨litsKept, _, typesKept⟩ := kept_of_next (piece.command_kept stopAt within commandRun) readRun
+          ⟨typesExc, litsExc⟩ ⟨(congrArg FnLift.val_types nextEq).symm, (congrArg FnLift.new_lits nextEq).symm⟩ readRun
+        exact piece.read_skip_fail_caught projected unique fits readRun excRun primRun
+          (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked litsKept typesKept
+          sourceActive lands sourceAt eval processes saved tr s' step
     have sizeAt : piece.commands.val[piece.cursor.val + 1]? = some size := by simpa using at_ 1
     obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
     obtain ⟨context, x, contextAt, sizeValue, rfl⟩ := read_snapshot_two read
@@ -617,7 +779,31 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
     obtain ⟨rfl, a, b, tail, rfl⟩ := args
     by_cases empty : piece.state.hstack.val = []
     swap
-    · exact inTry empty i _ tagAt named (by simp) tr s' step
+    · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
+      have dstAt : piece.commands.val[piece.cursor.val + 3]? = some dst := by simpa using at_ 3
+      obtain ⟨_, _, _, _, excRunT, primRunT, writeRunT, _⟩ := LiftLiteral.tail_parts tagAt named dstAt commandRun
+      have landsTail : piece.EdgeLandsFrom piece.state handler :=
+        piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
+          (LiftEmissionGrowth.Grows.refl _) rfl rfl piece.active
+          (fun excRun' => by
+            rw [excRunT] at excRun'
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
+            exact prim1_write_grows primRunT writeRunT)
+      obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
+      obtain ⟨context, contextAt, rfl⟩ := read_snapshot_one read
+      rcases outcome with ⟨results, p, left, regs, eval, written⟩ | ⟨exc, p, left, eval⟩
+      · obtain ⟨value, rfl⟩ := writes_one written
+        obtain ⟨r, dstIs, slotIs, dstRange, aliasFree⟩ := dstPlaced dst d (.inl dstAt) dstOk
+        have notSnapshot : d ≠ 2048 := by
+          have := operand_register_below (dstIs ▸ dstOk)
+          omega
+        exact piece.tail_caught_step projected unique fits stopAt within empty tagAt named dstAt landsTail
+          sourceAt contextAt eval processes saved dstIs slotIs dstRange aliasFree notSnapshot
+          (by rcases last with h | h
+              · exact .inl h
+              · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
+      · exact piece.tail_fail_caught projected unique fits stopAt within empty tagAt named dstAt sourceActive
+          landsTail sourceAt contextAt eval processes saved tr s' step
     have dstAt : piece.commands.val[piece.cursor.val + 3]? = some dst := by simpa using at_ 3
     obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
     obtain ⟨context, contextAt, rfl⟩ := read_snapshot_one read
@@ -654,7 +840,61 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       subst nmEq
       by_cases empty : piece.state.hstack.val = []
       swap
-      · exact inTry empty i _ tagAt named (by simp) tr s' step
+      · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
+        obtain ⟨_, _, _, _, afterRead, afterExc, afterPrim, exc', _, _, readRun, excRun, primRun, writeRun, _,
+          unitFits⟩ := binary_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
+        obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
+          (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
+        have lands : piece.EdgeLands sizeArg handler := by
+          intro v' st' readRun'
+          rw [readRun] at readRun'
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
+          exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
+            (fun excRun' => by
+              rw [excRun] at excRun'
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
+              exact prim1_write_grows primRun writeRun)
+        obtain ⟨blocksFit, _, _⟩ := lands readRun excRun
+        obtain ⟨_, litsExc, typesExc, _⟩ := LiftExcEdge.exc_edge_frame excRun blocksFit
+        have castEq : (UScalar.cast .U32 u).val = u.val := by
+          rw [UScalar.cast_val_eq]
+          exact Nat.mod_eq_of_lt (by simpa using unitFits)
+        have kept : ∀ {v' : ssa.ValId} {st' : FnLift},
+            FnLift.read piece.state piece.site.lifted.input sizeArg piece.site.bytecode = ok (.Ok v', st') →
+            st'.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st'.val_types.val.length < 2 ^ 32 ∧
+            ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty →
+              piece.site.fn.val_types.val[id.val]? = some ty :=
+          kept_of_next (piece.command_kept stopAt within commandRun) readRun
+            ⟨typesExc.trans (prim1_kept primRun).1, (prim1_kept primRun).2.trans litsExc⟩
+          (write_kept writeRun)
+        obtain ⟨src, d, decoded, dstOk, loweredEq⟩ := Frontend.bsMatchPiece_binary lowerRun
+        have sourceAt := fetched
+        rw [image, loweredEq] at sourceAt
+        simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+          LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords] at sourceAt
+        obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
+        obtain ⟨context, x, contextAt, sizeValue, rfl⟩ := read_snapshot_two read
+        rcases outcome with ⟨results, p, left, regs, eval, written⟩ | ⟨exc, p, left, eval⟩
+        · obtain ⟨value, rfl⟩ := writes_one written
+          obtain ⟨r, dstIs, slotIs, dstRange, aliasFree⟩ := dstPlaced dst d (.inr dstAt) dstOk
+          have notSnapshot : d ≠ 2048 := by
+            have := operand_register_below (dstIs ▸ dstOk)
+            omega
+          rw [← castEq] at sourceAt eval
+          exact piece.binary_caught_step projected unique fits stopAt within empty tagAt (by simpa using named) flagsAt
+            sizeAt unitAt dstAt decoded sizeValue contextAt inRange linked kept lands sourceAt eval processes saved dstIs slotIs
+            dstRange aliasFree notSnapshot
+            (by rcases last with h | h
+                · exact .inl h
+                · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
+        · rw [← castEq] at sourceAt eval
+          obtain ⟨litsKept, _, typesKept⟩ := kept readRun
+          exact piece.read_prim_fail_caught projected unique fits
+            (fun _ _ _ _ _ caught lowered => get_binary_caught_lowered caught lowered) readRun excRun primRun writeRun
+            (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked litsKept typesKept
+            sourceActive lands sourceAt eval processes saved tr s' step
       obtain ⟨_, _, _, _, afterRead, afterExc, afterPrim, exc', _, _, readRun, excRun, primRun, writeRun, _,
         unitFits⟩ := binary_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
       obtain ⟨rfl, rfl⟩ := LiftLiteral.exc_edge_none
@@ -698,7 +938,75 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       subst nmEq
       by_cases empty : piece.state.hstack.val = []
       swap
-      · exact inTry empty i _ tagAt named (by simp) tr s' step
+      · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
+        obtain ⟨flagsW, sizeFlagW, _, _, afterRead, afterExc, afterPrim, exc', flagsRunW, sizeFlagRunW, readRun, excRun,
+          primRun, writeRun, _, unitFits⟩ := integer_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
+        obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
+          (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
+        have lands : piece.EdgeLands sizeArg handler := by
+          intro v' st' readRun'
+          rw [readRun] at readRun'
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
+          exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
+            (fun excRun' => by
+              rw [excRun] at excRun'
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
+              exact prim1_write_grows primRun writeRun)
+        obtain ⟨blocksFit, _, _⟩ := lands readRun excRun
+        obtain ⟨_, litsExc, typesExc, _⟩ := LiftExcEdge.exc_edge_frame excRun blocksFit
+        have castEq : (UScalar.cast .U32 u).val = u.val := by
+          rw [UScalar.cast_val_eq]
+          exact Nat.mod_eq_of_lt (by simpa using unitFits)
+        have kept : ∀ {v' : ssa.ValId} {st' : FnLift},
+            FnLift.read piece.state piece.site.lifted.input sizeArg piece.site.bytecode = ok (.Ok v', st') →
+            st'.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st'.val_types.val.length < 2 ^ 32 ∧
+            ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty →
+              piece.site.fn.val_types.val[id.val]? = some ty :=
+          kept_of_next (piece.command_kept stopAt within commandRun) readRun
+            ⟨typesExc.trans (prim1_kept primRun).1, (prim1_kept primRun).2.trans litsExc⟩
+          (write_kept writeRun)
+        obtain ⟨endian, signed, src, d, flagsOk, decoded, dstOk, loweredEq⟩ := Frontend.bsMatchPiece_integer lowerRun
+        have sourceAt := fetched
+        rw [image, loweredEq] at sourceAt
+        simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+          LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords] at sourceAt
+        obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
+        obtain ⟨context, x, contextAt, sizeValue, rfl⟩ := read_snapshot_two read
+        rcases outcome with ⟨results, p, left, regs, eval, written⟩ | ⟨exc, p, left, eval⟩
+        · obtain ⟨value, rfl⟩ := writes_one written
+          obtain ⟨r, dstIs, slotIs, dstRange, aliasFree⟩ := dstPlaced dst d (.inr dstAt) dstOk
+          have notSnapshot : d ≠ 2048 := by
+            have := operand_register_below (dstIs ▸ dstOk)
+            omega
+          exact piece.integer_caught_step projected unique fits stopAt within empty tagAt (by simpa using named) flagsAt
+            sizeAt unitAt dstAt decoded sizeValue contextAt inRange linked kept lands
+            (fun flags sizeFlag flagsRun sizeFlagRun => by
+              have both : CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧
+                  (flags ||| sizeFlag).val.testBit 2 = signed := by
+                by_cases literal : ∃ i, flagsArg = .LiteralRef i
+                · exact literalFlags flagsArg sizeArg endian signed flags sizeFlag literal flagsOk flagsRun sizeFlagRun
+                · exact integer_flags_agree (fun i h => literal ⟨i, h⟩) flagsOk flagsRun sizeFlagRun
+              obtain ⟨endianEq, signedEq⟩ := both
+              rw [castEq, endianEq, signedEq]
+              exact ⟨sourceAt, eval⟩)
+            processes saved dstIs slotIs dstRange aliasFree notSnapshot
+            (by rcases last with h | h
+                · exact .inl h
+                · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
+        · have both : CoreToFullSsa.flagEndian (flagsW ||| sizeFlagW) = endian ∧
+              (flagsW ||| sizeFlagW).val.testBit 2 = signed := by
+            by_cases literal : ∃ i, flagsArg = .LiteralRef i
+            · exact literalFlags flagsArg sizeArg endian signed flagsW sizeFlagW literal flagsOk flagsRunW sizeFlagRunW
+            · exact integer_flags_agree (fun i h => literal ⟨i, h⟩) flagsOk flagsRunW sizeFlagRunW
+          obtain ⟨endianEq, signedEq⟩ := both
+          rw [← castEq, ← endianEq, ← signedEq] at sourceAt eval
+          obtain ⟨litsKept, _, typesKept⟩ := kept readRun
+          exact piece.read_prim_fail_caught projected unique fits
+            (fun _ _ _ _ _ caught lowered => get_integer_caught_lowered caught lowered) readRun excRun primRun writeRun
+            (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked litsKept typesKept
+            sourceActive lands sourceAt eval processes saved tr s' step
       obtain ⟨flagsW, sizeFlagW, _, _, afterRead, afterExc, afterPrim, exc', flagsRunW, sizeFlagRunW, readRun, excRun,
         primRun, writeRun, _, unitFits⟩ := integer_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
       obtain ⟨rfl, rfl⟩ := LiftLiteral.exc_edge_none
@@ -861,15 +1169,150 @@ theorem MatchPiecePlacement.inside (piecesDecode : PlacementPieces) (insideAll :
     ⟨piece.targetStart, t.stack, t.process⟩ instruction setting piece.site fetched
     (by rw [moveEq]; simp [instrFamily, primFamily])
 
+open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
+  MatchCommand.equal lowerMatchCommand from BeamcProofs.Frontend.DecodeInstructions in
+/-- Every `bs_match` command lowers to a primitive (`FullBeam.Instr.exec`). -/
+theorem bsMatchPiece_exec {ctx : Frontend.Context} {fail : Option Nat} {c : Frontend.BsMatchCommand}
+    {lowered : FullBeam.Instr} (run : Frontend.bsMatchPiece ctx fail c = some lowered) :
+    ∃ op args dsts fail', lowered = .exec op args dsts fail' := by
+  unfold Frontend.bsMatchPiece at run
+  cases c <;> simp only [lowerMatchCommand, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at run
+  all_goals first
+    | (obtain rfl := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+    | (obtain ⟨_, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl⟩)
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of a primitive is a primitive or a missing closure: neither a lowered label
+(`jump`) nor a handler landing (`try_case` / `catch_end`). -/
+theorem image_exec_not_head {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point} {op : Prim}
+    {args : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.exec op args dsts fail)) instruction) :
+    (∀ pc, instruction ≠ .reference (.jump pc)) ∧
+      ∀ slot, instruction ≠ .reference (.tryCase slot) ∧ instruction ≠ .reference (.catchEnd slot) := by
+  have resolved : ∃ op', LiftSourceNames.resolveRecords real.records (.reference (.exec op args dsts fail)) =
+      .reference (.exec op' args dsts fail) := by
+    unfold LiftSourceNames.resolveRecords
+    split
+    · rename_i same
+      simp only [LiftGuard.SourceInstruction.reference.injEq, FullBeam.Instr.exec.injEq] at same
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+      exact ⟨_, rfl⟩
+    · exact ⟨op, rfl⟩
+  obtain ⟨op', resolvedEq⟩ := resolved
+  have shape : (∃ op'', instruction = .reference (.exec op'' args dsts fail)) ∨
+      instruction = .missingClosure := by
+    rw [image, resolvedEq]
+    simp only [LiftSourceNames.canonicalInstruction]
+    cases canonicalEq : LiftSourceNames.canonicalPrimitive real.names op' with
+    | none => exact .inr (by simp [LiftIndirect.foldInstruction])
+    | some mapped => exact .inl ⟨mapped, by simp [LiftIndirect.foldInstruction]⟩
+  refine ⟨fun pc same => ?_, fun slot => ⟨fun same => ?_, fun same => ?_⟩⟩ <;>
+    rcases shape with ⟨_, rfl⟩ | rfl <;> cases same
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **Nothing is caught at a `bs_match` piece** of a state that keeps `CAUGHT-AT-HEAD`
+(`LiftCaughtAtHead.CaughtInv`): the folded source there is the image of a lowered command, a
+primitive (`LiftCaughtAtHead.uncaught_of_fetch`). Discharges the `uncaught` premise of `command_step`
+in `continuing`. -/
+theorem MatchPiecePlacement.uncaught_of_inv (piecesDecode : PlacementPieces)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded)
+    {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
+    (caughtInv : LiftCaughtAtHead.CaughtInv folded s) : s.frame.caught = none := by
+  obtain ⟨_, _, _, lowered, instruction, _, _, lowerRun, fetched, image⟩ :=
+    piece.source_command piecesDecode setting
+  obtain ⟨op, args, dsts, fail', rfl⟩ := bsMatchPiece_exec lowerRun
+  obtain ⟨notJump, notLanding⟩ := image_exec_not_head image
+  exact LiftCaughtAtHead.uncaught_of_fetch caughtInv fetched notJump notLanding
+
+open BeamcProofs.Top.LiftHopGeneric in
+open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
+/-- **A literal flag list at a `bs_match` piece** (`BSM-LITERAL-FLAGS`): an `integer` command whose
+flags are a literal list (`LiteralRef`) gets the source decoder's byte order and signedness. The
+lifter's `bs_flags` reads the list from its pool, which holds the plan's prepared literals and is a
+prefix of the program's pool (`LinkedLift.pool`), with the atom names the linkage names, so
+`LiftBinaryFlags.bs_flags_literal` applies; the size flag leaves both bits (`size_flag_none`). -/
+theorem MatchPiecePlacement.literal_flags
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded)
+    {s t : Frame} (piece : MatchPiecePlacement core s t)
+    (literals : ∀ (i : Nat) (id : U32) (v : FullVal), piece.site.lifted.input.mc.lit_map.val[i]? = some id →
+      piece.site.context.literals[i]? = some (some v) →
+      (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v) :
+    ∀ (flagsArg sizeArg : beam.BeamArg) (endian : Endian) (signed : Bool) (flags sizeFlag : U32),
+      (∃ i, flagsArg = .LiteralRef i) →
+      bitsFlags piece.site.context flagsArg = some (endian, signed) →
+      FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode =
+        ok (.Ok sizeFlag) →
+      CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed := by
+  rintro flagsArg sizeArg endian signed flags sizeFlag ⟨i, rfl⟩ decoded flagsRun sizeRun
+  obtain ⟨plan, prepared, atoms, begun, inCore⟩ := piece.site.lifted.pool _ setting.prog
+  have samePlan : plan = real.plan := by
+    have h := prepared.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan
+  obtain ⟨plan', info, prepared', -, -, atCtx, -⟩ := piece.site.lifted.origin _ setting.prog
+  have samePlan' : plan' = real.plan := by
+    have h := prepared'.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan'
+  obtain ⟨j, -, ctxOf⟩ := piece.site.contextOrigin _ setting.prog
+  obtain ⟨contextLink, -⟩ := BeamcProofs.Top.LiftAtomSite.moduleContext_fields ctxOf
+  obtain ⟨planT, preparedT, _, _, atomTable, _⟩ := LiftProgram.lift_program_tables real.lifts
+  have samePlanT : planT = real.plan := by
+    rw [real.prepares] at preparedT
+    have e := Result.ok_injective preparedT
+    injection e with e
+    exact e.symm
+  subst samePlanT
+  have names : piece.site.context.link.names = piece.site.lifted.input.atoms.val := by
+    rw [contextLink, atoms, BeamcProofs.Ssa.deref_val]
+    show real.link.names = _
+    rw [real.linkNames, atomTable]
+  have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load real.beam false =
+      ok (.Ok real.plan) := by
+    have h := real.prepares
+    unfold BeamcCore.Lift.ssa.program.lift_prepare at h
+    exact h
+  have rootInside : ∀ root, FnLift.lit_root piece.state piece.site.lifted.input i = ok root →
+      root.val < piece.site.lifted.input.lits.val.length := fun root run =>
+    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) run)
+      begun.length_le
+  obtain ⟨endianW, signedW⟩ := LiftBinaryFlags.bs_flags_literal names
+    (fun _ _ found => LiftLiteralArena.prefix_getElem? inCore found) rootInside
+    (fun id v mapped resolved => literals i.val id v mapped resolved) decoded flagsRun
+  have size : sizeFlag.val = 0 ∨ sizeFlag.val = 256 := .inl (by rw [size_flag_none sizeRun]; rfl)
+  rw [LiftBinaryEvalAgree.flagEndian_eq] at endianW ⊢
+  rw [or_size_low size (by omega : 1 < 8), or_size_low size (by omega : 4 < 8),
+    or_size_low size (by omega : 2 < 8)]
+  exact ⟨endianW, signedW⟩
+
 open BeamcProofs.Top.LiftHopGeneric BeamcProofs.Top.LiftReadPrefix in
 open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
   MatchCommand.equal from BeamcProofs.Frontend.DecodeInstructions in
 open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
 /-- **A `bs_match` piece is a continuing site** (`ContinuingSite.piece`). The shared G4 inputs give
 the placement facts (`PlacementPieces`, `InBlockWidth`, `PlacementInsideAll`, `UniqueIds`, `PlacementFits`,
-`PlacementImmediates`, `RegistersBelow`, `PlacementEntered`, `F0CodeFits`); the remaining premises are
-`M1-X-NARROW`, plain destination registers, literal flag lists, and a failed read (with or without
-an enclosing handler). -/
+`PlacementImmediates`, `RegistersBelow`, `PlacementEntered`, `F0CodeFits`), and the register window of
+the placed module (`registersNarrow`, from the certified build's `check_narrow` by
+`NarrowRegisters.placedRegisters_of_narrow`) gives the plain destination registers
+(`NarrowRegisters.bsMatchUntyped_of_registers`, `BSM-DST-PLAIN`). The premise is the register clause
+only, not `check_narrow` itself, whose opcode allow list refuses 182 today and would make this theorem
+vacuous. A literal flag list is read through the program's literal link (`literal_flags`,
+`BSM-LITERAL-FLAGS`). The remaining premises are `M1-X-NARROW`, the state invariant
+`CAUGHT-AT-HEAD` (`caughtInv`, which every state of a source run keeps,
+`LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`). A caught
+`get_tail` needs no premise on the projection: its row has a handler edge, and a reference program
+has none (`LiftSsaExt.reference_no_handler`, F-B #1632), so the program is the extended one. -/
 theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
     (immediates : BeamcProofs.Top.LiftHopGeneric.PlacementImmediates)
@@ -880,34 +1323,34 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     (setting : Setting runtime core real program folded) (codeFits : BeamcProofs.Top.LiftHopGeneric.F0CodeFits real)
     {s t : State World} (agree : StatesAgree core program s t) (piece : MatchPiecePlacement core s.frame t.frame)
     (xNarrow : piece.site.state.lay.nx.val ≤ 1024)
-    (dstPlain : ∀ (dstArg : beam.BeamArg) (r : U32) (isY : Bool) (ty : U32),
-      (piece.commands.val[piece.cursor.val + 3]? = some dstArg ∨
-        piece.commands.val[piece.cursor.val + 5]? = some dstArg) → dstArg ≠ .TypedReg r isY ty)
-    (literalFlags : ∀ (flagsArg sizeArg : beam.BeamArg) (endian : Endian) (signed : Bool) (flags sizeFlag : U32),
-      (∃ i, flagsArg = .LiteralRef i) →
-      bitsFlags piece.site.context flagsArg = some (endian, signed) →
-      FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
-      CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
-    (inTry : piece.state.hstack.val ≠ [] → ∀ (i : U32) (nm : String),
-      piece.commands.val[piece.cursor.val]? = some (.Atom i) →
-      piece.site.lifted.input.m.atoms.val[i.val]? = some nm →
-      (nm = "integer" ∨ nm = "binary" ∨ nm = "skip" ∨ nm = "get_tail") →
-      ∀ tr s', LiftGuard.sourceStep runtime folded s = .next tr s' →
-        ∃ raw t', ObservedSteps core runtime folded program s t tr raw s' t' ∧
-          LocalSpan folded (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-          SpanWidth none (LiftSsaExt.step runtime program) t raw t')
+    (registersNarrow : ∀ ins ∈ piece.site.lifted.input.m.code.val, BeamcProofs.Top.NarrowRegisters.RegistersNarrow ins)
+    (caughtInv : LiftCaughtAtHead.CaughtInv folded s)
     :
     ContinuingSite runtime folded program core s t none := by
+  have uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none :=
+    fun _ => piece.uncaught_of_inv piecesDecode setting caughtInv
   obtain ⟨stop, stopAt, within⟩ := piece.inside piecesDecode insideAll setting
+  have dstPlain : ∀ (dstArg : beam.BeamArg) (r : U32) (isY : Bool) (ty : U32),
+      (piece.commands.val[piece.cursor.val + 3]? = some dstArg ∨
+        piece.commands.val[piece.cursor.val + 5]? = some dstArg) → dstArg ≠ .TypedReg r isY ty := by
+    intro dstArg r isY ty at_
+    obtain ⟨items, argIs, itemsIs⟩ := list_of_items piece.commandList
+      (List.ne_nil_of_length_pos (by have := piece.pending; omega))
+    have mem : dstArg ∈ items.val := by
+      rw [← itemsIs]
+      exact at_.elim List.mem_of_getElem? List.mem_of_getElem?
+    exact BeamcProofs.Top.NarrowRegisters.bsMatchUntyped_of_registers registersNarrow
+      piece.instruction (List.mem_of_getElem? piece.fetched) piece.opcode items
+      (by simp [piece.arguments, argIs]) dstArg mem r isY ty
   have linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted :=
     ⟨(immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
         ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).1,
       (immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
         ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).2, piece.site.lifted.pushed⟩
+  have literalFlags := piece.literal_flags setting linked.literals
   exact .piece (.matchPiece piece) (piece.command_step piecesDecode setting (uniqueIds core real)
     (placementFits runtime core real program folded _ _ setting piece.site) stopAt within
     (piece.fail_lands setting codeFits enteredAll stopAt within) (piece.last_pc inBlock setting) linked
-    registersAll xNarrow dstPlain literalFlags inTry agree.saved agree.process)
+    registersAll xNarrow dstPlain literalFlags codeFits uncaught agree.saved agree.process)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

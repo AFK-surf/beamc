@@ -134,11 +134,20 @@ private def funArity : FunRef → Option Nat
   | .local _ _ arity | .exported _ _ arity => some arity
   | .legacy _ => none
 
-/-- `none` marks an operand outside the instruction's domain. Raw `.bool`, `.i64`
-and `.f64` values are outside it: a `Term` register holds booleans as atoms
-(S-BOOLREP, `FullVal.TermShape`), and once the wf rule that a `TypeTest` operand is
-a `Term` and K2's `RegsTyped` are in, such an operand is unreachable. A match
-context and a raw stacktrace are not terms either. -/
+/-- `TypeTest.check` on an operand that is not a term: `none` for the tests whose instruction reads
+the operand unchecked (`nativeRecord`, `recordAccessible`, `testArity`), `false` for the others. -/
+def TypeTest.nonTermAnswer : TypeTest → Option Bool
+  | .nativeRecord .. | .recordAccessible _ | .testArity _ => none
+  | _ => some false
+
+/-- `none` marks an operand outside the instruction's domain (`nativeRecord` /
+`recordAccessible` / `testArity` on any other value, a term of the wrong kind or not a term:
+the instruction reads the operand without a check). An operand that is not a term
+(`typeTestOperand`: a raw `.bool`, `.i64` or `.f64`, a match context, a raw stacktrace) answers
+`false` for every other test, as LiftGuard `TypeGuard.test` does: a `Term` register holds booleans as
+atoms (S-BOOLREP, `FullVal.TermShape`), and no runtime answer holds such a value, so the
+choice changes no run the theorems cover; it was stuck before (SAFEFROM-ORACLE-STUCK and the
+source half of TYPETEST-OPERAND, lead's ruling 12-17). -/
 def TypeTest.check : TypeTest → List FullVal → Option Bool
   | .functionArity, [value, arity] =>
     if value.typeTestOperand && arity.typeTestOperand then
@@ -148,9 +157,9 @@ def TypeTest.check : TypeTest → List FullVal → Option Bool
         | .int a => a == (n : Int)
         | _ => false
       | _ => some false
-    else none
+    else some false
   | test, [value] =>
-    if !value.typeTestOperand then none else
+    if !value.typeTestOperand then test.nonTermAnswer else
     match test, value with
     | .integer, .int _ => some true
     | .float, .floatBits _ => some true

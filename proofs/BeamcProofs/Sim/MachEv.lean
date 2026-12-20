@@ -31,7 +31,10 @@ Definitions only: no theorems, no `sorry`.
 import BeamcProofs.Sim.MachToIsa
 import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Sim.MailboxW
 import BeamcProofs.Spec.F0Builtins
+import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.FullMachine
 
 open Aeneas Aeneas.Std
 
@@ -96,6 +99,8 @@ structure Arch where
   ctxReg : Nat
   /-- The pinned heap-top register (`r13` / `x26`). -/
   heapReg : Nat
+  /-- The pinned reductions register (`r14` / `x27`, `abi.rs` `REDS_REG`). -/
+  redsReg : Nat
   /-- The runtime-call argument registers. -/
   cArgs : List Nat
   /-- The x-entry stub's scratch register (`R10` / `S0`). -/
@@ -126,6 +131,7 @@ def Arch.x86 : Arch where
   raReg := none
   ctxReg := 15
   heapReg := 13
+  redsReg := 14
   cArgs := [7, 6, 2, 1, 8, 9]
   xScratch := 10
   xScratch2 := 11
@@ -152,6 +158,7 @@ def Arch.a64 : Arch where
   raReg := some 30
   ctxReg := 28
   heapReg := 26
+  redsReg := 27
   cArgs := [0, 1, 2, 3, 4, 5, 6, 7]
   xScratch := 17
   xScratch2 := 15
@@ -207,6 +214,10 @@ structure Prog where
   /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
   table is the existing link premise `LinkAgrees`, not a new trusted item. -/
   atomName : Nat → String
+  /-- The length of the linked atom table (`atomName` is total and answers `""` past it). Ids from
+  `atomCount` on are the runtime's own atoms (`atom.rs` `dynamic.first_id = program.names.len()`),
+  whose names the linked table does not know (`RowSem.termCmp`). The default `0` claims no atom. -/
+  atomCount : Nat := 0
   /-- The number of BEAM parameters of each function (`PhysMachFunction.nparams`): how many
   `ctx` x registers its x-entry stub loads (`XEntryPost`, MACHEV-XENTRY-ARGS). -/
   nparams : Nat → Nat
@@ -214,9 +225,35 @@ structure Prog where
   x-entry; the lift's `funIndexOf`): the identity `beamrt_make_fun` gives its closures. `none`
   (the default, no closure) leaves `RowSem.makeFun` / `applyFun` with no behaviour. -/
   funIndexAt : Nat → Option Nat := fun _ => none
+  /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
+  function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
+  is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
+  have no entry (no edge). The default (no table) is the certified build's (#1348: it selects no
+  jump tables). -/
+  denseTables : Nat → Std.U32 → Option (List Std.U32) := fun _ _ => none
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
+
+/-- The targets of the dense table dispatched at op `pc` of `f`: `pc` follows the table's
+dispatch label (`switch_opt::jump_table` emits `Label(dispatch); TailJmpInd r`). -/
+def Prog.denseAt (p : Prog) (f : Nat) : Nat → Option (List Std.U32)
+  | 0 => none
+  | pc + 1 =>
+    match p.opAt f pc with
+    | some (.Label d) => p.denseTables f d
+    | _ => none
+
+/-- A program with no dense table dispatches none. -/
+theorem Prog.denseAt_none_of {p : Prog} (h : ∀ f d, p.denseTables f d = none) (f pc : Nat) :
+    p.denseAt f pc = none := by
+  cases pc with
+  | zero => rfl
+  | succ pc =>
+    simp only [Prog.denseAt]
+    split
+    · exact h _ _
+    · rfl
 
 /-- The CSRs saved by function `f`'s frame. -/
 def Prog.saved (p : Prog) (arch : Arch) (f : Nat) : List Nat :=
@@ -302,9 +339,9 @@ structure Proc (W : Type) where
   bins : Nat → Option (List UInt8)
   /-- The raw stack trace of the pending exception (`raw_trace`). -/
   excTrace : List (BitVec 64)
-  /-- The mailbox: message words in arrival order and the receive cursor. -/
-  mailbox : List (BitVec 64)
-  cursor : Nat
+  /-- The mailbox (`MsgQueue`): `Spec.Mailbox` over message words (F2, `Sim/MailboxW.lean`): the
+  messages in arrival order with their lanes, the lane cursors, the peeked message, the markers. -/
+  mbox : MailboxW
   /-- The process dictionary (key and value words). -/
   dict : List (BitVec 64 × BitVec 64)
   /-- Link and monitor peer terms and `p.roots`. (The overflow x registers `x_extra` are machine
@@ -315,6 +352,11 @@ structure Proc (W : Type) where
   /-- `live_x`: how many x registers are roots. -/
   liveX : Nat
   world : W
+  /-- Ghost: the process's id, the recipient of its `evRecv` events (F2). -/
+  pid : EntityId
+
+/-- The message words the process holds (GC roots), in arrival order. -/
+abbrev Proc.mailbox {W : Type} (p : Proc W) : List (BitVec 64) := p.mbox.words
 
 structure State (W : Type) where
   m : MState
@@ -532,8 +574,8 @@ buffer `[stackLo - 8 · xExtraCap, stackLo)` is apart from the young generation,
 the heap outside the young generation (`proc.off`, else the constant area) and the binaries
 (R-RT-SEPARATED, its bottom 1920 bytes, which `Separated` starts above). Not an
 antecedent of THUNK-RETURN: `RowSat`'s buffer clauses carry it (or its placement half
-`XExtraPlaced`) as their own guard, which is enough while no row writes or roots the buffer
-(`abiTable_noBuffer`, `XEXTRA-GUARD-SCOPE`); taken at boot (`Init`) and kept by every row (`RowSat`)
+`XExtraPlaced`) as their own guard, and so do its heap clauses for a row that writes or roots the
+buffer (`AbiRow.TouchesBuf`; `ApplyFun` only, `abiTable_noBuffer_except`); taken at boot (`Init`) and kept by every row (`RowSat`)
 and every non-runtime edge (the pointer word is not writable, `StepWritesKeep`). -/
 def XExtraSep (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   let lo := (ctxWord abi s .xExtra).toNat
@@ -574,17 +616,34 @@ def OffInMem (prog : Prog) (s : State W) : Prop :=
 
 /-- **The heap outside the young generation is separated** from the young generation
 `[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word, and does
-not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). Taken at boot by `Init`
-and kept by every runtime row through `RowSat` (README `R-RT-SEPARATED`): a collection moves and
-grows `off`, so only the runtime contract gives it. -/
+not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). A word of `proc.off`
+also lies apart from every word of the constant area (`prog.literals`): the loader's literal
+areas and the runtime's heap blocks are different allocations, so a word the runtime moves or
+grows `off` into never shadows a literal word (`OffSeparated.offLitsApart`; B3's
+`LIT-AREA-VISIBLE` reads it). Taken at boot by `Init` and kept by every runtime row through
+`RowSat` (README `R-RT-SEPARATED`): a collection moves and grows `off`, so only the runtime
+contract gives it. -/
 def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   ∀ a, ((s.proc.off a).orElse fun _ => prog.literals a).isSome →
     a + 8 ≤ 2 ^ 64 ∧
     (a + 8 ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
     (a + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
-    ∀ f, CtxReal abi f →
+    (∀ f, CtxReal abi f →
       a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
-        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a) ∧
+    ((s.proc.off a).isSome → ∀ b, (prog.literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a)
+
+/-- **`proc.off` lies apart from the constant area** (README `R-RT-SEPARATED`): every word of
+`proc.off` and every word of `prog.literals` are disjoint. -/
+theorem OffSeparated.offLitsApart {abi : Abi} {prog : Prog} {s : State W}
+    (h : OffSeparated abi prog s) :
+    ∀ a, (s.proc.off a).isSome → ∀ b, (prog.literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a := by
+  intro a ha
+  have hs : ((s.proc.off a).orElse fun _ => prog.literals a).isSome := by
+    cases e : s.proc.off a with
+    | none => rw [e] at ha; exact absurd ha (by simp)
+    | some x => simp
+  exact (h a hs).2.2.2.2 ha
 
 /-- A byte range `[a, a + len)` does not wrap and lies apart from the young generation
 `[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word. -/
@@ -612,6 +671,13 @@ through `RowSat` (README `R-RT-SEPARATED`): the runtime allocates them (Rust hea
 def BinsSeparated (abi : Abi) (s : State W) : Prop :=
   ∀ rc bs, s.proc.bins rc = some bs → RangeApart abi s rc 40 ∧
     ∀ d, Memory.words s.m.mem (rc + 32) = some d → RangeApart abi s d.toNat bs.length
+
+/-- The word `beamrt_bif_cmp` returns for an order (`cmp_impl`, `exports.rs:1181-1186`:
+`Ordering as i64 as u64`): −1, 0 or 1. -/
+def termCmpCanon : Ordering → BitVec 64
+  | .lt => BitVec.allOnes 64
+  | .eq => 0#64
+  | .gt => 1#64
 
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
@@ -714,6 +780,26 @@ def WordsKeep (h h' : HeapView) (ws ws' : List (BitVec 64)) : Prop :=
   ws.length ≤ ws'.length ∧ ∀ (i : Nat) w v, ws[i]? = some w → FullRepr h w v →
     ∃ w', ws'[i]? = some w' ∧ FullRepr h' w' v
 
+/-- **The collection moves words by one function** (META-RT, P3 12-15, `RELOC-FN`): a word-level
+relocation `g` gives every machine root's new word from its old one, and fixes every word with an
+immediate primary tag (`w &&& 3 = 3`). beamrt's copying collector evacuates a root slot by the
+object its word points to (`gc.rs:1104-1165` `evacuate` / `evacuate_non_immed_impl`): an
+immediate is left as it is (`:1105`, `:1127`), an object is copied once and its old header
+replaced by the forwarding word (`:1145-1148` cons, `:1160-1163` boxed), which every later root
+pointing at it reads (`:1139-1141`, `:1155-1158`); every root kind (registers,
+`ctx` x registers, tagged StackMap slots, saved CSR slots) goes through the same `evacuate`. So two
+such roots holding the same word hold the same word after.
+The claim is made only for a root whose word is an immediate or represents a value in the old
+view. A `RawHeapPtr` StackMap root holds an untagged pointer (primary tag `00`, which no `FullRepr`
+word has), re-tagged, evacuated and untagged (`gc.rs:2203-2210`); `evacuate` would leave the same
+bits alone (`:1127-1129`), and `machRoots` does not carry the root kind (`G-GC-ROOTKIND`). -/
+def RelocFn (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
+    (written : CtxField → Bool := fun _ => false) : Prop :=
+  ∃ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+    ∀ l ∈ machRoots arch abi prog s k liveX written,
+      (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView arch prog s) (s.read l) v) →
+        s'.read l = g (s.read l)
+
 /-- **The one notion of a collection** (`Relocated`): every root that represented a value before
 represents the same value after, at the same machine location or the same process-part position.
 Immediates represent the same value in every view, so an unchanged word is a special case. -/
@@ -771,15 +857,48 @@ inductive RowSem where
   /-- `CallRt ApplyFun` (R-RT-ApplyFun, `beamrt_apply_fun(ctx, Fun, Arity)`, `exports.rs`
   `resolve_fun_impl` / `resolve_local_fun`): a local closure of that arity returns its x-entry
   with its captures loaded into `x_regs[Arity..]` and the arguments kept; a wrong arity is
-  `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
-  (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
-  | applyFun
+  `badarity`, a non-closure `badfun` (return `0`, exception pending). An export fun
+  (`HDR_EXPORT`, `FullRepr.exportFun`) of another arity is `badarity`; of that arity it is its
+  `M:F/A` resolved as `ApplyMfa` resolves it (`resolveMfa`). On x86-64 and AArch64 the thunk itself
+  reads the cell's three words and tail-jumps to `beamrt_apply_mfa_thunk` (`asm_ctx.rs:3516-3576`,
+  `:3635-3651`): the fast MFA cache (an x-entry, or `bif_fast::apply_cached_bif`), else
+  `resolve_mfa_impl` (`collect_at_call`, `exports.rs:1558-1584`) and `resolve_call`'s MFA loop;
+  `resolve_call`'s own `CallTarget::Fun` export branch (`:1607-1619`) is reached only by a cell of
+  another arity or a malformed one. `exportOf` is `applyMfa`'s. No event (`evFunCall` erased). -/
+  | applyFun (exportOf : Nat → Nat → Nat → Option (BitVec 64))
   /-- `CallRt GcAlloc` (R-RT-GcAlloc, `beamrt_gc_alloc(ctx, words)`): returns with room for `words`
   (argument 1) words above the heap top, `heap_top + 8 · words ≤ heap_limit`; the heap top is the
   pinned register (OSBODY writes `heap_top` back and reloads it). No event: the source side's
   `evGcSafepoint` is erased (`eraseRuntimeEvents`). Its fail-stop ends have no edge. -/
   | gcAlloc
+  /-- `CallRt BifCmp` (R-RT-BifCmp, `beamrt_bif_cmp(ctx, a, b, exact)`, the `SpecSign` kind):
+  arguments 1 and 2 represent two terms in the current heap; with `exact = 0` (argument 3) the
+  returned word's sign is their term order (`FullVal.compareTerm` over the linked atom names, when
+  that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
+  world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
+  | termCmp
+  /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
+  row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
+  or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
+  (the `exited` edge, `mayExit`). -/
+  | recvPeek
+  /-- `CallFunc RecvNext` (`recv_next_impl`): advance past the peeked message; returns `0`. -/
+  | recvNext
+  /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
+  word; the event `evRecv pid msg`. -/
+  | recvRemove
+  /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
+  unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
+  runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
+  (`BLOCK`, a suspended process) has no `s'` here: it is the `blocked` outcome. -/
+  | recvWait
   | unmodeled
+
+/-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
+effect); `RowSat`'s mailbox clauses are for the others. -/
+def RowSem.ownsMailbox : RowSem → Bool
+  | .recvPeek | .recvNext | .recvRemove | .recvWait => true
+  | _ => false
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
 structure AbiRow where
@@ -807,14 +926,31 @@ structure AbiRow where
   resumes : Resume
   sem : RowSem
 
+/-- **A row that writes or roots the overflow buffer** (`XEXTRA-GUARD-SCOPE`): it may write a buffer
+word (`bufWrites`), or its collection relocates buffer words as roots (`liveX` past `xRegs`). For
+such a row `RowSat`'s heap clauses hold under `XExtraSep` (the buffer apart from the heap and the
+binaries); for every other row they hold outright (the guard is discharged by `bufWrites = false`
+and `liveX ≤ xRegs`). Today `ApplyFun` and `ApplyMfaPacked` (`abiTable_noBuffer_except`; the latter roots at most
+`xMax` arguments, the part past `xRegs` in the buffer, APPLY-ARITY-XREGS). The guard is discharged by `XExtraSep`, a general invariant: taken
+at boot (`Init`) and kept by every edge (`machEvStep_xsep`). -/
+def AbiRow.TouchesBuf (row : AbiRow) (abi : Abi) (m : MState) : Prop :=
+  (∃ j, j < xExtraCap abi ∧ row.bufWrites j = true) ∨ abi.xRegs < row.liveX m
+
+theorem AbiRow.not_touchesBuf {row : AbiRow} {abi : Abi} {m : MState}
+    (hb : ∀ j, row.bufWrites j = false) (hl : row.liveX m ≤ abi.xRegs) : ¬ row.TouchesBuf abi m := by
+  rintro (⟨j, -, hj⟩ | h)
+  · rw [hb j] at hj; exact Bool.false_ne_true hj
+  · omega
+
 /-- The table, the native-thunk ids, and signal arrival: `signals w msgs exit w'` says that,
-during a row that runs Rust, the messages `msgs` (decoded terms) arrive and the exit `exit` may be
+during a row that runs Rust, the messages `msgs` (decoded terms, each with its lane: `true` for an
+EEP-76 priority message, beamrt `MsgQueue`, `mailbox.rs:7-13`, `:126`) arrive and the exit `exit` may be
 set while the world moves from `w` to `w'`. The concrete table admits no arrival (a run of one
 process with no other senders); it becomes `Runtime.fetch` with `SIGNAL-FETCH-COMMUTE` (F2). -/
 structure AbiTable (W : Type) where
   row : Callee → AbiRow
   thunkOf : Nat → Option ThunkKind
-  signals : W → List FullVal → Option FullVal → W → Prop
+  signals : W → List (Bool × FullVal) → Option FullVal → W → Prop
 
 /-- What op `pc` of `f` calls, if it is a runtime call. -/
 def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Callee :=
@@ -827,6 +963,88 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- **The resolution of `M:F/A`** with the `A` arguments in the `ctx` x registers, after the
+resolver has its target (`exports.rs` `resolve_call`'s MFA loop, `:1622-1750`, reached from
+`beamrt_apply_mfa_thunk` through the fast MFA cache or `resolve_mfa_impl`, `:1558-1584`, which may
+collect first: `collects` / `mayExit`, so the arguments are kept as `FullRepr`, not as words): the
+export arm of `RowSem.applyFun`. One definition for every row that reaches the loop (`applyMfa`
+takes it over with R2c-a, #1773). Its clauses in the resolver's order:
+* the arguments are x registers `0..arity`, read through `xWord` (`Process::x`); a collection
+  inside the loop roots them, `x_extra[0 .. arity - xRegs)` included (`gc.rs:1896`; the row's
+  `liveX` is the arity, `Relocated`), so the export arm keeps them as `FullRepr`;
+* an installed NIF of the MFA first (`:1637`): no NIF row yet, so none is installed
+  (`Runtime.nifLoaded`, R-RT-NIF; ROW-APPLY-NIF). `on_load::can_call_nif` is false only for a
+  module behind an `-on_load` hook, and a certified image has none
+  (`certified::gate_on_load_hooks`);
+* then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`, `:1650`):
+  no successor here (APPLY-VIA-CALLFUN-MACH; the lift unwraps it, `Resolution.closureUnwrap`,
+  APPLY-VIA-CALLFUN);
+* the `on_load` control calls (`:1668-1723`) are not told apart: they fall into the arms below,
+  which a certified image never returns through (`gate_on_load_control` fail-stops first,
+  `Halts`);
+* then an admitted builtin (`F0Builtin`) before the exports: the resolver answers a builtin first
+  only for `bif_first` names (`lookup_target_miss`, `:698-727`), and every F0 builtin is one (unit
+  test `f0_builtins_are_bif_first`, `mach_verify/linear/tests.rs`); the
+  OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1718`, only `init` / `code`) are no F0
+  builtin. Its result in `x_regs[0]` and `beamc_xret` returned, or `0` with the exception;
+* else the export's x-entry, the arguments kept;
+* else `undef` (the `Missing` arm `:1748`, `undef` `:1429`): `error:undef`, `0` returned, no
+  event, the world unchanged.
+The `else` arms also answer a builtin outside `ADMITTED` (and an `on_load` control call): in a
+certified image the runtime gate fail-stops on it before returning (R-RT-BIF-GATE,
+`certified.rs`, exit 78), so the row is never violated there; in an uncertified image the runtime
+runs it and these arms are false for it. Call tracing (`:1628-1634`) is not modelled: a
+certified image has no tracer, as for `applyMfa`.
+Until #1773 moves `applyMfa` onto `resolveMfa`, the same loop has two texts: `applyMfa`'s arms do
+not carry the NIF and `erlang:apply/2,3` conjuncts, and it does not reach those cases because its
+producer admits only calls that resolve to an F0 builtin. -/
+def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (s : State W) (tr : Trace) (w₁ : W)
+    (s' : State W) (modAtom funAtom arity : Nat) : Prop :=
+  runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
+  ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
+    (arity = 2 ∨ arity = 3)) ∧
+  if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+    ∃ vals outcome,
+      ArgsRepr (heapView arch prog s)
+        ((List.range arity).map (fun i => xWord abi s i)) vals ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
+      match outcome with
+      | .returned v => s'.m.regs arch.retReg = prog.xret ∧
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
+      | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+  else
+    match exportOf modAtom funAtom arity with
+    | some entry =>
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+      (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (xWord abi s i) v →
+        FullRepr (heapView arch prog s') (xWord abi s' i) v)
+    | none =>
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+        ExcOf arch abi prog s' ⟨.error, .atom atomUndef, .nil⟩
+
+/-- **The calling-state part of `resolveMfa`** (`THUNK-RETURN-ROWPRE`): what the MFA loop asks of
+the state at the call, for the `pre` of every row that reaches it (`applyFun`'s export arm; K2's
+`applyMfa` with #1773). The installed-NIF conjunct reads the runtime, not the state, and the
+export / `undef` arms always have a successor. -/
+def resolveMfaPre (arch : Arch) (abi : Abi) (prog : Prog) (s : State W)
+    (modAtom funAtom arity : Nat) : Prop :=
+  ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
+    (arity = 2 ∨ arity = 3)) ∧
+  (F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity →
+    ∃ vals, ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals)
+
+theorem resolveMfaPre_of_resolveMfa {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : State W} {tr : Trace} {w₁ : W}
+    {s' : State W} {modAtom funAtom arity : Nat}
+    (h : resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom arity) :
+    resolveMfaPre arch abi prog s modAtom funAtom arity := by
+  obtain ⟨-, hap, br⟩ := h
+  refine ⟨hap, fun hb => ?_⟩
+  rw [if_pos hb] at br
+  obtain ⟨vals, -, hargs, -⟩ := br
+  exact ⟨vals, hargs⟩
 
 /-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
 `w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
@@ -858,16 +1076,17 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .applyMfa unpack exportOf, s, tr, w₁, s' =>
     ∃ modAtom funAtom arity,
       unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
-      -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in the
-      -- overflow buffer (`xExtraWord`), which this row does not read yet (no behaviour past it).
-      arity ≤ abi.xRegs ∧
+      -- The arguments are x registers `0..arity`, read through `xWord` (`Process::x`): from
+      -- `xRegs` on the overflow buffer (`xExtraWord`, APPLY-ARITY-XREGS). Past `CTX_X_MAX_ARGS`
+      -- (`xMax`) the row has no behaviour.
+      arity ≤ abi.xMax ∧
       -- The resolver's order (`exports.rs` `resolve_call` / `lookup_target_miss`): a builtin
       -- before the exports (an OTP module's export of a BIF is a stub). An installed NIF of the
       -- builtin's module would come first: none, by R-RT-ApplyMfaPacked's model clause.
       if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
         ∃ vals outcome,
           ArgsRepr (heapView arch prog s)
-            ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
+            ((List.range arity).map (fun i => xWord abi s i)) vals ∧
           runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
           match outcome with
           | .returned v => s'.m.regs arch.retReg = prog.xret ∧
@@ -877,8 +1096,8 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         match exportOf modAtom funAtom arity with
         | some entry =>
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
-          (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
-            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+          (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (xWord abi s i) v →
+            FullRepr (heapView arch prog s') (xWord abi s' i) v)
         | none => False
   | .grow, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
@@ -890,48 +1109,319 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ f index caps,
       prog.funcAt (arch.arg s.m 1) = some f ∧ prog.funIndexAt f = some index ∧
-      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xRegs ∧
-      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => ctxWord abi s (.xReg i)))
+      -- the captures are x registers `0..nfree`, from `xRegs` on in `x_extra`
+      -- (`heap::make_fun_from_x`, `heap.rs:2298-2320`, reads `Process::x`). `make_fun_impl`
+      -- first clamps `nfree` to `CTX_X_MAX_ARGS` (`exports.rs:1913`) and returns a closure of
+      -- 256 captures; this row has no successor past 256 (a returning run outside the row: a
+      -- `pre` conjunct, not a gate; erlc emits no lambda past 255 arguments and captures)
+      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xMax ∧
+      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => xWord abi s i))
         caps ∧
       FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
         (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
-  | .applyFun, s, tr, w₁, s' =>
+  | .applyFun exportOf, s, tr, w₁, s' =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
-      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
-      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => ctxWord abi s (.xReg i)))
+      -- the arguments are x registers `0..Arity`, from `xRegs` on in `x_extra` (`Process::x`)
+      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xMax ∧
+      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => xWord abi s i))
         vals ∧
       match fv with
       | .fn (.local m index arity) caps =>
         if arity = vals.length then
-          tr = [] ∧ w₁ = s.proc.world ∧ vals.length + caps.length ≤ abi.xRegs ∧
+          -- `resolve_local_fun` (`exports.rs:1804-1818`): more than `CTX_X_MAX_ARGS` arguments and
+          -- captures raise `system_limit` (return `0`); else the captures go to
+          -- `x_regs[Arity..]` through `Process::set_x` (`process.rs:1141-1149`), past `xRegs`
+          -- into `x_extra`, and the x-entry is returned
+          if abi.xMax < vals.length + caps.length then
+            tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+            ExcOf arch abi prog s' ⟨.error, .atom atomSystemLimit, .nil⟩
+          else
+          -- captures past `xRegs` land in `x_extra` (the row's `bufWrites`; `RowSat`'s heap
+          -- clauses are guarded by `XExtraSep` for it, `AbiRow.TouchesBuf`)
+          tr = [] ∧ w₁ = s.proc.world ∧
           ∃ f, prog.modAtom f = m ∧ prog.funIndexAt f = some index ∧
             prog.funcAt (s'.m.regs arch.retReg) = some f ∧
             ArgsRepr (heapView arch prog s')
-              ((List.range (vals.length + caps.length)).map (fun i => ctxWord abi s' (.xReg i)))
+              ((List.range (vals.length + caps.length)).map (fun i => xWord abi s' i))
               (vals ++ caps)
         else
-          s'.m.regs arch.retReg = 0 ∧
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
             .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
-      | .fn _ _ => False
-      | _ => s'.m.regs arch.retReg = 0 ∧
+      -- An export fun: `fun.word_term(2) != arity` is `badarity` (`exports.rs:1616`), else
+      -- `M:F/A` goes through the MFA loop (`resolveMfa`).
+      | .fn (.exported m f arity) _ =>
+        if arity = vals.length then resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f arity
+        else
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
+            .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
+      | .fn (.legacy _) _ => False
+      | _ => tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
   | .gcAlloc, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
+  | .termCmp, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    -- Deterministic (R-RT-BifCmp): a function of `exact`, the raw memory and the two words.
+    s'.m.regs arch.retReg =
+      runtime.termCmpWord (arch.arg s.m 3) s.m.mem (arch.arg s.m 1) (arch.arg s.m 2) ∧
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb ∧
+      -- The term order over the linked atom table: any name list inside it (`atomCount`) that
+      -- agrees with `prog.atomName`. An atom created at run time (id ≥ `atomCount`) has no name
+      -- there, so `compareTerm` is `none` on it and the clause claims nothing: beamrt orders it by
+      -- its real name (`term.rs:1019-1030`), which the linked table does not have (Fable P1-1).
+      (arch.arg s.m 3 = 0 → ∀ (names : List String), names.length ≤ prog.atomCount →
+        (∀ i n, names[i]? = some n → n = prog.atomName i) →
+        ∀ o, va.compareTerm names vb = some o →
+          (s'.m.regs arch.retReg).slt 0#64 = (o == .lt) ∧
+            (s'.m.regs arch.retReg == 0#64) = (o == .eq) ∧
+            -- The canonical value (`cmp_impl`: `Ordering as i64`).
+            s'.m.regs arch.retReg = termCmpCanon o) ∧
+      (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
+        -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
+        s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
+  | .recvPeek, s, tr, w₁, s' =>
+    -- Arrivals first (`fetch_signals`), each on its own lane (EEP-76 priority or ordinary, as
+    -- the runtime's signal says), then the peek over the grown queue.
+    ∃ lanes : List Bool, lanes.length = (s'.proc.mailbox.drop s.proc.mailbox.length).length ∧
+    let mbA := ((s'.proc.mailbox.drop s.proc.mailbox.length).zip lanes).foldl
+      (fun mb p => mb.enqueue p.2 p.1) s.proc.mbox
+    tr = [] ∧ w₁ = s.proc.world ∧
+    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox ∧
+    s'.proc.mbox = mbA.setPeeked mbA.peek ∧
+    s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
+  | .recvNext, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.advance ∧
+    s'.m.regs arch.retReg = 0
+  | .recvRemove, s, tr, w₁, s' =>
+    w₁ = s.proc.world ∧
+    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ s'.proc.mbox = mb ∧
+      s'.m.regs arch.retReg = w ∧ FullRepr (heapView arch prog s) w v ∧
+      tr = [.evRecv s.proc.pid v]
+  | .recvWait, s, tr, w₁, s' =>
+    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+    match FullMachine.timeoutValue runtime tv with
+    | none => False
+    | some duration =>
+      if s.proc.mbox.peek.isSome then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
+      else if duration = some 0 then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+          s'.m.regs arch.retReg = 1
+      else
+        ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
+        tr = [.evYield] ∧
+        match outcome with
+        | .arrived messages =>
+          ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
+              ws messages ∧
+            s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
+              s.proc.mbox ∧
+            s'.m.regs arch.retReg = 0
+        | .timedOut => duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+            s'.m.regs arch.retReg = 1
+        | .blocked => False
   | .unmodeled, _, _, _, _ => False
+
+/-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
+which `RowSem.holds` can have a successor, nothing about the successor, the trace, the world or the
+runtime. `THUNK-RETURN` trusts the runtime only at a call whose state meets its row's `pre`
+(`ThunkReturnX86`; AArch64's slot is `True`), and a certified run meets it at every call (`PreHere`).
+Read before `Label`s too (`PreHere`), so no arm reads the op at the pc. Each arm is a
+conjunction a later row condition extends in place; the heap's well-formedness is not here but a
+state invariant (OPEN HEAPWF). Rule for every arm (Fable 12-17): a row whose `writtenSlots`
+depend on the calling state (its argument registers) has in its `pre` that the written slots lie in
+the caller's frame (below the save area, 8-aligned): `RowSat`'s frame rule has no successor otherwise
+while beamrt writes and returns. `AbiTable.WellFormed` states it for every machine state at the pc,
+which fails for such rows and must become per-state for them; today every row's `writtenSlots` is
+empty. Not in `bifDirect`'s: `F0Builtin`. A key outside it is
+reachable, and beamrt fail-stops there (R-RT-BIF-GATE, exit 78, listed in META-RT `failStopAt`),
+as the model does: a call there needs no successor. -/
+def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
+  | .yield, _ => True
+  | .raise, _ => True
+  | .bifDirect, s =>
+    ∃ modAtom funAtom arity vals,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+      2 + arity ≤ arch.cArgs.length ∧
+      ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals
+  | .applyMfa unpack exportOf, s =>
+    ∃ modAtom funAtom arity,
+      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧ arity ≤ abi.xMax ∧
+      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+        ∃ vals, ArgsRepr (heapView arch prog s)
+          ((List.range arity).map (fun i => xWord abi s i)) vals
+      else (exportOf modAtom funAtom arity).isSome
+  | .grow, _ => True
+  | .makeFun, s =>
+    ∃ f index caps,
+      prog.funcAt (arch.arg s.m 1) = some f ∧ prog.funIndexAt f = some index ∧
+      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xMax ∧
+      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => xWord abi s i))
+        caps ∧
+      -- the closure's arity word is a `u32` (`FullRepr.closure`); beamrt truncates and returns
+      (arch.arg s.m 2).toNat < 2 ^ 32
+      -- KNOWN INCOMPLETE (MakeFun is not admitted on main): `caps.length` must also be the image
+      -- row's `num_free` for `f` (beamrt looks the row up by `(x-entry, nfree)`, `program.rs`
+      -- `local_fun`; a miss interns index 0). MakeFun's admission adds `Prog.funFreeAt` bound by
+      -- `ProgOfImage` and the conjunct `prog.funFreeAt f = some caps.length` here (Front B)
+  | .applyFun _, s =>
+    ∃ fv vals,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
+      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xMax ∧
+      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => xWord abi s i))
+        vals ∧
+      -- an export fun of that arity: the MFA loop's calling-state part (`resolveMfaPre`)
+      (∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
+        resolveMfaPre arch abi prog s m f arity) ∧
+      (∀ l caps, fv ≠ .fn (.legacy l) caps)
+      -- the closure being this image's lambda is `HeapWF`'s, not here
+  -- `beamrt_gc_alloc(ctx, need)` reads only `need` (argument 1, any u64) of the argument registers and
+  -- returns once `need` words are free (`exports.rs:906-917`); its non-returns (out of memory, a
+  -- pending exit after the collection) are `mayExhaust` / `mayExit`, not functions of the state
+  -- (audit, K2)
+  | .gcAlloc, _ => True
+  -- `BifCmp` (R-RT-BifCmp, #1762): both operands are values (`cmp_on_os` decodes them); its
+  -- result word is total in them (`Runtime.termCmpWord`), so no other calling-state condition.
+  | .termCmp, s =>
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
+  -- The receive rows (F2): peek and next read no argument; remove needs a peeked message whose
+  -- word is a value; wait needs its timeout argument to be a value. Whether that value is a valid
+  -- timeout is `FullMachine.timeoutValue runtime`, and `pre` takes no runtime: a state whose
+  -- timeout the runtime rejects meets `pre` and has no successor (beamrt raises `timeout_value`).
+  | .recvPeek, _ => True
+  | .recvNext, _ => True
+  | .recvRemove, s =>
+    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ FullRepr (heapView arch prog s) w v
+  | .recvWait, s => ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv
+  | .unmodeled, _ => False
+
+/-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
+and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Builtin` (=
+`certified.rs` `ADMITTED`): the **instance** fail-stops (R-RT-BIF-GATE, `bif_fast.rs` `gate_direct`
+→ `fatal::gated`, exit 78, META-RT `failStopAt`). Once #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
+beamrt returns at such keys outside `F0Builtin` (OPEN ARG-ROW-NOT-IN-ROWSEM, owner K2): this arm must then admit them
+(C2's #1790 interface) in the PR that admits `CallBifDirect`, which today is not admitted. `grow`, no room for the frame: the **process**
+ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), which is not
+a modelled terminal yet (OPEN STACK-EXIT / THUNK-RETURN-GROW-STACKEXIT; grow is refused in the
+certified build, CERTIFIED-NO-GROW). Every other row: `True`. `holds` implies `pre ∧ gate`
+(`RowSem.dom_of_holds`); except for the debts marked in `pre`'s makeFun / applyFun arms, `pre ∧ gate`
+is the part of `holds` that reads the calling state only. -/
+def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
+  | .bifDirect, s => ∀ modAtom funAtom arity,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
+      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
+  | .grow, s => ∀ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) →
+      s.stackLo.toNat + abi.stackGuard + 16 + (frame.val + 15) / 16 * 16 ≤
+        (ctxWord abi s .stackLimit).toNat
+  | _, _ => True
+
+/-- A local closure's arity is a `u32` (no legacy word represents a local closure). -/
+theorem FullRepr.local_arity_lt {h : HeapView} {w : BitVec 64} {m index arity : Nat}
+    {caps : List FullVal} (r : FullRepr h w (.fn (.local m index arity) caps)) : arity < 2 ^ 32 := by
+  cases r with
+  | legacy hl _ =>
+    obtain ⟨old, -, hof⟩ := hl
+    cases old <;> simp [FullVal.ofVal] at hof
+  | closure _ _ _ _ _ _ _ _ ha => exact ha
+
+/-- **`pre` is no stronger than `holds`' domain**: every state with a successor meets it. -/
+theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {sem : RowSem} {s : State W} {tr : Trace} {w₁ : W} {s' : State W}
+    (h : sem.holds arch abi prog runtime s tr w₁ s') : sem.pre arch abi prog s := by
+  cases sem with
+  | yield => trivial
+  | raise => trivial
+  | bifDirect =>
+    obtain ⟨m, f, a, vals, -, hk, hlen, -, hargs, -⟩ := h
+    exact ⟨m, f, a, vals, hk, hlen, hargs⟩
+  | applyMfa unpack exportOf =>
+    obtain ⟨m, f, a, hun, har, br⟩ := h
+    refine ⟨m, f, a, hun, har, ?_⟩
+    by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) a
+    · rw [if_pos hb] at br ⊢
+      obtain ⟨vals, -, hargs, -⟩ := br
+      exact ⟨vals, hargs⟩
+    · rw [if_neg hb] at br ⊢
+      cases hx : exportOf m f a with
+      | none => rw [hx] at br; exact br.elim
+      | some _ => rfl
+  | grow => trivial
+  | makeFun =>
+    obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6⟩ := h
+    exact ⟨f, index, caps, h1, h2, h3, h4, h5, FullRepr.local_arity_lt h6⟩
+  | applyFun exportOf =>
+    obtain ⟨fv, vals, h1, h2, h3, h4, br⟩ := h
+    refine ⟨fv, vals, h1, h2, h3, h4, ?_, ?_⟩
+    · rintro m f arity caps rfl ha
+      dsimp only at br
+      rw [if_pos ha] at br
+      exact resolveMfaPre_of_resolveMfa br
+    · rintro l caps rfl
+      exact br.elim
+  | gcAlloc => trivial
+  | termCmp =>
+    obtain ⟨-, -, -, va, vb, h1, h2, -⟩ := h
+    exact ⟨va, vb, h1, h2⟩
+  | recvPeek => trivial
+  | recvNext => trivial
+  | recvRemove =>
+    obtain ⟨-, w, mb, v, h1, -, -, h2, -⟩ := h
+    exact ⟨w, mb, v, h1, h2⟩
+  | recvWait =>
+    obtain ⟨tv, h1, -⟩ := h
+    exact ⟨tv, h1⟩
+  | unmodeled => exact h.elim
+
+/-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
+that beamrt returns a successor wherever `pre ∧ gate` holds, is beamrt's behaviour (META-RT,
+trusted), not a Lean fact; that `pre ∧ gate` is all `holds` asks of the calling state is checked
+arm by arm, including the input conditions inside its output conjuncts (Draft §2.4). -/
+theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {sem : RowSem} {s : State W} {tr : Trace} {w₁ : W} {s' : State W}
+    (h : sem.holds arch abi prog runtime s tr w₁ s') :
+    sem.pre arch abi prog s ∧ sem.gate arch abi prog s := by
+  refine ⟨RowSem.pre_of_holds h, ?_⟩
+  cases sem with
+  | bifDirect =>
+    obtain ⟨m, f, a, -, -, hk, -, f0, -⟩ := h
+    intro m' f' a' hk'
+    rw [hk] at hk'
+    obtain ⟨rfl, rfl, rfl⟩ : m = m' ∧ f = f' ∧ a = a' := by
+      simp only [Option.some.injEq, Prod.mk.injEq] at hk'; exact hk'
+    exact f0
+  | grow =>
+    obtain ⟨-, -, frame, hop, h1, h2⟩ := h
+    intro frame' hop'
+    rw [hop] at hop'
+    cases hop'
+    omega
+  | _ => trivial
 
 /-- The words of the stack written by a row. -/
 def Written (row : AbiRow) (m : MState) (a : Nat) : Prop :=
   ∃ base len, (base, len) ∈ row.writtenSlots m ∧ base.toNat ≤ a ∧ a + 8 ≤ base.toNat + len
+
+/-- **HEAP-ALIGN** (R-RT-SEPARATED, lead 12-17 03:58): a runtime row keeps the heap register
+8-aligned: aligned at the call, aligned at the return. beamrt keeps `heap_top` word-granular: it
+moves it by whole words from the value compiled code passed (`alloc_words`, the list BIFs' direct
+bumps) or sets it to a word of a `Layout::array::<u64>` young block (the collector's copy top, a
+fresh young start), so an aligned top stays aligned. That compiled code's own bumps keep it aligned
+is not this row's (`HEAP-BUMP-8`, `F0_HOP_PREMISES`). -/
+def HeapAlignKept (arch : Arch) (s s' : State W) : Prop :=
+  (s.m.regs arch.heapReg).toNat % 8 = 0 → (s'.m.regs arch.heapReg).toNat % 8 = 0
 
 /-- **A step satisfies its row** (design §2). Signals may arrive in any row that runs Rust
 (`mayExhaust`), exactly as the table's `signals` relation allows: decoded messages appended to the
 mailbox, the world moved on, a pending exit set (the concrete table admits none; with
 `Runtime.fetch` it becomes `SIGNAL-FETCH-COMMUTE`, F2). -/
 def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    (signals : W → List FullVal → Option FullVal → W → Prop) (row : AbiRow)
+    (signals : W → List (Bool × FullVal) → Option FullVal → W → Prop) (row : AbiRow)
     (s : State W) (tr : Trace) (s' : State W) : Prop :=
   let k := s.m.pc + 1
   -- Where it resumes.
@@ -967,38 +1457,55 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
       Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites)) ∧
   -- CSRs and the heap.
   (if row.collects then
-    Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites ∧
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
+      Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites) ∧
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
+      RelocFn arch abi prog k (row.liveX s.m) s s' row.ctxWrites) ∧
     (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites →
       s'.m.regs r = s.m.regs r)
   else
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
-    ReprKept arch prog s s' ∧ s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
-    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) → ReprKept arch prog s s') ∧
+    s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
+    (row.sem.ownsMailbox = false →
+      s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox)) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
-        ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length) msgs ∧
+        ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length)
+          (msgs.map (·.2)) ∧
         s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
-        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit)
+        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit) ∧
+        -- The mailbox's bookkeeping moves only by the arrivals, each enqueued on its own lane.
+        (row.sem.ownsMailbox = false → s'.proc.mbox.ctl =
+          (((s'.proc.mailbox.drop s.proc.mailbox.length).zip msgs).foldl
+            (fun mb p => mb.enqueue p.2.1 p.1) s.proc.mbox).ctl)
     else
-      s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
+      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = s.proc.mailbox ∧
+        s'.proc.mbox.ctl = s.proc.mbox.ctl) ∧
         s'.proc.pendingExit = s.proc.pendingExit) ∧
-    s'.proc.cursor = s.proc.cursor ∧
+    s'.proc.pid = s.proc.pid ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
     -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
-    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s') ∧
+    -- Guarded for a row that writes or roots the buffer (`AbiRow.TouchesBuf`, `XEXTRA-GUARD-SCOPE`):
+    -- its words are apart from the heap only under `XExtraSep`.
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
+      OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s') ∧
     -- The off-heap binaries stay in memory and separated (R-RT-SEPARATED, MACHEV-BINS-IN-MEM).
-    (BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s') ∧
+    ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
+      BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s') ∧
     -- The overflow x registers (nparams item 3): written by the row (`bufWrites`), relocated as
     -- roots, or unchanged; and the buffer stays where it is and apart (`XExtraSep`).
     (XExtraPlaced abi s → ∀ j, j < xExtraCap abi → row.bufWrites j = false →
       xExtraWord abi s' j = xExtraWord abi s j ∨
         (row.collects = true ∧ j < row.liveX s.m - abi.xRegs)) ∧
     (XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s') ∧
-    (XExtraPlaced abi s → XExtraPlaced abi s')
+    (XExtraPlaced abi s → XExtraPlaced abi s') ∧
+    -- A row keeps the heap register word-aligned (R-RT-SEPARATED, HEAP-ALIGN).
+    HeapAlignKept arch s s'
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -1063,19 +1570,36 @@ def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
       a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
         (m.regs arch.spReg).toNat + prog.frameSize f
 
-/-- The `ctx` fields an OSBODY row writes: the common synchronised fields, every x register, and
-`writes`. -/
-def osBodyWrites (writes : List CtxField) : CtxField → Bool
-  | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft | .xReg _ => true
+/-- The `ctx` fields an OSBODY row writes: the common synchronised fields, the x registers `xw`
+selects (every one by default), and `writes`. `OSBODY-XREG-WRITES`: a row whose collection keeps
+live x registers (`liveX > 0`) names the x registers it really writes, so the others below
+`liveX` are roots (`machRoots`) and `Relocated` keeps them. -/
+def osBodyWrites (writes : List CtxField) (xw : Nat → Bool := fun _ => true) : CtxField → Bool
+  | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft => true
+  | .xReg i => xw i
   | f => decide (f ∈ writes)
 
+/-- The x registers the MFA loop rows write (`ApplyMfaPacked`, `ApplyFun`): `x0` only. The loop
+collects first, with x registers `0..arity` as roots (`collect_at_call(p, live_x)`,
+`exports.rs:1578`), then either returns an x-entry with the arguments in place, runs a builtin
+whose result goes to `x_regs[0]` (`run_bif_xregs`), raises (`undef`, `badarity`, `badfun`,
+`system_limit`: `fail` writes no x register), or (`ApplyFun`, a local closure) writes the
+captures from `x[Arity]` on (`resolve_local_fun`, `:1896`), above the live registers: a
+collecting row may change an x register it does not write (`RowSat`'s ctx clause), only the roots
+below `liveX` are kept. The resolver's paths that rewrite `x[0..)` (`erlang:apply/2,3` unwrapped,
+`:1689-1690`; `apply_past_max_arity`; `resolve_unloaded_export`, `:1809-1811`, an `on_load`
+pending module) are those where `RowSem` has no successor or a certified image never goes
+(`resolveMfa` excludes `erlang:apply/2,3`; `applyMfa`'s producer admits only F0 builtins;
+`certified::gate_on_load_hooks`), see `ABI_ROWSAT.md` OSBODY-XREG-WRITES. -/
+def xWritesX0 : Nat → Bool := fun i => i == 0
+
 /-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
-`ctx` fields synchronised. -/
+`ctx` fields synchronised; the x registers `xw` selects written (every one by default). -/
 def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState → Nat)
-    (sem : RowSem) : AbiRow where
+    (sem : RowSem) (xw : Nat → Bool := fun _ => true) : AbiRow where
   regsKept := []
   collects := collects
-  ctxWrites := osBodyWrites writes
+  ctxWrites := osBodyWrites writes xw
   writtenSlots _ := []
   liveX := liveX
   mayExit := mayExit
@@ -1103,7 +1627,7 @@ what compiled code reads back) and its machine fields. `abiTable` reads its rows
 table to Rust (`mach_verify::linear::table::RT_ENTRIES`) with this as its checked mirror. -/
 
 /-- The legal row kinds (no product of independent axes: every kind has one interpretation).
-`Spec*` and `resolver` have no row yet. -/
+`specValue`, `specBool` and `resolver` have no row yet; `specSign` is `BifCmp`'s (`RowSem.termCmp`). -/
 inductive RtKind where
   /-- A BIF through `CallBifDirect`: `bifStep`, the result in `retReg` or an exception. -/
   | oracleValue
@@ -1169,7 +1693,7 @@ structure RtEntry where
 def excFields : List CtxField := [.excClass, .excReason, .excTrace]
 
 /-- **The table**, keyed by callee: R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodeledRow`).
+R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no entry (`unmodeledRow`).
 
 | callee | kind | collects | suspends | mayExit |
 |---|---|---|---|---|
@@ -1180,7 +1704,8 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodele
 | `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
 | `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) |
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
-| `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes | -/
+| `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
+| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
@@ -1199,18 +1724,23 @@ def entryOf : Callee → Option RtEntry
   -- ApplyFun calls, every one returned).
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
+  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
-resolver key → `unmodeledRow`). `liveX = 0` for every row today: Yield / GcAlloc / Raise read no x register, GcAlloc sets
-them to NIL before a collection, and the BIF branch of `ApplyMfaPacked` consumes its arguments and
-returns in `x_regs[0]` (G4-try, 12-13; the export branch keeps its arguments by its own clause). -/
+resolver key → `unmodeledRow`). `liveX`: Yield / GcAlloc / Raise read no x register (`0`;
+GcAlloc sets them to NIL before a collection). `ApplyMfaPacked` and `ApplyFun` may collect in the
+MFA loop with the arguments live (`collect_at_call(p, live_x)`, `exports.rs:1578`, `live_x` the
+arity): `liveX` is the packed arity (at most `xMax`, `RowSem.pre`; past `xRegs` in `x_extra`, APPLY-ARITY-XREGS) and `Arity` (`arch.arg 2`),
+whose part past `xRegs` is `x_extra` (`Relocated`'s buffer conjunct). `ApplyFun` also writes the
+captures `x[Arity..Arity+nfree)` (`Process::set_x`), past `xRegs` into `x_extra`: `bufWrites` is
+every buffer word (the precise range is `RowSem.applyFun`'s). -/
 def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Option RtEntry → AbiRow
   | none => unmodeledRow
@@ -1225,13 +1755,25 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     | .rtGcAlloc => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .gcAlloc
     | .rtRaise => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .raise
     | .oracleValue => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bifDirect
-    | .oracleXRet => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyMfa unpack exportOf)
+    | .oracleXRet =>
+      osBodyRow e.collects e.mayExit e.ctxWrites
+        (fun m => ((unpack (arch.arg m 1)).map (·.2.2)).getD 0) (.applyMfa unpack exportOf)
+        xWritesX0
     | .resolver =>
       match e.key with
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
-      | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .applyFun
+      | .rt .ApplyFun =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun m => (arch.arg m 2).toNat)
+            (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true }
       | _ => unmodeledRow
-    | .specValue | .specBool | .specSign | .rtSend | .rtRecv => unmodeledRow
+    -- BifCmp keeps the pinned heap-top and reductions registers (BIFCMP-ROW-TRUSTED (b)): the
+    -- fast path of `beamrt_bif_cmp_thunk` does not touch them (`asm_ctx.rs:1816-2347`, x86-64;
+    -- `:2350-2845`, AArch64) and the slow path `cmp_on_os` (`:1678-`) stores them into the context
+    -- and reloads them; `bif_cmp_thunk_preserves_gp_and_fp_sentinels_across_fast_and_slow_paths`
+    -- (`asm_ctx.rs:4580`) tests it.
+    | .specSign => { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp with
+        regsKept := [arch.heapReg, arch.redsReg] }
+    | .specValue | .specBool | .rtSend | .rtRecv => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
@@ -1240,6 +1782,13 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
   thunkOf := thunkOf
   signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
   row c := rowOf arch unpack exportOf (entryOf c)
+
+/-- `BifCmp`'s row does not collect (the `bifCmpNoCollect` premise of the F0 chain lemmas,
+`Sim/F0/Chain.lean`). -/
+theorem abiTable_bifCmp_noCollect {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row (.rt .BifCmp)).collects = false := rfl
 
 /-- Every entry is in the list, under its own key (so `rtEntries_ok` covers every row). -/
 theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
@@ -1257,17 +1806,50 @@ the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧
     (e.kind.isSpec = true → e.suspends = false) := by decide
 
-/-- **No row writes or roots the overflow buffer** (tripwire, Fable on the nparams item 3
-statement): every row of `abiTable` has no buffer writes and `liveX = 0`. `RowSat`'s buffer clauses
-are guarded by `XExtraSep` / `XExtraPlaced` instead of THUNK-RETURN taking `XExtraSep` as an
-antecedent; that is enough only while this holds (`XEXTRA-GUARD-SCOPE`). A row that writes or
-roots the buffer breaks this theorem, and its PR must widen the guards or restore the antecedent. -/
-theorem abiTable_noBuffer (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+/-- **Only `ApplyFun` writes or roots the overflow buffer** (tripwire, Fable on the nparams item 3
+statement; `XEXTRA-GUARD-SCOPE` closed by the write-buffer PR, L1): every row of `abiTable` but
+`ApplyFun` (which writes the captures `x[Arity..)` and roots its arguments in its MFA loop) and
+`ApplyMfaPacked` (which roots its arguments, `x_extra` past `xRegs`) has no buffer writes and
+`liveX = 0`. `RowSat`'s clauses a buffer write can break are guarded by `XExtraSep`; a new row
+that writes or roots the buffer breaks this theorem, and its PR must check those guards. -/
+theorem abiTable_noBuffer_except (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (j : Nat) :
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (j : Nat)
+    (hf : c ≠ .rt .ApplyFun) (hm : c ≠ .thunk .applyMfaPacked) :
     ((abiTable (W := W) arch thunkOf unpack exportOf).row c).bufWrites j = false ∧
       ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
-  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;> exact ⟨rfl, rfl⟩
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
+    first | exact ⟨rfl, rfl⟩ | exact absurd rfl hf | exact absurd rfl hm
+
+/-- `ApplyMfaPacked` writes no buffer word either (its liveX is the packed arity). -/
+theorem abiTable_applyMfaPacked_noBufWrite (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (j : Nat) :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row (.thunk .applyMfaPacked)).bufWrites j =
+      false := rfl
+
+/-- **A collecting row with live x registers writes none of them but `x0`** (tripwire for
+`OSBODY-XREG-WRITES`, `SPEC_MISMATCH.jsonl`): every collecting row that writes an x register
+`i > 0` (`osBodyWrites`, by default every one) has `liveX = 0`, so a live x register `0 < i <
+liveX` of a collecting row is a root (`machRoots`) and `Relocated` keeps it. Today the collecting
+rows with `liveX > 0` are `ApplyMfaPacked` (the packed arity) and `ApplyFun` (`Arity`), both
+writing `x0` only (`xWritesX0`). A row that gives a collecting row live x registers while still
+counting them written breaks this theorem, and its PR names the x registers the row really
+writes. Proved per row, independently of `abiTable_noBuffer`. -/
+theorem abiTable_collect_xWrites (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (i : Nat)
+    (hc : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = true)
+    (hi : 0 < i)
+    (hw : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).ctxWrites (.xReg i) = true) :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
+    first
+    | rfl
+    | (exfalso; revert hc; decide)
+    | (exfalso; revert hw
+       show xWritesX0 i = true → False
+       simp only [xWritesX0, beq_iff_eq]; omega)
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
@@ -1333,6 +1915,14 @@ open MachEv in
 theorem HeapLimitKept.of_mem {W : Type} {abi : Abi} {s : State W} {m' : MState}
     (h : m'.mem = s.m.mem) : HeapLimitKept abi s m' := by
   unfold HeapLimitKept; rw [h]
+
+open MachEv in
+/-- What a dense jump-table dispatch leaves (`MachEvStep.jumpTable`): the op at the target label
+`k`, the memory, the constants and every register but `s0` (`arch.xScratch`) and the dispatch
+register `r` kept; `s0`, `r` and the flag state anything. -/
+def JumpTablePost (arch : Arch) (r k : Nat) (m m' : MState) : Prop :=
+  m'.pc = k ∧ m'.mem = m.mem ∧ m'.env = m.env ∧
+    ∀ x, x ≠ r → x ≠ arch.xScratch → m'.regs x = m.regs x
 
 open MachEv in
 /-- One `MachEv` edge. Every edge starts from a `running` state. -/
@@ -1421,6 +2011,22 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   | trap {s} : s.outcome = .running → prog.opAt s.func s.m.pc = some .Trap →
       MachEvStep arch abi prog tbl runtime s [] { s with outcome := .fault }
+  /-- **A dense jump-table dispatch** (MACHEV-JUMP-TABLE): `TailJmpInd r` right after the dispatch
+  label of a dense table, `r ≠ s0`, jumps to the label `ts[s0]` inside the function. The encoder's
+  stub (`emit_jump_table`: x86-64 `lea r, [rip+T]; movsxd s0, [r + 4*s0]; add r, s0; jmp r`,
+  AArch64 `adr; ldrsw; add; br`) reads the index `s0` (`arch.xScratch`, `RegInfo.s0`: `R10` / `x17`)
+  and leaves `s0`, `r` and the flags anything; every other register and the memory are kept. No
+  edge for an index out of range, no trusted premise. The tail-call edges (`tailInd` / `xret` /
+  `xretTop`) are not excluded at a dispatch site: extra edges only add obligations to a proof that
+  every edge is covered (tables stay `Uncovered` in the checker), never a behaviour the machine
+  must show; the ISA side (Front B's `emit_jump_table` byte lemmas) states the machine's step as
+  this edge. -/
+  | jumpTable {s r ts l k ops m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.denseAt s.func s.m.pc = some ts →
+      r.val ≠ arch.xScratch → ts[(s.m.regs arch.xScratch).toNat]? = some l →
+      prog.funcs[s.func]? = some ops → LabelAt ops l k →
+      JumpTablePost arch r.val k s.m m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
 
 namespace MachEv
 
@@ -1438,15 +2044,19 @@ def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : Stat
 
 /-- **No indirect entry** (the narrow build, lead ruling 12-12 12:00): a running state is at no
 `CallInd`, and a `TailJmpInd` holds `beamc_xret` (an F0 `tail_mfa` returns through the builtin's
-`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`). -/
+`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`); nor is such a
+`TailJmpInd` a dense table's dispatch (`jumpTable`). -/
 def NoIndirect (prog : Prog) (s : State W) : Prop :=
   s.outcome = .running → (∀ r n, prog.opAt s.func s.m.pc ≠ some (.CallInd r n)) ∧
-    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret
+    (∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret) ∧
+    -- nor a dense jump-table dispatch (MACHEV-JUMP-TABLE; the narrow build selects no table, #1348)
+    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.denseAt s.func s.m.pc = none
 
 theorem noIndirect_of_op {prog : Prog} {s : State W} {op : mach.MachOp}
     (hop : prog.opAt s.func s.m.pc = some op) (h1 : ∀ r n, op ≠ .CallInd r n)
     (h2 : ∀ r, op ≠ .TailJmpInd r) : NoIndirect prog s :=
   fun _ => ⟨fun r n h => h1 r n (Option.some.inj (hop.symm.trans h)),
+    fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r),
     fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r)⟩
 
 theorem noIndirect_of_stopped {prog : Prog} {s : State W} (stopped : s.outcome ≠ .running) :
@@ -1486,6 +2096,7 @@ theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {
   | frameEnter a b c d e => exact .frameEnter a b c d e
   | frameExit a b c d => exact .frameExit a b c d
   | trap a b => exact .trap a b
+  | jumpTable a b c d e f g h => exact .jumpTable a b c d e f g h
 
 /-- A state with an edge off the runtime calls can step. -/
 theorem MachEv.canStep_of_step {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
@@ -1548,7 +2159,9 @@ def MachEv.Halts {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : Mach
 `CallSiteOk`, when the stack cannot grow by `frame` within the reservation, the process exits with
 `system_limit` (`evExit abi.growExit`) and the instance continues. The source language has no stack
 limit, so this terminal has no `FullSsa` counterpart: the top-level conclusion lists it explicitly
-(V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`. -/
+(V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`.
+`trace` describes the exit; the native side emits no event at `EventABI.stackExitAt`, and the
+trace takes no part in the `prefixes` comparison (the source has no such event). -/
 def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
   s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧

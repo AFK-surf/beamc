@@ -25,6 +25,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 
 variable {W : Type}
@@ -202,7 +204,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
-    trivial, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    (by simp), ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show t'.r 4 = ms.m.regs 4
     rw [sp, h4]
   · intro f hf hw
@@ -227,10 +229,10 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · exact (hown b ho).1 ⟨by omega, by omega⟩
   · rw [if_neg Bool.false_ne_true]
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
-      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, List.take_length⟩
+      fun _ => ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, fun _ => List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
   · rw [if_pos trivial]
-    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
+    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_, fun _ => by simp⟩
     cases ms.proc.pendingExit <;> rfl
   · intro ⟨h1, h2, h3⟩
     refine ⟨?_, ?_, fun f hf => ?_⟩
@@ -241,10 +243,10 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
   · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
     -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
-    rintro ⟨hin, hos⟩
+    rintro _ ⟨hin, hos⟩
     refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
     · have hsome : ((ms.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [hx]; rfl
-      obtain ⟨a1, _, a3, a4⟩ := hos a hsome
+      obtain ⟨a1, _, a3, a4, -⟩ := hos a hsome
       rw [← hin a x hx]
       show Memory.words t'.mem a = Memory.words ms.m.mem a
       unfold Memory.words
@@ -266,7 +268,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3, a4⟩
   · -- The binaries: the thunk wrote the return-address slot, two `ctx` words other than
     -- `heap_limit` and its own memory, all apart from them (`BinsSeparated`, `hownBins`).
-    intro hb
+    intro _ hb
     have bsep := hb.2
     obtain ⟨nwl, -, hstl⟩ := hctxs .heapLimit trivial
     refine bins_keep (s := ms) rfl rfl rfl (fun b hne => ?_) hb
@@ -329,6 +331,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rintro ⟨pin, young, ctxs⟩
     exact ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
       fun f hf => by rw [xPtr]; exact ctxs f hf⟩
+  · -- HEAP-ALIGN: the grow thunk keeps the heap register.
+    intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) h13).trans h
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (x86-64): from the site
 bytes and the stub bytes (`ENC-STUB-BYTES`), the ISA reaches the thunk; for any return of the
@@ -358,7 +362,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
     (hownBuf : ∀ a, owned a → ¬ ((ctxWord abi ms .xExtra).toNat ≤ a.toNat ∧
       a.toNat < (ctxWord abi ms .xExtra).toNat + 8 * xExtraCap abi)) :
-    ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+    ∃ t off, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
           (ms.stackLo.toNat + abi.stackGuard + 16) owned t t' →
@@ -366,7 +370,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
         MachEvStep Arch.x86 abi prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) runtime ms []
           { ms with m := x86GrowM ms.m t' } ∧
         RegsRelX86 (x86GrowM ms.m t') t' := by
-  obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (ctx := ms.proc.ctxAddr)
+  obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (dataAddr := dataAddr) (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
     (lo := ms.stackLo.toNat + abi.stackGuard + 16) (owned := owned) b hpc
   refine ⟨t, off, ht, tpc, hrel, fun t' c => ?_⟩

@@ -248,14 +248,14 @@ theorem add1_val {k k1 : Std.Usize} (h : k + 1#usize = ok k1) : k1.val = k.val +
   have := UScalar.add_equiv k 1#usize
   rw [h] at this; simp at this; simpa using this.2.1
 
-/-- `cut_label` reads only `is_cut`. -/
-theorem cut_label_congr {p q : mach_verify.segprod.Prod} (h : q.is_cut = p.is_cut) (l : Std.U32) :
-    mach_verify.segprod.cut_label q l = mach_verify.segprod.cut_label p l := by
-  unfold mach_verify.segprod.cut_label
+/-- `cut_of` reads only the producer's `cut_of` table. -/
+theorem cut_of_congr {p q : mach_verify.segprod.Prod} (h : q.cut_of = p.cut_of) (l : Std.U32) :
+    mach_verify.segprod.cut_of q l = mach_verify.segprod.cut_of p l := by
+  unfold mach_verify.segprod.cut_of
   rw [h]
 
-theorem push_step_is_cut {p : mach_verify.segprod.Prod} {kind ws r p1}
-    (h : mach_verify.segprod.push_step p kind ws = ok (r, p1)) : p1.is_cut = p.is_cut := by
+theorem push_step_cut_of {p : mach_verify.segprod.Prod} {kind ws r p1}
+    (h : mach_verify.segprod.push_step p kind ws = ok (r, p1)) : p1.cut_of = p.cut_of := by
   unfold mach_verify.segprod.push_step at h
   try simp only [] at h
   split at h
@@ -265,8 +265,8 @@ theorem push_step_is_cut {p : mach_verify.segprod.Prod} {kind ws r p1}
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h; rfl
 
-theorem link_is_cut {p : mach_verify.segprod.Prod} {first prev i p1 first1}
-    (h : mach_verify.segprod.link p first prev i = ok (p1, first1)) : p1.is_cut = p.is_cut := by
+theorem link_cut_of {p : mach_verify.segprod.Prod} {first prev i p1 first1}
+    (h : mach_verify.segprod.link p first prev i = ok (p1, first1)) : p1.cut_of = p.cut_of := by
   unfold mach_verify.segprod.link at h
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
@@ -451,65 +451,54 @@ theorem one_op_tailJmpFunc {func : Std.U32}
 
 /-! ## T4: jumps -/
 
-/-- **T4 `Jmp L`**: a cut label ends the segment with `Edge L []`; any other label is followed
+/-- **T4 `Jmp L`**: a label with a cut `c` (`cut_of`) ends the segment with `Edge c []`; any other label is followed
 (`Goto` its position, nothing emitted, the producer's state unchanged). -/
 theorem one_op_jmp {label : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jmp label) pos sp start on_path first prev
       sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     ar' = ar ∧ sp' = sp ∧
-      ((o = .Done ∧ mach_verify.segprod.cut_label p label = ok true ∧
-          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge label (alloc.vec.Vec.new Std.U32))]) ∨
+      ((o = .Done ∧ ∃ c, mach_verify.segprod.cut_of p label = ok c ∧ c ≠ opt_verify.seg.NONE ∧
+          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge c (alloc.vec.Vec.new Std.U32))]) ∨
         (∃ at_, o = .Goto at_ ∧ mach_verify.segprod.label_at p label = ok at_ ∧
-          at_ ≠ mach_verify.segprod.NOPOS ∧ mach_verify.segprod.cut_label p label = ok false ∧
-          p' = p)) := by
+          at_ ≠ mach_verify.segprod.NOPOS ∧
+          mach_verify.segprod.cut_of p label = ok opt_verify.seg.NONE ∧ p' = p)) := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   obtain ⟨at_, hat, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · simp at h
   · rename_i hne
-    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · rename_i hcn
+      obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
+      exact ⟨h2, h3, .inl ⟨h1, c, hc, by simpa using hcn, h5⟩⟩
+    · rename_i hcn
+      have hcn' : c = opt_verify.seg.NONE := UScalar.eq_of_val_eq (by simpa using hcn)
+      subst hcn'
       have h' := Result.ok_injective h
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨rfl, rfl, rfl, rfl, -⟩ := h'
-      exact ⟨rfl, rfl, .inr ⟨at_, rfl, hat, hne, hb, rfl⟩⟩
-    · simp only [↓reduceIte] at h
-      obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
-      exact ⟨h2, h3, .inl ⟨h1, hb, h5⟩⟩
+      exact ⟨rfl, rfl, .inr ⟨at_, rfl, hat, hne, hc, rfl⟩⟩
 
-/-- **T4 `Label l`**: at a cut label other than the segment's own start the segment ends with
-`Edge l []`; otherwise the walk continues at the next op (`Goto (pos + 1)`), emitting nothing. -/
+/-- **T4 `Label l`**: at a label with a cut `c` (`cut_of`) other than the segment's own start the
+segment ends with `Edge c []`; otherwise the walk continues at the next op (`Goto (pos + 1)`),
+emitting nothing. -/
 theorem one_op_label {l : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Label l) pos sp start on_path first prev
       sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     ar' = ar ∧ sp' = sp ∧
-      ((o = .Done ∧ mach_verify.segprod.cut_label p l = ok true ∧
-          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge l (alloc.vec.Vec.new Std.U32))]) ∨
+      ((o = .Done ∧ ∃ c, mach_verify.segprod.cut_of p l = ok c ∧ c ≠ opt_verify.seg.NONE ∧
+          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge c (alloc.vec.Vec.new Std.U32))]) ∨
         (∃ i, o = .Goto i ∧ i.val = pos.val + 1 ∧ p' = p)) := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · split at h
-    · obtain ⟨bc, hbc, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases bc
-      · simp only [Bool.false_eq_true, ↓reduceIte] at h
-        obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases b
-        · simp only [Bool.false_eq_true, ↓reduceIte] at h
-          obtain ⟨on1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Result.ok_injective h
-          simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-          obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-          exact ⟨rfl, rfl, .inr ⟨i, rfl, add1_val hi, rfl⟩⟩
-        · simp only [↓reduceIte] at h
-          have e := Result.ok_injective h
-          simp at e
-      · simp only [↓reduceIte] at h
-        obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
-        exact ⟨h2, h3, .inl ⟨h1, hbc, h5⟩⟩
+    · rename_i hcn
+      obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
+      exact ⟨h2, h3, .inl ⟨h1, c, hc, by simpa using hcn, h5⟩⟩
     ·
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases b
@@ -566,9 +555,10 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       ssa_sym.sym.Arena.intern ar1 (.SetCC code f f) = ok (c, ar') ∧
     ∃ b : Std.U32, KindAt p' b.val (fun k => ∃ th el, k = .Branch c th el) ∧
       ArmTask sub' (pos.val + 1) s b false ∧
-      ((mach_verify.segprod.cut_label p label = ok false ∧ ArmTask sub' tp.val s b true) ∨
-        (mach_verify.segprod.cut_label p label = ok true ∧
-          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge label (alloc.vec.Vec.new Std.U32))] ∧
+      ((mach_verify.segprod.cut_of p label = ok opt_verify.seg.NONE ∧
+          ArmTask sub' tp.val s b true) ∨
+        (∃ c1, mach_verify.segprod.cut_of p label = ok c1 ∧ c1 ≠ opt_verify.seg.NONE ∧
+          ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge c1 (alloc.vec.Vec.new Std.U32))] ∧
             KindAt p' b.val (fun k => ∃ el, k = .Branch c i el))) := by
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -636,7 +626,7 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
   try dsimp only at h
   obtain ⟨psteps, pidx, pends, -⟩ := push_step_ok hps
   obtain ⟨p3, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
-  have p3eq : p3.steps = p2.steps ∧ p3.ends = p2.ends ∧ p3.is_cut = p2.is_cut := by
+  have p3eq : p3.steps = p2.steps ∧ p3.ends = p2.ends ∧ p3.cut_of = p2.cut_of := by
     split at hp3
     · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
       cases Result.ok_injective hp3
@@ -651,14 +641,14 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     rw [psteps, pidx]; simp
   obtain ⟨st4, at4, k4⟩ := link_kind hl val.val _ (by rw [p3eq.1]; exact at2)
   have ends4 : p4.ends = p.ends := by rw [link_ends hl, p3eq.2.1, pends]
-  have cut4 : p4.is_cut = p.is_cut := by rw [link_is_cut hl, p3eq.2.2, push_step_is_cut hps]
-  obtain ⟨bc, hbc, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [cut_label_congr cut4] at hbc
+  have cut4 : p4.cut_of = p.cut_of := by rw [link_cut_of hl, p3eq.2.2, push_step_cut_of hps]
+  obtain ⟨c1, hbc, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [cut_of_congr cut4] at hbc
   refine ⟨tp, htp, tpne, n, f, ar1, code, c, hn, hf, hcode, ?_⟩
   split at h
   · -- a cut label: `then` is the segment end `Edge L`
     rename_i hbt
-    subst hbt
+    have hc1 : c1 ≠ opt_verify.seg.NONE := by simpa using hbt
     obtain ⟨⟨r1, p5⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -672,7 +662,7 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     try dsimp only at h
     have hpe' := push_edge_ok_end hpe
     have at5 := push_end_prefix hpe' val.val st4 at4
-    have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge label (alloc.vec.Vec.new Std.U32))] := by
+    have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge c1 (alloc.vec.Vec.new Std.U32))] := by
       rcases push_end_ok hpe' with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
       · cases hi
         rw [e5, ends4]
@@ -712,14 +702,14 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       show (back { ss with kind := .Branch c val1 el }).val[val.val]? = _
       rw [hset', ← ci1]
       simp [hi]
-    refine ⟨hc, val, ?_, ?_, .inr ⟨hbc, val1, ends5, kb⟩⟩
+    refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val1, ends5, kb⟩⟩
     · obtain ⟨st, hst, el', hk⟩ := kb
       exact ⟨st, hst, val1, el', hk⟩
     · refine ⟨(mach_verify.segprod.Task.mk i2 s mach_verify.segprod.NOPOS v val false), ?_, add1_val hi2, rfl, rfl, rfl⟩
       rw [vec_push_val hsub1]; exact List.mem_append_right _ (List.mem_singleton_self _)
   · -- a label that is not a cut: both arms are walks
     rename_i hbt
-    have hbf : bc = false := by simpa using hbt
+    have hbf : c1 = opt_verify.seg.NONE := UScalar.eq_of_val_eq (by simpa using hbt)
     subst hbf
     obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨sub1, hsub1, h⟩ := (bind_eq_ok _ _ _).mp h

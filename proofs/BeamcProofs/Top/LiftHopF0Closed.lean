@@ -1,3 +1,5 @@
+import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Top.LiftHopF0EntryAgree
@@ -70,7 +72,7 @@ theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain :=
   intro World runtime core _ real lifted folded s t ins a b setting allowed site found opcode args r isY ty eq
   obtain ⟨x, hx⟩ := (placed runtime core real lifted folded s t ins setting allowed site found).moveDst
     (UScalar.eq_of_val_eq (by simpa using opcode)) a b args
-  rw [hx] at eq; cases eq
+  rcases hx with hx | hx <;> rw [hx] at eq <;> cases eq
 
 /-- `LABEL-DEFS-F0` from E1's `check_labels_defs`. -/
 theorem labelDefsF0 : LabelDefsF0 :=
@@ -108,6 +110,56 @@ theorem constInputs :
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
   atoms := LiftAtomSite.constAtoms
 
+/-- **`ENTRY-ARITY-F0`** (frames switch): a linked lift's arity is its `func_info`'s third operand,
+which the narrow check bounds by 255 (`LiftAdmit.funcInfoShape`). -/
+theorem entryArityF0 : EntryArityF0 := by
+  intro World runtime core _ real lifted folded setting f0 f linked
+  obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := linked.origin _ setting.prog
+  obtain ⟨mi, m', rows, fn, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
+    BeamcProofs.Sim.BeamToSsa.LiftFuncRows.prepared_rows prepared info infoMem
+  obtain ⟨ins, w, atIns, -, arg2, arityEq⟩ := PrepareExports.func_info_operands_ok operands
+  have marker := BeamcProofs.Sim.BeamToSsa.LiftScan.scanned_function_marker scanned (List.getElem_mem hf)
+  rw [← infoIs] at marker
+  have opcode : ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO := by
+    unfold BeamcProofs.Sim.BeamToSsa.LiftScan.opcodeAt at marker
+    rw [atIns] at marker
+    exact Option.some.inj marker
+  have admitted := f0 _ (List.mem_of_getElem? atM') ins (List.mem_of_getElem? atIns)
+  have op2 : ins.opcode.val = LiftAdmit.specFuncInfo.opcode := by
+    rw [opcode]; simp [beamc_core.beam.opcodes.OP_FUNC_INFO, LiftAdmit.specFuncInfo]
+  obtain ⟨a, b, n, hargs, le⟩ : LiftAdmit.funcInfoShape ins := admitted.shape_of LiftAdmit.mem_funcInfo op2
+  rw [hargs] at arg2
+  have wn : w = n := by simpa using arg2.symm
+  subst wn
+  rw [readyFi, arityEq, UScalar.cast_val_eq]
+  simp only [UScalarTy.U32_numBits_eq]
+  omega
+
+/-- `compute_layout` caps the Y area at `MAX_REG + 2 = 1026`. -/
+theorem compute_layout_ny_le {self : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput}
+    {out : BeamcCore.Lift.ssa.lift.FnLift} (run : BeamcCore.Lift.ssa.lift.FnLift.compute_layout self input = ok out) : out.lay.ny.val ≤ 1026 := by
+  unfold BeamcCore.Lift.ssa.lift.FnLift.compute_layout at run
+  obtain ⟨mx, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨mx1, my, mf⟩, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨cap, capRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have capV : cap.val = 1026 := by
+    have e := UScalar.add_equiv beamc_core.beam.MAX_REG 2#u32
+    rw [capRun] at e
+    simp [beamc_core.beam.MAX_REG] at e
+    omega
+  obtain ⟨nx, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨ny, nyRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have nyLe : ny.val ≤ 1026 := by
+    split at nyRun <;> obtain rfl := (Result.ok_injective nyRun).symm <;> scalar_tac
+  split at run <;> obtain rfl := (Result.ok_injective run).symm <;> exact nyLe
+
+/-- **`F0NyNarrow`** (frames switch): the Y area of every placement is at most `MAX_REG + 2`. -/
+theorem f0NyNarrow : LiftF0Sites.F0NyNarrow := by
+  intro _ _ _ _ _ _ _ _ _ _ _ site
+  obtain ⟨_, _, _, -, -, layoutRun, siteLay⟩ := placement_lay site
+  rw [siteLay]
+  exact compute_layout_ny_le layoutRun
+
 /-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
 refines its canonical source from every booted export. -/
 theorem liftHop_f0_closed
@@ -133,31 +185,31 @@ theorem liftHop_f0_closed
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow⟩
+    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
+    NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
-  have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
   have inputs : LiftF0Sites.F0Inputs :=
     { placed := f0Placed
       inside := placementInsideF0
       inBlock := inBlockF0
       below := registersBelow
-      noY := f0NoY_of f0_plain
+      nyNarrow := f0NyNarrow
       dstPlain := moveDstPlain_of_placed f0Placed
       uniqueIds := uniqueIds
       fits := placementFits
       wide := layoutWide
-      arity := callArityBelow_of f0_plain
+      arity := callArityBelow_frames
       importResolves := LiftF0Import.importResolvesF0
       calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting
           narrowTail.codeFits resolves values width
-      localEntry := localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+      localEntry := localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
         BootExportNarrow.labelsUniqueF0
-      xArgs := xArgsBelow_of f0_plain
+      xArgs := xArgsBelow_frames
       localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
-        (localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain)
+        (localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+          BootExportNarrow.labelsUniqueF0) xArgsBelow_frames
       applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)
@@ -167,7 +219,7 @@ theorem liftHop_f0_closed
       exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0⟩
   have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
-    (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+    (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨input, lifted, full, linked, covered, projected⟩ :=
@@ -179,6 +231,6 @@ theorem liftHop_f0_closed
   subst projected
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      tailBif noErlang _ full call process start boot terms)
+      tailBif _ full call process start boot terms)
 
 end BeamcProofs.Top.LiftHopGeneric

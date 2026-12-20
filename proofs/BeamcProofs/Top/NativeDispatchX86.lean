@@ -26,6 +26,8 @@ and the instance's frame fields; their bridge from `stepAddr` to `opAddrOf` is s
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -207,6 +209,15 @@ theorem frameEnter_heapLimit {ms : State W} {frame : Nat} {saved : List Nat} {m'
       by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)] at hlt
     omega
 
+/-- **`PreHere` at the call op itself**: a runtime call op is no `Label`, so the op ahead is it. -/
+theorem preHere_at_call {arch : Arch} {mabi' : Abi} {tbl : AbiTable W} {s : State W} {c : Callee}
+    (ph : PreHere arch mabi' prog tbl s) (running : s.outcome = .running)
+    (hcc : tbl.calleeAt prog s.func s.m.pc = some c) : (tbl.row c).sem.pre arch mabi' prog s := by
+  rcases calleeAt_cases hcc with ⟨_, _, hop, -⟩ | ⟨_, hop, -⟩ | ⟨_, _, _, hop, -, -⟩ <;>
+  · obtain ⟨ops, hf, hop', -⟩ := Prog.opAt_lt hop
+    have hn := nextNonLabel_of_not_label hop' (fun l h => by cases h)
+    exact ph running ops hf c (by rw [hn]; exact hcc)
+
 open BeamcProofs.Sim.MachEv in
 /-- **A restart's landing is a block start** (x86-64): the runtime lands at the restarted
 function's x-entry (`X86RtRestartAt`); the stub runs within its bytes (`xentry_within`) to op 0
@@ -265,7 +276,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
@@ -273,16 +284,17 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
-    (ch : ChainHere Arch.x86 prog tbl rows ms) (inm : InMem prog ms)
+    (ch : ChainHere Arch.x86 prog tbl rows ms) (ph : PreHere Arch.x86 mabi prog tbl ms)
+    (inm : InMem prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
   case neg =>
     obtain ⟨c, hcc⟩ := Option.ne_none_iff_exists'.mp hc
@@ -302,9 +314,10 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rcases calleeAt_cases hcc with ⟨s, n, hop, rfl⟩ | ⟨fr, hop, rfl⟩ | ⟨g, n, k, hop, hk, rfl⟩
     · obtain ⟨hb, hr, noSite, next⟩ := F.rtCallAt _ _ _ _ hop
       rw [← rel.match_.1] at hb hr noSite next
-      obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
+      obtain ⟨u, run, upc, enter⟩ := directCall_lane (dataAddr := dataAddr) quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+        (preHere_at_call ph running hcc) guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -312,15 +325,17 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       rw [← rel.match_.1] at hb zone hr0 noSite next
       obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane_x86 (reds := reds) (abi := abi) quiet pcOf
         hop rel hb hne hmov hv zone hr0 noSite next
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+        (preHere_at_call ph running hcc) guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
     · obtain ⟨d, hb, hr, noSite, next⟩ := F.thunkCallAt _ _ _ _ _ hop hk
       rw [← rel.match_.1] at hb hr noSite next
-      obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
+      obtain ⟨u, run, upc, enter⟩ := directCall_lane (dataAddr := dataAddr) quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+        (preHere_at_call ph running hcc) guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -451,5 +466,6 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have hb := F.trapAt _ _ hop
     rw [← rel.match_.1] at hb
     exact trap_plan quiet pcOf F.trapNoSite running hop hb
+  | jumpTable running hop hd => rw [(guard.2.2.2.2 running).2.2 _ hop] at hd; cases hd
 
 end BeamcProofs.Top

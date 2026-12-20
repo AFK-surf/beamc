@@ -6,6 +6,7 @@ import BeamcProofs.Opt.Extracted.SroaSimulation
 import BeamcProofs.Opt.Extracted.SroaViewTerm
 import BeamcProofs.Opt.Extracted.UnboxStaticReplay
 import BeamcProofs.Opt.Extracted.ValidatedSteps
+import BeamcProofs.Opt.Extracted.ExportsKept
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -219,6 +220,7 @@ private theorem Cfg.exportsRel : ViewLock.ExportsRel (relocated cfg.layout) cfg.
   · simp
 
 private theorem Cfg.funsRel : ViewLock.FunsRel (relocated cfg.layout) cfg.view source.funs target.funs := by
+  refine ⟨?_, by rw [cfg.funs]; exact PcLayout.closure_signatures _ _⟩
   intro m i entry found
   rw [cfg.funs] at found
   simp only [PcLayout.closures, Option.map_eq_some_iff] at found
@@ -1080,7 +1082,8 @@ private theorem no_phi_edit {p q : ssa.SsaProgram} {fi : Usize} {facts next : op
     rw [advanced] at impossible
     simp at impossible
 
-structure FoldChecks (p q : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts) where
+structure FoldChecks (contract : ProgramPassContract) (p q : ssa.SsaProgram) (fi : Usize)
+    (facts : opt.facts.Facts) where
   original : ssa.SsaFunction
   selected : p.functions.val[fi.val]? = some original
   witnesses : Slice witness.FuncFactsWitness
@@ -1093,8 +1096,8 @@ structure FoldChecks (p q : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Fact
   ranges : FactsWellFormed facts
   literal : LiteralFoldInput original
 
-structure UnboxChecks (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts)
-    (external : Exports) where
+structure UnboxChecks (contract : ProgramPassContract) (p : ssa.SsaProgram) (fi : Usize)
+    (facts : opt.facts.Facts) (external : Exports) where
   original : ssa.SsaFunction
   selected : p.functions.val[fi.val]? = some original
   mid : ssa.SsaProgram
@@ -1135,8 +1138,8 @@ inductive CleanupChecks (p : ssa.SsaProgram) (fi : Usize)
 
 /-- Static checks for each phase in the recorded pre-pass. The phi check
 starts at the lowering produced by the first cleanup. -/
-structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (phases : Execution p q fi facts next) (external : Exports) where
+structure StaticInput (contract : ProgramPassContract) {p q : ssa.SsaProgram} {fi : Usize}
+    {facts next : opt.facts.Facts} (phases : Execution p q fi facts next) (external : Exports) where
   foldedCode : Program
   firstCleanCode : Program
   unboxedCode : Program
@@ -1144,11 +1147,11 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   firstCleanLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction phases.folded fi phases.firstClean)
     external = some firstCleanCode
   unboxedLowered : CoreToFullSsa.program (funIndex := none) phases.unboxed external = some unboxedCode
-  fold : phases.compared ≠ phases.folded → FoldChecks phases.compared phases.folded fi phases.foldInput
+  fold : phases.compared ≠ phases.folded → FoldChecks contract phases.compared phases.folded fi phases.foldInput
   cleanupFirst : phases.firstOriginal ≠ phases.firstClean →
     CleanupChecks phases.folded fi phases.firstOriginal phases.firstClean external foldedCode
   phis : PhiChecks phases external firstCleanCode
-  unbox : phases.phiProgram ≠ phases.unboxed → UnboxChecks phases.phiProgram fi phases.phiFacts external
+  unbox : phases.phiProgram ≠ phases.unboxed → UnboxChecks contract phases.phiProgram fi phases.phiFacts external
   cleanupSecond : phases.secondOriginal ≠ phases.secondClean →
     CleanupChecks phases.unboxed fi phases.secondOriginal phases.secondClean external unboxedCode
 
@@ -1170,11 +1173,16 @@ private theorem clean_stage {contract : ProgramPassContract}
 
 theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program} {facts next : opt.facts.Facts}
-    (phases : Execution p q fi facts next) (checks : StaticInput phases external)
+    (phases : Execution p q fi facts next) (checks : StaticInput contract phases external)
     (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) q external = some target)
-    (outside : (∀ m n a pc, external m n a ≠ .function pc)) :
+    (outside : (∀ m n a pc, external m n a ≠ .function pc))
+    (callees : BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder contract p) :
     ProductionOptStage contract source target := by
+  have comparedKept := ExportsKept.canon_cmps phases.compare
+  have phiKept : BeamcProofs.Opt.FullPassSound.Fold.ExportsWithin phases.phiProgram p :=
+    (ExportsKept.sroa_phis phases.phis).trans ((ExportsKept.replace _ _ _).trans
+      ((ExportsKept.fold_function phases.fold).trans comparedKept))
   have compared := (CanonCmps.unchanged_on_projection phases.compare before).1
   have comparedLowered : CoreToFullSsa.program (funIndex := none) phases.compared external = some source :=
     compared.symm ▸ before
@@ -1185,6 +1193,8 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
       exact .ofFoldLiteralInputs phases.fold domain.selected comparedLowered checks.foldedLowered
         outside domain.declarations domain.checked domain.structural domain.bounds domain.shapes
         domain.static domain.ranges domain.literal
+        (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.callees
+          (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within callees comparedKept))
   have first : ProductionOptStage contract checks.foldedCode checks.firstCleanCode :=
     clean_stage phases.firstSelected phases.cleanupFirst checks.foldedLowered checks.firstCleanLowered
       outside checks.cleanupFirst
@@ -1204,6 +1214,8 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
         domain.conversion domain.squareRoot domain.truncation phiLowered domain.lowered checks.unboxedLowered
         domain.initial domain.intermediate domain.verified domain.indices domain.bounds domain.structural
         domain.checked (fun m n a pc found => (outside m n a pc found).elim) domain.static domain.noBitOrFix
+        (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.callees
+          (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within callees phiKept))
   have second : ProductionOptStage contract checks.unboxedCode target :=
     clean_stage phases.secondSelected phases.cleanupSecond checks.unboxedLowered (phases.install ▸ after)
       outside checks.cleanupSecond
@@ -1211,19 +1223,20 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
     ((first.sound runtime valid).trans
       ((phis.sound runtime valid).trans ((unbox.sound runtime valid).trans (second.sound runtime valid))))⟩
 
-inductive RecordedChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (phases : Execution p q fi facts next) (external : Exports) : Prop where
-  | full (checks : StaticInput phases external)
+inductive RecordedChecks (contract : ProgramPassContract) {p q : ssa.SsaProgram} {fi : Usize}
+    {facts next : opt.facts.Facts} (phases : Execution p q fi facts next) (external : Exports) : Prop where
+  | full (checks : StaticInput contract phases external)
 
 theorem RecordedChecks.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {phases : Execution p q fi facts next} {external : Exports}
-    (checked : RecordedChecks phases external) {source target : Program}
+    (checked : RecordedChecks contract phases external) {source target : Program}
     (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) q external = some target)
-    (outside : ∀ m n a pc, external m n a ≠ .function pc) :
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (callees : BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder contract p) :
     ProductionOptStage contract source target := by
   cases checked with
-  | full checks => exact ScalarPre.stage phases checks before after outside
+  | full checks => exact ScalarPre.stage phases checks before after outside callees
 
 end BeamcProofs.Opt.Extracted.ScalarPre

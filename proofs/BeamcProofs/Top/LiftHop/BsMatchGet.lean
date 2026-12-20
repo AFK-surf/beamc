@@ -353,7 +353,7 @@ theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World
       ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
         piece.site.fn.val_types.val[id.val]? = some ty)
     (sourceAt : ∀ flags sizeFlag : U32, FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       source.fetch s.frame.point = some (.reference (.exec (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
         ((flags ||| sizeFlag).val.testBit 2)) [.reg 2048, src] [d] none)) ∧
       Prim.eval runtime s.currentModule s.process (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
@@ -431,11 +431,11 @@ theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World
 
 /-- `prim0` appends its effect row to the active row and changes nothing else. -/
 theorem prim0_shape {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {current : U32} {row : ssa.SsaBlock}
-    (run : FnLift.prim0 state op args none = ok after)
+    {current : U32} {row : ssa.SsaBlock} {fail : Option ssa.BlockId}
+    (run : FnLift.prim0 state op args fail = ok after)
     (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
     ∃ nextRow : ssa.SsaBlock, after.cur = some current ∧ after.blocks.val[current.val]? = some nextRow ∧
-      nextRow.instrs.val = row.instrs.val ++ [.Prim (alloc.vec.Vec.new ssa.ValId) op args none] ∧
+      nextRow.instrs.val = row.instrs.val ++ [.Prim (alloc.vec.Vec.new ssa.ValId) op args fail] ∧
       after = { state with blocks := after.blocks } := by
   unfold FnLift.prim0 at run
   simp only [ssa.lift.effect_primitive, bind_ok] at run

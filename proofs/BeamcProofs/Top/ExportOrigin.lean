@@ -4,6 +4,7 @@ import BeamcProofs.Top.LiftHopF0ExportEntry
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Sim.BeamToSsa.LiftFunctionCount
 import BeamcProofs.Frontend.LabelsUnique
+import BeamcProofs.Sim.BeamToSsa.LiftBifSearch
 
 /-!
 **Export origins (cut out of `BootExportNarrow` / `BootEntryNarrow` along the `Top.General`
@@ -217,6 +218,80 @@ theorem core_export_origin (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
   have ha := atomMap_linked_of lifts prepares linkNames mBAt' mcBAt first
   exact ⟨k, _, mcB, mBAt', mcBAt, mcAtom, by rw [← mcAtom]; exact ha, e, eMem, named, aEq.symm⟩
 
+/-- `LiftSourceNames.bifShadowed` is the lifter's `ShadowedN` (one predicate, `export_shadowed`). -/
+theorem shadowedN_of_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
+    (h : LiftSourceNames.bifShadowed link m f a = true) :
+    LiftVisibleExports.ShadowedN link.names m f a := by
+  unfold LiftSourceNames.bifShadowed at h
+  split at h
+  · rename_i sm sf hm hf
+    split at h
+    · rename_i ha
+      dsimp only at h
+      split at h
+      · rename_i b hr
+        subst h
+        have r := Result.match.isOk.mp hr
+        obtain ⟨dm, hdm, r⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp r
+        obtain ⟨df, hdf, r⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp r
+        exact ⟨dm, df, _, ⟨sm, sf, UScalar.ofNatCore_val_eq .., hm, hf, hdm, hdf⟩, r⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem bifShadowed_of_shadowedN {link : Frontend.Linkage} {m f a : Nat}
+    (h : LiftVisibleExports.ShadowedN link.names m f a) :
+    LiftSourceNames.bifShadowed link m f a = true := by
+  obtain ⟨dm, df, ua, ⟨sm, sf, uaVal, hm, hf, hdm, hdf⟩, hb⟩ := h
+  have ha : a < 2 ^ UScalarTy.U32.numBits := by rw [← uaVal]; exact ua.hBounds
+  have e : UScalar.ofNatCore (ty := .U32) a ha = ua :=
+    UScalar.eq_of_val_eq (by rw [UScalar.ofNatCore_val_eq, uaVal])
+  unfold LiftSourceNames.bifShadowed
+  simp only [hm, hf, dif_pos ha, e, hdm, hdf, bind_ok, hb, Result.match.ok]
+
+/-- **The lifter's export table holds no shadowed row** (`visible_exports`). -/
+theorem core_exports_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) :
+    ∀ q ∈ core.exports.val,
+      ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q := by
+  obtain ⟨plan, -, -, -, hatoms, -, ⟨rows, -, hvis⟩, -⟩ := LiftProgram.lift_program_tables lifts
+  have filt := LiftVisibleExports.visible_exports_filter hvis
+  intro q member
+  rw [filt] at member
+  have hn := (List.mem_filter.mp member).2
+  rw [hatoms]
+  simpa using hn
+
+/-- **A core export is not BIF first on the source side**: its row survived `visible_exports`, so
+`LiftSourceNames.bifShadowed` (the same predicate over the link's names, the core's atom table)
+rejects it. -/
+theorem core_export_not_bifShadowed {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {link : Frontend.Linkage}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (linkNames : link.names = core.atom_table.val)
+    {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
+    LiftSourceNames.bifShadowed link m n a = false := by
+  cases hb : LiftSourceNames.bifShadowed link m n a with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨dm, df, ua, ⟨sm, sf, uaVal, hm, hf, hdm, hdf⟩, hr⟩ := shadowedN_of_bifShadowed hb
+    rw [Opt.Extracted.CoreToFullSsa.programLink_exportId] at hid
+    obtain ⟨⟨mm, ff, aa, fid⟩, member, sel⟩ := List.exists_of_findSome?_eq_some hid
+    change (if mm.val = m ∧ ff.val = n ∧ aa.val = a then some fid else none) = some id at sel
+    split at sel
+    · rename_i req
+      obtain ⟨e1, e2, e3⟩ := req
+      apply core_exports_not_shadowed lifts _ member
+      have aaEq : aa = ua := UScalar.eq_of_val_eq (by rw [e3, uaVal])
+      refine ⟨sm, sf, dm, df, ?_, ?_, hdm, hdf, ?_⟩
+      · rw [BeamcProofs.Ssa.deref_val, ← linkNames, e1]; exact hm
+      · rw [BeamcProofs.Ssa.deref_val, ← linkNames, e2]; exact hf
+      · rw [aaEq]; exact hr
+    · cases sel
+
 /-- **A core export row is exported by the source.** For a program the lifter compiles and the
 reference front end projects under a linkage whose names are the core's atom table, a row
 `(m, n, a, id)` of the core's export table names an export of the canonical source. -/
@@ -277,7 +352,11 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
     obtain ⟨spc, exported⟩ := projectSource_export_exists srcProjected ctxRun eMem named aEq
       (by rw [ctxAtom, mcAtom]; exact notBuiltin)
     refine ⟨spc, ?_⟩
-    rw [LiftSourceNames.canonical_exports, ← mcAtom, rawExports, ← ctxAtom]
+    have notShadowed : LiftSourceNames.bifShadowed link mcB.mod_atom.val n a = false := by
+      rw [mcAtom]; exact core_export_not_bifShadowed lifts linkNames hid
+    rw [LiftSourceNames.canonical_exports, ← mcAtom, rawExports, notShadowed]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [← ctxAtom]
     exact exported
   · cases prep
 
@@ -483,7 +562,10 @@ theorem source_export_origin {link : Frontend.Linkage} {plan : BeamcCore.Lift.ss
       unfold Frontend.moduleContext
       rw [named]
       exact ⟨_, rfl, rfl⟩
-    rw [sameAtom, rawExports, ← ctxAtom] at exported
+    rw [sameAtom, rawExports] at exported
+    split at exported
+    · split at exported <;> cases exported
+    rw [← ctxAtom] at exported
     obtain ⟨e, eMem, eNamed, eArity⟩ := projectSource_export_origin srcProjected ctxRun exported
     exact ⟨k, mod, mc, modAt, mcAt, sameAtom.symm, e, eMem, eNamed, eArity⟩
   · cases prep
@@ -629,7 +711,7 @@ theorem source_export_not_builtin {link : Frontend.Linkage}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
     (projects : LiftSourceNames.projectModules link plan literals = some (raw, names))
     {m n a spc : Nat} (exported : raw.tables.exports m n a = .function spc) :
-    link.builtin m n a = false ∧
+    link.builtin m n a = false ∧ LiftSourceNames.bifShadowed link m n a = false ∧
     ∃ (k : Nat) (mod : beamc_core.beam.BeamModule) (mc : BeamcCore.Opt.ssa.program.ModCtx),
       plan.prog.modules.val[k]? = some mod ∧ plan.ctx.mods.val[k]? = some mc ∧
       mc.mod_atom.val = m ∧ Frontend.atomId link mod 0 = some m := by
@@ -661,9 +743,59 @@ theorem source_export_not_builtin {link : Frontend.Linkage}
     obtain ⟨-, rawExports, -, -⟩ := LiftSourceNames.project_module_at projects modAt mcAt named
       srcProjected nodup.1 nodup.2
     rw [sameAtom, rawExports] at exported
-    refine ⟨?_, k, mod, mc, modAt, mcAt, sameAtom.symm, by rw [sameAtom]; exact named⟩
+    split at exported
+    · split at exported <;> cases exported
+    rename_i notShadowed
+    refine ⟨?_, by rw [sameAtom]; simpa using notShadowed, k, mod, mc, modAt, mcAt, sameAtom.symm,
+      by rw [sameAtom]; exact named⟩
     rw [sameAtom]
     exact LiftGuard.projectSource_function_not_builtin srcProjected exported
   · cases prep
+
+/-- **A source function export is not shadowed** in the lifter's sense: the source tables resolve
+every `bifShadowed` name BIF first (`LiftSourceNames.combine`), so a `.function` export's names are
+not `export_shadowed` ones, `erlang:apply/2,3` included. -/
+theorem source_export_not_shadowed {link : Frontend.Linkage}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {literals : Nat → List (Option FullVal)}
+    {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
+    (projects : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    {atoms : Slice String} (linkNames : link.names = atoms.val)
+    {m n a spc : Nat} (exported : raw.tables.exports m n a = .function spc) :
+    ∀ q : LiftVisibleExports.Row, q.1.val = m → q.2.1.val = n → q.2.2.1.val = a →
+      ¬ LiftVisibleExports.Shadowed atoms q := by
+  intro q hm hn ha shadowed
+  obtain ⟨-, notShadowed, -⟩ := source_export_not_builtin projects exported
+  obtain ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, hb⟩ := shadowed
+  have back := bifShadowed_of_shadowedN (link := link) (m := m) (f := n) (a := a)
+    ⟨dm, df, q.2.2.1, ⟨sm, sf, ha, by rw [linkNames, ← hm]; exact hsm,
+      by rw [linkNames, ← hn]; exact hsf, hdm, hdf⟩, hb⟩
+  rw [notShadowed] at back
+  cases back
+
+/-- **`erlang:apply/2,3` is BIF first** on the source side (`resolves_to_bif` accepts it, so
+`export_shadowed` does). -/
+theorem apply_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
+    (hm : link.names[m]? = some "erlang") (hf : link.names[f]? = some "apply") (ha : a = 2 ∨ a = 3) :
+    LiftSourceNames.bifShadowed link m f a = true := by
+  apply bifShadowed_of_shadowedN
+  rcases ha with rfl | rfl
+  · exact ⟨_, _, 2#u32, ⟨"erlang", "apply", rfl, hm, hf,
+      LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
+      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+  · exact ⟨_, _, 3#u32, ⟨"erlang", "apply", rfl, hm, hf,
+      LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
+      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+/-- **A source function export is not `erlang:apply/2,3`** (it would be BIF first). -/
+theorem source_export_not_apply {link : Frontend.Linkage}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {literals : Nat → List (Option FullVal)}
+    {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
+    (projects : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    {m n a spc : Nat} (exported : raw.tables.exports m n a = .function spc) :
+    ¬ (link.names[m]? = some "erlang" ∧ link.names[n]? = some "apply" ∧ (a = 2 ∨ a = 3)) := by
+  rintro ⟨hm, hf, ha⟩
+  have h := (source_export_not_builtin projects exported).2.1
+  rw [apply_bifShadowed hm hf ha] at h
+  cases h
 
 end BeamcProofs.Top.BootEntryNarrow

@@ -307,8 +307,8 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_pos rfl, sp, hr.sp]
   simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
-    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_, ?_, ?_,
-    ?_, ?_, ?_⟩
+    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, (by simp), ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_⟩
   · rcases hsubK r hr' with h | h
     · exact keepReg r h
     · subst h; exact keep30
@@ -333,10 +333,10 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · exact (hown b ho).1 ⟨by omega, by omega⟩
   · rw [if_neg Bool.false_ne_true]
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
-      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, List.take_length⟩
+      fun _ => ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, fun _ => List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
   · rw [if_pos trivial]
-    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
+    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_, fun _ => by simp⟩
     cases ms.proc.pendingExit <;> rfl
   · intro ⟨h1, h2, h3⟩
     refine ⟨?_, ?_, fun f hf => ?_⟩
@@ -348,10 +348,10 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
   · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
     -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
-    rintro ⟨hin, hos⟩
+    rintro _ ⟨hin, hos⟩
     refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
     · have hsome : ((ms.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [hx]; rfl
-      obtain ⟨a1, _, a3, a4⟩ := hos a hsome
+      obtain ⟨a1, _, a3, a4, -⟩ := hos a hsome
       rw [← hin a x hx]
       show Memory.words t'.mem a = Memory.words ms.m.mem a
       unfold Memory.words
@@ -372,7 +372,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨a1, by rw [heapLim]; exact a2, a3, a4⟩
   · -- The binaries: the thunk wrote two `ctx` words other than `heap_limit` and its own memory,
     -- all apart from them (`BinsSeparated`, `hownBins`).
-    intro hb
+    intro _ hb
     have bsep := hb.2
     obtain ⟨nwl, -, -⟩ := hctxs .heapLimit trivial
     refine bins_keep (s := ms) rfl rfl rfl (fun b hne => ?_) hb
@@ -429,6 +429,8 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rintro ⟨pin, young, ctxs⟩
     exact ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
       fun f hf => by rw [xPtr]; exact ctxs f hf⟩
+  · -- HEAP-ALIGN: the grow thunk keeps the heap register.
+    intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) h26).trans h
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (AArch64). -/
 theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}

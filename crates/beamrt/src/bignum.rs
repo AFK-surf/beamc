@@ -18,6 +18,9 @@ use core::mem::MaybeUninit;
 /// `big_norm` (`big.c`) makes OTP do; `binary_to_term` raises `badarg` instead and a binary
 /// match fails. No integer term with more limbs exists.
 pub const BIG_ARITY_MAX: usize = (1 << 16) - 1;
+// One limit for literals and runtime integers: the compiler refuses a larger literal
+// (`beamc_core::beam::etf::MAX_BIG_BYTES`, AGENTS.md 1.7).
+const _: () = assert!(BIG_ARITY_MAX == beamc_core::beam::etf::BIG_ARITY_MAX);
 
 /// Whether a magnitude (high zero limbs allowed) fits in `BIG_ARITY_MAX` limbs.
 pub fn fits(mag: &[u64]) -> bool {

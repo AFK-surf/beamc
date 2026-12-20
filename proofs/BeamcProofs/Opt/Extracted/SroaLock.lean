@@ -318,14 +318,14 @@ def ExportsRel (rel : Point → Point → Prop) (inWrap : Point → Point → Bo
     (exports' m n a = .builtin → exports m n a = .builtin) ∧
     (exports' m n a = .undefined → exports m n a = .undefined)
 
-theorem Related.invokeExport (runtime : Runtime World) {exports exports' : Exports}
+theorem Related.invokeResolved (runtime : Runtime World) {exports exports' : Exports}
     (tables : ExportsRel rel inWrap exports exports') {s t : State World}
     (related : Related rel inWrap wrap s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
     (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
-    LockStep rel inWrap wrap (invokeExport runtime exports s m n args mode)
-      (invokeExport runtime exports' t m n args mode) := by
+    LockStep rel inWrap wrap (invokeResolved runtime exports s m n args mode)
+      (invokeResolved runtime exports' t m n args mode) := by
   obtain ⟨functions, builtins, undefineds⟩ := tables m n args.length
-  unfold FullMachine.invokeExport
+  unfold FullMachine.invokeResolved
   cases target : exports' m n args.length with
   | function pc' =>
     obtain ⟨pc, source, entry, entered⟩ := functions pc' target
@@ -462,34 +462,87 @@ theorem Related.callLocal (runtime : Runtime World) {s t : State World} (related
   rw [sameModule]
   exact entered'.prepend ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
-theorem Related.callExt (runtime : Runtime World) {exports exports' : Exports}
-    (tables : ExportsRel rel inWrap exports exports') {s t : State World}
+/-- Local closures of the second program enter related points of the
+first's, with the same signature. -/
+def FunsRel (rel : Point → Point → Prop) (inWrap : Point → Point → Bool) (funs funs' : FunEntries) : Prop :=
+  (∀ m i entry', funs' m i = some entry' →
+    ∃ entry, funs m i = some entry ∧ entry'.signature = entry.signature ∧ rel ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ ∧
+      inWrap ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ = false) ∧
+  -- the converse, by signature: a first-program closure is a second-program one of the same
+  -- signature, so a call the second cannot resolve (which raises) raises in the first too
+  funSignatures funs' = funSignatures funs
+
+theorem Related.enterLocalFun {funs funs' : FunEntries} (closures : FunsRel rel inWrap funs funs')
+    {s t : State World} (related : Related rel inWrap wrap s t) {funVal : FullVal} {m i a : Nat}
+    {captures args : List FullVal} {mode : CallMode}
+    (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
+    LockStep rel inWrap wrap (enterLocalFun runtime funs s funVal m i a captures args mode)
+      (enterLocalFun runtime funs' t funVal m i a captures args mode) := by
+  unfold FullMachine.enterLocalFun
+  split
+  · exact related.raise _
+  · cases found' : funs' m i with
+    | none =>
+      have none : funs m i = none := by
+        have same := congrFun (congrFun closures.2 m) i
+        simp only [funSignatures, found', Option.map_none] at same
+        exact Option.map_eq_none_iff.mp same.symm
+      rw [none]
+      exact related.raise _
+    | some entry' =>
+      obtain ⟨entry, found, signature, landed, entered⟩ := closures.1 m i entry' found'
+      rw [found]
+      simp only [signature]
+      split
+      · exact related.enterCall landed entered _ mode resumes tail
+      · exact related.raise _
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike. -/
+theorem Related.invokeExport (runtime : Runtime World) {exports exports' : Exports} {funs funs' : FunEntries}
+    (tables : ExportsRel rel inWrap exports exports') (closures : FunsRel rel inWrap funs funs')
+    {s t : State World}
     (related : Related rel inWrap wrap s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
     (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
-    LockStep rel inWrap wrap (callExt runtime exports s m n args mode) (callExt runtime exports' t m n args mode) :=
-  ((related.charge (runtime := runtime) 1).invokeExport runtime tables (fun h => (resumes h).charge runtime 1)
-    tail).prepend
+    LockStep rel inWrap wrap (invokeExport runtime exports funs s m n args mode)
+      (invokeExport runtime exports' funs' t m n args mode) := by
+  unfold FullMachine.invokeExport
+  split
+  · cases unwrapApply runtime m n args with
+    | call m' f' xs evs cost =>
+      exact (((related.charge (runtime := runtime) cost).invokeResolved runtime tables
+        (fun h => (resumes h).charge runtime cost) tail).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | localFun funVal m' i a captures xs evs cost =>
+      exact (((related.charge (runtime := runtime) cost).enterLocalFun closures
+        (fun h => (resumes h).charge runtime cost) tail).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | raise exc evs cost =>
+      exact (((related.charge (runtime := runtime) cost).raise exc).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+  · exact related.invokeResolved runtime tables resumes tail
+
+theorem Related.callExt (runtime : Runtime World) {exports exports' : Exports} {funs funs' : FunEntries}
+    (tables : ExportsRel rel inWrap exports exports') (closures : FunsRel rel inWrap funs funs') {s t : State World}
+    (related : Related rel inWrap wrap s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
+    LockStep rel inWrap wrap (callExt runtime exports funs s m n args mode)
+      (callExt runtime exports' funs' t m n args mode) :=
+  ((related.charge (runtime := runtime) 1).invokeExport runtime tables closures
+    (fun h => (resumes h).charge runtime 1) tail).prepend
     ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
-theorem Related.apply (runtime : Runtime World) {exports exports' : Exports}
-    (tables : ExportsRel rel inWrap exports exports') {s t : State World}
+theorem Related.apply (runtime : Runtime World) {exports exports' : Exports} {funs funs' : FunEntries}
+    (tables : ExportsRel rel inWrap exports exports') (closures : FunsRel rel inWrap funs funs') {s t : State World}
     (related : Related rel inWrap wrap s t) (modVal funVal : FullVal) {args : List FullVal} {mode : CallMode}
     (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
-    LockStep rel inWrap wrap (apply runtime exports s modVal funVal args mode)
-      (apply runtime exports' t modVal funVal args mode) := by
+    LockStep rel inWrap wrap (apply runtime exports funs s modVal funVal args mode)
+      (apply runtime exports' funs' t modVal funVal args mode) := by
   have charged := related.charge (runtime := runtime) 1
   show LockStep rel inWrap wrap (TracedStep.prepend (s.charge runtime 1).1 _) (TracedStep.prepend (t.charge runtime 1).1 _)
   apply LockStep.prepend _ ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
   split
-  · exact (charged.invokeExport runtime tables (fun h => (resumes h).charge runtime 1) tail).prepend rfl
+  · exact (charged.invokeExport runtime tables closures (fun h => (resumes h).charge runtime 1) tail).prepend rfl
   · exact charged.raise _
-
-/-- Local closures of the second program enter related points of the
-first's, with the same signature. -/
-def FunsRel (rel : Point → Point → Prop) (inWrap : Point → Point → Bool) (funs funs' : FunEntries) : Prop :=
-  ∀ m i entry', funs' m i = some entry' →
-    ∃ entry, funs m i = some entry ∧ entry'.signature = entry.signature ∧ rel ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ ∧
-      inWrap ⟨m, entry.pc⟩ ⟨m, entry'.pc⟩ = false
 
 theorem Related.callFun (runtime : Runtime World) {exports exports' : Exports} {funs funs' : FunEntries}
     (tables : ExportsRel rel inWrap exports exports') (closures : FunsRel rel inWrap funs funs') {s t : State World}
@@ -509,20 +562,26 @@ theorem Related.callFun (runtime : Runtime World) {exports exports' : Exports} {
       split
       · exact charged.raise _
       · cases found' : funs' m i with
-        | none => exact LockStep.stuck _
+        | none =>
+          have none : funs m i = none := by
+            have same := congrFun (congrFun closures.2 m) i
+            simp only [funSignatures, found', Option.map_none] at same
+            exact Option.map_eq_none_iff.mp same.symm
+          rw [none]
+          exact charged.raise _
         | some entry' =>
-          obtain ⟨entry, found, signature, landed, entered⟩ := closures m i entry' found'
+          obtain ⟨entry, found, signature, landed, entered⟩ := closures.1 m i entry' found'
           rw [found]
           simp only [signature]
           split
           · exact charged.enterCall landed entered _ mode (fun h => (resumes h).charge runtime 1) tail
-          · exact LockStep.stuck _
+          · exact charged.raise _
     | exported m n a =>
       simp only
       split
-      · exact charged.invokeExport runtime tables (fun h => (resumes h).charge runtime 1) tail
+      · exact charged.invokeExport runtime tables closures (fun h => (resumes h).charge runtime 1) tail
       · exact charged.raise _
-    | legacy _ => exact LockStep.stuck _
+    | legacy _ => exact charged.raise _
   | _ => exact charged.raise _
 
 

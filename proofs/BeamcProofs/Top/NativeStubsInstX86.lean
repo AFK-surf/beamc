@@ -83,15 +83,15 @@ its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the s
 parameter bound (`CertBridge.nparams_le_cArgs_of_strict`). -/
 theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hparams : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ Arch.x86.cArgs.length)
     (hout : XEntryOutsideFuncs st.mach out) :
-    ∀ a f, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcAt a = some f →
+    ∀ a f, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcAt a = some f →
       XEntryStub out.text.val out.relocs.val (siteCost reds) Sim.F0.AbiWitness.abiReal
-        (instX86 st img out w addrs bootRet literals bifOfKey).prog a.toNat f := by
+        (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog a.toNat f := by
   intro a g hfa
   obtain ⟨-, hN⟩ := EncodeVerify.Certified.verify_certified_narrowKinds st.mach out w _ h
   have hw := EncInX86.narrowWit_of_certified h
@@ -105,10 +105,10 @@ theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProg
     intro hz; apply this; simp [x86XEntryOf, hcf, hz]
   have hn : st.mach.functions.val[g].nparams.val ≤ 6 := by
     have := hparams g _ hf; simpa [Arch.x86] using this
-  have hnp : (instX86 st img out w addrs bootRet literals bifOfKey).prog.nparams g =
+  have hnp : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.nparams g =
       st.mach.functions.val[g].nparams.val := by
     simp [instX86, hf]
-  have hop0 : opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog g 0 =
+  have hop0 : opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g 0 =
       out.funcs.val[g].text_offset.val := by
     rw [instX86_opAddr_enc]; exact (encAddr_range ht hN hw hf hgo).1
   have hat : (BitVec.ofNat 64 (x86XEntryOf out g)).toNat = out.funcs.val[g].xentry.val := by
@@ -145,20 +145,20 @@ theorem not_rexw_of_range (b : Std.U8) (h : ¬ (0x48 ≤ b.val ∧ b.val ≤ 0x4
 `prog.xret`, a plain zone over its five bytes, and `xReg 0` at `ctx + 104`. -/
 theorem xretStub_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets))) :
-    X86BytesAt out.text.val (instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat
+    X86BytesAt out.text.val (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat
       xretLoadBytes ∧
     X86BytesAt out.text.val
-      ((instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat + 4) retBytes ∧
+      ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat + 4) retBytes ∧
     X86PlainZone out.text.val out.relocs.val (siteCost reds)
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat
-      ((instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat + 5) ∧
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat
+      ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat + 5) ∧
     Sim.F0.AbiWitness.abiReal.ctxOff (.xReg 0) = 104 := by
   obtain ⟨-, hN⟩ := EncodeVerify.Certified.verify_certified_narrowKinds st.mach out w _ h
   have hw := EncInX86.narrowWit_of_certified h
-  have hx : (instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat = x86XRetAddr out := by
+  have hx : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat = x86XRetAddr out := by
     obtain ⟨hlen, -, -⟩ := XRetX86Cert.layout_xret_bytes ht hN hw
     have htl := VerifyLocalX86.layout_text_len hN
     show (BitVec.ofNat 64 (x86XRetAddr out)).toNat = _

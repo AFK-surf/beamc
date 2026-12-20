@@ -8,3 +8,5 @@ The corresponding sources are in the [OTP-29.1.2 release](https://github.com/erl
 The OTP artifacts are distributed under Apache 2.0 (see `LICENSE-OTP.txt`).
 
 Build the probe bytecode with OTP 29.1.2 using `erlc +deterministic -Werror *_probe.erl`.
+
+`spawn_apply_probe.expected` is the stdout of OTP 29.1.2 `erl -noshell -run spawn_apply_probe main -s init stop`.

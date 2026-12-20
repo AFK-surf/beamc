@@ -98,8 +98,9 @@ stays under `DECODE-PROJ`.
   language-level events (world interactions and results: `eraseInternalEvents` drops yields, GC
   checks and the `evApply` / `evFunCall` call-path markers) are a prefix of a source run's; a native exit or return is a source exit
   or return with the same events; the native machine never gets stuck (each reachable state
-  steps, ends, or is a runtime fail-stop state, at which the instance ends after the events
-  emitted so far); and an infinite native
+  steps, ends, is a runtime fail-stop state, at which the instance ends after the events
+  emitted so far, or is a stack exhaustion at a grow call, at which the runtime ends that process
+  with `system_limit` and the instance runs on); and an infinite native
   run is matched by an infinite source run with the same language-level events — a process
   waiting forever is a source that re-polls forever. The proof is one composition
   (`resumable_refines`): each hop is an instance of the resumable refinement interface — lift and
@@ -154,7 +155,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
   reaches a fail-stop state (`FAILSTOP-SCOPE`). `MarksRuntime` (Q4 `FailStopScope`) confines
-  fail-stop marks to relocated runtime thunks, and (Q2 `ReturnLanding`) makes `bootRet` mark
+  fail-stop marks to relocated runtime thunks, and (Q5 `StackExitScope`) stack-exhaustion marks
+  (`stackExitAt`, where `progress` likewise holds trivially and nothing bounds when) to relocated
+  calls to the grow thunk, and (Q2 `ReturnLanding`) makes `bootRet` mark
   exactly the process's result or exit;
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
@@ -165,9 +168,10 @@ checked against `beamrt`. These choices would make it say less than it seems to:
 `META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
 export builds, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
-else, at every state except a runtime-call state outside the called row's domain
-(there the model may fail-stop where beamrt returns; that a certified run never reaches such a
-state is OPEN THUNK-RETURN-ROWPRE).
+else, inside the called row's domain at runtime-call states (`RowSem.pre`, a premise of
+`THUNK-RETURN`; `PreHere` proves that a certified run's calls meet it). The theorem does not promise
+that a certified program never stops: its progress accepts a fail-stop at any thunk entry, and that
+beamrt stops only at the registered places is `META-RT`'s, trusted.
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.LiftHopGeneric
@@ -180,6 +184,7 @@ import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0Fetch
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftHopF0Layout
+import BeamcProofs.Top.LayoutXOperand
 import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftHopF0Stops
 import BeamcProofs.Top.LiftHopF0FuncInfo
@@ -195,6 +200,8 @@ import BeamcProofs.Top.MarksRuntime
 import BeamcProofs.Top.FragmentDecide
 
 namespace BeamcProofs.Top
+
+variable {dataAddr : String → Option (BitVec 64)}
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
@@ -330,7 +337,7 @@ instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime 
 source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSignatures}
     {bootRet : BitVec 64} {literals : Mem}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
@@ -341,7 +348,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (_marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
       obj.text.length bootRet.toNat)
-    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -351,13 +358,13 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
+          NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
   ⟨fun _ process _ covered found => by
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
       exact b.boot_nonempty covered found,
-    compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
+    compile_program_sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block prod ran
       coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64

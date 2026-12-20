@@ -66,6 +66,8 @@ structure ProgChecked (arch : Arch) (prog : Prog) (cert : Cert) (p : ssa.SsaProg
     (code : FullSsa.Program) (atoms : List String) (fns : List ssa.SsaFunction)
     (thunkOf : Nat → Option ThunkKind) (unpack : BitVec 64 → Option (Nat × Nat × Nat)) : Prop where
   funcs : ∀ g fc, cert.funcs g = some fc → FuncChecked arch prog p atoms fns g fc
+  /-- No dense jump-table dispatch (MACHEV-JUMP-TABLE; the strict check refuses jump tables). -/
+  noDense : ∀ f pc, prog.denseAt f pc = none
   total : ∀ g, g < prog.funcs.length → ∃ fc, cert.funcs g = some fc
   /-- No frame past the program's functions (`InstanceOf.frameSize`: `getD 0`). -/
   frameBeyond : ∀ g, prog.funcs.length ≤ g → prog.frameSize g = 0
@@ -134,7 +136,7 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
     subst harch
     exact ⟨fx, rfl, fits, base, wf, ent, rows⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, pc.noDense⟩
   · show ∀ g fc, cert.funcs g = some fc → _
     intro g fc hfc
     obtain ⟨fx, -, fits, -, wf, -, -⟩ := sound g fc hfc
@@ -178,7 +180,7 @@ theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.Core
     (xretNotEntry : prog.funcAt prog.xret = none)
     (built : programExt p e funIndex = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
-    (xretNe : prog.xret ≠ 0)
+    (xretNe : prog.xret ≠ 0) (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
@@ -193,6 +195,6 @@ theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.Core
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
   machSim_narrow archOk AbiWitness.abiOk_real real xretNotEntry (checked_of_prog built chk) xretNe
-    ⟨e, built⟩ init hfc boot safe
+    ⟨e, built⟩ applyFree exportsFree init hfc boot safe
 
 end BeamcProofs.Sim.F0.Narrow

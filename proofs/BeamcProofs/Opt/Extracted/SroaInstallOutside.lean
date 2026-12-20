@@ -318,7 +318,7 @@ theorem AppliedOne.install_tables (consistent : CaptureConsistent p)
       target.exports = out.layout.exports source.exports := by
   obtain ⟨exports, funs, atoms⟩ := out.replacement.reference_tables out.relocates (out.linked_closures consistent)
     lowS lowT
-  refine ⟨fun m n a => ⟨fun pc' found => ?_, fun found => ?_, fun found => ?_⟩, fun m i entry' found => ?_, atoms,
+  refine ⟨fun m n a => ⟨fun pc' found => ?_, fun found => ?_, fun found => ?_⟩, ⟨fun m i entry' found => ?_, by rw [funs]; exact PcLayout.closure_signatures _ _⟩, atoms,
     exports⟩
   · rw [exports] at found
     unfold PcLayout.exports at found

@@ -23,7 +23,7 @@ open BeamcProofs.Top.LiftReadPrefix
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top.LiftFloatSites (reprocess not_malformed_of_step set_instr_edge_prim_none
-  set_instr_edge_prim_some reference_no_handler)
+  set_instr_edge_prim_some)
 open private evalIndependent from BeamcProofs.Spec.FullPrim
 open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
@@ -763,7 +763,7 @@ theorem update_record_site
     obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing_of_edge setting codeFits site excOp keptPrim
       (edge := new) rfl sourceHandler uncaught
     have rowEq := lower_update_record_caught
-      (fun old same => reference_no_handler (same ▸ projected) site.lifted.installed located caught) lowered caught
+      (fun old same => LiftSsaExt.reference_no_handler (same ▸ projected) site.lifted.installed located caught) lowered caught
     rw [writes, sizeVal, keysF] at rowEq
     have caughtAt : program.fetch ready.frame.point = some (.caughtPrimitive
         (.reference (.updateRecord sizeV.val idxs))

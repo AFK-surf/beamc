@@ -13,6 +13,8 @@ state ends at guarded states (`guardAhead_of_machSim`, from the second hop).
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -42,7 +44,7 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
@@ -50,10 +52,10 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true)
-      (X86Inv mabi prog tbl runtime) (fun s => ChainHere Arch.x86 prog tbl rows s ∧ InMem prog s) :=
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u) :
+    RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true)
+      (X86Inv mabi prog tbl runtime) (fun s => ChainHere Arch.x86 prog tbl rows s ∧ PreHere Arch.x86 mabi prog tbl s ∧ InMem prog s) :=
   runningPlan_of (fun ha e => X86Inv.step ha e)
     (fun ha e => ha _ _ _ (RelSeg.cons e (.nil _)))
     (fun f pc l h => by
@@ -61,11 +63,11 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
       exact (F.layout f ops fn).label pc l hop)
     (fun f pc l h => D.next f pc _ h (by unfold DepthKeeping; simp))
     (fun _ _ _ _ _ => rfl)
-    (fun hf hop ch => ⟨ch.1.label hf hop, ch.2⟩)
+    (fun hf hop ch => ⟨ch.1.label hf hop, ch.2.1.label hf hop, ch.2.2⟩)
     (fun running pending rel top facts _ hw hinv guard ch nl =>
       x86Other quiet pcOf hreds D P (fun _ _ => rfl) F hthunk noExit
         restart leaSym running
-        pending hw rel top facts hinv guard ch.1 ch.2 nl)
+        pending hw rel top facts hinv guard ch.1 ch.2.1 ch.2.2 nl)
 
 /-- **The block start after a restart** (`RowSat`'s restart branch, `R-RT-RESTART-SP`): op 0, no
 frames, frame down, SP with `Init`'s stack inequalities. -/
@@ -95,31 +97,31 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
     (noSite : costs ret = none) :
-    RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    RankedSimulationRel (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
       (GuardLC Arch.x86 mabi prog tbl rows) :=
   x86FirstHop (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => c.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite
 
 /-- A quiet run, then one more quiet step, in front of a lane. -/
 theorem lane_append_quiet {n : Nat} {u y : X86St} {v : EventState X86St W} {w : W}
-    (qu : QuietPoint (x86LTSR code relocs) abi reds costs u)
-    (last : (x86LTSR code relocs).step u none y)
-    (lane : Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨y, w⟩ v) :
-    ∀ {k : Nat} {x : X86St}, QuietN (x86LTSR code relocs) abi reds costs k x u →
-      Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) (k + 1 + n) ⟨x, w⟩ v
+    (qu : QuietPoint (x86LTSR code relocs dataAddr) abi reds costs u)
+    (last : (x86LTSR code relocs dataAddr).step u none y)
+    (lane : Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨y, w⟩ v) :
+    ∀ {k : Nat} {x : X86St}, QuietN (x86LTSR code relocs dataAddr) abi reds costs k x u →
+      Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) (k + 1 + n) ⟨x, w⟩ v
   | _, _, .zero _ => by
     have := Lane.quietCons (runtime := runtime) qu last lane
     rwa [show 0 + 1 + n = n + 1 by omega]
@@ -138,14 +140,14 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
     (noSite : costs ret = none)
     {native : EventState X86St W} {s0 : State W} {a : BitVec 64} {m0 : MState}
@@ -162,13 +164,13 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
       noSite).related native s0 [] := by
   obtain ⟨cpu, world⟩ := native
   simp only at atEntry pre block
-  obtain ⟨y, ypc, yrel, hlane⟩ := xentry_lane (reds := reds) (abi := abi) quiet pcOf
+  obtain ⟨y, ypc, yrel, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
     (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r15 xw
   have blk := block y ypc yrel
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => c.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
   · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
@@ -201,14 +203,14 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
     (noSite : costs ret = none)
     {t : EventState X86St W} {m : State W} {owed : Trace}
@@ -217,12 +219,12 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
     (guarded : GuardLC Arch.x86 mabi prog tbl rows m)
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) m k tr m' →
       m'.outcome ≠ .fault) :
-    (∃ out v, X86Edge code relocs abi runtime reds costs t out v) ∨
+    (∃ out v, X86Edge code relocs dataAddr abi runtime reds costs t out v) ∨
       (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu := by
   rcases (x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
       (fun ha e => X86Inv.step ha e)
       (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-      quiet land (fun c => c.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
+      quiet land (fun c => c.2.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck.1 (noFault k pre m' path)
 

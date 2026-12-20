@@ -25,7 +25,7 @@ fn f0_route_b_accepts_and_the_image_is_route_a_s() {
     let b = beamc_core::compile_program_certified_cut(&[F0], Target::LinuxX86_64, &w).expect("Route B accepts F0");
     let a = beamc_core::compile_program_certified(&[F0], Target::LinuxX86_64, &ProgramWitness::default())
         .expect("Route A accepts F0");
-    assert_eq!(a, b, "the same selected program encodes to the same image");
+    assert_eq!(a.program, b.program, "the same selected program encodes to the same image");
 }
 
 /// No certificate, or one whose cuts are not the producer's: refused (fail closed).

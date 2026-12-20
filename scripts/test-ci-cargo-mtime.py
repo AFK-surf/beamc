@@ -326,6 +326,13 @@ class WorkflowContractTest(unittest.TestCase):
             self.assertEqual(steps[saves[-1]].get("if"), steps[sv]["if"], where)
             self.assertIn("refs/heads/main", steps[sv]["if"], f"{where}: only main saves")
 
+    def test_rust_checks_build_incrementally(self) -> None:
+        # dtolnay/rust-toolchain writes CARGO_INCREMENTAL=0 to GITHUB_ENV unless the job sets
+        # it: without this the cached target/ holds no incremental state for the next run.
+        jobs = self.docs["ci.yml"]["jobs"]
+        for job_id in ("check", "check-aarch64"):
+            self.assertEqual(str(jobs[job_id].get("env", {}).get("CARGO_INCREMENTAL")), "1", job_id)
+
     def test_prune_groups_every_cargo_cache(self) -> None:
         for wf, job_id, job, steps, r, _ in self.cargo_caches():
             targets = [m["target"] for m in job.get("strategy", {}).get("matrix", {}).get("include", [])] or [None]

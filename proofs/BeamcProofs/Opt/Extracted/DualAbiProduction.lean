@@ -89,6 +89,8 @@ structure Specialized (p q : ssa.SsaProgram) (fi wid : Usize) (sp sr : Slice ssa
   installedFunctions : q.functions = genericTable.set fi wrapper
   wrapperSignature : wrapper = { wrapperBefore with blocks := wrapper.blocks, val_types := wrapper.val_types }
   wrapperLayout : wrapper.blocks.val = wrapperRows guards.val fast (slowBlock (slowTail generic wrapperParams))
+  /-- Specialization rewrites only the function vector. -/
+  metadata : q = { p with functions := q.functions }
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4000 in
@@ -195,7 +197,8 @@ theorem specialize_production {p q : ssa.SsaProgram} {fx updated : opt.facts.Fac
       wrapperAt := written_row opened
       installedFunctions := by rw [(Specret.open_row opened).2]
       wrapperSignature := rfl
-      wrapperLayout := layout }⟩
+      wrapperLayout := layout
+      metadata := rfl }⟩
   cases specializedReturn <;> simp only [Bool.false_eq_true, ↓reduceIte] at run
   case' true =>
     obtain ⟨⟨_, _, _, boxedReturns, _⟩, retCode, run⟩ := (bind_eq_ok _ _ _).mp run

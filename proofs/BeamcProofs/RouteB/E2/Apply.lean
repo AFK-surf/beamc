@@ -25,66 +25,21 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
   {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {sp' : Std.I64} {on' : alloc.vec.Vec Std.U32}
   {first' prev' : Std.U32} {sub' : alloc.vec.Vec mach_verify.segprod.Task}
 
-/-- **T8 `CallInd`** after a resolved `ApplyMfaPacked`: one `Barrier B_CALL_BIF [m, f] args` step,
-`args` the words of the first `n` X registers, the writes the clobbers of a call returning in
-`rets[0]`. -/
+/-- **T8 `CallInd`**: `call_ind`'s result (the end of the call whose barrier is at the resolver
+three ops before it, E2-APPLYMFA-RESTATE: no step, the resolver's record cleared), the stack
+pointer and the arena unchanged. -/
 theorem one_op_callInd {a : Std.U8} {b : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallInd a b) pos sp start on_path first
       prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
-    p' = p ∧ sp' = sp ∧ ∃ m f n, p.resolved = some (m, f, n) ∧
-      ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
-      ∃ r0, p.ri.rets.val[0]? = some r0 ∧
-      ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1
-          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (ws, ar2) ∧
-        mach_verify.segprod.call_roots p mf ar2 pos sp = ok (roots, ar') ∧
-        imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
-        o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws := by
+    sp' = sp ∧ ar' = ar ∧ mach_verify.segprod.call_ind p mf pos a = ok (.Ok o, p') := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
-  cases hres : p.resolved with
-  | none =>
-    rw [hres] at h
-    have e := Result.ok_injective h
-    simp at e
-  | some x =>
-  rw [hres] at h
-  obtain ⟨m, f, n⟩ := x
+  obtain ⟨⟨r, p1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
-  swap
-  · try dsimp only at h
-    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨c', rfl⟩ := residual_err hr1
-    have e := Result.ok_injective h
-    simp at e
-  try dsimp only at h
-  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨c0, hc0, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  simp only [Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-  have ec : UScalar.cast .U32 r0 = c0 := by
-    first | exact Result.ok_injective hc0 | (simp only [lift] at hc0; exact Result.ok_injective hc0)
-  have es : Array.to_slice (Array.make 1#usize [c0]) = sl := by
-    first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-  have e1 : UScalar.cast .U64 m = i1 := by
-    first | exact Result.ok_injective hi1 | (simp only [lift] at hi1; exact Result.ok_injective hi1)
-  have e2 : UScalar.cast .U64 f = i2 := by
-    first | exact Result.ok_injective hi2 | (simp only [lift] at hi2; exact Result.ok_injective hi2)
-  subst ec es e1 e2
-  exact ⟨rfl, rfl, m, f, n, rfl, args, ar1, hx, r0, vidx_some hr0, ws, ar2, roots, v, hws, hroots,
-    two_val hv, rfl⟩
+  exact ⟨rfl, rfl, hc⟩
 
 /-! ## `ApplyMfaPacked` -/
 
@@ -131,56 +86,6 @@ theorem write_clone (w : opt_verify.seg.Write) :
   cases loc <;>
     simp [opt_verify.seg.Write.Insts.CoreCloneClone.clone, opt_verify.seg.Loc.Insts.CoreCloneClone.clone,
       core.clone.impls.CloneU32.clone, core.clone.impls.CloneU8.clone, lift] <;> rfl
-
-/-- The copy loop after the resolver's `cret` clobber: the writes are `ws ++ rest`. -/
-theorem one_op_loop0_ok {ws rest ws1 : alloc.vec.Vec opt_verify.seg.Write}
-    (h : mach_verify.segprod.one_op_loop0 ws rest 0#usize = ok ws1) : ws1.val = ws.val ++ rest.val := by
-  unfold mach_verify.segprod.one_op_loop0 at h
-  refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (z : alloc.vec.Vec opt_verify.seg.Write × Std.Usize) =>
-      z.2.val ≤ rest.val.length ∧ z.1.val = ws.val ++ rest.val.take z.2.val)
-    (fun y => y.val = ws.val ++ rest.val) ?_ ?_ _ _ ⟨by simp, by simp⟩ h
-  · rintro ⟨w1, i⟩ ⟨w2, i2⟩ ⟨hle, hw⟩ step
-    dsimp only at hle hw ⊢
-    unfold mach_verify.segprod.one_op_loop0.body at step
-    have lr : (alloc.vec.Vec.len rest).val = rest.val.length := by simp [alloc.vec.Vec.len]
-    try simp only [] at step
-    split at step
-    · rename_i hlt
-      obtain ⟨w, hw', step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨w', hcl, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨ws', hpush, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨i', hi', step⟩ := (bind_eq_ok _ _ _).mp step
-      have e := Result.ok_injective step
-      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
-      rw [write_clone] at hcl
-      cases Result.ok_injective hcl
-      obtain ⟨hl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw'
-      have iv := add1_val hi'
-      refine ⟨by omega, ?_⟩
-      rw [vec_push_val hpush, hw, iv, List.take_succ, List.getElem?_eq_getElem hl]
-      simp
-    · simp at step
-  · rintro ⟨w1, i⟩ y ⟨hle, hw⟩ step
-    dsimp only at hle hw
-    unfold mach_verify.segprod.one_op_loop0.body at step
-    have lr : (alloc.vec.Vec.len rest).val = rest.val.length := by simp [alloc.vec.Vec.len]
-    try simp only [] at step
-    split at step
-    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases Result.ok_injective step
-    · rename_i hge
-      have e := Result.ok_injective step
-      simp only [ControlFlow.done.injEq] at e
-      subst e
-      have : rest.val.length ≤ i.val := by
-        have : ¬ i.val < (alloc.vec.Vec.len rest).val := by first | exact hge | simpa using hge
-        omega
-      rw [hw, List.take_of_length_le this]
 
 /-- `link` only rewrites a step's `next`: every step keeps its kind and its writes. -/
 theorem link_kind_writes {p : mach_verify.segprod.Prod} {first prev i p1 first1}

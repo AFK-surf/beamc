@@ -100,12 +100,12 @@ private theorem ok_returnCall {next : FullMachine.Point} {state : State World} (
       | nil => exact ⟨saved, .inl adv⟩
       | cons _ _ => trivial
 
-private theorem ok_invoke {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports} {state : State World}
+private theorem ok_resolved {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports} {state : State World}
     (empty : NoReferenceHandlers state) (saved : StackOk Bad state)
     (resumes : ¬ Bad state.advance.frame.point) (adv : state.advance.frame.point = next)
     (exported : ExportsOk Bad exports) (m n : Nat) (args : List FullVal) (mode : CallMode) :
-    OkResult Bad next (invokeExport runtime exports state m n args mode) := by
-  unfold invokeExport
+    OkResult Bad next (invokeResolved runtime exports state m n args mode) := by
+  unfold invokeResolved
   split
   · rename_i pc found
     exact ok_enter saved resumes (exported _ _ _ _ found)
@@ -117,6 +117,38 @@ private theorem ok_invoke {next : FullMachine.Point} {runtime : Runtime World} {
         · exact (ok_returnCall (state := { state with process }) saved adv _ _).prepend _
         · exact (ok_raise (state := { state with process }) empty _).prepend _
   · exact ok_raise empty _
+
+private theorem ok_invoke {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports}
+    {funs : FunEntries} {state : State World}
+    (empty : NoReferenceHandlers state) (saved : StackOk Bad state)
+    (resumes : ¬ Bad state.advance.frame.point) (adv : state.advance.frame.point = next)
+    (exported : ExportsOk Bad exports) (closures : ClosuresOk Bad funs) (m n : Nat) (args : List FullVal)
+    (mode : CallMode) :
+    OkResult Bad next (invokeExport runtime exports funs state m n args mode) := by
+  unfold invokeExport
+  split
+  · split
+    · rename_i cost _
+      dsimp only
+      exact ((ok_resolved (state := (state.charge runtime cost).2) empty saved resumes adv exported
+        _ _ _ _).prepend _).prepend _
+    · rename_i funVal m' index arity captures xs evs cost _
+      dsimp only
+      apply OkResult.prepend
+      apply OkResult.prepend
+      unfold enterLocalFun
+      split
+      · exact ok_raise (state := (state.charge runtime cost).2) empty _
+      · split
+        · rename_i entry found
+          split
+          · exact ok_enter (state := (state.charge runtime cost).2) saved resumes (closures _ _ _ found)
+          · exact ok_raise (state := (state.charge runtime cost).2) empty _
+        · exact ok_raise (state := (state.charge runtime cost).2) empty _
+    · rename_i exc evs cost _
+      dsimp only
+      exact ((ok_raise (state := (state.charge runtime cost).2) empty _).prepend _).prepend _
+  · exact ok_resolved empty saved resumes adv exported _ _ _ _
 
 private theorem ok_callFun {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {state : State World} (empty : NoReferenceHandlers state) (saved : StackOk Bad state)
@@ -137,23 +169,25 @@ private theorem ok_callFun {next : FullMachine.Point} {runtime : Runtime World} 
         · rename_i entry found
           split
           · exact ok_enter (state := (state.charge runtime 1).2) saved resumes (closures _ _ _ found)
-          · trivial
-        · trivial
+          · exact ok_raise (state := (state.charge runtime 1).2) empty _
+        · exact ok_raise (state := (state.charge runtime 1).2) empty _
     · split
-      · exact ok_invoke (state := (state.charge runtime 1).2) empty saved resumes adv exported _ _ _ _
+      · exact ok_invoke (state := (state.charge runtime 1).2) empty saved resumes adv exported closures _ _ _ _
       · exact ok_raise (state := (state.charge runtime 1).2) empty _
-    · trivial
+    · exact ok_raise (state := (state.charge runtime 1).2) empty _
   · exact ok_raise (state := (state.charge runtime 1).2) empty _
 
-private theorem ok_apply {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports} {state : State World}
+private theorem ok_apply {next : FullMachine.Point} {runtime : Runtime World} {exports : Exports}
+    {funs : FunEntries} {state : State World}
     (empty : NoReferenceHandlers state) (saved : StackOk Bad state)
     (resumes : ¬ Bad state.advance.frame.point) (adv : state.advance.frame.point = next)
-    (exported : ExportsOk Bad exports) (m n : FullVal) (args : List FullVal) (mode : CallMode) :
-    OkResult Bad next (FullMachine.apply runtime exports state m n args mode) := by
+    (exported : ExportsOk Bad exports) (closures : ClosuresOk Bad funs) (m n : FullVal) (args : List FullVal)
+    (mode : CallMode) :
+    OkResult Bad next (FullMachine.apply runtime exports funs state m n args mode) := by
   unfold FullMachine.apply
   apply OkResult.prepend
   split
-  · exact (ok_invoke (state := (state.charge runtime 1).2) empty saved resumes adv exported _ _ _ _).prepend _
+  · exact (ok_invoke (state := (state.charge runtime 1).2) empty saved resumes adv exported closures _ _ _ _).prepend _
   · exact ok_raise (state := (state.charge runtime 1).2) empty _
 
 private theorem ok_local {runtime : Runtime World} {program : FullSsa.Program} {before after : State World}
@@ -248,7 +282,7 @@ theorem ok_step {runtime : Runtime World} {program : FullSsa.Program}
         split
         · unfold callExt
           exact (ok_invoke (state := (before.charge runtime 1).2) empty saved (resumes rfl) rfl
-            exported _ _ _ _).prepend _
+            exported closures _ _ _ _).prepend _
         · trivial
       case callClosure target operands mode =>
         simp only [exec, execTerm]
@@ -258,7 +292,7 @@ theorem ok_step {runtime : Runtime World} {program : FullSsa.Program}
       case callApply m n operands mode =>
         simp only [exec, execTerm]
         split
-        · exact ok_apply empty saved (resumes rfl) rfl exported _ _ _ _
+        · exact ok_apply empty saved (resumes rfl) rfl exported closures _ _ _ _
         · trivial
       case ret operand =>
         simp only [exec, execTerm]

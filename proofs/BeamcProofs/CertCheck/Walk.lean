@@ -28,6 +28,9 @@ open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.SegStep
 open BeamcProofs.Sim (cmpCond)
 
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
+variable {hv : BeamcProofs.Sim.HeapView}
+
 open Classical in
 /-- The word a new `Fresh` node gets at a substitution: its register's word. -/
 noncomputable def moveWord (R : Reads) (n0 : Nat) (st1 : MState) (x : Nat) : BitVec 64 :=
@@ -40,29 +43,36 @@ noncomputable def moveFlags (R : Reads) (st st1 : MState) (x : Nat) : FlagState 
 
 set_option maxHeartbeats 3000000 in
 /-- **A substituting move keeps a coherent valuation** (same reads), with the extension `Ex`
-as the new environment. -/
-theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
+as the new environment and any live set `L` between `E`'s and `E`'s on the old nodes (the default
+makes every new node live, `cohMove_ex`; a growth whose new value nodes are not yet defined keeps
+`E.live`, `CohGrow.cohGrow_dead`). -/
+theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (s01 : SStep (ar, st) (ar', st1))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
-    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
-    Coh R ar' st1
-        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1))
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (L : Nat → Prop) (hLE : ∀ i, E.live i → L i) (hL : ∀ i, L i → i < ar.nodes.val.length → E.live i)
+    (hnv : ∀ i w, L i → ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧
+        BeamcProofs.Sim.LaneRepr E.view t (moveWord R ar.nodes.val.length st1 i) v) :
+    Coh Zn R ar' st1
+        { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }
         (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
           (moveFlags R st st1))
         (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
           (moveFlags R st st1)) ∧
-      OpqFree (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1)) ∧
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1)).memAt = E.memAt ∧
+      OpqFree { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L } ∧
+      { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }.memAt = E.memAt ∧
+      { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρx (wArena ar') ar.nodes.val.length E ρ φ
           (moveWord R ar.nodes.val.length st1) (moveFlags R st st1) x = ρ x) ∧
-      (∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
-          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1)).live i) := by
+      (∀ i, E.live i → L i) := by
   have af : AddsFresh (ar, st) (ar', st1) := (s01.2 ba noOvf).2
   have pre : ar.nodes.val <+: ar'.nodes.val := s01.1.1.1
   have preW : wArena ar <+: wArena ar' := wArena_prefix pre
@@ -70,10 +80,10 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   set n0 := ar.nodes.val.length with hn0def
   set fv := moveWord R n0 st1
   set flv := moveFlags R st st1
-  set E' := Ex (wArena ar') n0 E ρ φ fv flv
+  set E' := { Ex (wArena ar') n0 E ρ φ fv flv with live := L }
   set ρ' := ρx (wArena ar') n0 E ρ φ fv flv
   set φ' := φx (wArena ar') n0 E ρ φ fv flv
-  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv
+  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal_live L wf fu opq preW hn0 hc.pv hL hnv
   have fv' : FlagsVal (wArena ar') ρ' φ' := extend_flagsVal wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρ' x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φ' x = φ x := fun x hx => φx_old hx
@@ -94,7 +104,7 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
   refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
-    fun k a b hk => opq k a b hk, rfl, ρold, fun i h => Or.inl h⟩
+    fun k a b hk => opq k a b hk, rfl, rfl, ρold, hLE⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
     · obtain ⟨hx0, k, hk⟩ := nf
@@ -124,7 +134,7 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
     rw [hmem, stmem, memOld]
   · -- HOLDSM-FACTS: a move keeps the write list and `mem_facts`
     obtain ⟨hlen, hf⟩ := hc.hm.facts
-    have ef1 : st1.mem_facts = st.mem_facts := s01.1.2.2.2.2.2.2.2.2.2.2.2.2.2
+    have ef1 : st1.mem_facts = st.mem_facts := s01.1.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     refine ⟨by rw [stmem, ef1]; exact hlen, fun M hM j hj hjf => ?_⟩
     have hv : st1.mem.val = st.mem.val := by rw [stmem]
     have hj0 : j < st.mem.val.length := by rw [← hv]; exact hj
@@ -136,37 +146,73 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
     exact hb
   · rw [stmem]; exact hc.mem8
 
-/-- **A substituting move keeps a coherent valuation** (same reads). -/
-theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
+/-- **A substituting move keeps a coherent valuation** (same reads), every new node live. -/
+theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (s01 : SStep (ar, st) (ar', st1))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
-    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
-    ∃ E' ρ' φ', Coh R ar' st1 E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) :=
-  ⟨_, _, _, cohMove_ex R hc ba bm rb s01 wf fu opq noOvf small⟩
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (hnv : ∀ i w, ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧
+        BeamcProofs.Sim.LaneRepr E.view t (moveWord R ar.nodes.val.length st1 i) v) :
+    Coh Zn R ar' st1
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      OpqFree (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)).memAt = E.memAt ∧
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)).view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρx (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1) x = ρ x) ∧
+      (∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1)).live i) :=
+  cohMove_exL R hc ba bm rb s01 wf fu opq noOvf small
+    (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+      (moveFlags R st st1)).live (fun i h => Or.inl h)
+    (fun i h hi => h.resolve_right (by omega)) (fun i w _ => hnv i w)
+
+/-- **A substituting move keeps a coherent valuation** (same reads). -/
+theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (s01 : SStep (ar, st) (ar', st1))
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    ∃ E' ρ' φ', Coh Zn R ar' st1 E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' :=
+  let h := cohMove_ex R hc ba bm rb s01 wf fu opq noOvf small (nnv.hnv (by simp [wArena]))
+  ⟨_, _, _, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2, keeps_Ex _ _ _ _ _ _ _⟩
 
 /-- **`subst` keeps a coherent valuation**, and the substituted node's `Good` holds against it. -/
 theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.subst ar st n = ok (r, ar', st'))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
-    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
     (r ≠ ssa_sym.sym.NONE → Good R ar' st' n r) ∧
-    ∃ E' ρ' φ', Coh R ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
+    ∃ E' ρ' φ', Coh Zn R ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' := by
   obtain ⟨hs, hg⟩ := substS R h
-  exact ⟨hg, cohMove R hc ba bm rb hs wf fu opq noOvf small⟩
+  exact ⟨hg, cohMove R hc ba bm rb hs wf fu opq noOvf small nnv⟩
 
 /-- **`OpaqueFlagsCond`** (for B3's rule 9): a flags condition node `Opaque(OPQ_FLAGS_COND, Imm c,
 fl)` over an addition's flags is the condition of that addition's flag source (`FlagsVal.cond` /
 `FlagsVal.add`; `E.opaqueOp` is `none` at the reserved code, `OpqFree`). -/
 theorem opaqueFlagsCond_add {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
     (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
     (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
@@ -177,7 +223,7 @@ theorem opaqueFlagsCond_add {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
 
 /-- `OpaqueFlagsCond` over a compare's flags: the compare's condition. -/
 theorem opaqueFlagsCond_sub {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
     (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
     (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
@@ -189,18 +235,39 @@ theorem opaqueFlagsCond_sub {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
 
 /-! ### Several substitutions (`resolve_all`: a barrier's arguments, an end's operands) -/
 
-/-- What the step lemmas need of the arena they end in. -/
+/-- `arena_facts_ok`'s check (1) on the value nodes (`kids_needed` of `Op` / `Fails`; LV 12-19
+FIN-PRE-OF-FACTS): every operand is `NONE` or an earlier node, and the operand that is always there
+is not `NONE`: the arity of `Op(OP_MAKE_TUPLE, list, Int n)` (whose element list is `NONE` for the
+empty tuple), the first operand of any other `Op` and of `Fails`. With `Arena.WF (wArena ar)` (the
+machine nodes) this is B3's `KidsIn` and the value side's `Arena.WF` (`FinPre.lean`). -/
+def ValKids (ar : Arena) : Prop :=
+  ∀ (i : Nat) (o : U16) (a b : U32),
+    (ar.nodes.val[i]? = some (.Op o a b) →
+      (a ≠ ssa_sym.sym.NONE → a.val < i) ∧ (b ≠ ssa_sym.sym.NONE → b.val < i) ∧
+      (o.val = 14 → b ≠ ssa_sym.sym.NONE) ∧ (o.val ≠ 14 → a ≠ ssa_sym.sym.NONE)) ∧
+    (ar.nodes.val[i]? = some (.Fails o a b) →
+      (a ≠ ssa_sym.sym.NONE → a.val < i) ∧ (b ≠ ssa_sym.sym.NONE → b.val < i) ∧
+      a ≠ ssa_sym.sym.NONE)
+
+/-- `ValKids` holds of every prefix (the arena only appends). -/
+theorem ValKids.of_prefix {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) (h : ValKids ar') :
+    ValKids ar := fun i o a b =>
+  ⟨fun hi => (h i o a b).1 (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
+    fun hi => (h i o a b).2 (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)⟩
+
+/-- What the step lemmas need of the arena they end in: what `arena_facts_ok` checks of the final
+arena of a `check_mach` run (`certcheck_mach.rs`), and no overflow. -/
 def Facts (ar : Arena) : Prop :=
   Arena.WF (wArena ar) ∧ FreshUnique (wArena ar) ∧ ar.overflow = false ∧
-    ar.nodes.val.length ≤ 4294967295
+    ar.nodes.val.length ≤ 4294967295 ∧ ValKids ar
 
 theorem facts_back {a b : Arena × MState} (s : Step a b) (h : Facts b.1) : Facts a.1 := by
-  obtain ⟨wf, fu, no, sm⟩ := h
+  obtain ⟨wf, fu, no, sm, vk⟩ := h
   have pre := wArena_prefix s.1.1
   refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
     fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
       (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_,
-    le_trans s.1.1.length_le sm⟩
+    le_trans s.1.1.length_le sm, vk.of_prefix s.1.1⟩
   cases ho : a.1.overflow
   · rfl
   · have := s.1.2 ho; rw [no] at this; cases this
@@ -211,14 +278,35 @@ theorem belowM_mono {a b : Arena × MState} (s : Step a b) (h : BelowM a) : Belo
   obtain ⟨h1, h2⟩ := h e he
   exact ⟨lt_of_lt_of_le h1 s.1.1.length_le, lt_of_lt_of_le h2 s.1.1.length_le⟩
 
-/-- The walk's state at a point: a coherent valuation and the bookkeeping the steps need. -/
-def CohAt (R : Reads) (lits : certcheck_word.Lits) (a : Arena × MState) : Prop :=
+/-- The walk's state at a point: a coherent valuation and the bookkeeping the steps need.
+**VIEW-PIN** (P1 12-16 09:50): the valuation's heap view is below `hv`, the machine's heap view
+(`MachEv.heapView`) at this point; `Relocated` keeps representations only from the machine's
+view, so a collection needs it (`gcSite_collect`). -/
+def CohAt (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
+    (lits : certcheck_word.Lits) (a : Arena × MState) : Prop :=
   Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length ∧
     (∀ p ∈ lits.v.val, p.1.val < a.1.nodes.val.length) ∧
-    ∃ E ρ φ, Coh R a.1 a.2 E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live a.1 a.2 ∧
-      LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live a.1 lits
+    ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live a.1 a.2 ∧
+      LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live a.1 lits ∧ E.view.Le hv
 
 variable {lits : certcheck_word.Lits}
+
+/-- `HeapView.Le` is transitive. -/
+theorem heapViewLe_trans {h1 h2 h3 : BeamcProofs.Sim.HeapView} (a : h1.Le h2) (b : h2.Le h3) :
+    h1.Le h3 :=
+  ⟨fun x w hx => b.1 x w (a.1 x w hx), fun x bs hx => by
+    obtain ⟨bs1, h1', p1⟩ := a.2 x bs hx
+    obtain ⟨bs2, h2', p2⟩ := b.2 x bs1 h1'
+    exact ⟨bs2, h2', p1.trans p2⟩⟩
+
+/-- **VIEW-PIN along a step without a collection**: the machine's view only grows (no write meets
+it, STORE-REGION; the heap register only rises), so `CohAt` moves to the new view. -/
+theorem CohAt.viewMono {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {hv hv' : BeamcProofs.Sim.HeapView} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (le : hv.Le hv') (c : CohAt Zn R hv lits a) : CohAt Zn R hv' lits a := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+  exact ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, heapViewLe_trans vw le⟩
+
 
 theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
     (h : BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length) :
@@ -231,45 +319,48 @@ theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
 
 /-- **A substitution keeps `CohAt`** (given the facts of the arena it ends in). -/
 theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
-    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt R lits (ar, st))
-    (fa : Facts ar') :
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
     Below (ar', st') ∧ BelowM (ar', st') ∧
       BeamcProofs.CertCheck.Region.RegionBelow st' ar'.nodes.val.length ∧
       (∀ p ∈ lits.v.val, p.1.val < ar'.nodes.val.length) ∧
-      ∃ E ρ φ, Coh R ar' st' E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live ar' st' ∧
-        LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar' lits ∧
+      ∃ E ρ φ, Coh Zn R ar' st' E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live ar' st' ∧
+        LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar' lits ∧ E.view.Le hv ∧
         (r ≠ ssa_sym.sym.NONE → ∀ T : Arena, BeamcProofs.CertCheck.AddSound.Grows ar' T →
           T.overflow = false → T.nodes.val.length ≤ 4294967295 → Arena.WF (wArena T) →
           MachTree (wArena T) n.val → BeamcProofs.CertCheck.LiveStep.ReachL E.live (wArena T) r.val) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
   have ss := (substS R h).1
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨-, E', ρ', φ', hc', opq', -, ρold, hl⟩ := cohSubst R hc ba bm rb h wf fu opq no sm
+  obtain ⟨-, E', ρ', φ', hc', opq', -, hvw, ρold, hl, -⟩ := cohSubst R hc ba bm rb h wf fu opq no sm nnv
   obtain ⟨cv', rr⟩ := BeamcProofs.CertCheck.LiveWalk.cov_subst R (fun _ => ba) h cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
-    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl,
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw,
     fun hr T g no sm wf mt y hy hv => hl y (rr hr T g no sm wf mt y hy hv)⟩
 
 /-- **A substitution keeps `CohAt`** (given the facts of the arena it ends in). -/
 theorem cohAt_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
-    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt R lits (ar, st))
-    (fa : Facts ar') : CohAt R lits (ar', st') := by
-  obtain ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, -⟩ := cohAt_substR R h c fa
-  exact ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll⟩
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) : CohAt Zn R hv lits (ar', st') := by
+  obtain ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, -⟩ := cohAt_substR R h c fa nnv
+  exact ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩
 
 /-- **`resolve_all` keeps `CohAt`**: each argument is a substitution. -/
 theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
     {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}
-    (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) (c : CohAt R lits (ar, st))
-    (fa : Facts ar') : Step (ar, st) (ar', st') ∧ CohAt R lits (ar', st') := by
+    (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) (c : CohAt Zn R hv lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    Step (ar, st) (ar', st') ∧ CohAt Zn R hv lits (ar', st') := by
   unfold certcheck_mach.resolve_all certcheck_mach.resolve_all_loop at h
   have post := BeamcProofs.Opt.Escape.loop_success
     (fun (x : Arena × MState × alloc.vec.Vec U32 × Usize) =>
       certcheck_mach.resolve_all_loop.body xs x.1 x.2.1 x.2.2.1 x.2.2.2)
-    (fun x => Step (ar, st) (x.1, x.2.1) ∧ (Facts x.1 → CohAt R lits (x.1, x.2.1)))
-    (fun y => Step (ar, st) (y.2.1, y.2.2) ∧ (Facts y.2.1 → CohAt R lits (y.2.1, y.2.2)))
+    (fun x => Step (ar, st) (x.1, x.2.1) ∧ (Facts x.1 → NoNewVal (wArena ar) (wArena x.1) →
+      CohAt Zn R hv lits (x.1, x.2.1)))
+    (fun y => Step (ar, st) (y.2.1, y.2.2) ∧ (Facts y.2.1 → NoNewVal (wArena ar) (wArena y.2.1) →
+      CohAt Zn R hv lits (y.2.1, y.2.2)))
     (by
       rintro ⟨ar1, st1, out1, i⟩ ⟨ar2, st2, out2, i2⟩ ⟨s1, c1⟩ step
       unfold certcheck_mach.resolve_all_loop.body at step
@@ -283,8 +374,9 @@ theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -⟩ := e
         have s12 := (substS R hs).1.1
-        refine ⟨step_trans _ _ _ s1 s12, fun fa2 => ?_⟩
-        exact cohAt_subst R hs (c1 (facts_back s12 fa2)) fa2
+        refine ⟨step_trans _ _ _ s1 s12, fun fa2 nv2 => ?_⟩
+        obtain ⟨nv1, nv12⟩ := nv2.split (wArena_prefix s1.1.1) (wArena_prefix s12.1.1)
+        exact cohAt_subst R hs (c1 (facts_back s12 fa2) nv1) fa2 nv12
       · exact absurd (Result.ok_injective step) (by simp))
     (by
       rintro ⟨ar1, st1, out1, i⟩ ⟨o, ar2, st2⟩ ⟨s1, c1⟩ step
@@ -300,8 +392,8 @@ theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
         simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e
         exact ⟨s1, c1⟩)
-  obtain ⟨s, c'⟩ := post _ _ ⟨step_refl _, fun _ => c⟩ h
-  exact ⟨s, c' fa⟩
+  obtain ⟨s, c'⟩ := post _ _ ⟨step_refl _, fun _ _ => c⟩ h
+  exact ⟨s, c' fa nnv⟩
 
 /-- The bookkeeping of a state (**`STATE-IN-ARENA`**, a named premise: every node the state
 names is in the arena; the region's bases too). -/
@@ -323,9 +415,9 @@ theorem applyWrites_grows (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : S
 /-- **An accepted `apply_writes` (a machine step) keeps `CohAt`**, the step's `StepEffect` given
 for every coherent environment (P1 12-14 23:40). -/
 theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
-    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt R lits (ar, st))
-    (fa : Facts ar') (sia : InArena (ar', st'))
-    (eff : ∀ E ρ φ, Coh R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
       MachTree (wArena ar) ws.val[k].val.val)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
@@ -335,16 +427,16 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     :
-    CohAt R' lits (ar', st') := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
-  obtain ⟨wf, fu, no, sm⟩ := fa
-  obtain ⟨E', ρ', φ', hc', opq', -, ρold, hl⟩ :=
-    segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
+    CohAt Zn R' hv lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
+  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, -⟩ :=
+    segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
     hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
       (fun k hk an wd hl => (mta k hk an wd hl).1)).monoL hl,
-    lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl⟩
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl, hvw ▸ vw⟩
 
 set_option maxHeartbeats 2000000 in
 /-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
@@ -419,16 +511,16 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
     {taken : Bool}
     (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1))
     (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
-    (c0 : CohAt R lits (ar, st)) (fa : Facts ar1)
-    (facts : ∀ E ρ φ, Coh R ar1 st1 E ρ φ →
-      BeamcProofs.CertCheck.Region.RegionFactsE E ρ st2)
+    (c0 : CohAt Zn R hv lits (ar, st)) (fa : Facts ar1) (nnv : NoNewVal (wArena ar) (wArena ar1))
+    (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2)
     (mt : MachTree (wArena ar) cond.val) :
-    CohAt R lits (ar2, st2) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, rc⟩ := cohAt_substR R hs c0 fa
+    CohAt Zn R hv lits (ar2, st2) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, rc⟩ := cohAt_substR R hs c0 fa nnv
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
-  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll⟩
+  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc⟩
 
@@ -436,18 +528,21 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
 
 /-- A move of the walk that keeps `CohAt` once its end arena has its facts. -/
 def Chain (R : Reads) (lits : certcheck_word.Lits) (a b : Arena × MState) : Prop :=
-  Step a b ∧ (Facts b.1 → CohAt R lits a → CohAt R lits b)
+  Step a b ∧ (Facts b.1 → NoNewVal (wArena a.1) (wArena b.1) → ∀ {Zn hv}, CohAt Zn R hv lits a →
+    CohAt Zn R hv lits b)
 
 theorem chain_refl (R : Reads) (a : Arena × MState) : Chain R lits a a :=
-  ⟨step_refl a, fun _ c => c⟩
+  ⟨step_refl a, fun _ _ {_ _} c => c⟩
 
 theorem chain_trans {R : Reads} {a b c : Arena × MState} (h1 : Chain R lits a b) (h2 : Chain R lits b c) :
     Chain R lits a c :=
-  ⟨step_trans _ _ _ h1.1 h2.1, fun fc ca => h2.2 fc (h1.2 (facts_back h2.1 fc) ca)⟩
+  ⟨step_trans _ _ _ h1.1 h2.1, fun fc nc {_ _} ca =>
+    have nv := nc.split (wArena_prefix h1.1.1.1) (wArena_prefix h2.1.1.1)
+    h2.2 fc nv.2 (h1.2 (facts_back h2.1 fc) nv.1 ca)⟩
 
 theorem chain_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     (h : certcheck_mach.subst ar st n = ok (r, ar', st')) : Chain R lits (ar, st) (ar', st') :=
-  ⟨(substS R h).1.1, fun fa c => cohAt_subst R h c fa⟩
+  ⟨(substS R h).1.1, fun fa nnv {_ _} c => cohAt_subst R h c fa nnv⟩
 
 theorem chain_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
     {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}
@@ -505,7 +600,10 @@ theorem chain_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have c1 := chain_resolveAll (lits := lits) R hr
-    split at h <;> exact chain_trans c1 (chain_of_eq h)
+    split at h
+    · exact chain_trans c1 (chain_of_eq h)
+    · obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h <;> exact chain_trans c1 (chain_of_eq h)
   case Return vals =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -561,11 +659,12 @@ theorem grow_trans {a b c : Arena × MState} (h1 : Grow a b) (h2 : Grow b c) : G
   ⟨h1.1.trans h2.1, fun h => h2.2 (h1.2 h)⟩
 
 theorem facts_back' {a b : Arena × MState} (g : Grow a b) (h : Facts b.1) : Facts a.1 := by
-  obtain ⟨wf, fu, no, sm⟩ := h
+  obtain ⟨wf, fu, no, sm, vk⟩ := h
   have pre := wArena_prefix g.1
   refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
     fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
-      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm⟩
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm,
+    vk.of_prefix g.1⟩
   cases ho : a.1.overflow
   · rfl
   · have := g.2 ho; rw [no] at this; cases this
@@ -595,12 +694,12 @@ theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : S
 
 /-- A write step's `apply_writes`, accepted, from a `CohAt` state. -/
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
-    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt R lits (ar, st))
-    (fa : Facts ar') (sia : InArena (ar', st'))
-    (eff : ∀ A S E ρ φ, Coh R A S E ρ φ → StepEffect (wArena A) E R R' ws.val)
-    (swf : SegWF (wArena ar) ws) : CohAt R' lits (ar', st') := by
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv lits (ar, st))
+    (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
-  exact cohAt_write R R' h c fa sia (fun E ρ φ hc => eff _ _ E ρ φ hc) m1 m2 m3 m4
+  exact cohAt_write R R' h c fa nnv sia eff m1 m2 m3 m4
 
 
 set_option maxHeartbeats 3000000 in
@@ -614,17 +713,31 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
-    (c : CohAt R lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (c : CohAt Zn R hv lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (nnv : NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
-    (eff : ∀ A S E ρ φ, Coh R A S E ρ φ →
+    (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
-    (branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ st')
-    (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (ar', st'))
+    (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
+      certcheck_mach.subst ar st cond = ok (c, ar1, st1) →
+      ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st')
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt Zn' R' hv' lits (ar', st'))
+    (bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+      CohAt Zn R' hv lits (ar', st'))
+    (zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn)
+    (vle : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → hv.Le hv')
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
-    CohAt R' lits (ar', st') := by
+    CohAt Zn' R' hv' lits (ar', st') := by
+  by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
+  · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
+    exact gc k ro ke rm hk
+  obtain rfl := zn (fun k ro ke rm e => hgc ⟨k, ro, ke, rm, e⟩)
+  refine CohAt.viewMono (vle (fun k ro ke rm e => hgc ⟨k, ro, ke, rm, e⟩)) ?_
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -661,7 +774,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         rw [failR p (by rw [← hev]; simp [h81])]
-        exact (chain_subst R hs).2 fa c
+        exact (chain_subst R hs).2 fa nnv c
       · simp only [h81, ↓reduceIte] at h
         obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -672,8 +785,10 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
           obtain ⟨rfl, rfl, -, hev, -⟩ := e
           obtain rfl : b = true := by assumption
           have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st2)) (applyWrites_grows R hw) fa
-          have c1 := (chain_subst R hs).2 fa1 c
-          exact cohAt_write' R R' hw c1 fa sia eff
+          have nv := nnv.split (wArena_prefix (substS R hs).1.1.1.1)
+            (wArena_prefix (applyWrites_grows R hw).1)
+          have c1 := (chain_subst R hs).2 fa1 nv.1 c
+          exact cohAt_write' R R' hw c1 fa nv.2 sia (fun E ρ φ hc => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc)
             (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -683,7 +798,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact cohAt_write' R R' hw c fa sia eff swf
+        exact cohAt_write' R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -694,12 +809,21 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAt_write' R R' hw c fa sia eff swf
+      exact cohAt_write' R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP`: a target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER), the premise `bifcmp`
+      rename_i hop
+      subst hop
+      exact bifcmp _ _ _ hk
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    -- BITMAP-PROVENANCE: an argument holding a bitmap base is refused
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -707,10 +831,10 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, hev, -⟩ := e
     rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
-    exact (chain_resolveAll R hr).2 fa c
+    exact (chain_resolveAll R hr).2 fa nnv c
   case h_4 k ro ke rm hk =>
-    -- Gc
-    exact gc k ro ke rm hk
+    -- Gc (handled before the view moved)
+    exact (hgc ⟨k, ro, ke, rm, by first | exact hk | simpa using hk⟩).elim
   case h_5 cond th el hk =>
     -- Branch
     split at h
@@ -733,7 +857,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
     obtain ⟨e21, -⟩ := branchFacts_shape hb
-    exact cohAt_branch R hs hb c (by rw [← e21]; exact fa) (fun E ρ φ hc => branch _ _ E ρ φ hc)
+    exact cohAt_branch R hs hb c (by rw [← e21]; exact fa) (by rw [← e21]; exact nnv) (fun E ρ φ hc => branch cond th el hk cc ar1 st1 hs E ρ φ hc)
       (bmt cond th el hk)
   case h_6 hk =>
     -- Join
@@ -744,7 +868,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAt_write' R R' hw c fa sia eff swf
+      exact cohAt_write' R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -755,11 +879,15 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    -- BITMAP-PROVENANCE: an end value or a register holding a bitmap base is refused
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, hev, -⟩ := e
     rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
-    exact (chain_resolveEnd R hr).2 fa c
+    exact (chain_resolveEnd R hr).2 fa nnv c
 
 set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk only grows the arena** (prefix, overflow kept). The step at the
@@ -843,8 +971,31 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP`: BITMAP-PROVENANCE on its arguments (`resolve_all`: the arena grows), the
+      -- writes (the arena grows), then `new_epoch` (no arena change)
+      obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨hb, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, hev, -⟩ := e
+        have g0 := grow_of_step (chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
+        have g1 := applyWrites_grows R hw
+        exact ⟨g0.1.trans g1.1, fun h => g1.2 (g0.2 h)⟩
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    -- BITMAP-PROVENANCE: an argument holding a bitmap base is refused
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -895,6 +1046,10 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨o1, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    -- BITMAP-PROVENANCE: an end value or a register holding a bitmap base is refused
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     have e := Result.ok_injective h

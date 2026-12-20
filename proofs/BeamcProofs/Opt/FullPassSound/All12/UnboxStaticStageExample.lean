@@ -122,6 +122,9 @@ theorem unbox_phi_stage (contract : ProgramPassContract) :
     conversion_run sqrt_run truncation_run intPhi_source_proj intPhi_target_proj intPhi_target_proj
     initial_layout updated_layout after_verified ?_ index_bounds program_verified checked_facts
     (FoldExternalEntries.of_builtin_or_missing (fun _ _ _ => .inr rfl)) static_replay no_bit_or_fix
+    (Fold.ContractCalleesNotApply.of_arity fun _ member => by
+      cases List.mem_singleton.mp member
+      constructor <;> simp)
   intro i fn stored
   cases i with
   | zero =>

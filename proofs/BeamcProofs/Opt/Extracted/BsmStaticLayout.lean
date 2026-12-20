@@ -534,6 +534,8 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
           HoistCallTargetRel before.mod_atom.val baseBefore baseAfter
             arrS.size arrT.size entryBlkS.params.val.length
             m se.pc te.pc (te.signature.arity + te.signature.captures))
+    (hfunsRelSrc : ∀ (m idx : Nat) (se : LocalFunEntry), source.funs m idx = some se →
+      ∃ te : LocalFunEntry, target.funs m idx = some te ∧ te.signature = se.signature)
     (hextBlockRel : ∀ entryBlkS, before.blocks.val.head? = some entryBlkS →
       ∀ (pS pT : Point),
         (hoistExtRelocation before.mod_atom.val baseBefore baseAfter arrS.size arrT.size).points pS pT →
@@ -559,6 +561,7 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
     paramNotInEntry := hparamNotInEntry proj.entryBlkS proj.entryS
     exportsRel := hexportsRel proj.entryBlkS proj.entryS
     funsRel := hfunsRel proj.entryBlkS proj.entryS
+    funsRelSrc := hfunsRelSrc
     extBlockRel := hextBlockRel proj.entryBlkS proj.entryS }
 
 /-! ### 3. Failure-Region Use Disjointness, `EdgeRewrites` Classification, & Substitution Lemmas -/

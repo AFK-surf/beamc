@@ -199,6 +199,11 @@ theorem machStep_isLocal {ops : List mach.MachOp} {m m' : MState} (h : MachStep 
 structure ProgOk (prog : Prog) : Prop where
   labels : ∀ (g : Nat) (ops : List mach.MachOp), prog.funcs[g]? = some ops → LabelsUnique ops
   xret : prog.funcAt prog.xret = none
+  /-- No dense jump table (MACHEV-JUMP-TABLE: the F0 fragment and the certified build, #1348, select
+  none), so `MachEvStep.jumpTable` never fires. By default from a program with no tables
+  (`Prog.denseTables`'s default), so the pinned witnesses need not name it. -/
+  noDense : ∀ f pc, prog.denseAt f pc = none := by
+    exact BeamcProofs.Sim.MachEv.Prog.denseAt_none_of (fun _ _ => rfl)
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Runtime W}
 
@@ -232,7 +237,8 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     Det arch abi prog tbl runtime s [] { s with m := m' } := by
   have none := calleeAt_none (tbl := tbl) hops h
   refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨fun r n hop =>
-    (opAt_nonLocal hops h hop trivial).elim, fun r hop => (opAt_nonLocal hops h hop trivial).elim⟩,
+    (opAt_nonLocal hops h hop trivial).elim, fun r hop => (opAt_nonLocal hops h hop trivial).elim,
+    fun r hop => (opAt_nonLocal hops h hop trivial).elim⟩,
     wk, fun hc => ?_⟩
   rotate_right
   · obtain ⟨op, hk, -⟩ := machStep_op_local h
@@ -261,6 +267,7 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     | frameEnter _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | frameExit _ hop => exact (opAt_nonLocal hops h hop trivial).elim
     | trap _ hop => exact (opAt_nonLocal hops h hop trivial).elim
+    | jumpTable _ hop => exact (opAt_nonLocal hops h hop trivial).elim
   · cases e with
     | pendingAtReturn ho => rw [running] at ho; cases ho
     | returned ho => rw [running] at ho; cases ho
@@ -383,7 +390,7 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
   refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨(fun r' n h => by rw [hop] at h; cases h),
-    (fun r' h => by rw [hop] at h; cases h; exact hx)⟩, wkAt_of_xret hop hx pok.xret,
+    (fun r' h => by rw [hop] at h; cases h; exact hx), fun _ _ => pok.noDense _ _⟩, wkAt_of_xret hop hx pok.xret,
     fun _ => chainHereF_of_op hop (by simp) none⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
@@ -395,6 +402,7 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
     | xretTop _ hop' => rw [hop] at hop'; cases hop'; exact ⟨rfl, rfl⟩
     | frameNop _ hop' _ =>
       rcases hop' with hop' | hop' <;> rw [hop] at hop' <;> cases hop'
+    | jumpTable _ _ hd => rw [pok.noDense] at hd; cases hd
     | _ => simp_all
   · cases e with
     | pendingAtReturn ho => rw [running] at ho; cases ho

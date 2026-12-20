@@ -342,7 +342,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
         · simp only [hLeft, hEnterS, TracedStep.prepend]
         · simp only [eraseInternalEvents_append, State.charge, charge_erase_eq, List.nil_append] at hObs ⊢
           rw [hObs]
-  | @importCall m n sp tp sa ta sm tm args sourceCode targetCode operands argRead
+  | @importCall m n sp tp sa ta sm tm args sourceCode targetCode operands argRead notApply
       sourceExport targetExport entry saved =>
     have srcArgs := (ProgramSimulation.read_operands operands related.frame.regs).trans argRead
     obtain ⟨st, tt, sn, tn, hS, hT, hObs, hRel⟩ := enterCall_one_step runtime related entry saved
@@ -353,7 +353,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
         | none => TracedStep.stuck
         | some block => FullSsa.exec runtime source s block) = _
       cases sm <;> simp [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt,
-        invokeExport, sourceExport, enterCall, State.charge, TracedStep.prepend]
+        invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceExport, enterCall, State.charge, TracedStep.prepend]
     have hRight : FullSsa.step runtime target t =
         TracedStep.prepend (t.charge runtime 1).1
           (enterCall (t.charge runtime 1).2 ⟨m, tp⟩ args tm) := by
@@ -361,11 +361,11 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
         | none => TracedStep.stuck
         | some block => FullSsa.exec runtime target t block) = _
       cases tm <;> simp [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt,
-        invokeExport, targetExport, enterCall, State.charge, TracedStep.prepend]
+        invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, targetExport, enterCall, State.charge, TracedStep.prepend]
     rw [hRight, hT, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
     exact ⟨st, sn, hLeft.trans hS, hRel, hObs⟩
-  | @builtin m n sd td sa ta args sourceCode targetCode operands argRead sourceExport targetExport
+  | @builtin m n sd td sa ta args sourceCode targetCode operands argRead notApply sourceExport targetExport
       caller advanced preserved destinations =>
     have srcArgs := (ProgramSimulation.read_operands operands related.frame.regs).trans argRead
     have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
@@ -388,7 +388,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
           change (match CoreToFullSsa.codeAt source s with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime source s block) = _
-          simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt, invokeExport,
+          simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
             sourceExport, State.charge, Runtime.callBif_bifStep, State.currentModule, worlds, hCall, hInv,
             TracedStep.prepend, sCharged, sProc]
           simp [returnCall, TracedStep.prepend]
@@ -398,7 +398,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
           change (match CoreToFullSsa.codeAt target t with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
-          simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport,
+          simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
             targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
             TracedStep.prepend, tCharged, tProc]
           simp [returnCall, TracedStep.prepend]
@@ -421,7 +421,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
           change (match CoreToFullSsa.codeAt target t with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
-          simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport,
+          simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
             targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
             State.raise, hUnw, TracedStep.prepend, List.append_assoc, List.nil_append]
         rw [hRight] at targetStep
@@ -663,7 +663,7 @@ theorem inlineSite_progress {World : Type} {runtime : Runtime World}
   cases site with
   | enter enterSite =>
     obtain ⟨saved, entered, sourceStep, point, regs, stack, continuation⟩ :=
-      enterSite.call.enter runtime enterSite.sourceReads
+      enterSite.call.enter runtime enterSite.sourceReads enterSite.notApply
     have tStep := (InlineSimulation.jump_step runtime target t enterSite.targetCode enterSite.targetReads).step_eq
     have notBack := Nat.not_le_of_lt enterSite.targetForward
     have noCharge : Spec.charge runtime.sliceReds t.process.reds 0 = ([], t.process.reds) := by

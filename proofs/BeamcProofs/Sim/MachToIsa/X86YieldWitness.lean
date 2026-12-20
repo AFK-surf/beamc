@@ -81,8 +81,8 @@ def procW : Proc Unit where
   off _ := none
   bins _ := none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   pendingExit := none
@@ -208,8 +208,10 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     exact ha (memSwitch_out a hout)
   · have hnopin : ¬ ((ctxWord abiReal ms1 .xExtra).toNat + 8 * xExtraCap abiReal =
         ms1.stackLo.toNat) := by decide +kernel
-    refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_,
-      fun h => absurd h.1 hnopin, fun h => absurd h.1.1 hnopin, fun h => absurd h.1 hnopin⟩
+    refine ⟨rfl, fun _ => rfl, rfl, ?_, ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_,
+      fun h => absurd h.1 hnopin, fun h => absurd h.1.1 hnopin, fun h => absurd h.1 hnopin,
+      -- HEAP-ALIGN: the witness returns heap top 0.
+      fun _ => rfl⟩
     · simp only [Relocated]
       rw [hview]
       refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
@@ -217,7 +219,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       · intro k hk; exact absurd hk (by simp [rowY, osBodyRow])
     · refine ⟨(), ⟨rfl, rfl⟩, ?_⟩
       simp only [rowY, osBodyRow, ite_true]
-      exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl⟩
+      exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl, fun _ => by simp⟩
     · unfold Separated at h ⊢
       obtain ⟨h1, h2, h3⟩ := h
       have hctx : ∀ f, CtxReal abiReal f →

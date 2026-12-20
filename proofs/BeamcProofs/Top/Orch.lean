@@ -685,6 +685,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                    rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                    simp at hy
                  simp only [↓reduceIte] at hy
+                 -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+                 rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+                 cases b3
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
                  simp at hy
                  obtain ⟨rfl, rfl⟩ := hy
                  have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
@@ -771,6 +780,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                  rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                  simp at hy
                simp only [↓reduceIte] at hy
+               -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+               rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+               cases b3
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
                simp at hy
                obtain ⟨rfl, rfl⟩ := hy
                have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
@@ -845,6 +863,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+             rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+             cases b3
              case false =>
                simp only [Bool.false_eq_true, ↓reduceIte] at hy
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
@@ -972,6 +999,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                    rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                    simp at hy
                  simp only [↓reduceIte] at hy
+                 -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+                 rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+                 cases b3
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
                  simp at hy
                  obtain ⟨rfl, rfl⟩ := hy
                  have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
@@ -1058,6 +1094,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                  rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                  simp at hy
                simp only [↓reduceIte] at hy
+               -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+               rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+               cases b3
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
                simp at hy
                obtain ⟨rfl, rfl⟩ := hy
                have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
@@ -1132,6 +1177,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+             rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+             cases b3
              case false =>
                simp only [Bool.false_eq_true, ↓reduceIte] at hy
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
@@ -1287,6 +1341,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
             rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
             simp at hx
           simp only [↓reduceIte] at hx
+          -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+          rw [bind_eq_ok] at hx; obtain ⟨b3, -, hx⟩ := hx
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
           simp at hx
       · simp only [hcx, Bool.false_eq_true, ↓reduceIte] at hx
         rw [bind_eq_ok] at hx
@@ -1374,6 +1437,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           simp at hx
           rw [bind_eq_ok] at hx; obtain ⟨b2, hb2, hx⟩ := hx
           cases b2
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
+          -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
+          rw [bind_eq_ok] at hx; obtain ⟨b3, -, hx⟩ := hx
+          cases b3
           case false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hx
             rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx

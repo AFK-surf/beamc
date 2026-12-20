@@ -43,6 +43,8 @@ Not exercised: the Raise and grow rows (objF0 has no such call site).
 
 namespace BeamcProofs.Top.ThunkReturnLive
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open beamc_core
 open BeamcCore.Mach BeamcCore.Verify
@@ -822,7 +824,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
     rw [memY, hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨fun _ => ⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, fun _ => ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -833,18 +835,22 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
+    · -- `liveX` is the packed arity 1 ≤ `xRegs` (`1 - xRegs = 0`): no overflow roots
       intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
+    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
-    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
         rw [List.drop_length]; exact List.Forall₂.nil
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
+      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
+          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
+        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3⟩ := hs
       refine ⟨?_, ?_, ?_⟩
@@ -857,7 +863,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, -⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (yieldRet t).mem a = some x
@@ -867,7 +873,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨w1, ?_, w3, w4⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
         rw [cwH]; exact w2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
         rintro a len ⟨r1, r2, r3, r4⟩
         refine ⟨r1, ?_, r3, r4⟩
@@ -925,6 +931,8 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       have cwX : ctxWord abiReal s' .xExtra = ctxWord abiReal ms1 .xExtra := ctxKeep .xExtra trivial
       exact ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf⟩
+    · -- HEAP-ALIGN: the yield return keeps the heap register.
+      intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans h
 
 /-- **The returning thunk's clause** at one call site: what `ThunkReturnX86` asks of `modelLive`. -/
 theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
@@ -940,14 +948,14 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
     (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
     (enter : X86RtEnter prog (x86Scratch c) ms1 t) :
-    (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v →
       X86RtReturn abiReal prog runtimeLive tbl c ms1 out v) ∧
     (∀ value, ¬ abiLive.returnAt t value) ∧
     (∀ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final →
       ∃ last, MachEv.Ends Arch.x86 abiReal prog tbl ms1 last final ∧
         eraseInternalEvents last = eraseInternalEvents out) ∧
-    ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v) ∨
       (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t) := by
   have notLanding : t.pc ≠ bootRetNat := by
@@ -1123,18 +1131,24 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rcases hsep2 with hs | hs <;> omega
     · rfl
   -- the roots read the same words
-  have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0
-      (osBodyWrites [.excClass, .excReason, .excTrace]), s'.read l = ms1.read l := by
+  -- the packed arity is 1 (`IsGmi`): the row's `liveX`
+  have liveX1 : ((unpackMfa (Arch.x86.arg ms1.m 1)).map (·.2.2)).getD 0 = 1 := by
+    have h1 : mfaArity (t.r 6) = 1 := live.2.1.2.2
+    have h6 : t.r 6 = ms1.m.regs 6 := treg 6 (by decide) (by decide)
+    rw [show Arch.x86.arg ms1.m 1 = ms1.m.regs 6 from rfl, ← h6, unpackMfa_eq]
+    simp only [Option.map_some, Option.getD_some, h1]
+  have readEq : ∀ n : Nat, n ≤ 1 → ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) n
+      (osBodyWrites [.excClass, .excReason, .excTrace] xWritesX0), s'.read l = ms1.read l := by
     obtain ⟨⟨fs, l0, hrow, ⟨l', hl', hperm⟩, hwalk⟩, roots⟩ := chain rfl
     have regCase : ∀ r ∈ Arch.x86.csrs, s'.read (.reg r) = ms1.read (.reg r) := by
       intro r hr
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       change s'.m.regs r = ms1.m.regs r
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
-    intro l hl
+    intro n hn l hl
     simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
       List.mem_range] at hl
-    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hir, hwi⟩, rfl⟩
     · -- this function's row
       rw [hl'] at hx
       rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
@@ -1182,7 +1196,11 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · -- the `ctx` exception roots are written by the row
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       rcases hf with rfl | rfl <;> simp [osBodyWrites] at hw
-    · simp at hi
+    · -- the only live x register, `x0` (`liveX` 1), is written by the row (`xWritesX0`): no
+      -- `ctx.x_regs` root
+      have hi : i = 0 := by omega
+      subst hi
+      simp [osBodyWrites, xWritesX0] at hwi
   have regsRel : RegsRelX86 s'.m (popRet t (gmiOut v0)) :=
     { tracked := fun _ _ => rfl
       cmp := fun _ _ h => by simp [s', m'] at h
@@ -1194,18 +1212,21 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [hmem, hr4, Memory.read64_write64_same]
   refine ⟨[(BifRequest.at runtimeLive.atoms 0 (mfaMod (t.r 6)) (mfaFun (t.r 6)) [v0]).event
     (gmiOut v0)], s', ?_, rfl, Subsingleton.elim _ _, pcRet, regsRel⟩
-  have frameRule : ∀ f, CtxReal abiReal f → osBodyWrites [.excClass, .excReason, .excTrace] f = false →
-      ctxWord abiReal s' f = ctxWord abiReal ms1 f := by
+  have frameRule : ∀ f, CtxReal abiReal f →
+      osBodyWrites [.excClass, .excReason, .excTrace] xWritesX0 f = false →
+      ctxWord abiReal s' f = ctxWord abiReal ms1 f ∨
+        (true = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i)) := by
     intro f _ hw
     cases f with
-    | stackLimit => exact cwS
-    | xExtra => exact cwX
-    | xReg i => simp [osBodyWrites] at hw
+    | stackLimit => exact .inl cwS
+    | xExtra => exact .inl cwX
+    -- `x1..` are not the row's written fields (`xWritesX0`); a collecting row may change them
+    | xReg i => exact .inr ⟨rfl, .inr (.inr ⟨i, rfl⟩)⟩
     | _ => simp [osBodyWrites] at hw
   -- `RowSat` under `ApplyMfaPacked`'s row
   refine ⟨⟨rfl, rfl, rfl, rfl, sp'⟩, running, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     reg' 15 (by decide) (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
-    fun f hf hw => .inl (frameRule f hf hw), ?_, ?_, ?_⟩
+    fun f hf hw => frameRule f hf hw, ?_, ?_, ?_⟩
   · -- the stack
     intro _ a hin _
     refine .inr (.inl ?_)
@@ -1217,9 +1238,9 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [stackFar (BitVec.ofNat 64 a) (by rw [e]; omega) (by rw [e]; omega), hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨fun _ => ⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, fun _ => ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
-      rw [hv, readEq l hl]; exact r
+      rw [hv, readEq _ liveX1.le l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -1228,8 +1249,16 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
-      intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
+    · -- `liveX` is the packed arity, 1 (`IsGmi`), within `xRegs`: no overflow roots
+      intro k hk
+      have h1 : mfaArity (t.r 6) = 1 := live.2.1.2.2
+      have h6 : t.r 6 = ms1.m.regs 6 := treg 6 (by decide) (by decide)
+      change k < ((unpackMfa (Arch.x86.arg ms1.m 1)).map (·.2.2)).getD 0 - abiReal.xRegs at hk
+      rw [show Arch.x86.arg ms1.m 1 = ms1.m.regs 6 from rfl, ← h6, unpackMfa_eq] at hk
+      simp only [Option.map_some, Option.getD_some, h1] at hk
+      have hx : 1 ≤ abiReal.xRegs := by first | decide | simp [abiReal]
+      omega
+    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq _ liveX1.le l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
@@ -1247,7 +1276,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       exact this.symm
     have hgmi := live.2.1
     refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, rfl, ?_, ?_, ?_,
-      ?_, ?_, ?_⟩
+      ?_, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
@@ -1285,11 +1314,14 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
             simp only [writtenFields, ctxFold]
             rw [Memory.read64_write64_same]
             exact fullRepr_atom (by decide)
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
         rw [List.drop_length]; exact List.Forall₂.nil
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
+      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
+          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
+        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3⟩ := hs
       refine ⟨?_, ?_, ?_⟩
@@ -1302,9 +1334,9 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
-      · obtain ⟨w1, -, w3, w4⟩ := hsep a (by rw [hx]; rfl)
+      · obtain ⟨w1, -, w3, w4, -⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (popRet t (gmiOut v0)).mem a = some x
         rw [memPop, ctxFold_words w1 _ _ (fun p hp => ⟨wBound p hp, by
             rcases w4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩),
@@ -1314,7 +1346,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨w1, ?_, w3, w4⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
         rw [cwH]; exact w2
-    · rintro ⟨hin, hsep⟩
+    · rintro _ ⟨hin, hsep⟩
       have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
         rintro a len ⟨r1, r2, r3, r4⟩
         refine ⟨r1, ?_, r3, r4⟩
@@ -1376,6 +1408,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     · rintro ⟨pin, young, ctxs⟩
       exact ⟨by rw [cwX]; exact pin, by rw [cwX, cwH]; exact young,
         fun f hf => by rw [cwX]; exact ctxs f hf⟩
+    · -- HEAP-ALIGN: the thunk return keeps the heap register.
+      intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) heap13).trans h
 
 
 /-! ## The witness -/
@@ -1387,7 +1421,7 @@ runs: the native return, `ok` over the argument in `x_regs[0]`, is a `RowSat` su
 under `ApplyMfaPacked`'s row. -/
 theorem thunkReturn_live :
     General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
-  intro prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi _guard _inmem chain enter
+  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx hlo hhi _guard _inmem chain enter
   exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) enter
 
@@ -1437,7 +1471,7 @@ next op), the return overwrites `x_regs[0]` with a word other than the argument'
 instance does not fail-stop there. With `thunkReturn_live`, every MachEv call state that state
 enters from has a `RowSat` successor that edge represents. -/
 theorem live_returns :
-    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
         ⟨popRet liveState (.returned (.atom 2)), ()⟩ ∧
       (popRet liveState (.returned (.atom 2))).mem.read64 (x0Addr (liveState.r 15)) ≠
@@ -1455,7 +1489,7 @@ theorem live_returns :
     unfold liveCall; rw [dif_pos hl]
   obtain ⟨hm, hf⟩ := gmi_names hl.2.1
   have hout : gmiOut hl.2.2.choose = .returned (.atom 2) := by rw [choose_nil hl hw]; rfl
-  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
   rw [hout] at edge
@@ -1510,7 +1544,7 @@ at the same thunk entry with the argument `0` and an earlier `error:badarith` in
 word represents) to `badarg`. With `thunkReturn_live`, that return too is a `RowSat` successor
 of the call: `Relocated` skips the exception roots the row writes. -/
 theorem live_raises :
-    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
         ⟨popRet raiseState (.raised badargExc), ()⟩ ∧
       FullRepr emptyView (raiseState.mem.read64
@@ -1531,7 +1565,7 @@ theorem live_raises :
     functional_of_eq hl.2.2.choose_spec hw0
       (fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num))
   have hout : gmiOut hl.2.2.choose = .raised badargExc := by rw [hv]; rfl
-  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
   rw [hout] at edge
@@ -1571,11 +1605,11 @@ objF0's `beamrt_yield_thunk` call, `modelLive` suspends the process (the safepoi
 and the instance does not fail-stop there. With `thunkReturn_live` (`live_yield`), that resume is
 a `RowSat` successor of every MachEv call state the entry represents, under `CallRt Yield`'s row. -/
 theorem live_yields :
-    EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+    EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
         ⟨yieldRet yieldState, ()⟩ ∧
       (yieldRet yieldState).pc = 64 ∧ ¬ abiLive.failStopAt yieldState := by
-  refine ⟨EventEdge.gc (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+  refine ⟨EventEdge.gc (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
     (world := ()) (words := 0) (t := yieldRet yieldState)
     (show abiLive.gcAt yieldState 0 (yieldRet yieldState) from ⟨yieldState_at, rfl, rfl⟩), ?_,
@@ -1666,28 +1700,55 @@ theorem loadsImage_live :
       fun _ _ _ _ _ h _ => h.elim⟩
     interned := runtimeLive_agrees
     booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
-    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live⟩
+    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, fun _ h => False.elim h⟩
     loads := rfl
     bifTable := linkF0_bifTable
-    thunkReturn := thunkReturn_live }
+    thunkReturn := thunkReturn_live
+    linkData := NativeModel.LinkData.of_eq fun _ => rfl }
+
+/-- **The row domain is not degenerate on the witness** (`THUNK-RETURN-ROWPRE`, Fable P2 of #1873):
+every `MachEv` call state that enters `liveState` (the `ApplyMfaPacked` call of `module_info/0`,
+key `erlang:get_module_info/1`) is inside its row's domain (`RowSem.pre`): beamrt returns there
+(`live_returns`), the return is a `RowSat` successor (`live_thunk`), and a successor's `holds`
+gives `pre` (`RowSem.pre_of_holds`). So `pre` does not exclude the witness's returning call. -/
+theorem live_pre (prog : Prog) (tbl : AbiTable Unit)
+    (hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV prog tbl)
+    (c : Callee) (off : Nat) (hrel : RelocAtX86 objF0.relocs off (x86CalleeSym c))
+    (ms1 : State Unit) (hpc : liveState.pc = externPc off)
+    (running : ms1.outcome = .running) (hc : tbl.calleeAt prog ms1.func ms1.m.pc = some c)
+    (csok : CallSiteOk Arch.x86 abiReal prog (tbl.row c) c ms1)
+    (sep : Separated Arch.x86 abiReal ms1) (hctx : ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr)
+    (hlo : ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat)
+    (hhi : (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat)
+    (chain : (tbl.row c).collects = true →
+      GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
+    (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (enter : X86RtEnter prog (x86Scratch c) ms1 liveState) :
+    (tbl.row c).sem.pre Arch.x86 abiReal prog ms1 := by
+  -- `pre` does not mention the linked data addresses: any choice of `dataAddr` gives the witness.
+  obtain ⟨out, edge, -, -⟩ := live_returns (dataAddr := fun _ => none)
+  obtain ⟨tr, s', sat, -⟩ := (live_thunk (dataAddr := fun _ => none) prog tbl hp c off hrel liveState ms1 hpc running hc csok sep
+    hctx hlo hhi chain curIn enter).1 out _ edge
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, holds, -⟩ := sat
+  exact RowSem.pre_of_holds holds
 
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :
     General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
-      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
         ⟨popRet liveState (.returned (.atom 2)), ()⟩) ∧
-      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
         ⟨popRet raiseState (.raised badargExc), ()⟩) ∧
-      EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+      EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
         ⟨yieldRet yieldState, ()⟩ ∧
       ¬ abiLive.failStopAt liveState ∧ ¬ abiLive.failStopAt raiseState ∧
       ¬ abiLive.failStopAt yieldState := by
-  obtain ⟨o1, e1, -, f1⟩ := live_returns
-  obtain ⟨o2, e2, -, -, -, f2⟩ := live_raises
-  obtain ⟨e3, -, f3⟩ := live_yields
+  obtain ⟨o1, e1, -, f1⟩ := live_returns (dataAddr := dataAddr)
+  obtain ⟨o2, e2, -, -, -, f2⟩ := live_raises (dataAddr := dataAddr)
+  obtain ⟨e3, -, f3⟩ := live_yields (dataAddr := dataAddr)
   exact ⟨loadsImage_live, ⟨o1, e1⟩, ⟨o2, e2⟩, e3, f1, f2, f3⟩
 
 end BeamcProofs.Top.ThunkReturnLive

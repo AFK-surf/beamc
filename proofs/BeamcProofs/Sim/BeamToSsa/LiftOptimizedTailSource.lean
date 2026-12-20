@@ -3,6 +3,7 @@ import Mathlib.Tactic.IntervalCases
 import BeamcProofs.Sim.BeamToSsa.LiftRenameTrace
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedRelations
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailInputs
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedTail
 
@@ -14,7 +15,7 @@ open LiftGuard LiftOptimized LiftReverse
 open LiftOptimizedEcho.Fixture (vec)
 open LiftOptimizedEcho.Fixture.TailCall
 
-def link : Frontend.Linkage := ⟨atoms, fun _ _ _ => false⟩
+def link : Frontend.Linkage := ⟨atoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def runtime : Runtime Unit where
   atoms := ⟨25, 34⟩
   tryClauseAtom := 0
@@ -87,7 +88,9 @@ theorem raw_projection (prep : Prepared) :
     (by simp [rows]) (by simp [rows])
   rw [prep.moduleName] at exported fetched
   refine ⟨raw, names, projected, ?_, ?_⟩
-  · rw [exported]
+  · rw [exported, (LiftSourceShadow.bifShadowed_false (link := link) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f") (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel)
+      (by decide +kernel))]
     with_unfolding_all rfl
   · intro i inside
     interval_cases i <;> exact (fetched _).trans (by with_unfolding_all rfl)

@@ -54,7 +54,7 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
     (consts.valuesFit runtime core real lifted folded s.frame t.frame setting site)
     (consts.bound runtime core real lifted folded s.frame t.frame setting site) stopAt within
     (consts.kept runtime core real lifted folded s.frame t.frame setting site stop stopAt within)
-    found opcode16 args small dstRange offset (constant := .Literal root)
+    found opcode16 (dst := .x d) args ⟨Or.inl small, by omega⟩ dstRange offset (constant := .Literal root)
     (fun _ _ again => by
       obtain ⟨root', mapped', emitted⟩ := LiftReadPrefix.literal_ref_parts again
       rw [mapped] at mapped'
@@ -80,7 +80,7 @@ theorem move_literal_ref_f0 (inputs : F0Inputs) (consts : ConstInputs)
     {ins : beam.BeamInstr} {i : U32} {b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
     (args : ins.args.val = [.LiteralRef i, b]) (srcOk : site.context.src (.LiteralRef i) = some src)
-    (dstOk : Frontend.register b = some dst)
+    (dstOk : Frontend.register b = some dst) (dstX : ∀ r, b ≠ .YReg r)
     (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
       some [.reference (.exec .move [src] [dst])])
     (isMove : instruction = .reference (.exec .move [src] [dst])) :
@@ -91,12 +91,10 @@ theorem move_literal_ref_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
   have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
-  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
   rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
   rotate_left
-  · exfalso
-    simp only [RegisterBelow, noY] at dstBelow
-    omega
+  · -- a literal is moved only into an x register (`LiftAdmit.moveShape`)
+    exact absurd rfl (dstX d)
   · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed
       site found opcode args d isY ty)
   have dstRange : (Register.x d).inRange site.state := dstBelow

@@ -156,7 +156,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=
-    osBody_quiet (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_quiet (fun _ _ _ _ h => h) rfl (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise) sc tr sr
       from sat)
   obtain ⟨htr, -, hret', hexc⟩ := holds

@@ -88,6 +88,9 @@ theorem fold_and_cleanup_stage (contract : ProgramPassContract) (stats : opt.Opt
   obtain ⟨target, after⟩ := lower_cleaned
   exact ⟨source, target, opt_fold_run stats off, changed, before_verified, cleaned_verified, before, after,
     .ofOptFoldStatic (opt_fold_run stats off) before after
-      (by intro _ _ _ _ impossible; cases impossible) (checked_fixture stats folded after)⟩
+      (by intro _ _ _ _ impossible; cases impossible) (checked_fixture stats folded after)
+      (Fold.ExportsNotApplyUnder.of_arity fun _ member => by
+        cases List.mem_singleton.mp member
+        constructor <;> simp)⟩
 
 end BeamcProofs.Opt.FullPassSound.OptFoldExample

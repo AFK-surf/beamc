@@ -178,6 +178,38 @@ mod tests {
         assert_gated(&out, "NIF library for gate_probe_nif");
     }
 
+    /// APPLY-NO-NIF (`R-RT-ApplyMfaPacked`): `resolve_call` looks up an installed NIF of the MFA
+    /// before it unwraps `erlang:apply/2,3`, so the model's unwrap needs that no NIF is ever
+    /// installed for `erlang`. In a certified instance `load_certified` carries no library for
+    /// `erlang` (its only family, `load_nif`, has no `preloaded_nif`): loading one ends the instance.
+    #[test]
+    fn a_nif_library_for_erlang_ends_a_certified_instance() {
+        let out = in_child("certified::tests::a_nif_library_for_erlang_ends_a_certified_instance", || {
+            let result = crate::nif::load_nif("erlang", "/nonexistent/erlang", Eterm::NIL.0);
+            panic!("loaded: {}", result.is_ok())
+        });
+        assert_gated(&out, "NIF library for erlang");
+    }
+
+    /// APPLY-NO-NIF: after the libraries a certified instance does carry are loaded, `erlang` has
+    /// no NIF exports, so `lookup_export(erlang, apply, 2 | 3)` is `None` and `resolve_call`
+    /// always unwraps `erlang:apply/2,3`.
+    #[test]
+    fn erlang_apply_has_no_nif_in_a_certified_instance() {
+        let out = in_child("certified::tests::erlang_apply_has_no_nif_in_a_certified_instance", || {
+            for (module, path) in [("erl_tracer", ""), ("prim_tty", "")] {
+                crate::nif::load_nif(module, path, Eterm::NIL.0).expect("carried");
+            }
+            let m = atom::atom("erlang").atom_id();
+            let f = atom::atom("apply").atom_id();
+            assert!(!crate::nif::module_may_override(m));
+            assert!(crate::nif::lookup_export(m, f, 2).is_none());
+            assert!(crate::nif::lookup_export(m, f, 3).is_none());
+            std::process::exit(0)
+        });
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
     #[test]
     fn an_unadmitted_function_of_a_carried_library_ends_a_certified_instance() {
         let out = in_child(

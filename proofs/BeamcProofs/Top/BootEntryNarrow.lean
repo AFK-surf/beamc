@@ -55,7 +55,8 @@ lifter's `visible_exports`: no core row with that module, function and arity is 
 compiler's BIF-first predicate. Derivation fixed: the source tables resolve a builtin before the
 module's own export (builtin-first, both branches after #1411), so the name is not
 `link.builtin`; for a linkage named by the core's atom table, `OtpBifTable` (R-RT-BIFTABLE) turns a shadowed non-`erlang:apply` row into
-`link.builtin = true`, and `NarrowFacts.noErlang_of_narrow` (#1414) rules out the `erlang` module. -/
+`link.builtin = true`; directly, the source tables themselves resolve every name the lifter shadows
+BIF first (`LiftSourceNames.bifShadowed`, the same `export_shadowed`), `erlang:apply/2,3` included. -/
 def SourceExportsVisible : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
@@ -71,31 +72,10 @@ def SourceExportsVisible : Prop :=
 /-- **`EXPORTS-VISIBLE`** on the certified build. -/
 theorem sourceExportsVisible : SourceExportsVisible := by
   intro prod raw target witness st img link run linkNames bifTable source sourceOf m n a spc
-    exported q hm hn ha shadowed
-  obtain ⟨eR, extra, e1, compiled, -, -⟩ := run
+    exported q hm hn ha
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   rw [LiftSourceNames.canonical_exports] at exported
-  obtain ⟨notBuiltin, k, mod, mc, modAt, -, mcAtom, named⟩ :=
-    source_export_not_builtin projects exported
-  have planProg : plan.prog = st.beam := by
-    obtain ⟨plan', prepared, planProg, _⟩ := LiftProgram.lift_program_tables compiled.lifted
-    rw [prepares] at prepared
-    have e := Result.ok_injective prepared
-    injection e with e
-    subst e
-    exact planProg
-  rw [planProg] at modAt
-  by_cases app : LiftVisibleExports.ApplyName (alloc.vec.Vec.deref st.core.atom_table) q
-  · obtain ⟨erlang, -, -⟩ := app
-    obtain ⟨text, localAtom, globalAtom⟩ := Frontend.atomId_resolves named
-    rw [linkNames, ← hm] at globalAtom
-    simp only [BeamcProofs.Ssa.deref_val] at erlang
-    rw [globalAtom, Option.some.injEq] at erlang
-    subst erlang
-    exact Narrow.CompileSpec.noErlangModule compiled mod (List.mem_of_getElem? modAt) localAtom
-  · have builtin := bifTable q shadowed app
-    rw [hm, hn, ha, notBuiltin] at builtin
-    cases builtin
+  exact source_export_not_shadowed projects (by rw [linkNames, BeamcProofs.Ssa.deref_val]) exported q hm hn ha
 
 /-- Every export row of the selected machine program has an entry in the image's export table,
 keyed by the core atom ids the row carries (`machExportsImaged`; counterpart of BOOT-EXPORT's

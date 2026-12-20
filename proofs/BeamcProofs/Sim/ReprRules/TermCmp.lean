@@ -44,6 +44,7 @@ def reprTag : FullVal → Nat
   | .atom _ => 3
   | .nil => 3
   | .pid _ => 3
+  | .port _ => 3
   | .cons _ _ => 1
   | _ => 2
 
@@ -110,6 +111,9 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | closure al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | flatMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | hamtMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | exportFun al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | ref al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | port hn => rw [bv_port_toNat hn]; simp only [reprTag]; omega
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -189,6 +193,9 @@ theorem FullRepr.mapSorted {h : HeapView} :
   | _, _, .hamtMap _ _ _ _ _ _ _ _ kids _ => by
     simp only [MapSorted]
     exact ⟨canonPairs_asc _, canonPairs_sorted (HamtKids.mapSorted kids)⟩
+  | _, _, .exportFun .. => by simp [MapSorted, MapSortedList]
+  | _, _, .ref .. => by simp [MapSorted]
+  | _, _, .port .. => by simp [MapSorted]
 
 theorem FullReprElems.mapSorted {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → MapSortedList es
@@ -231,6 +238,10 @@ theorem FullRepr.exactEq_self {h : HeapView} :
     exact FullReprElems.exactEqList_self cs
   | _, _, r@(.flatMap ..) => (exactEq_iff _ _ (FullRepr.mapSorted r) (FullRepr.mapSorted r)).mpr rfl
   | _, _, r@(.hamtMap ..) => (exactEq_iff _ _ (FullRepr.mapSorted r) (FullRepr.mapSorted r)).mpr rfl
+  | _, _, .exportFun .. => by
+    rw [FullVal.exactEq.eq_def]; simp [FullVal.exactEqList]
+  | _, _, .ref .. => by rw [FullVal.exactEq.eq_def]; simp
+  | _, _, .port .. => by rw [FullVal.exactEq.eq_def]; simp
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullVal.exactEqList es es = true
@@ -321,6 +332,7 @@ def immWordOf : FullVal → UInt64
   | .atom id => encodeAtom id
   | .nil => termNil
   | .pid e => encodePid e.id
+  | .port e => encodePort e.id
   | _ => 0
 
 /-- **An immediate value has exactly one representing word** (an integer that fits is never a
@@ -351,6 +363,9 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | closure => simp [reprTag] at t
   | flatMap => simp [reprTag] at t
   | hamtMap => simp [reprTag] at t
+  | exportFun => simp [reprTag] at t
+  | ref => simp [reprTag] at t
+  | port hn => exact wordU_port hn
 
 /-- `=:=` on an immediate value is equality. -/
 theorem exactEq_imm_eq {v v' : FullVal} (h : v.exactEq v' = true) (t : reprTag v = 3) : v = v' := by
@@ -396,7 +411,7 @@ def cmpExact : ExtCmp → Bool
 /-- **R-RT-BifCmp**, the result contract of `beamrt_bif_cmp(ctx, a, b, exact)` on the terms `va`,
 `vb` of its operands: with `exact = 0` the sign of `r` is the term order (whenever it is
 defined); with `exact ≠ 0`, `r = 0` iff `=:=`. An explicit premise (no axiom), discharged by the
-BifCmp row's `RowSem` (K2's runtime row family) / V2's `PathVal.termCmp`. -/
+BifCmp row's `RowSem` (`MachEv.RowSem.termCmp`, `bifCmpResult_of_termCmp`) / V2's `PathVal.termCmp`. -/
 structure BifCmpResult (names : List String) (exact : Bool) (va vb : FullVal) (r : BitVec 64) :
     Prop where
   order : exact = false → ∀ o, va.compareTerm names vb = some o →
@@ -432,5 +447,24 @@ theorem term_cmp_sound {names : List String} {op : ExtCmp} {va vb : FullVal} {r 
       have ⟨hl, he⟩ := row.order rfl o hc
       simp [ExtCmp.result, Comparison.test, hc] at hr
       simp [termCmpDecision, hl, he, ← hr] <;> cases o <;> rfl
+
+/-- **The BifCmp row discharges `BifCmpResult`**: a step satisfying `RowSem.termCmp` has operands
+representing two terms whose comparison word is the row's, for every name list inside the linked
+atom table (`names.length ≤ prog.atomCount`) agreeing with it, the `exact` flag being argument 3
+`≠ 0`. -/
+theorem bifCmpResult_of_termCmp {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    {w₁ : W} (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
+    ∃ va vb, FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 2) vb ∧
+      BifCmpResult names (decide (arch.arg s.m 3 ≠ 0)) va vb (s'.m.regs arch.retReg) := by
+  obtain ⟨-, -, -, va, vb, ra, rb, ord, ex⟩ := h
+  refine ⟨va, vb, ra, rb, ⟨fun e o ho => ?_, fun e => ?_⟩⟩
+  · have z : arch.arg s.m 3 = 0 := by simpa using e
+    exact ⟨(ord z names hlen hn o ho).1, (ord z names hlen hn o ho).2.1⟩
+  · have nz : arch.arg s.m 3 ≠ 0 := by simpa using e
+    exact (ex nz).1
 
 end BeamcProofs.Sim.ReprRules

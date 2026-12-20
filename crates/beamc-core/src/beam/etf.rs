@@ -7,7 +7,8 @@
 //!
 //! Only literal-capable terms are accepted: pids, ports, references and local funs cannot
 //! appear in compiled literals and are rejected with `CompileError`. The legacy textual
-//! `FLOAT_EXT` (tag 99) is rejected because `beamc-core` never performs float arithmetic.
+//! `FLOAT_EXT` (tag 99) is rejected because `beamc-core` never performs float arithmetic; a
+//! `NEW_FLOAT_EXT` holding an infinity or a NaN is rejected too (OTP float terms are finite).
 
 use crate::CompileError;
 use alloc::string::String;
@@ -15,6 +16,16 @@ use alloc::vec::Vec;
 
 /// Maximum nesting depth accepted while decoding (guards the recursive decoder's stack).
 pub const MAX_ETF_DEPTH: u32 = 4096;
+
+/// Largest integer in 64-bit words, as OTP 29's `BIG_ARITY_MAX` on 64-bit targets
+/// (`erts/emulator/beam/erl_term.h:466`) and beamrt's `bignum::BIG_ARITY_MAX`.
+pub const BIG_ARITY_MAX: usize = 65535;
+
+/// Largest bignum magnitude in bytes a literal may encode. OTP's loader refuses a literal
+/// chunk whose `LARGE_BIG_EXT` byte count is larger, before looking at the digits
+/// (`external.c:6146` `decoded_size`: `n > BIG_ARITY_MAX*sizeof(ErtsDigit)` → error;
+/// `beam_file.c:1428-1429` literal chunk: `LoadAssert(term_size >= 0)`).
+pub const MAX_BIG_BYTES: usize = BIG_ARITY_MAX * 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EtfNode {
@@ -139,6 +150,9 @@ impl<'a> EtfReader<'a> {
     }
 
     fn big(&mut self, n: usize) -> Result<u32, CompileError> {
+        if n > MAX_BIG_BYTES {
+            return Err(etf_err("bignum exceeds the integer size limit"));
+        }
         let sign = self.u8()?;
         if sign > 1 {
             return Err(etf_err("invalid bignum sign"));
@@ -284,7 +298,14 @@ impl<'a> EtfReader<'a> {
             70 => {
                 let hi = self.u32()? as u64;
                 let lo = self.u32()? as u64;
-                Ok(self.push(EtfNode::FloatBits((hi << 32) | lo)))
+                let bits = (hi << 32) | lo;
+                // OTP never encodes an infinity or a NaN (a float term is always finite), and the
+                // reference semantics' float operations assume finite operands.
+                if (bits >> 52) & 0x7FF == 0x7FF {
+                    Err(etf_err("non-finite NEW_FLOAT_EXT literal"))
+                } else {
+                    Ok(self.push(EtfNode::FloatBits(bits)))
+                }
             }
             100 | 118 => {
                 let len = self.u16()? as usize;

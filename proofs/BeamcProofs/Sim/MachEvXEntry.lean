@@ -59,4 +59,39 @@ theorem xentryPost_exists (arch : Arch) (abi : Abi) (ctxA : BitVec 64) {xeA : Bi
     show (if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r) = _
     rw [if_neg hr]
 
+/-- The stub's post-state for any `n ≤ xMax`: the argument registers loaded (`xentryState`) and the
+memory after the shift (`xentryMem`); the scratch registers keep their values (`XEntryPost` lets
+them change, so this is one of its post-states). -/
+def xentryStateMem (arch : Arch) (abi : Abi) (ctxA xeA : BitVec 64) (xWords : Nat → BitVec 64)
+    (n : Nat) (m : MState) : MState :=
+  { xentryState arch xWords n m with mem := xentryMem arch abi ctxA xeA xWords n m.mem }
+
+/-- **The x-entry post-state exists for every `n ≤ xMax`** (`CTX_X_MAX_ARGS`): arguments past
+`cArgs` are shifted in memory (`xentryMem`). -/
+theorem xentryPost_exists_le (arch : Arch) (abi : Abi) (ctxA xeA : BitVec 64)
+    (nodup : arch.cArgs.Nodup) (xWords : Nat → BitVec 64) {n : Nat} (hx : n ≤ abi.xMax)
+    (m : MState) :
+    XEntryPost arch abi ctxA xeA xWords n m (xentryStateMem arch abi ctxA xeA xWords n m) := by
+  refine ⟨hx, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · intro i r hi hr
+    have hnd : (arch.cArgs.take n).Nodup := nodup.sublist (List.take_sublist _ _)
+    have hlt : i < (arch.cArgs.take n).length := by
+      have := (List.getElem?_eq_some_iff.mp hr).1
+      simp only [List.length_take]; omega
+    have he : (arch.cArgs.take n)[i] = r := by
+      have h2 := (List.getElem?_eq_some_iff.mp hr).2
+      simp only [List.getElem_take]; exact h2
+    have hmem : r ∈ arch.cArgs.take n := he ▸ List.getElem_mem hlt
+    show (if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r) = _
+    rw [if_pos hmem, ← he, List.Nodup.idxOf_getElem hnd]
+  · intro r hr _ _
+    show (if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r) = _
+    rw [if_neg hr]
+
+/-- With `n ≤ |cArgs|` the two post-states agree. -/
+theorem xentryStateMem_of_le {arch : Arch} {abi : Abi} {ctxA xeA : BitVec 64}
+    {xWords : Nat → BitVec 64} {n : Nat} (hn : n ≤ arch.cArgs.length) (m : MState) :
+    xentryStateMem arch abi ctxA xeA xWords n m = xentryState arch xWords n m := by
+  simp only [xentryStateMem, xentryMem_of_le hn]; rfl
+
 end BeamcProofs.Sim.MachEv

@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftMakeFunPlaced
 import BeamcProofs.Top.ImportResolvesExportReal
 import BeamcProofs.Top.NarrowFacts
+import BeamcProofs.Top.LiftFunIndex
 
 /-! **`CALL-RESOLVES` tables on the narrow build** (`LiftF0Sites.ClosureTablesF0`, E1).
 
@@ -157,7 +158,10 @@ theorem prepared_at {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.program
       Frontend.atomId link mod 0 = some mc.mod_atom.val ∧
       LiftGuard.projectSource link mod (literals k) = some src ∧
       raw.tables.funs mc.mod_atom.val = src.tables.funs mc.mod_atom.val ∧
-      raw.tables.exports mc.mod_atom.val = src.tables.exports mc.mod_atom.val ∧
+      (∀ f a, raw.tables.exports mc.mod_atom.val f a =
+        if LiftSourceNames.bifShadowed link mc.mod_atom.val f a then
+          (if link.builtin mc.mod_atom.val f a then .builtin else .undefined)
+        else src.tables.exports mc.mod_atom.val f a) ∧
       names mc.mod_atom.val = LiftIndirect.closureNames mod mc := by
   obtain ⟨⟨atom, src, table⟩, prep⟩ := prepared_of_projects projects inside
   obtain ⟨mod, mc, modAt, mcAt, rfl, named, srcProjected, forward, backward⟩ := prepared_unfold prep
@@ -234,7 +238,9 @@ theorem raw_exports_cases {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.p
     obtain ⟨_, mc', -, mcAt', rfl, -⟩ := prepared_unfold prep
     rw [mcAt] at mcAt'
     obtain rfl := Option.some.inj mcAt'
-    exact .inr ⟨mod, _, src, srcProjected, by rw [rawExports]⟩
+    by_cases shadowed : LiftSourceNames.bifShadowed link mc.mod_atom.val n a = true
+    · exact .inl (by rw [rawExports n a, if_pos shadowed])
+    · exact .inr ⟨mod, _, src, srcProjected, by rw [rawExports n a, if_neg shadowed]⟩
   · refine .inl (LiftSourceNames.project_external_export projects fun k inside src table prep => ?_)
     exact internal ⟨k, inside, src, table, prep⟩
 
@@ -397,7 +403,7 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     rw [rawFuns] at rawFound
     exact ⟨k, mod, mc, src, modAt, mcAt, rfl, named, srcProjected, rawFound, row, rowMem, rowIndex,
       callee, labelAt, realC⟩
-  refine ⟨?signatures, ?linked, ?classes, ?sourceAt, ?tables⟩
+  refine ⟨?signatures, ?linked, ?classes, ?sourceAt, ?tables, ?reverse⟩
   case signatures =>
     intro m index e found
     obtain ⟨k, mod, mc, src, modAt, mcAt, rfl, named, srcProjected, srcFound, row, rowMem, rowIndex,
@@ -443,19 +449,12 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
             exfalso
             obtain ⟨k, mB, mc, mBAt, mcAt, mcAtom, e, eMem, named, arity⟩ :=
               BootEntryNarrow.source_export_origin real.projects exported
-            have noErlang := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
             have notShadowed : ∀ r : LiftVisibleExports.Row, r.1.val = mc.mod_atom.val → r.2.1.val = f →
                 r.2.2.1.val = e.arity.val →
-                ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := by
-              intro r h1 h2 h3 shadowed
-              by_cases apply : LiftVisibleExports.ApplyName (alloc.vec.Vec.deref core.atom_table) r
-              · have erlang := apply.1
-                rw [h1] at erlang
-                exact noErlang k mc mcAt erlang
-              · have isBuiltin := tailBif.table r shadowed apply
-                rw [h1, h2, h3, mcAtom, arity] at isBuiltin
-                rw [isBuiltin] at builtin
-                cases builtin
+                ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := fun r h1 h2 h3 =>
+              BootEntryNarrow.source_export_not_shadowed real.projects
+                (by rw [real.linkNames, BeamcProofs.Ssa.deref_val]) exported r (h1.trans mcAtom) h2
+                (h3.trans arity)
             rw [planProg] at mBAt
             obtain ⟨row, member, hm, hn, ha⟩ := BootEntryNarrow.export_core_row BootExportNarrow.labelsUniqueF0
               real.lifts real.prepares real.decoded real.projects real.linkNames
@@ -504,5 +503,64 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     rw [planProg, modAt] at modAt'
     obtain rfl := Option.some.inj modAt'
     exact projectSource_tables srcProjected
+  case reverse =>
+    intro m index e' found
+    rw [liftedFuns] at found
+    -- the lifted entry is a boxed function `g` of module `m` whose FunT row has index `index`
+    obtain ⟨g, n, pc, gRow, gMod, key, -, -, -, rfl⟩ := CoreToFullSsa.funs_some found
+    obtain ⟨k, mod, mc, atK, mcAtom, -, fe, feMem, callee, labelAt, calleeId, feIndex, feFree⟩ :=
+      LiftFunIndex.funIndexOf_some key
+    rw [List.getElem?_zip_eq_some] at atK
+    obtain ⟨modAtPlan, mcAt⟩ := atK
+    have modAt : real.beam.modules.val[k]? = some mod := by rw [← planProg]; exact modAtPlan
+    -- the function exists, so its id is below `NONE` (fewer than `2^32 - 1` functions)
+    have realC : callee ≠ BeamcCore.Lift.ssa.program.NONE := by
+      intro same
+      have hv := congrArg UScalar.val same
+      rw [calleeId] at hv
+      obtain ⟨plan', prepared', -, functionsRun, -⟩ := LiftProgram.lift_program_tables real.lifts
+      have fits := LiftFunctionCount.prepared_functions_fit prepared'
+      have width := (LiftProgram.lift_program_functions_rows functionsRun).1
+      have below : g.id.val < core.functions.val.length := (List.getElem?_eq_some_iff.mp gRow).1
+      have none : (BeamcCore.Lift.ssa.program.NONE).val = 4294967295 := by
+        unfold BeamcCore.Lift.ssa.program.NONE
+        first | rfl | decide | simp [core.num.U32.MAX] | (simp [core.num.U32.MAX, UScalar.max]; rfl)
+      omega
+    -- the source side: the module's names keep the index, and its projected table has the FunT entry
+    have inside : k < real.plan.prog.modules.val.length := (List.getElem?_eq_some_iff.mp modAtPlan).1
+    obtain ⟨mod2, mc2, src, modAt2, mcAt2, named, srcProjected, rawFuns, -, rawNames⟩ :=
+      prepared_at real.projects inside
+    rw [modAtPlan] at modAt2
+    obtain rfl := Option.some.inj modAt2
+    rw [mcAt] at mcAt2
+    obtain rfl := Option.some.inj mcAt2
+    obtain ⟨_, prep⟩ := prepared_of_projects real.projects inside
+    obtain ⟨mod3, mc3, modAt3, mcAt3, -, -, -, -, backward⟩ := prepared_unfold prep
+    rw [modAtPlan] at modAt3
+    obtain rfl := Option.some.inj modAt3
+    rw [mcAt] at mcAt3
+    obtain rfl := Option.some.inj mcAt3
+    have tables := projectSource_tables srcProjected
+    obtain ⟨ctx, ctxRun, ctxAtom⟩ := context_of_named (moduleLiterals real.link real.beam.modules.val k) named
+    obtain ⟨e, srcFound⟩ := projectSource_fun_of_mem srcProjected ctxRun feMem
+    obtain ⟨fe', fe'Mem, fe'Index, -, sig⟩ := projectSource_fun srcProjected ctxRun srcFound
+    have same : fe' = fe := List.inj_on_of_nodup_map tables.funIdsUnique fe'Mem feMem fe'Index
+    rw [same] at sig
+    rw [ctxAtom] at srcFound
+    have kept : ((LiftIndirect.closureNames mod mc).map Prod.swap).lookup fe.index.val = some fe.index.val := by
+      apply LiftIndirect.lookup_unique
+      · rw [List.map_map]; exact backward
+      · refine List.mem_map.mpr ⟨(fe.index.val, fe.index.val), ?_, rfl⟩
+        unfold LiftIndirect.closureNames
+        refine List.mem_filterMap.mpr ⟨fe, feMem, ?_⟩
+        simp only [Option.bind_eq_bind, labelAt, Option.bind_some, realC, ↓reduceIte]
+    -- the lifted signature is the FunT's, as the forward direction reads it
+    obtain ⟨e'', at'', sig''⟩ := closure_entry_of_narrow real.lifts real.prepares real.decoded narrow modAt mcAt
+      feMem labelAt realC (tables.funs fe feMem).2.2
+    rw [← feIndex, ← mcAtom] at found
+    obtain rfl := Option.some.inj (at''.symm.trans found)
+    refine ⟨e, ?_, sig.trans sig''.symm⟩
+    rw [foldedFuns, ← mcAtom, ← feIndex, rawNames, kept, rawFuns]
+    exact srcFound
 
 end BeamcProofs.Top.LiftHopGeneric

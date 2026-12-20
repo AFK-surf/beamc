@@ -1653,11 +1653,39 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             } else {
                 (CallTarget::Fun(p.x(0)), p.x(1))
             };
-            let Some(n) = args.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
+            // As OTP 29.1.2 (`beam_common.c` `apply`, `apply_fun`): `M` / `F` first (`badarg`),
+            // then the list is walked into at most `MAX_REG - 1` x registers (`system_limit` at
+            // the 1024th cell, before the tail is seen), then an improper tail is `badarg`, and a
+            // list longer than any function's arity (`MAX_ARG`, 255) finds no function. An apply
+            // layer costs no reduction of its own, as in OTP: the call into it was charged
+            // (APPLY-OTP-DIVERGENCE D1, D2).
+            let mut n = 0usize;
+            let mut tail = args;
+            while tail.is_cons() && n < APPLY_MAX_REGS {
+                n += 1;
+                tail = tail.tail();
+            }
+            // `apply/3` checks `M` and `F` before it walks the list (OTP: `badarg` first).
+            let bad_mfa = match &call {
+                CallTarget::Mfa(m, f) => !m.is_atom() || !f.is_atom(),
+                CallTarget::Fun(_) => false,
+            };
+            if bad_mfa && (n >= abi::CTX_X_MAX_ARGS || !tail.is_nil()) {
                 fail(p, Exc::badarg());
                 return 0;
-            };
-            bif::charge(p, 1);
+            }
+            // The 1024th cell does not fit, whatever the tail (OTP stops walking there).
+            if n >= APPLY_MAX_REGS {
+                fail(p, Exc::system_limit());
+                return 0;
+            }
+            if !tail.is_nil() {
+                fail(p, Exc::badarg());
+                return 0;
+            }
+            if n >= abi::CTX_X_MAX_ARGS {
+                return apply_past_max_arity(p, call, args);
+            }
             for (i, arg) in args.list_iter().enumerate() {
                 p.set_x(i, arg);
             }
@@ -1782,6 +1810,37 @@ fn resolve_unloaded_export(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u
     p.set_x(1, f);
     p.set_x(2, args);
     handler as u64
+}
+
+/// OTP's `MAX_REG`: `apply` copies its argument list into at most `MAX_REG - 1` x registers and
+/// raises `system_limit` past that (`erts/emulator/beam/beam_common.c` `apply`, `apply_fun`).
+const APPLY_MAX_REGS: usize = 1024;
+
+/// `apply` of an argument list longer than any function's arity (`CTX_X_MAX_ARGS`, OTP's
+/// `MAX_ARG` + 1) but within `APPLY_MAX_REGS`: the arguments do not fit the x registers, so the
+/// call is answered here (`M` and `F` already checked to be atoms). `apply(M, F, Args)` finds no
+/// function: `undef`, the stacktrace starting with `{M, F, Args, []}` as OTP. A fun
+/// has no such arity: `{badarity, {Fun, Args}}`, `{badfun, Fun}` for a non-fun. (OTP 29.1.2
+/// compares a fun's arity in 8 bits there, D3, which is not copied: `docs/OTP29_CONFORMANCE.md`.)
+fn apply_past_max_arity(p: &mut Process, call: CallTarget, args: Eterm) -> u64 {
+    match call {
+        CallTarget::Mfa(m, f) => {
+            fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+            let frame = heap::make_tuple(p, &[m, f, args, Eterm::NIL]);
+            push_call_frame(p, frame)
+        }
+        CallTarget::Fun(fun) => {
+            if !fun.is_fun() {
+                let reason = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
+                fail(p, Exc::error(reason));
+                return 0;
+            }
+            let inner = heap::make_tuple(p, &[fun, args]);
+            let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADARITY), inner]);
+            fail(p, Exc::error(r));
+            0
+        }
+    }
 }
 
 pub(crate) fn is_apply(m: Eterm, f: Eterm, arity: u64) -> bool {
@@ -3057,6 +3116,45 @@ pub static PLAIN_ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[cfg(test)]
 mod resolve_call_tests {
     use super::*;
+
+    /// `beamc_core::abi_names::OVERRIDE_SHADOWED`'s criterion, checked here so that a new entry (or a
+    /// new `Exc::fallback()`) fails: every entry is BIF first to the resolver (`bif_first`), has a
+    /// registered builtin, is not a boot export-first name, and no builtin outside
+    /// `net/prim_inet.rs` builds a fallback error (`run_bif_xregs`'s only path to the export).
+    #[test]
+    fn override_shadowed_never_fall_back() {
+        let a = crate::atom::atom;
+        for &(m, f, arity) in beamc_core::abi_names::OVERRIDE_SHADOWED.iter() {
+            assert!(beamc_core::ssa::bifs::bif_first(m, f, arity), "{m}:{f}/{arity}");
+            assert!(bif::lookup(a(m), a(f), arity as usize).is_some(), "{m}:{f}/{arity}");
+            assert!(!boot_export_first(a(m), a(f), u64::from(arity)), "{m}:{f}/{arity}");
+            assert!(m != "prim_inet", "{m}:{f}/{arity}");
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src.clone()];
+        let mut builders: Vec<String> = Vec::new();
+        // Built at run time so that this file's own needle is not a match.
+        let needle = ["Exc::", "fallback()"].concat();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let builds = text.lines().any(|line| {
+                        let code = line.trim_start();
+                        !code.starts_with("//") && code.contains(needle.as_str())
+                    });
+                    if builds {
+                        builders.push(path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        builders.sort();
+        assert_eq!(builders, vec!["net/prim_inet.rs".to_string()]);
+    }
     use crate::process::Entry;
 
     fn test_proc() -> Process {
@@ -3726,6 +3824,76 @@ mod resolve_call_tests {
         assert_eq!(p.yield_reason, Y_WAIT);
         assert!(p.hibernating);
         assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+    }
+}
+
+/// Probe for R-RT-BifCmp's determinism clause (`Runtime.termCmpWord`, `RowSem.termCmp`): the
+/// word `cmp_impl` returns is canonical (−1 / 0 / 1 for the order, 0 / 1 when exact) and the same
+/// on repeated calls with the same memory and words, also after new atoms are created in between
+/// (the atom table only grows; an existing atom's name never changes). Covers atoms, smalls,
+/// floats (NaN included), tuples, lists, `[]`, bignums, heap and refc binaries and maps; not
+/// program atoms (`cmp_program_atoms`), funs, refs, pids, nor atoms created by another thread.
+#[cfg(test)]
+mod bif_cmp_determinism_tests {
+    use super::*;
+    use crate::process::Entry;
+
+    fn terms(p: &mut Process) -> Vec<Eterm> {
+        let a = crate::atom::atom("k2_cmp_probe_alpha");
+        let b = crate::atom::atom("k2_cmp_probe_beta");
+        let f = crate::heap::make_float(p, 1.5);
+        let nan_bits = crate::heap::make_float(p, f64::NAN);
+        let t1 = crate::heap::make_tuple(p, &[a, Eterm::small(1)]);
+        let t2 = crate::heap::make_tuple(p, &[b, f]);
+        let l = crate::heap::make_list(p, &[a, b, t1]);
+        let big = crate::heap::make_bignum(p, false, &[0, 1]);
+        let nbig = crate::heap::make_bignum(p, true, &[5, 0, 1]);
+        let heap_bin = crate::heap::make_binary(p, b"abc");
+        let ref_bin = crate::heap::make_binary(p, &[7u8; 200]);
+        let map = crate::map::from_pairs(p, &[(a, Eterm::small(1)), (b, t1)]);
+        vec![
+            a, b, Eterm::small(-3), Eterm::small(7), f, nan_bits, t1, t2, l, Eterm::NIL, big, nbig,
+            heap_bin, ref_bin, map,
+        ]
+    }
+
+    #[test]
+    fn cmp_is_canonical_and_deterministic_across_new_atoms() {
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let ts = terms(&mut p);
+        let ctx = core::ptr::null_mut();
+        let mut first = Vec::new();
+        for &a in &ts {
+            for &b in &ts {
+                for exact in [0u64, 1] {
+                    let r = cmp_impl(ctx, a.0, b.0, exact);
+                    if exact == 0 {
+                        assert!([u64::MAX, 0, 1].contains(&r), "{a:?} {b:?}: {r:#x}");
+                    } else {
+                        assert!(r == 0 || r == 1, "{a:?} {b:?}: {r:#x}");
+                    }
+                    assert_eq!(cmp_impl(ctx, a.0, b.0, exact), r, "repeat {a:?} {b:?}");
+                    first.push(r);
+                }
+            }
+        }
+        for i in 0..64 {
+            crate::atom::atom(&format!("k2_cmp_probe_new_{i}"));
+        }
+        let mut again = Vec::new();
+        for &a in &ts {
+            for &b in &ts {
+                for exact in [0u64, 1] {
+                    again.push(cmp_impl(ctx, a.0, b.0, exact));
+                }
+            }
+        }
+        assert_eq!(first, again, "results changed after new atoms were created");
     }
 }
 

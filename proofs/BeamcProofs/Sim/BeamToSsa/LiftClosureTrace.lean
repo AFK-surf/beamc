@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftClosureFixture
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.ClosureCall
 
@@ -22,7 +23,7 @@ def runtime : Runtime Unit where
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 
-def linkage : Frontend.Linkage := ⟨TailCall.atoms, fun _ _ _ => false⟩
+def linkage : Frontend.Linkage := ⟨TailCall.atoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def external : Exports := fun _ _ _ => .undefined
 def literals : Nat → List (Option FullVal) := fun _ => []
 
@@ -72,7 +73,18 @@ theorem source_entries (table : ssa.atoms.AtomTable) :
     (decoded table).2 31 = [(0, 0)] ∧
     ((source table).tables.funs 31 0).map (fun entry => (entry.pc, entry.signature)) =
       some (9, ⟨0, 1⟩) := by
-  exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+  refine ⟨?_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+  have hc : (source table).tables.exports 31 32 1 = (decoded table).1.tables.exports 31 32 1 := by
+    with_unfolding_all rfl
+  rw [hc]
+  have sp : (LiftGuard.projectSource linkage beamModule (literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 1) (m := beamModule) (mc := LiftOptimizedEcho.Fixture.TailCall.plannedContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := linkage) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
+  with_unfolding_all rfl
 
 theorem target_entries :
     target.tables.exports 31 32 1 = .function 0 ∧

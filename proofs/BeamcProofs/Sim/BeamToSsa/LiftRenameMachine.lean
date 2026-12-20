@@ -322,12 +322,17 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     cases runtime.invokeBif p.world before
     simp [event, trace, BifRequest.event, BifRequest.at, before, after, processWith]
 
+/-- A call that is not `erlang:apply/2,3` (which the runtime unwraps first, its arguments then
+naming the callee) commutes with the renaming. -/
 theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (s : State World)
-    (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    invokeExport runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
-      outcomeWith rename worldMap (invokeExport runtime exports s m f args mode) := by
-  simp only [invokeExport, values_length, state_module]
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode)
+    (notApply : runtime.isApply m f args.length = false) :
+    invokeExport runtime exports funs' (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (invokeExport runtime exports funs s m f args mode) := by
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply,
+    invokeExport_of_not_apply _ _ _ _ _ (by rw [values_length]; exact notApply)]
+  simp only [invokeResolved, values_length, state_module]
   cases exports m f args.length with
   | function pc => exact enter_renamed rename s ⟨m, pc⟩ args mode
   | undefined => exact raise_renamed rename s ⟨.error, .atom atomUndef, .nil⟩
@@ -360,17 +365,19 @@ theorem call_local_renamed (rename : Rename) (runtime : Runtime World) (s : Stat
   simp only [callLocal, state_charge, prepend, state_module, enter_renamed]
 
 theorem call_ext_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
-    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    callExt runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
-      outcomeWith rename worldMap (callExt runtime exports s m f args mode) := by
-  simp only [callExt, state_charge, prepend, invoke_export_renamed compat]
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode)
+    (notApply : runtime.isApply m f args.length = false) :
+    callExt runtime exports funs' (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (callExt runtime exports funs s m f args mode) := by
+  simp only [callExt, state_charge, prepend, invoke_export_renamed compat exports funs funs' _ m f args mode notApply]
 
 theorem apply_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
-    (s : State World) (m f : FullVal) (args : List FullVal) (mode : CallMode) :
-    apply runtime exports (stateWith rename worldMap s) (value rename m) (value rename f) (values rename args) mode =
-      outcomeWith rename worldMap (apply runtime exports s m f args mode) := by
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : FullVal) (args : List FullVal) (mode : CallMode)
+    (notApply : ∀ a b, m = .atom a → f = .atom b → runtime.isApply a b args.length = false) :
+    apply runtime exports funs' (stateWith rename worldMap s) (value rename m) (value rename f) (values rename args) mode =
+      outcomeWith rename worldMap (apply runtime exports funs s m f args mode) := by
   simp only [apply, state_charge, prepend]
   have bad : (stateWith rename worldMap (s.charge runtime 1).2).raise badarg =
       outcomeWith rename worldMap ((s.charge runtime 1).2.raise badarg) :=
@@ -381,8 +388,14 @@ theorem apply_renamed {rename : Rename} {runtime : Runtime World}
     cases f
     all_goals try exact congrArg (TracedStep.prepend (trace rename (s.charge runtime 1).1)) bad
     case atom f =>
-      simp only [value, prepend, invoke_export_renamed compat]
+      simp only [value, prepend, invoke_export_renamed compat exports funs funs' _ m f args mode
+        (notApply m f rfl rfl)]
       rfl
+
+/-- An exported closure value does not name `erlang:apply/2,3`, which the runtime unwraps. -/
+def ExportNotApply (runtime : Runtime World) : FullVal → Prop
+  | .fn (.exported m f n) _ => runtime.isApply m f n = false
+  | _ => True
 
 /-- Local closure values already carry registered names at call time. Only
 the callable value needs this lookup. Captures and arguments are translated
@@ -395,7 +408,7 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
     (compat : EncodingCompatible (forward names) runtime worldMap) (source : LiftGuard.SourceProgram)
     (unique : ∀ m, ((names m).map Prod.snd).Nodup)
     (s : State World) (callee : FullVal) (args : List FullVal) (mode : CallMode)
-    (named : CallableNamed names callee) :
+    (named : CallableNamed names callee) (notApply : ExportNotApply runtime callee) :
     callFun runtime (canonicalModules names source).tables.exports
       (canonicalModules names source).tables.funs (stateWith (forward names) worldMap s)
       (value (forward names) callee) (values (forward names) args) mode =
@@ -421,11 +434,20 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
       exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .tuple [.atom atomBadarity,
         .tuple [.fn r captures, args.foldr FullVal.cons .nil]], .nil⟩
     cases ref with
-    | legacy => rfl
+    | legacy e =>
+      have fault : (stateWith rename worldMap (s.charge runtime 1).2).raise
+          ⟨.error, .tuple [.atom atomBadfun, .fn (funRef rename (.legacy e)) (values rename captures)], .nil⟩ =
+          outcomeWith rename worldMap ((s.charge runtime 1).2.raise
+            ⟨.error, .tuple [.atom atomBadfun, .fn (.legacy e) captures], .nil⟩) :=
+        raise_renamed rename (s.charge runtime 1).2
+          ⟨.error, .tuple [.atom atomBadfun, .fn (.legacy e) captures], .nil⟩
+      simpa only [legacyFunExc, funRef, trace] using congrArg
+        (fun step => (step.prepend [.evFunCall (funRef rename (.legacy e)) (values rename args)]).prepend
+          (trace rename (s.charge runtime 1).1)) fault
     | exported m f arity =>
       simp only [funRef]
       split
-      · rw [invoke_export_renamed compat]
+      · rw [invoke_export_renamed compat _ _ _ _ _ _ _ _ (by rename_i fits; rwa [show args.length = arity by simpa [values_length] using fits])]
       · exact congrArg
           (fun step => (step.prepend [.evFunCall (.exported m f arity) (values rename args)]).prepend
             (trace rename (s.charge runtime 1).1)) (arityFault (.exported m f arity))
@@ -436,13 +458,29 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
       by_cases fits : args.length = arity
       · have good : ¬ args.length ≠ arity := fun wrong => wrong fits
         simp only [ite_eq_right good]
+        have unres : (stateWith rename worldMap (s.charge runtime 1).2).raise
+            (unresolvedLocalExc runtime (.fn (funRef rename (.local m i arity)) (values rename captures)) m
+              (values rename args) (values rename captures)) =
+            outcomeWith rename worldMap ((s.charge runtime 1).2.raise
+              (unresolvedLocalExc runtime (.fn (.local m i arity) captures) m args captures)) := by
+          unfold unresolvedLocalExc
+          simp only [values_length]
+          split
+          · exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .atom atomSystemLimit, .nil⟩
+          · split
+            · exact raise_renamed rename (s.charge runtime 1).2
+                ⟨.error, .tuple [.atom atomBadfun, .fn (.local m i arity) captures], .nil⟩
+            · exact raise_renamed rename (s.charge runtime 1).2 ⟨.error, .atom atomUndef, .nil⟩
+        have fault := congrArg
+          (fun step => (step.prepend [.evFunCall (.local m id arity) (values (forward names) args)]).prepend
+            (trace (forward names) (s.charge runtime 1).1)) unres
         cases found : source.tables.funs m i with
-        | none => rfl
+        | none => simpa only [rename, funRef, mapFun, trace] using fault
         | some row =>
           by_cases signature : row.signature = ⟨arity, captures.length⟩
           · simp only [ite_eq_left signature, ← values_append, enter_renamed]
           · simp only [ite_eq_right signature]
-            rfl
+            simpa only [rename, funRef, mapFun, trace] using fault
       · have failed : args.length ≠ arity := fits
         simp only [ite_eq_left failed]
         have fault := arityFault (.local m i arity)
@@ -544,62 +582,58 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
       outcomeWith rename worldMap (waitTimeout runtime s resume timeout) := by
   have parsed : timeoutValue runtime (value rename timeout) = timeoutValue runtime timeout := by
     cases timeout <;> rfl
-  have mailReady : (stateWith rename worldMap s).process.mailbox.peek.isSome = s.process.mailbox.peek.isSome := by
-    simp only [stateWith, processWith, mailbox_peek, Option.isSome_map]
-  simp only [waitTimeout, parsed, mailReady]
+  simp only [waitTimeout, parsed]
   cases timeoutValue runtime timeout with
   | none =>
     exact raise_renamed rename s ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
   | some duration =>
-    by_cases hasMail : s.process.mailbox.peek.isSome = true
-    · simp only [hasMail, ite_true, jump_renamed]
-    · simp only [ite_eq_right hasMail]
-      by_cases noWait : duration = some 0
-      · rw [ite_eq_left noWait, ite_eq_left noWait]
-        rfl
-      · rw [ite_eq_right noWait, ite_eq_right noWait]
-        let resolve (u : State World) (reply : WaitOutcome × World) : TracedStep (State World) :=
-          let (result, world) := reply
-          let next := { u with process := { u.process with world } }
-          match result with
-          | .arrived messages =>
-            let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
-            (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
-          | .timedOut => if duration.isSome then .next [.evYield] {
-              next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .stuck
-          | .blocked => .blocked [.evYield] next
-        change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
-          outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
-        rw [compat.wait_eq]
-        generalize runtime.wait s.process.world s.process.pid duration = observed
-        obtain ⟨result, world⟩ := observed
-        cases result with
-        | arrived messages =>
-          simp only [resolve, waitOutcome, prepend]
-          let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
-          let encoded := messages.map fun (priority, term) => (priority, value rename term)
-          let sourceInbox := messages.foldl enqueue s.process.mailbox
-          let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
-          let nextSource : State World := { s with process := { s.process with
-            world := world, mailbox := sourceInbox } }
-          let nextTarget : State World := { stateWith rename worldMap s with
-            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
-          change (jump runtime nextTarget resume).prepend [.evYield] = _
-          have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
-          have next : nextTarget = stateWith rename worldMap nextSource := by
-            change { stateWith rename worldMap s with
-              process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
-            rw [inbox]
-            rfl
-          rw [next]
-          exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
-        | timedOut =>
-          simp only [resolve, waitOutcome]
-          by_cases finite : duration.isSome = true
-          · simp only [ite_eq_left finite]
-            rfl
-          · simp only [ite_eq_right finite]
-            rfl
-        | blocked => rfl
+    dsimp only
+    by_cases noWait : duration = some 0
+    · rw [ite_eq_left noWait, ite_eq_left noWait]
+      rfl
+    · rw [ite_eq_right noWait, ite_eq_right noWait]
+      let resolve (u : State World) (reply : WaitOutcome × World) : TracedStep (State World) :=
+        let (result, world) := reply
+        let next := { u with process := { u.process with world } }
+        match result with
+        | .arrived messages =>
+          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
+          (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
+        | .timedOut => if duration.isSome then .next [.evYield] {
+            next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .blocked [.evYield] next
+        | .blocked => .blocked [.evYield] next
+      change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
+        outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
+      rw [compat.wait_eq]
+      generalize runtime.wait s.process.world s.process.pid duration = observed
+      obtain ⟨result, world⟩ := observed
+      cases result with
+      | arrived messages =>
+        simp only [resolve, waitOutcome, prepend]
+        let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
+        let encoded := messages.map fun (priority, term) => (priority, value rename term)
+        let sourceInbox := messages.foldl enqueue s.process.mailbox
+        let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
+        let nextSource : State World := { s with process := { s.process with
+          world := world, mailbox := sourceInbox } }
+        let nextTarget : State World := { stateWith rename worldMap s with
+          process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
+        change (jump runtime nextTarget resume).prepend [.evYield] = _
+        have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
+        have next : nextTarget = stateWith rename worldMap nextSource := by
+          change { stateWith rename worldMap s with
+            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
+          rw [inbox]
+          rfl
+        rw [next]
+        exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
+      | timedOut =>
+        simp only [resolve, waitOutcome]
+        by_cases finite : duration.isSome = true
+        · simp only [ite_eq_left finite]
+          rfl
+        · simp only [ite_eq_right finite]
+          rfl
+      | blocked => rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

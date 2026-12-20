@@ -535,6 +535,27 @@ fn e2e_hibernate_with_otp_preloaded_erlang() {
     assert!(cpu_ms < 50, "used {cpu_ms} ms of CPU while hibernating");
 }
 
+/// Spawning `erlang:apply/3` and `erlang:apply/2` on exported functions, in a program that
+/// links OTP 29.1.2's own `erlang` module (META-LOAD's spawn-apply sentence): the new process
+/// enters `M:F/|Args|` with `Args`. The output cannot tell whether `erlang.beam`'s `apply/2,3`
+/// stub (a tail call) ran first; that beamrt unwraps before any export lookup is argued from
+/// `resolve_call`, not tested. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang() {
+    let exe = build_exe(
+        "spawn_apply_with_otp_preloaded_erlang",
+        &[
+            e2e_fixture("preloaded_overrides/spawn_apply_probe.beam"),
+            e2e_fixture("preloaded_overrides/erlang.beam"),
+        ],
+        "spawn_apply_probe",
+        true,
+    );
+    let expected =
+        std::fs::read_to_string(e2e_fixture("preloaded_overrides/spawn_apply_probe.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
     let exe = build_exe(
@@ -1116,6 +1137,17 @@ fn e2e_apply_non_atom_operands_survive_gc() {
     let beams = [e2e_fixture("e2e_apply_operand_gc.beam")];
     let expected = std::fs::read_to_string(e2e_fixture("e2e_apply_operand_gc.expected")).unwrap();
     let exe = build_exe("e2e_apply_operand_gc", &beams, "e2e_apply_operand_gc", false);
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// `apply` with 256 or more arguments (`e2e_apply_long_args.erl`, APPLY-OTP-DIVERGENCE D2):
+/// `undef` up to 1023, `system_limit` from 1024, `badarg` / `badfun` checked first.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_apply_long_argument_lists_follow_otp() {
+    let beams = [e2e_fixture("e2e_apply_long_args.beam")];
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_apply_long_args.expected")).unwrap();
+    let exe = build_exe("e2e_apply_long_args", &beams, "e2e_apply_long_args", false);
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 

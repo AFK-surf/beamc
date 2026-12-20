@@ -40,6 +40,7 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   machev-probe:
@@ -48,37 +49,50 @@ jobs:
     # restores when it has none of its own.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Check whether PR checkout matches PR head tree on main
-        id: same-tree-check
+      - name: Check live PR state
+        id: pr-state
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(curl -fsS --max-time 10 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER") || exit 0
+          if jq -e '.merged == true or .state == "closed"' <<< "$pr" >/dev/null; then
+            echo "PR #$PR_NUMBER is already merged/closed; skipping duplicate pull_request run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif jq -e '.state == "open" and .merged == false' <<< "$pr" >/dev/null; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
+      - name: Check whether PR head landed or matches the checkout tree
+        id: same-tree-check
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && steps.pr-state.outputs.skip != 'true'
         continue-on-error: true
         shell: bash
         env:
+          PR_OPEN: ${{ steps.pr-state.outputs.open }}
           GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          head_sha="${GITHUB_PR_HEAD_SHA}"
-          if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 --filter=blob:none origin "${head_sha}" >/dev/null 2>&1 || exit 0
-          fi
-          if [ "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "${head_sha}^{tree}")" ]; then
-            echo "matches=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "matches=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/ci-pr-tree.sh
       - name: Exact PR head tree on main
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
       - name: Check same-tree reuse from green PR run
         id: reuse
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         continue-on-error: true
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python3 scripts/ci-main-reuse.py machev
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci-main-reuse.py machev
+          fi
       - name: gdb (background)
         if: steps.reuse.outputs.skip != 'true'
         shell: bash
@@ -170,9 +184,9 @@ jobs:
           while [ ! -s "$RUNNER_TEMP/gdb.rc" ]; do sleep 1; done
           cat "$RUNNER_TEMP/gdb.log"
           exit "$(cat "$RUNNER_TEMP/gdb.rc")"
-      # The x-entry and nested-binary checks run beside the row probe (their outputs share no
-      # file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log, xcheck.txt; sfgc.*,
-      # gccheck.txt). Each prints its log and exits with its status in its own step below, as
+      # The x-entry, nested-binary and applyMfaPacked-past-x15 checks run beside the row probe
+      # (their outputs share no file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log,
+      # xcheck.txt; sfgc.*, gccheck.txt; xx/). Each prints its log and exits with its status in its own step below, as
       # when it ran there.
       - name: x-entry and nested-binary checks (background)
         if: steps.reuse.outputs.skip != 'true'
@@ -180,8 +194,8 @@ jobs:
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: |
-          for check in xrun gcrun; do
-            arg=; [ "$check" = xrun ] && arg=--no-build
+          for check in xrun gcrun xxrun; do
+            arg=; [ "$check" != gcrun ] && arg=--no-build
             nohup setsid bash -c 'rc=0; bash "tools/machev-probe/$1.sh" $2 || rc=$?; echo "$rc" > "$RUNNER_TEMP/$1.rc.tmp"; mv "$RUNNER_TEMP/$1.rc.tmp" "$RUNNER_TEMP/$1.rc"' \
               _ "$check" "$arg" > "$RUNNER_TEMP/$check.log" 2>&1 < /dev/null &
             echo "$!" > "$RUNNER_TEMP/$check.pid"
@@ -195,7 +209,7 @@ jobs:
           rc=0; bash tools/machev-probe/run.sh --no-build || rc=$?
           # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (an admitted
           # builtin fails C11, C15 red) is a gate failure run.sh annotates and stays red, as in
-          # report mode before (README C11, BIFDIRECT-SUSPENDS); any other non-zero status is the
+          # report mode before (README C11, R-RT-ROW-DATA); any other non-zero status is the
           # probe not running
           case "$rc" in
             0|3) exit 0;;
@@ -216,6 +230,24 @@ jobs:
           case "$rc" in
             0|3) exit 0;;
             *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
+          esac
+      - name: applyMfaPacked past x15 probe and check (C25, sfxx)
+        # U-APPLY-MFA-XEXTRA: an OTP boot calling an -on_load module with 17 and 20 arguments,
+        # the only way to an ApplyMfaPacked call of packed arity past x15 (tools/machev-probe/xxrun.sh)
+        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/xxrun.pid")
+          while [ ! -e "$RUNNER_TEMP/xxrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/xxrun.log"
+          [ -e "$RUNNER_TEMP/xxrun.rc" ] || { echo "::error title=C25 check::xxrun.sh ended without a status"; exit 1; }
+          rc=$(cat "$RUNNER_TEMP/xxrun.rc")
+          # as the row check: 3 failed clauses (report mode, a finding), 4 a gate failure; any other
+          # non-zero (2: no C25 call decided, the probe not running) is red
+          case "$rc" in
+            0|3) exit 0;;
+            4) exit 4;;
+            *) echo "::error title=C25 check::the probe did not run (xxrun.sh status $rc)"; exit "$rc";;
           esac
       - name: Nested-binary collection check
         if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}

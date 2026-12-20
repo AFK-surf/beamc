@@ -54,7 +54,7 @@ theorem exec_plain (runtime : Runtime World) (p : Program) (s : State World) (in
   | callExt modAtom funAtom args mode =>
     simp only [exec]
     split
-    · exact plain_callExt runtime p.exports s modAtom funAtom _ mode plain
+    · exact plain_callExt runtime p.exports p.funs s modAtom funAtom _ mode plain
     · trivial
   | callFun funArg args mode =>
     simp only [exec]
@@ -64,7 +64,7 @@ theorem exec_plain (runtime : Runtime World) (p : Program) (s : State World) (in
   | apply modArg funArg args mode =>
     simp only [exec]
     split
-    · exact plain_apply runtime p.exports s _ _ _ mode plain
+    · exact plain_apply runtime p.exports p.funs s _ _ _ mode plain
     · trivial
   | waitTimeout resume timeout =>
     simp only [exec]

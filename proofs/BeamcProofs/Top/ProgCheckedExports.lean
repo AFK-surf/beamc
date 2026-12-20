@@ -2,7 +2,7 @@
 # The F0 builtins resolve to the runtime's builtin in a certified run (`hexp`; owner P1)
 
 `ProgChecked.hexp` (the `tail_mfa` rows' builtins): every F0 builtin `m:f/n`
-(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`) is `.builtin` in the full-form translation of the lowered program
+(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`, `nif_error/1`) is `.builtin` in the full-form translation of the lowered program
 linked against the runtime's builtins (`linkExternal`). From the certified run:
 
 * `noShadow_of_compileSpec`: the lowered program exports no shadowed row. The lifter installs
@@ -83,10 +83,12 @@ theorem shadowed_getModuleInfo {names : Slice String} {r : Row}
   rcases hn with h | h
   · have e : r.2.2.1 = 1#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+      (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
   · have e : r.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+      (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
 
 /-- `getD` of a non-empty name gives the entry. -/
 private theorem getElem?_of_getD {xs : List String} {n : Nat} {s : String}
@@ -119,10 +121,11 @@ private theorem builtin_of_resolves {funIndex : Option BeamcProofs.Opt.Extracted
       refine ⟨_, _, _, _, ?_, ?_, deref_erlang, hs, ?_⟩
       · rw [h1]; exact nm
       · rw [h2]; exact nf
-      · rw [e]; exact hres)
+      · rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres)
   rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
   apply linkExternal_builtin
-  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩, hres⟩ ?_
+  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩,
+    BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres⟩ ?_
   rintro ⟨-, ha, -⟩
   rw [nf] at ha
   exact notApply (Option.some.inj ha)
@@ -136,9 +139,88 @@ theorem admitted_resolves : ∀ t ∈ f0Builtins, t.1 = "erlang" ∧ t.2.1 ≠ "
       BeamcCore.Lift.ssa.bifs.resolves_to_bif (toStr "erlang") ds ua = .ok true := by
   intro t mem
   simp only [f0Builtins, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl <;>
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl <;>
     exact ⟨rfl, by decide, by decide,
       BeamcProofs.Sim.BeamToSsa.LiftBifSearch.found _ _ _ (by decide +kernel) (by decide) (by decide +kernel)⟩
+
+private theorem deref_apply :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "apply" = .ok (toStr "apply") := by
+  have l1 : (toStr "apply").val = beamc_core.utf8Bytes "apply" := by
+    first | rfl | decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "apply").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
+/-- **No F0 builtin is `erlang:apply/2,3` to a runtime reading a Mach program's names**
+(`F0ApplyFree`): every F0 builtin's function name is not `apply` (`admitted_resolves`). -/
+theorem f0ApplyFree_of_table {W : Type} {prog : Sim.MachEv.Prog} {table : List String}
+    (atomName : ∀ n, prog.atomName n = table.getD n "") {runtime : Runtime W}
+    (names : runtime.atomNames = table) :
+    Sim.F0.F0ApplyFree runtime prog := by
+  intro m f n hb
+  unfold F0Builtin at hb
+  rw [atomName, atomName] at hb
+  obtain ⟨-, -, hnapply, -⟩ := admitted_resolves _ hb
+  apply Runtime.isApply_false_of_names names
+  rintro ⟨-, ha, -⟩
+  apply hnapply
+  simp only [List.getD_eq_getElem?_getD, ha, Option.getD_some]
+
+/-- `f0ApplyFree_of_table` at an instance of a certified run (`InstVals.atomName`). -/
+theorem f0ApplyFree_of_names {W : Type} {target : Target} {st : Stages} {i : MachEvInst}
+    (inst : InstVals target st i) {runtime : Runtime W}
+    (names : runtime.atomNames = st.mach.atom_table.val) :
+    Sim.F0.F0ApplyFree runtime i.prog :=
+  f0ApplyFree_of_table inst.atomName names
+
+/-- A certified run's lowered program has the lifted program's atom table (no optimizer;
+`lower_rt` keeps the tables). -/
+theorem lowOf_atoms_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true) :
+    (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.core.atom_table.val := by
+  have hq : st.optimized = st.core := optimized_eq_core compiled.optimized cert
+  simp [alloc.vec.Vec.deref, lowOf, loweredProgram, hq]
+
+/-- **No export of a certified run's lowered program is `erlang:apply/2,3` to a runtime reading
+its names** (`ExportsApplyFree`): `erlang:apply/2,3` are OTP BIFs (`LiftBifSearch.resolves_of_search`), so the lifter's `visible_exports` drops such a row (`noShadow_of_compileSpec`) and
+the lowered program's export table falls through to `linkExternal`, never a function. -/
+theorem exportsApplyFree_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {W : Type} {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    {link : Frontend.Linkage} {code : FullSsa.Program}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex =
+      some code)
+    {runtime : Runtime W} (names : runtime.atomNames = (alloc.vec.Vec.deref (lowOf st).atom_table).val) :
+    Sim.F0.ExportsApplyFree runtime code := by
+  intro m f n pc exported
+  cases h : runtime.isApply m f n with
+  | false => rfl
+  | true =>
+    exfalso
+    unfold Runtime.isApply at h
+    rw [names] at h
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+    obtain ⟨⟨nm, nf⟩, arity⟩ := h
+    have hnone := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.exportId_none_of_shadowed (m := m)
+      (n := f) (a := n) (noShadow_of_compileSpec compiled cert) (fun q h1 h2 h3 => by
+        refine ⟨_, _, _, _, ?_, ?_, deref_erlang, deref_apply, ?_⟩
+        · rw [h1]; exact nm
+        · rw [h2]; exact nf
+        · rcases arity with two | three
+          · have e : q.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h3, two]; rfl)
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+              (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
+          · have e : q.2.2.1 = 3#u32 := UScalar.eq_of_val_eq (by rw [h3, three]; rfl)
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+              (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)))
+    rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone] at exported
+    unfold linkExternal at exported
+    split at exported <;> cases exported
 
 /-- **`hexp` for a certified run**: the F0 builtins are `.builtin` in the lowered program's
 full-form translation linked against the runtime (`linkExternal`). `atomsEq` is P2's

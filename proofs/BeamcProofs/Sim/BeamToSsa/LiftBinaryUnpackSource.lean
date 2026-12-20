@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryUnpackFixture
 import BeamcProofs.Sim.BeamToSsa.LiftClosureTrace
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.BinaryUnpack
 
@@ -10,7 +11,7 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
-def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin⟩
+def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin, fun _ => none, fun _ => 0⟩
 
 private theorem source_some (table : ssa.atoms.AtomTable) :
     (LiftSourceNames.projectModules linkage (planFromAtoms table) ClosureCall.literals).isSome = true := by
@@ -25,6 +26,13 @@ theorem source_projected (table : ssa.atoms.AtomTable) :
   (Option.some_get (source_some table)).symm
 
 theorem source_entry (table : ssa.atoms.AtomTable) : (decoded table).1.tables.exports 31 32 1 = .function 2 := by
+  have sp : (LiftGuard.projectSource linkage beamModule (ClosureCall.literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 1) (m := beamModule) (mc := moduleContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := linkage) (m := 31) (f := 32) (a := 1) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
   with_unfolding_all rfl
 
 def sourceStart : FullBeam.Instr := .exec .bsStartMatch [.reg 0] [0] (some 11)

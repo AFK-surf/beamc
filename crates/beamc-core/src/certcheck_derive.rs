@@ -17,8 +17,8 @@
 //! unsigned interval, excluded points) is rebuilt for every derivation and never outlives it.
 #![allow(clippy::collapsible_if, clippy::collapsible_else_if, clippy::too_many_arguments, clippy::needless_range_loop, clippy::manual_range_contains, clippy::needless_bool, clippy::if_same_then_else, clippy::bool_comparison)] // needless_bool / if_same_then_else: literal-bool branches are the shape Aeneas extracts as `Bool`, not `Prop`.
 
-use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits};
-use crate::ssa_sym::ssa::{OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
+use crate::certcheck_word::{wexpand, Lits};
+use crate::ssa_sym::ssa::{OP_CMP, OP_IS_TAGGED_TUPLE, OP_TEST_ARITY, OP_TYPE_TEST};
 use crate::ssa_sym::sym::{Arena, Node, NONE};
 use alloc::vec::Vec;
 
@@ -45,15 +45,13 @@ pub const AX_LIT: u16 = 1;
 pub const AX_SEED: u16 = 5;
 /// W + R: the domain's own propagation: forward and backward transfer over the word nodes
 /// reachable from `Γ.lits` and from the goal's operand words, to a fixed point (bounded: at most
-/// `SAT_ROUNDS_PER_NODE` rounds per node, else refused), then the inverse bridging rows
-/// (`AX_TYPE_INV`, `AX_HDR_INV`) for every true value fact.
+/// `SAT_ROUNDS_PER_NODE` rounds per node, else refused), then the inverse bridging row
+/// `AX_TYPE_INV` for every true value fact.
 pub const AX_SATURATE: u16 = 6;
 const SAT_ROUNDS_PER_NODE: usize = 130;
 /// W: forward / backward transfer through word node `a` (its kind picks the operation).
 pub const AX_W_FWD: u16 = 2;
 pub const AX_W_BWD: u16 = 3;
-/// R: literal-pool word `a` (`Literal n`) has the primary tag `Γ.lit_kinds` gives `n`.
-pub const AX_LIT_TAG: u16 = 4;
 /// R: type test `a` (`Op(OP_TYPE_TEST + code, v)`) is `k`; `b` / `c` / `d`: the header,
 /// match-context offset and size loads of `v`'s word (or `NONE`).
 pub const AX_TYPE: u16 = 10;
@@ -62,32 +60,31 @@ pub const AX_TYPE: u16 = 10;
 pub const AX_TYPE_INV: u16 = 11;
 /// R: `IS_TAGGED_TUPLE` / `TEST_ARITY` `a` is `k`; `b`: header load, `c`: field-0 load.
 pub const AX_HDR: u16 = 12;
-/// R: a true `IS_TAGGED_TUPLE` / `TEST_ARITY` fact `a` seeds boxed, the header (`b`), field 0 (`c`).
-pub const AX_HDR_INV: u16 = 13;
 /// R: Term compares `a` (`Op(OP_CMP + c, x, y)`) is `k`, by: equal words (`AX_WEQ`), an
-/// immediate and different words (`AX_IMM_NE`), different primary tags (`AX_TAG_NE`), two
-/// immediates and different words for `==` (`AX_IMM_ARITH`), two smalls and the signed word
-/// order (`AX_SMALL_ORD`), a resolved runtime compare `b` (`AX_TERMCMP`).
+/// immediate and different words (`AX_IMM_NE`), a resolved runtime compare `b` (`AX_TERMCMP`).
+///
+/// Removed rows (no accepted function needs them, R3 row-kind census 12-17, lead's ruling):
+/// `AX_LIT_TAG` (4), `AX_HDR_INV` (13), `AX_TAG_NE` (22), `AX_IMM_ARITH` (23), `AX_SMALL_ORD`
+/// (24), `AX_PRIM` (30). Their ids are not reused; a step naming one is refused
+/// (`apply_step`'s `_` arm). `AX_TERMCMP` stays: main's BIFCMP-EPOCH-CARRY reads it across a
+/// non-collecting boundary.
 pub const AX_WEQ: u16 = 20;
 pub const AX_IMM_NE: u16 = 21;
-pub const AX_TAG_NE: u16 = 22;
-pub const AX_IMM_ARITH: u16 = 23;
-pub const AX_SMALL_ORD: u16 = 24;
 pub const AX_TERMCMP: u16 = 25;
-/// R: a src primitive with a Bool result or a `Fails` form (`a`) is `k`.
-pub const AX_PRIM: u16 = 30;
 
 /// The fact set of one derivation.
 pub struct Gamma {
     /// The decision's epoch (`lit_ep_of`).
     pub epoch: u32,
+    /// The epoch of the last collection at or before `epoch` (BIFCMP-EPOCH-CARRY): no value
+    /// moved since it, so a runtime term comparison resolved in any epoch from `floor` to
+    /// `epoch` still holds (`AX_TERMCMP`; a non-collecting boundary such as `B_BIFCMP` lies
+    /// between them). Memory reads stay of `epoch` only.
+    pub floor: u32,
     /// Word layer: the path's literals of `epoch` (also `wexpand`'s premises).
     pub lits: Lits,
     /// Value layer: `(cond node, value)`: decided src conditions and verified type facts.
     pub vals: Vec<(u32, bool)>,
-    /// Literal-pool kinds: `(n, primary tag of literal n's value)`; a value-layer fact the
-    /// caller computes from the literal table.
-    pub lit_kinds: Vec<(u32, u64)>,
     /// `Val` nodes not live in `epoch` (barrier results born after it): a word of one of them
     /// is not a word of `epoch`, so a row reading it does not apply.
     pub unborn: Vec<u32>,
@@ -213,13 +210,10 @@ fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s0: Step, work: &mut u64) 
         AX_LIT => row_lit(ar, g, st, s.a),
         AX_W_FWD => row_w_fwd(ar, st, s.a),
         AX_W_BWD => row_w_bwd(ar, st, s.a),
-        AX_LIT_TAG => row_lit_tag(ar, g, st, s.a),
         AX_TYPE => row_type(ar, g, st, s, work),
         AX_TYPE_INV => row_type_inv(ar, g, st, s, work),
         AX_HDR => row_hdr(ar, g, st, s, work),
-        AX_HDR_INV => row_hdr_inv(ar, g, st, s, work),
-        AX_WEQ | AX_IMM_NE | AX_TAG_NE | AX_IMM_ARITH | AX_SMALL_ORD | AX_TERMCMP => row_cmp(ar, g, st, s, work),
-        AX_PRIM => row_prim(ar, g, st, s, work),
+        AX_WEQ | AX_IMM_NE | AX_TERMCMP => row_cmp(ar, g, st, s, work),
         _ => st.bad = true,
     }
 }
@@ -791,34 +785,6 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
     }
 }
 
-/// `AX_LIT_TAG`: `Literal n`'s primary tag, from `Γ.lit_kinds`.
-fn row_lit_tag(ar: &Arena, g: &Gamma, st: &mut St, w: u32) {
-    let n = match node_in(ar, w) {
-        Node::Literal(n) => n,
-        _ => {
-            st.bad = true;
-            return;
-        }
-    };
-    let mut tag: u64 = 4;
-    let mut i = 0;
-    while i < g.lit_kinds.len() {
-        if g.lit_kinds[i].0 == n {
-            tag = g.lit_kinds[i].1;
-        }
-        i += 1;
-    }
-    // LIT-NONIMM: list (1) or boxed (2) only.
-    if tag != 1 && tag != 2 {
-        st.bad = true;
-        return;
-    }
-    let mut d = top();
-    d.o = tag;
-    d.z = 3 & !tag;
-    meet(ar, st, w, d);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Bridging rows
 // ---------------------------------------------------------------------------------------------
@@ -928,7 +894,8 @@ fn pick(ar: &Arena, g: &Gamma, hint: u32, w: u32, off: i64) -> u32 {
     found
 }
 
-/// The resolved term comparison `TermCmp(_, wa, wb, Γ.epoch, _)` among the subterms of `Γ.lits`.
+/// The resolved term comparison `TermCmp(_, wa, wb, e, _)`, `Γ.floor ≤ e ≤ Γ.epoch`, among the
+/// subterms of `Γ.lits`.
 fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
     let mut todo: Vec<u32> = Vec::new();
     lit_operands(ar, g, &mut todo);
@@ -937,7 +904,7 @@ fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
     while i < todo.len() && found == NONE && i < WALK_MAX {
         let n = todo[i];
         let hit = match crate::certcheck_word::term_cmp_of(node_in(ar, n)) {
-            Some((_, a, b, y, _)) => a == wa && b == wb && y == g.epoch,
+            Some((_, a, b, y, _)) => a == wa && b == wb && g.floor <= y && y <= g.epoch,
             None => false,
         };
         if hit {
@@ -1019,7 +986,7 @@ fn doms_equal(a: &[(u32, Dom)], b: &[(u32, Dom)]) -> bool {
 
 /// `AX_SATURATE`: the domain's propagation over the fixed node set (the literals' word subterms
 /// and the goal's operand words and their word subterms), to a fixed point within
-/// `SAT_ROUNDS_PER_NODE * |nodes|` rounds (else refused), then `AX_TYPE_INV` / `AX_HDR_INV` for
+/// `SAT_ROUNDS_PER_NODE * |nodes|` rounds (else refused), then `AX_TYPE_INV` for
 /// every true value fact. Each transfer is charged to `work`.
 fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
     let mut nodes: Vec<u32> = Vec::new();
@@ -1072,7 +1039,6 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
             let was = st.bad;
             match node_in(ar, c) {
                 Node::Op(op, _, _) if op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 => row_type_inv(ar, g, st, s, work),
-                Node::Op(op, _, _) if op == OP_IS_TAGGED_TUPLE || op == OP_TEST_ARITY => row_hdr_inv(ar, g, st, Step { row: AX_HDR_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 }, work),
                 _ => {}
             }
             if st.bad && !was {
@@ -1325,56 +1291,6 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     }
 }
 
-/// `AX_HDR_INV`: a true `IS_TAGGED_TUPLE` / `TEST_ARITY` fact seeds the header (`s.b`), and for
-/// `IS_TAGGED_TUPLE` boxed and field 0 (`s.c`).
-fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
-    use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-    if !has_val(&st.vals, s.a, true) {
-        st.bad = true;
-        return;
-    }
-    let (op, v, p) = match node_in(ar, s.a) {
-        Node::Op(op, v, p) => (op, v, p),
-        _ => {
-            st.bad = true;
-            return;
-        }
-    };
-    let w = word(ar, g, v, work);
-    let hb = if w == NONE { NONE } else { pick(ar, g, s.b, w, -2) };
-    if hb == NONE || p == NONE {
-        st.bad = true;
-        return;
-    }
-    let pk = match node_in(ar, p) {
-        Node::Int(x) if x >= 0 => x as u64,
-        _ => {
-            st.bad = true;
-            return;
-        }
-    };
-    if op == OP_IS_TAGGED_TUPLE {
-        let (arity, atom) = (pk >> 32, pk & 0xFFFF_FFFF);
-        if arity == 0 || arity >= 0x100_0000 || atom >= 0x100_0000 {
-            st.bad = true;
-            return;
-        }
-        let mut d = top();
-        d.o = 2;
-        d.z = 1;
-        meet(ar, st, w, d);
-        meet(ar, st, hb, exact(make_header(HDR_TUPLE, arity)));
-        let fc = pick(ar, g, s.c, w, 6);
-        if fc != NONE {
-            meet(ar, st, fc, exact(encode_atom(atom as u32)));
-        }
-    } else if op == OP_TEST_ARITY && pk < 0x4000_0000 {
-        meet(ar, st, hb, exact(make_header(HDR_TUPLE, pk)));
-    } else {
-        st.bad = true;
-    }
-}
-
 /// `x == y` known (same node, an equality literal, or both known and equal).
 fn words_eq(ar: &Arena, st: &St, x: u32, y: u32) -> bool {
     if x == y {
@@ -1416,7 +1332,7 @@ fn has_rel(st: &St, c: u8, x: u32, y: u32) -> bool {
     f
 }
 
-/// `AX_WEQ` … `AX_TERMCMP`: Term compare `s.a` (`Op(OP_CMP + c, x, y)`) is `s.k != 0`.
+/// `AX_WEQ` / `AX_IMM_NE`: Term compare `s.a` (`Op(OP_CMP + c, x, y)`) is `s.k != 0`.
 fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let (op, x, y) = match node_in(ar, s.a) {
         Node::Op(op, x, y) => (op, x, y),
@@ -1444,43 +1360,14 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let eq_op = if c == 0 { true } else if c == 2 { true } else { false };
     let equal = if eq_op == holds { true } else { false };
     let exact_cmp = if c <= 1 { true } else { false };
-    let arith_op = if c == 2 { true } else if c == 3 { true } else { false };
     let ok = if s.row == AX_WEQ {
         c <= 3 && equal && words_eq(ar, st, wa, wb)
     } else if s.row == AX_IMM_NE {
         exact_cmp && !equal && words_ne(ar, st, wa, wb) && (mask_is(da, 3, 3) || mask_is(db, 3, 3))
-    } else if s.row == AX_TAG_NE {
-        // The tag node `w & 3` of each side: its own domain may exclude a tag.
-        let three = ar.imm(3);
-        let ta = and_node(ar, wa, three);
-        let tb = and_node(ar, wb, three);
-        let (dta, dtb) = (dom_of(ar, st, ta), dom_of(ar, st, tb));
-        let mut differ = false;
-        let mut t: u64 = 0;
-        while t < 4 {
-            let a_is = if mask_is(da, 3, t) { true } else if known(dta) == Some(t) { true } else { false };
-            let b_is = if mask_is(db, 3, t) { true } else if known(dtb) == Some(t) { true } else { false };
-            let a_not = if mask_not(da, 3, t) { true } else { word_ne(st, ta, dta, t) };
-            let b_not = if mask_not(db, 3, t) { true } else { word_ne(st, tb, dtb, t) };
-            if (a_is && b_not) || (b_is && a_not) {
-                differ = true;
-            }
-            t += 1;
-        }
-        exact_cmp && !equal && differ
-    } else if s.row == AX_IMM_ARITH {
-        arith_op && !equal && words_ne(ar, st, wa, wb) && mask_is(da, 3, 3) && mask_is(db, 3, 3)
-    } else if s.row == AX_SMALL_ORD {
-        let lt = if c == 4 { true } else { false };
-        let ge = if c == 5 { true } else { false };
-        let small = if mask_is(da, 15, 15) { mask_is(db, 15, 15) } else { false };
-        // `<` holds iff the signed word order says `wa < wb`.
-        let want_lt = if lt { holds } else if holds { false } else { true };
-        let decided = if want_lt { slt_known(ar, st, wa, wb) } else { sge_known(ar, st, wa, wb) };
-        (lt || ge) && small && decided
-    } else {
+    } else if s.row == AX_TERMCMP {
         // `AX_TERMCMP`: the resolved runtime compare `s.b` = `TermCmp(exact, wa, wb, e, n)`,
-        // of this epoch, against 0.
+        // of an epoch since the last collection (`Γ.floor ≤ e ≤ Γ.epoch`, BIFCMP-EPOCH-CARRY),
+        // against 0.
         let tb = if s.b == NONE { find_term_cmp(ar, g, wa, wb) } else { s.b };
         let shape = if tb == NONE {
             false
@@ -1488,7 +1375,7 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
             match crate::certcheck_word::term_cmp_of(node_in(ar, tb)) {
                 Some((xe, a, b, ye, _)) => {
                     let xe_want = if exact_cmp { 1 } else { 0 };
-                    if xe == xe_want && a == wa && b == wb && ye == g.epoch {
+                    if xe == xe_want && a == wa && b == wb && g.floor <= ye && ye <= g.epoch {
                         true
                     } else {
                         false
@@ -1517,95 +1404,8 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         } else {
             zero_ne
         }
-    };
-    if ok {
-        conclude(st, s.a, holds);
     } else {
-        st.bad = true;
-    }
-}
-
-/// `And(x, y)` as `Arena::alu` interns it (operands ordered, constants folded).
-fn and_node(ar: &mut Arena, x: u32, y: u32) -> u32 {
-    match (imm_in(ar, x), imm_in(ar, y)) {
-        (Some(a), Some(b)) => ar.imm(a & b),
-        _ => {
-            if x == y {
-                x
-            } else if x <= y {
-                ar.intern(Node::And(x, y))
-            } else {
-                ar.intern(Node::And(y, x))
-            }
-        }
-    }
-}
-
-fn slt_known(ar: &Arena, st: &St, a: u32, b: u32) -> bool {
-    if has_rel(st, C_LT, a, b) {
-        return true;
-    }
-    let (da, db) = (dom_of(ar, st, a), dom_of(ar, st, b));
-    da.shi < db.slo
-}
-
-fn sge_known(ar: &Arena, st: &St, a: u32, b: u32) -> bool {
-    if a == b || has_rel(st, C_GE, a, b) {
-        return true;
-    }
-    let (da, db) = (dom_of(ar, st, a), dom_of(ar, st, b));
-    da.slo >= db.shi
-}
-
-/// `AX_PRIM`: src primitive `s.a` with a Bool result or a `Fails` form is `s.k != 0`.
-fn row_prim(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
-    let holds = s.k != 0;
-    let ok = match node_in(ar, s.a) {
-        Node::Op(op, x, y) if op == OP_EQ_I64 || op == OP_LT_I64 => {
-            let wa = word(ar, g, x, work);
-            let wb = word(ar, g, y, work);
-            if wa == NONE || wb == NONE {
-                false
-            } else if op == OP_EQ_I64 {
-                if holds {
-                    words_eq(ar, st, wa, wb)
-                } else {
-                    words_ne(ar, st, wa, wb)
-                }
-            } else if holds {
-                slt_known(ar, st, wa, wb)
-            } else {
-                sge_known(ar, st, wa, wb)
-            }
-        }
-        Node::Fails(op, x, y) => {
-            if holds {
-                // The failing side is not derived here (fail-closed).
-                false
-            } else if op == OP_UNBOX_I64 {
-                let w = word(ar, g, x, work);
-                w != NONE && (mask_is(dom_of(ar, st, w), 15, 15) || is_small(ar, &g.lits, w))
-            } else if op == OP_ADD_TERM || op == OP_SUB_TERM {
-                let wa = word(ar, g, x, work);
-                let wb = word(ar, g, y, work);
-                if wa == NONE || wb == NONE {
-                    false
-                } else {
-                    let small_a = mask_is(dom_of(ar, st, wa), 15, 15) || is_small(ar, &g.lits, wa);
-                    let small_b = mask_is(dom_of(ar, st, wb), 15, 15) || is_small(ar, &g.lits, wb);
-                    let fif = ar.imm(15);
-                    let b15 = ar.add(wb, fif, true);
-                    small_a && small_b && no_ovf(ar, &g.lits, wa, b15, op == OP_SUB_TERM)
-                }
-            } else if op == OP_ADD_I64 || op == OP_SUB_I64 {
-                let wa = word(ar, g, x, work);
-                let wb = word(ar, g, y, work);
-                wa != NONE && wb != NONE && no_ovf(ar, &g.lits, wa, wb, op == OP_SUB_I64)
-            } else {
-                false
-            }
-        }
-        _ => false,
+        false
     };
     if ok {
         conclude(st, s.a, holds);
@@ -1642,7 +1442,7 @@ mod tests {
         for &(n, p) in lits {
             l.push(n, p);
         }
-        Gamma { epoch: 0, lits: l, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: NONE }
+        Gamma { epoch: 0, floor: 0, lits: l, vals: Vec::new(), unborn: Vec::new(), goal: NONE }
     }
 
     fn st(row: u16, a: u32, b: u32, c: u32, d: u32, k: u64) -> Step {
@@ -1690,7 +1490,7 @@ mod tests {
         let far = 1_000_000u32;
         let mut w = 0u64;
         let g = gamma(&[]);
-        for &r in [AX_LIT, AX_W_FWD, AX_W_BWD, AX_LIT_TAG, AX_TYPE, AX_TYPE_INV, AX_HDR, AX_HDR_INV, AX_WEQ, AX_PRIM].iter() {
+        for &r in [AX_LIT, AX_W_FWD, AX_W_BWD, AX_TYPE, AX_TYPE_INV, AX_HDR, AX_WEQ, AX_IMM_NE].iter() {
             let st0 = derive_replay(&mut ar, &g, &[st(r, NONE, NONE, NONE, NONE, 0)], &mut w);
             assert!(st0.bad && !st0.bottom, "row {} no goal", r);
             let st1 = derive_replay(&mut ar, &g, &[st(r, far, NONE, NONE, NONE, 0)], &mut w);
@@ -1704,21 +1504,31 @@ mod tests {
         assert!(st3.bad && !concludes(&st3, far, true));
     }
 
-    /// RC's mutation shapes: `AX_TERMCMP` with no resolved compare (`b = NONE`, none among
-    /// `Γ`), and `AX_HDR_INV` on a one-operand true fact (`Op(op, v, NONE)`) whose header load is
-    /// in `Γ`: both refused (`bad`), never an arena read at `NONE`.
+    /// The removed rows (`AX_LIT_TAG` 4, `AX_HDR_INV` 13, `AX_TAG_NE` 22, `AX_IMM_ARITH` 23,
+    /// `AX_SMALL_ORD` 24, `AX_PRIM` 30) are refused on a well-formed step: no
+    /// conclusion, `bad`.
     #[test]
-    fn derive_refuses_missing_operands() {
+    fn removed_rows_are_refused() {
         let mut ar = Arena::new();
         let x = ar.val(0);
         let y = ar.val(1);
         let cmp = ar.intern(Node::Op(OP_CMP, x, y));
         let mut w = 0u64;
         let g = gamma(&[]);
-        for &k in [0u64, 1].iter() {
-            let r = derive_replay(&mut ar, &g, &[st(AX_TERMCMP, cmp, NONE, NONE, NONE, k)], &mut w);
-            assert!(r.bad && !concludes(&r, cmp, k != 0));
+        for &r in [4u16, 13, 22, 23, 24, 30].iter() {
+            for &k in [0u64, 1].iter() {
+                let st0 = derive_replay(&mut ar, &g, &[st(r, cmp, NONE, NONE, NONE, k)], &mut w);
+                assert!(st0.bad && !concludes(&st0, cmp, k != 0), "row {}", r);
+            }
         }
+    }
+
+    /// RC's mutation shape: a one-operand true fact (`Op(op, v, NONE)`) whose header load is in
+    /// `Γ`: `AX_SATURATE`'s inverse bridging reads no arena node at `NONE` and concludes nothing.
+    #[test]
+    fn derive_refuses_missing_operands() {
+        let mut ar = Arena::new();
+        let mut w = 0u64;
         let v = ar.val(6);
         let h = load(&mut ar, v, -2);
         let hk = ar.imm(0x80);
@@ -1727,8 +1537,6 @@ mod tests {
             let c = ar.intern(Node::Op(op, v, NONE));
             let mut g2 = gamma(&[(lit, true)]);
             g2.vals.push((c, true));
-            let r = derive_replay(&mut ar, &g2, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_HDR_INV, c, NONE, NONE, NONE, 1)], &mut w);
-            assert!(r.bad, "op {}", op);
             let r2 = derive_replay(&mut ar, &g2, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_SATURATE, NONE, NONE, NONE, NONE, 0)], &mut w);
             assert!(!r2.bottom, "op {}", op);
         }
@@ -1803,7 +1611,7 @@ mod tests {
         assert!(r3.bottom);
     }
 
-    /// D6: two variables, different words, one immediate ⇒ `=:=` false; `==` needs both.
+    /// D6: two variables, different words, one immediate ⇒ `=:=` false (not `==`).
     #[test]
     fn imm_ne_two_variables() {
         let mut ar = Arena::new();
@@ -1821,39 +1629,10 @@ mod tests {
         let mut s1 = seed.to_vec();
         s1.push(st(AX_IMM_NE, eqx, 0, 0, 0, 0));
         assert!(concludes(&derive_replay(&mut ar, &g, &s1, &mut w), eqx, false));
+        // `AX_IMM_NE` is for `=:=` / `=/=` only: `==` is not decided by it.
         let mut s2 = seed.to_vec();
-        s2.push(st(AX_IMM_ARITH, eqa, 0, 0, 0, 0));
+        s2.push(st(AX_IMM_NE, eqa, 0, 0, 0, 0));
         assert!(!concludes(&derive_replay(&mut ar, &g, &s2, &mut w), eqa, false));
-        // Both immediate through `(a & b) & 3 == 3`.
-        let ab = ar.alu(AluOp::And, a, b);
-        let t = ar.alu(AluOp::And, ab, three);
-        let both = ar.intern(Node::SetCC(C_EQ, t, three));
-        let g2 = gamma(&[(ne, false), (both, true)]);
-        let s3 = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_LIT, 1, 0, 0, 0, 0), st(AX_W_BWD, t, 0, 0, 0, 0), st(AX_W_BWD, ab, 0, 0, 0, 0), st(AX_IMM_ARITH, eqa, 0, 0, 0, 0)];
-        assert!(concludes(&derive_replay(&mut ar, &g2, &s3, &mut w), eqa, false));
-    }
-
-    /// D7: a non-boxed value is not `=:=` a tuple literal (`AX_LIT_TAG` + `AX_TAG_NE`).
-    #[test]
-    fn literal_tag_decides_exact_compare() {
-        let mut ar = Arena::new();
-        let v = ar.val(5);
-        let three = ar.imm(3);
-        let two = ar.imm(2);
-        let t = ar.alu(AluOp::And, v, three);
-        let lit = ar.intern(Node::SetCC(C_NE, t, two));
-        let lc = ar.intern(Node::LitC(353));
-        let cond = ar.intern(Node::Op(OP_CMP, v, lc));
-        let lw = ar.intern(Node::Literal(353));
-        let mut g = gamma(&[(lit, true)]);
-        let mut w = 0u64;
-        let steps = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_W_BWD, t, 0, 0, 0, 0), st(AX_LIT_TAG, lw, 0, 0, 0, 0), st(AX_TAG_NE, cond, 0, 0, 0, 0)];
-        // Without the literal's kind the tag row does not apply.
-        assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
-        g.lit_kinds.push((353, 2));
-        let r = derive_replay(&mut ar, &g, &steps, &mut w);
-        // `v & 3 != 2` alone leaves 1 / 3 open, but tag 2 known on the literal: they differ.
-        assert!(concludes(&r, cond, false), "{:?} {:?}", r.doms, r.ex);
     }
 
     /// D5 through the domain: REFC is a binary; a missing boxed fact decides nothing.

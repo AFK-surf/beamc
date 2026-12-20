@@ -64,6 +64,10 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   `FuncCert.WellFormed`, so the pinned hand witnesses keep their certificates' fields (lead 12-17
   03:35, option (B)); consumer V5's `BifKeysF0.f0Builtin_of_hasKey`. -/
   certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome
+  /-- No dense jump-table dispatch (MACHEV-JUMP-TABLE): the strict check refuses a function with
+  jump tables (`certify`), and the program's tables are the selected program's
+  (`InstanceOf.denseTables`). -/
+  noDense : ∀ f pc, prog.denseAt f pc = none
 
 /-- **The hop's premises for a strictly checked program.** -/
 theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
@@ -80,7 +84,7 @@ theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   hv := f0_hv
   functional := f0_functional
   notNonValue := f0_notNonValue
-  pok := ⟨chk.labels, xretNotEntry⟩
+  pok := ⟨chk.labels, xretNotEntry, chk.noDense⟩
   fits := chk.fits
   certWf := chk.certWf
   entries := chk.entries
@@ -108,6 +112,7 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -121,7 +126,7 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
     (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
@@ -137,6 +142,7 @@ theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
     (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -159,7 +165,7 @@ theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
         ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
-  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
     traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- **No x-entry ahead** (`machSim_no_xentry`, V5): along every `MachEv` path from a state the hop
@@ -183,7 +189,7 @@ theorem machSim_no_xentry {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTabl
         prog.funcAt (m'.m.regs r.val) = none := by
   obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
   obtain ⟨-, -, -, -, noInd⟩ := hopGuard related'
-  obtain ⟨noCall, tail⟩ := noInd running
+  obtain ⟨noCall, tail, -⟩ := noInd running
   exact ⟨noCall, fun r h => by rw [tail r h]; exact xretNotEntry⟩
 
 /-- The edge form: from a reachable state no `MachEv` step is a `callInd` or a `tailInd` to a

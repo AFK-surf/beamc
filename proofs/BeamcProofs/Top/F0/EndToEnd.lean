@@ -11,6 +11,7 @@ import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
 import BeamcProofs.Sim.F0.HeapFacts
 import BeamcProofs.Sim.F0.HopAt
+import BeamcProofs.Top.ProgCheckedExports
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -74,11 +75,27 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Top
 open RunData
 
+/-- **No F0 builtin and no F0 export is `erlang:apply/2,3`** to a runtime reading the run's names
+(R2c-b; the headline's `interned.names` with `linkTable`): `f0ApplyFree_of_table` and
+`exportsApplyFree_of_compileSpec` on the F0 run. -/
+theorem f0_applyFree_exportsFree {World : Type} {img obj : Image} {prod : Production}
+    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
+    {L : Frontend.Linkage} {runtime : Runtime World}
+    (names : runtime.atomNames = stF0.core.atom_table.val) :
+    (∀ er, Sim.F0.F0ApplyFree runtime (Sim.F0.WitnessStF0.progS er)) ∧
+      Sim.F0.ExportsApplyFree runtime (LinkAny.f0LoweredAt L) := by
+  obtain ⟨_, _, _, compiled, -, -⟩ := trace.compiled
+  have cert := certified_certifiedMode
+  have low := General.lowOf_atoms_of_compileSpec compiled cert
+  refine ⟨fun er => General.f0ApplyFree_of_table (fun _ => rfl) (names.trans low.symm), ?_⟩
+  exact General.exportsApplyFree_of_compileSpec compiled cert (LinkAny.f0_lowLinks_at L)
+    (names.trans low.symm)
+
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     {literals : Mem}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
+    (model : NativeModel (X86StOf obj.text obj.relocs) World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
     -- the premises of the top theorems
@@ -140,7 +157,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: compose.functional Sim.F0.f0_functional
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
-    (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
+    (firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj
       Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
       Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS)
     (bootNative : BootEntry.BootNative entryRet firstHop)
@@ -148,10 +165,10 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- OPEN-FIELDS-END
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source :=
-  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace coherent
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source :=
+  RunTrace.sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block trace coherent
     inFragment interned linkTable
-    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
+    (let parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := (LinkAny.f0_lowLinks_at model.link).symm.trans (programExt_funIndex_run (LowHopWitness.f0_funIndex_empty trace)).symm |>.symm
@@ -174,11 +191,14 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
         { simulates := fun call process native boot point entry safe => by
             obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
               (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-              firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
+              ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _)
+              (f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).2 firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
               point entry safe
             exact ⟨NativeSimulation.stripUpTo sim, NativeSimulation.stripUpTo_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) traces rfl firstHop
+            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
+            ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _)
+            (f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).2 traces rfl firstHop
             (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal } })
 
 /-- The run's link registers the two builtins F0 calls (R10 witness of `linkBuiltins`). -/

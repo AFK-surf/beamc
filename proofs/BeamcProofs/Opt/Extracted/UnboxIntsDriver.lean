@@ -1269,12 +1269,12 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
               · apply intStep_stuck runtime env; simp only [hstepT, hreadT, hacc, Bool.false_eq_true, ↓reduceIte]
         · have hstepS : FullSsa.step runtime source s =
               match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-              | some vals => callExt runtime source.exports s m n vals .tail | none => .stuck := by
+              | some vals => callExt runtime source.exports source.funs s m n vals .tail | none => .stuck := by
             change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
             rw [hcodeS]; rfl
           have hstepT : FullSsa.step runtime target t =
               match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-              | some vals => callExt runtime target.exports t m n vals .tail | none => .stuck := by
+              | some vals => callExt runtime target.exports target.funs t m n vals .tail | none => .stuck := by
             change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
             rw [hcodeT]; rfl
           cases hreadT : (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
@@ -1292,12 +1292,12 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
     have hreadEq := unboxIntsRegs_read_orig_list env hregs (by simpa [allTermOperands, htm] using huses)
     have hstepS : FullSsa.step runtime source s =
         match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-        | some vals => callExt runtime source.exports s modAtom.val funAtom.val vals .tail | none => .stuck := by
+        | some vals => callExt runtime source.exports source.funs s modAtom.val funAtom.val vals .tail | none => .stuck := by
       change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
       rw [hcodeS]; rfl
     have hstepT : FullSsa.step runtime target t =
         match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-        | some vals => callExt runtime target.exports t modAtom.val funAtom.val vals .tail | none => .stuck := by
+        | some vals => callExt runtime target.exports target.funs t modAtom.val funAtom.val vals .tail | none => .stuck := by
       change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
       rw [hcodeT]; rfl
     cases hreadT : (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
@@ -1320,14 +1320,14 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
         match (CoreToFullSsa.operand env.entry modV).read s.frame.regs,
               (CoreToFullSsa.operand env.entry funV).read s.frame.regs,
               (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-        | some mv, some fv, some vals => apply runtime source.exports s mv fv vals .tail | _, _, _ => .stuck := by
+        | some mv, some fv, some vals => apply runtime source.exports source.funs s mv fv vals .tail | _, _, _ => .stuck := by
       change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
       rw [hcodeS]; rfl
     have hstepT : FullSsa.step runtime target t =
         match (CoreToFullSsa.operand env.entry modV).read t.frame.regs,
               (CoreToFullSsa.operand env.entry funV).read t.frame.regs,
               (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-        | some mv, some fv, some vals => apply runtime target.exports t mv fv vals .tail | _, _, _ => .stuck := by
+        | some mv, some fv, some vals => apply runtime target.exports target.funs t mv fv vals .tail | _, _, _ => .stuck := by
       change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
       rw [hcodeT]; rfl
     rw [env.operand_read_agree hregs hmLt, env.operand_read_agree hregs hfLt, unboxIntsRegs_read_orig_list env hregs haLt] at hstepS
@@ -1402,7 +1402,21 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
               simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
             · simp only [har, ↓reduceIte] at hstepS hstepT
               cases hft : target.funs m idx with
-              | none => apply intStep_stuck runtime env; simp only [hft, TracedStep.prepend] at hstepT; exact hstepT
+              | none =>
+                have hfsNone : source.funs m idx = none := by
+                  cases found : source.funs m idx with
+                  | none => rfl
+                  | some se =>
+                    obtain ⟨te, hte, _⟩ := env.info.funsRelS m idx se found
+                    rw [hft] at hte
+                    cases hte
+                simp only [hft] at hstepT
+                simp only [hfsNone] at hstepS
+                have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                simp only [TracedStep.prepend] at hstepS hstepT
+                exact intStep_done runtime env hstepS hstepT rfl
               | some te =>
                 obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m idx te hft
                 simp only [hfs, hsig] at hstepS; simp only [hft] at hstepT
@@ -1424,7 +1438,12 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
                         (lenBefore := env.lenS) (lenAfter := env.lenT) m se.pc hdisj
                       exact unboxInts_entry_ext_frame env (by simpa only [UnboxIntsEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
                   exact intStep_one runtime env hstepS hstepT rfl ⟨hfnFrame, hrel.stack, rfl, hrel.sReach.next hstepS⟩
-                · apply intStep_stuck runtime env; simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
+                · simp only [hsigOk, ↓reduceIte] at hstepS hstepT
+                  have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                  rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                  rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                  simp only [TracedStep.prepend] at hstepS hstepT
+                  exact intStep_done runtime env hstepS hstepT rfl
           | exported m n arity =>
             by_cases har : vals.length = arity
             · simp only [har, ↓reduceIte] at hstepS hstepT
@@ -1441,7 +1460,13 @@ theorem unboxInts_site_aligned_term (runtime : Runtime World) (env : UnboxIntsEn
               rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
               rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
               simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
-          | legacy _ => apply intStep_stuck runtime env; simp only [TracedStep.prepend] at hstepT; exact hstepT
+          | legacy _ =>
+            dsimp only at hstepS hstepT
+            have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+            rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+            rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+            simp only [TracedStep.prepend] at hstepS hstepT
+            exact intStep_done runtime env hstepS hstepT rfl
         | _ =>
           have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
           dsimp only at hstepS hstepT
@@ -1838,9 +1863,9 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
             | keepMany ds => exact intStep_one runtime env hstepS hstepT rfl ⟨unboxInts_callee_frame env (sp := ⟨s.frame.point.modAtom, sp⟩) (tp := ⟨s.frame.point.modAtom, tp⟩) (hlenV ▸ htgtC) rfl, .cons (hmkExtCont _ _ (.keepMany ds) rfl rfl hadv) hrel.stack, rfl, hrel.sReach.next hstepS⟩
           · apply intStep_stuck runtime env; simp only [hstepT, hreadT, hacc, Bool.false_eq_true, ↓reduceIte]
     | importCall cm cn args mode _ hadv =>
-      have hstepS : FullSsa.step runtime source s = match args.mapM (Operand.read s.frame.regs) with | some vals => callExt runtime source.exports s cm cn vals mode | none => .stuck := by
+      have hstepS : FullSsa.step runtime source s = match args.mapM (Operand.read s.frame.regs) with | some vals => callExt runtime source.exports source.funs s cm cn vals mode | none => .stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _; rw [hcodeS]; rfl
-      have hstepT : FullSsa.step runtime target t = match args.mapM (Operand.read t.frame.regs) with | some vals => callExt runtime target.exports t cm cn vals mode | none => .stuck := by
+      have hstepT : FullSsa.step runtime target t = match args.mapM (Operand.read t.frame.regs) with | some vals => callExt runtime target.exports target.funs t cm cn vals mode | none => .stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _; rw [hcodeT]; rfl
       cases hreadT : args.mapM (Operand.read t.frame.regs) with
       | none => apply intStep_stuck runtime env; rw [hstepT, hreadT]
@@ -1882,7 +1907,21 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                 simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
               · simp only [har, ↓reduceIte] at hstepS hstepT
                 cases hft : target.funs m idx with
-                | none => apply intStep_stuck runtime env; simp only [hft, TracedStep.prepend] at hstepT; exact hstepT
+                | none =>
+                  have hfsNone : source.funs m idx = none := by
+                    cases found : source.funs m idx with
+                    | none => rfl
+                    | some se =>
+                      obtain ⟨te, hte, _⟩ := env.info.funsRelS m idx se found
+                      rw [hft] at hte
+                      cases hte
+                  simp only [hft] at hstepT
+                  simp only [hfsNone] at hstepS
+                  have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                  rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                  rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                  simp only [TracedStep.prepend] at hstepS hstepT
+                  exact intStep_done runtime env hstepS hstepT rfl
                 | some te =>
                   obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m idx te hft
                   simp only [hfs, hsig] at hstepS; simp only [hft] at hstepT
@@ -1902,7 +1941,12 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                     have hc := hmkExtCont _ _ mode rfl rfl hadv
                     refine intStep_one runtime env hstepS hstepT rfl ⟨hfnFrame, ?_, rfl, hrel.sReach.next hstepS⟩
                     cases mode with | tail => exact hrel.stack | keep _ => exact .cons hc hrel.stack | keepMany _ => exact .cons hc hrel.stack
-                  · apply intStep_stuck runtime env; simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hstepT; exact hstepT
+                  · simp only [hsigOk, ↓reduceIte] at hstepS hstepT
+                    have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+                    rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+                    rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+                    simp only [TracedStep.prepend] at hstepS hstepT
+                    exact intStep_done runtime env hstepS hstepT rfl
             | exported m n arity =>
               by_cases har : vals.length = arity
               · simp only [har, ↓reduceIte] at hstepS hstepT
@@ -1925,7 +1969,13 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
                 rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
                 rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
                 simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
-            | legacy _ => apply intStep_stuck runtime env; simp only [TracedStep.prepend] at hstepT; exact hstepT
+            | legacy _ =>
+              dsimp only at hstepS hstepT
+              have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
+              rw [raise_eq_done (s := { s with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsS) hsS] at hstepS
+              rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
+              simp only [TracedStep.prepend] at hstepS hstepT
+              exact intStep_done runtime env hstepS hstepT rfl
           | _ =>
             have ⟨hsS, hsT⟩ := unboxIntsStack_handlers env hrel.stack
             dsimp only at hstepS hstepT
@@ -1933,9 +1983,9 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
             rw [raise_eq_done (s := { t with process := { s.process with reds := (charge runtime.sliceReds s.process.reds 1).2 } }) (by simpa using hhsT) hsT] at hstepT
             simp only [TracedStep.prepend] at hstepS hstepT; exact intStep_done runtime env hstepS hstepT rfl
     | applyCall modOp funOp args mode _ _ _ hadv =>
-      have hstepS : FullSsa.step runtime source s = match modOp.read s.frame.regs, funOp.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with | some mv, some fv, some vals => apply runtime source.exports s mv fv vals mode | _, _, _ => .stuck := by
+      have hstepS : FullSsa.step runtime source s = match modOp.read s.frame.regs, funOp.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with | some mv, some fv, some vals => apply runtime source.exports source.funs s mv fv vals mode | _, _, _ => .stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _; rw [hcodeS]; rfl
-      have hstepT : FullSsa.step runtime target t = match modOp.read t.frame.regs, funOp.read t.frame.regs, args.mapM (Operand.read t.frame.regs) with | some mv, some fv, some vals => apply runtime target.exports t mv fv vals mode | _, _, _ => .stuck := by
+      have hstepT : FullSsa.step runtime target t = match modOp.read t.frame.regs, funOp.read t.frame.regs, args.mapM (Operand.read t.frame.regs) with | some mv, some fv, some vals => apply runtime target.exports target.funs t mv fv vals mode | _, _, _ => .stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _; rw [hcodeT]; rfl
       rw [hregsEq] at hstepS
       cases hmR : modOp.read t.frame.regs with

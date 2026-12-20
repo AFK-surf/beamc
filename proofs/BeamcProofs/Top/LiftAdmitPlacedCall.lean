@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftClosureFaultStop
 import BeamcProofs.Top.TailSiteReturns
@@ -32,7 +33,7 @@ theorem localEntry_of_tables {World : Type} {runtime : Runtime World} {core : Be
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (tailBif : F0TailBif real) :
     LocalEntry core lifted folded := by
   intro m index spc tpc arity free args width srcHit tgtHit
-  obtain ⟨_, linkFuns, _, sourceAt, tables⟩ := tablesOk runtime core real lifted folded setting allowed tailBif
+  obtain ⟨_, linkFuns, _, sourceAt, tables, -⟩ := tablesOk runtime core real lifted folded setting allowed tailBif
   have ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m :=
     fun m mem => ((Narrow.check_narrow_ok tailBif.narrow).2.2.2 m mem).1
   exact calleeEntry_local BootExportNarrow.labelsUniqueF0 funTDecodedF0 uniqueIds setting tailBif.codeFits ranges
@@ -44,14 +45,14 @@ theorem closure_enter (pi : LiftF0Sites.PlacedInputs) {World : Type} {runtime : 
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (tailBif : F0TailBif real)
     {values : List FullVal} {fn : FullVal} {entry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution folded.tables.exports folded.tables.funs values (.closure fn)
+    (sourceResolves : LiftIndirect.Resolution runtime folded.tables.exports folded.tables.funs values (.closure fn)
       (.enter entry passed)) :
     ∃ targetEntry : Point,
-      LiftIndirect.Resolution lifted.tables.exports lifted.tables.funs values (.closure fn)
+      LiftIndirect.Resolution runtime lifted.tables.exports lifted.tables.funs values (.closure fn)
         (.enter targetEntry passed) ∧
       LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
         ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
-  obtain ⟨signatures, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
+  obtain ⟨signatures, _, classes, _, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
   obtain ⟨targetEntry, _, targetResolves⟩ := LiftB0Resolve.resolution_transfer sourceResolves signatures classes
   exact ⟨targetEntry, targetResolves,
     calleeEntry_of_resolutions pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
@@ -92,17 +93,23 @@ theorem callFun_reads {runtime : Runtime World} {source : LiftGuard.SourceProgra
       exact ⟨fn, values, rfl, rfl, by simpa [LiftIndirect.Callee.call] using moves⟩
 
 /-- **A closure dispatch that continues, on a state without handlers**, enters code or calls a BIF
-of an exported closure that returns: a fault, a raising BIF and a stuck dispatch take no step. -/
+of an exported closure that returns: a fault and a raising BIF take no step. -/
 theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {s s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') :
-    (∃ entry passed, LiftIndirect.Resolution exports funs values (.closure fn) (.enter entry passed)) ∨
+    (∃ entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.enter entry passed)) ∨
     (∃ m f captures value world bifTrace, fn = .fn (.exported m f values.length) captures ∧
-      exports m f values.length = .builtin ∧
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) := by
+      exports m f values.length = .builtin ∧ runtime.isApply m f values.length = false ∧
+      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) ∨
+    (∃ cost evs entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn)
+      (.unwrapped cost evs (.enter entry passed))) ∨
+    (∃ cost evs m f xs value world bifTrace, LiftIndirect.Resolution runtime exports funs values (.closure fn)
+      (.unwrapped cost evs (.builtin m f xs)) ∧
+      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace)) := by
   rcases LiftClosureFaultStop.closure_call_cases runtime exports funs s values fn mode with
-    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported⟩ | stuck
+    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
+      ⟨cost, evs, inner, unwrapped⟩
   · exact .inl ⟨entry, passed, enters⟩
   · exfalso
     rw [fault.execute] at step
@@ -118,18 +125,49 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with
-        | returned value => exact .inr ⟨m, f, captures, value, world, bifTrace, rfl, exported, invoked⟩
+        | returned value =>
+          exact .inr (.inl ⟨m, f, captures, value, world, bifTrace, rfl, exported, notApply, invoked⟩)
         | raised exc =>
           exfalso
           have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
               m f values = (.raised exc, { (s.charge runtime 1).2.process with world }, bifTrace) :=
             Runtime.callBif_of_bifStep invoked
-          simp only [invokeExport, exported, callResult] at step
+          simp only [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported, callResult] at step
           obtain ⟨_, step⟩ := prepend_next step
           exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
             clear stackClear step
-  · rw [stuck] at step
-    cases step
+  · rw [unwrapped.execute] at step
+    obtain ⟨_, step⟩ := prepend_next step
+    obtain ⟨_, step⟩ := prepend_next step
+    cases inner with
+    | enter entry passed => exact .inr (.inr (.inl ⟨cost, evs, entry, passed, unwrapped⟩))
+    | fault exc =>
+      exfalso
+      simp only [LiftIndirect.Outcome.exec] at step
+      obtain ⟨_, step⟩ := prepend_next step
+      obtain ⟨_, step⟩ := prepend_next step
+      exact raise_exits (s := ((s.charge runtime 1).2.charge runtime cost).2) clear stackClear step
+    | builtin m f xs =>
+      cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
+      | mk outcome rest =>
+        obtain ⟨world, bifTrace⟩ := rest
+        cases outcome with
+        | returned value =>
+          exact .inr (.inr (.inr ⟨cost, evs, m, f, xs, value, world, bifTrace, unwrapped, invoked⟩))
+        | raised exc =>
+          exfalso
+          have callResult : runtime.callBif ((s.charge runtime 1).2.charge runtime cost).2.process
+              ((s.charge runtime 1).2.charge runtime cost).2.currentModule m f xs =
+              (.raised exc, { ((s.charge runtime 1).2.charge runtime cost).2.process with world }, bifTrace) :=
+            Runtime.callBif_of_bifStep invoked
+          simp only [LiftIndirect.Outcome.exec, callResult] at step
+          obtain ⟨_, step⟩ := prepend_next step
+          obtain ⟨_, step⟩ := prepend_next step
+          obtain ⟨_, step⟩ := prepend_next step
+          exact raise_exits (s := { ((s.charge runtime 1).2.charge runtime cost).2 with
+            process := { ((s.charge runtime 1).2.charge runtime cost).2.process with world } }) clear stackClear step
+    | unwrapped _ _ _ => cases unwrapped with
+      | closureUnwrap _ u => cases u
 
 /-- **Where a placed closure call goes, when the source continues** (`ClosureCallee`): the source's
 dispatch enters code (then so does the target's, as a callee entry: `closure_enter`) or calls a
@@ -143,16 +181,25 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
     (step : (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
       .next events s') :
     LiftB0FunCalls.ClosureCallee runtime core folded lifted s t values fn := by
+  obtain ⟨signatures, _, classes, _, _, reverse⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
   rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
-    ⟨m, f, captures, value, world, bifTrace, isFn, builtin, invoked⟩
+    ⟨m, f, captures, value, world, bifTrace, isFn, builtin, notApply, invoked⟩ |
+    ⟨cost, evs, entry, passed, enters⟩ | ⟨cost, evs, m, f, xs, value, world, bifTrace, unwrapped, invoked⟩
   · obtain ⟨targetEntry, targetResolves, calleeEntry⟩ := closure_enter pi setting allowed tailBif enters
     exact .enters enters targetResolves calleeEntry
-  · obtain ⟨_, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
-    have targetBuiltin : lifted.tables.exports m f values.length = .builtin := by
+  · have targetBuiltin : lifted.tables.exports m f values.length = .builtin := by
       have same := classes m f values.length
       simp only [LiftB0Resolve.classify, builtin] at same
       cases e : lifted.tables.exports m f values.length <;> rw [e] at same <;> first | rfl | cases same
-    exact .builtin isFn builtin targetBuiltin sameModule invoked
+    exact .builtin isFn builtin targetBuiltin sameModule invoked notApply
+  · obtain ⟨targetEntry, _, targetResolves⟩ :=
+      LiftB0Resolve.resolution_transfer_unwrapped_enter enters signatures classes
+    exact .unwrapEnters enters targetResolves
+      (calleeEntry_of_unwrapped pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
+        (localEntry_of_tables pi.closureTables setting allowed tailBif) enters targetResolves)
+  · exact .unwrapBuiltin unwrapped
+      (LiftB0Resolve.resolution_transfer_unwrapped_other (by intro _ _ h; cases h) unwrapped classes reverse)
+      sameModule invoked
 
 /-- The folded source instruction of a placed closure call (`callFun … (.keep 0)`): the tail closure
 exactly when the lifter took the call as a tail call. -/
@@ -176,8 +223,8 @@ theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : L
   by_cases pos : 0 < tail.val
   · have returns := tail_site_returns setting allowed site plain uncaught found op tailRun
       (by simpa [UScalar.lt_equiv] using pos)
-    have forwards : LiftIndirect.forwardingReturn real.canonical { s.point with pc := s.point.pc + 1 } = true := by
-      simp [LiftIndirect.forwardingReturn, returns]
+    have forwards : LiftIndirect.forwardingReturn real.canonical
+        { s.point with pc := s.point.pc + 1 } = true := returns
     simp [LiftIndirect.foldInstruction, exact.mpr pos, forwards, pos]
   · have notSel : real.tailSites s.point = false := by
       cases h : real.tailSites s.point
@@ -230,7 +277,8 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
   simp only [LiftAdmit.specCallFun] at op shape
   obtain ⟨n, argsEq, byte⟩ := shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   have isEq := lowered_call_fun_exact op argsEq byte ref
   subst isEq
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
@@ -246,9 +294,9 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+  have xBankFun := LiftHopGeneric.placed_call_fun_bank setting allowed site stopAt within found opcode16 argsEq byte
   obtain ⟨xBank, fitsOf⟩ :=
-    LiftClosureFaultStop.call_fun_facts site fitsRows xOnly stopAt within found opcode16 argsEq byte
+    LiftClosureFaultStop.call_fun_facts site fitsRows stopAt within found opcode16 argsEq byte xBankFun
   obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
   have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
       (.reference (.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
@@ -308,9 +356,12 @@ theorem not_fn_no_next {runtime : Runtime World} {exports : Exports} {funs : Fun
     (notFn : ∀ target captures, fn ≠ .fn target captures)
     (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') : False := by
   rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
-    ⟨m, f, captures, value, world, bifTrace, isFn, _, _⟩
+    ⟨m, f, captures, value, world, bifTrace, isFn, _, _, _⟩ | ⟨_, _, _, _, enters⟩ |
+    ⟨_, _, _, _, _, _, _, _, enters, _⟩
   · cases enters <;> exact notFn _ _ rfl
   · exact notFn _ _ isFn
+  · cases enters <;> exact notFn _ _ rfl
+  · cases enters <;> exact notFn _ _ rfl
 
 /-- **`call_fun2` (178), continuing half.** As `call_fun`: the closure operand is an X register
 (a constant operand is not a closure, so the source does not continue). -/
@@ -319,7 +370,8 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
   simp only [LiftAdmit.specCallFun2] at op shape
   obtain ⟨tag, f, n, argsEq, byte, f0⟩ := shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun2, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun2, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨fnSrc, decoded, isEq⟩ := lowered_call_fun2_exact op argsEq byte ref
   subst isEq
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
@@ -366,11 +418,15 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
     rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
-    have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+    have rBelow : r.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
+        within found (.XReg r) (by simp [argsEq])
     obtain ⟨xBank, rBank, fitsOf⟩ :=
-      LiftClosureFaultStop.call_fun2_facts site fitsRows xOnly stopAt within found opcode16 argsEq
-        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-          run byte)
+      LiftClosureFaultStop.call_fun2_facts site fitsRows stopAt within found opcode16 argsEq rBelow
+        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [argsEq]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) run byte)
     by_cases pos : 0 < tail.val
     · rw [if_pos pos] at imageEq
       subst imageEq

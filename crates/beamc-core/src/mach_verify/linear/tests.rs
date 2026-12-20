@@ -659,11 +659,15 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "system_flag", 3),
         ("erlang", "load_module", 2),
         ("erlang", "prepare_loading", 2),
+        ("erlang", "nif_error", 0),
+        ("erlang", "nif_error", 2),
+        ("erlang", "nif_erro", 1),
+        ("ets", "nif_error", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 5);
+    assert_eq!(ADMITTED.len(), 6);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -682,6 +686,57 @@ fn f0_builtins_are_otp_bifs() {
     }
     assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 0));
     assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 1));
+}
+
+/// `ADMITTED_PRIMS` is exactly the Lean `primAdmitted` list, code by code, and
+/// `table::prim_admitted` accepts exactly its codes.
+#[test]
+fn admitted_prims_match_the_lean_spec() {
+    use super::table::{prim_admitted, ADMITTED_PRIMS};
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def primAdmitted : List Nat :=").expect("primAdmitted definition");
+    let body = &text[start + "def primAdmitted : List Nat :=".len()..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let lean: Vec<u32> = body[open + 1..close]
+        .lines()
+        .map(|l| l.split("--").next().unwrap_or(""))
+        .flat_map(|l| l.split(','))
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse().expect("an opcode"))
+        .collect();
+    let codes: Vec<u32> = ADMITTED_PRIMS.iter().map(|r| r.code).collect();
+    assert_eq!(lean, codes, "ADMITTED_PRIMS differs from primAdmitted");
+    for code in 0..1024u32 {
+        assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
+    }
+    // Every row is a query with a primitive barrier (the one result kind the producer knows).
+    for r in ADMITTED_PRIMS.iter() {
+        assert_eq!(r.result, super::table::PrimResult::Query, "code {}", r.code);
+        assert_eq!(r.barrier, super::table::BAR_PRIM, "code {}", r.code);
+    }
+}
+
+/// Every F0 builtin resolves builtin-first (`ssa::bifs::bif_first`, which the runtime's
+/// `exports::bif_first_key` calls): `RowSem.applyFun`'s export arm and `resolveMfa` take an
+/// admitted builtin before the program's export of the same name (`Sim/MachEv.lean` `resolveMfa`);
+/// an admitted name that is not `bif_first` would make the runtime return the export's x-entry
+/// instead.
+#[test]
+fn f0_builtins_are_bif_first() {
+    for e in super::table::ADMITTED {
+        assert!(
+            crate::ssa::bifs::bif_first(e.module, e.function, e.arity as u32),
+            "{}:{}/{} is admitted but not bif_first",
+            e.module,
+            e.function,
+            e.arity
+        );
+    }
 }
 
 #[test]
@@ -1684,7 +1739,14 @@ fn strict_check_refuses_a_tampered_certificate() {
                 assert!(!w.accepted(), "fn {i} on {t:?}: tampered certificate accepted");
                 let e = super::strict_result(i, w).expect_err("tampered certificate passed the strict check");
                 assert_eq!(e.stage, "linear_check", "fn {i} on {t:?}");
-                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v, &None)).is_err());
+                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v.clone(), &None)).is_err());
+                // A function with a jump table is not certified, whatever its certificate
+                // (MACHEV-JUMP-TABLE).
+                let mut jt = mf.clone();
+                jt.jump_tables.push(crate::mach::JumpTable::dense(0, alloc::vec![0]));
+                let w = super::certify(&prog, i, t, &jt, v, &cert);
+                assert!(!w.accepted(), "fn {i} on {t:?}: a function with a jump table accepted");
+                assert!(super::strict_result(i, w).is_err());
             }
         }
     }
@@ -1729,6 +1791,7 @@ fn rt_entries_match_the_lean_table() {
         ".thunk .recvNext" => T::RecvNext,
         ".rt .RecvRemove" => T::RecvRemove,
         ".rt .RecvWait" => T::RecvWait,
+        ".rt .BifCmp" => T::BifCmp,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -1797,13 +1860,21 @@ fn rt_entries_match_the_lean_table() {
             may_exit: flag(fields[6]),
             admitted: flag(fields[7]),
             fetch_local: true,
+            args: 0,
+            results: 0,
+            result: RtResult::Own,
+            writes_heap: false,
+            fail_sentinel: None,
+            barrier: 0,
         });
     }
-    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
-    // semantics yet) is not admitted.
+    // Every Lean row is the Rust row of its key on the columns `MachEv` reads (not the
+    // calling-convention columns, which only the producer reads); a Rust row with no Lean row (no
+    // `MachEv` semantics yet) is not admitted.
+    let lean_cols = |e: &RtEntry| (e.key, e.kind, e.footprint, e.collects, e.ctx_writes, e.suspends, e.may_exit, e.admitted);
     for l in lean.iter() {
         let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(lean_cols(e), lean_cols(l), "row {:?}", e.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
@@ -1824,6 +1895,13 @@ fn rt_entries_invariants() {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
         assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        // Calling-convention columns: an `Own` row carries none; a producer row names its
+        // barrier, does not suspend, and has at least the x-register count argument.
+        if e.result == RtResult::Own {
+            assert_eq!((e.args, e.results, e.barrier, e.fail_sentinel), (0, 0, 0, None), "{:?}", e.key);
+        } else {
+            assert!(e.barrier != 0 && !e.suspends && e.args >= 1 && e.results == 1, "{:?}", e.key);
+        }
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }

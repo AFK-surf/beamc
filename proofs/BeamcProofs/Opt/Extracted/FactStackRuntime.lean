@@ -106,6 +106,9 @@ structure RuntimeReplayInputs (p : ssa.SsaProgram) (w : Slice witness.FuncFactsW
     p.functions.val[fi.val]? = some f → ReferenceTransferInput code runtime fi p
   builtins : ∀ {fi : Usize} {f base} {code : ReferenceFunctionCode program f base},
     p.functions.val[fi.val]? = some f → BifDestinationFacts code runtime fi
+  /-- No export of the program is `erlang:apply/2,3` to the runtime (a program's `erlang:apply/2,3`
+  export is shadowed since #1649: `source_export_not_apply`, `core_exports_not_shadowed`). -/
+  calleesNotApply : BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApply runtime p
   float : ∀ {run : opt.facts.CheckRun} {fi : Usize} {f base} {code : ReferenceFunctionCode program f base}
     {table : alloc.vec.Vec witness.ValFact}, CheckerRun p w run facts →
     p.functions.val[fi.val]? = some f → run.facts.vals.val[fi.val]? = some table →
@@ -124,7 +127,7 @@ theorem RuntimeReplayInputs.installed_checks {p : ssa.SsaProgram} {w : Slice wit
   obtain ⟨_, graph, _, _, _, _, _, builtGraph, _⟩ := checkedFunction.definitions
   exact ⟨checks.verified active.source, bounds.instructions _ (List.mem_of_getElem? active.source),
     (production_block_count_fits builtGraph).le, checks.edges active.source,
-    checks.transfers active.source, checks.builtins active.source,
+    checks.transfers active.source, checks.builtins active.source, checks.calleesNotApply,
     fun atRow atInstruction => checks.float trace active.source active.stored atRow atInstruction⟩
 
 /-- Every reachable machine state carries a checked active frame and every

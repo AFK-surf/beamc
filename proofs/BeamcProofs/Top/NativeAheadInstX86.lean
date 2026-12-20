@@ -39,6 +39,8 @@ No named premise: `ExitStacktraceErased` went with ERASED-STRIP (P2, #1468).
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
 open beamc_core BeamcProofs BeamcProofs.Spec FullMachine FullSsa
@@ -49,8 +51,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 
 /-- `instX86` has the value fields of a run's instance, by definition. -/
 theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey} :
-    InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey) :=
-  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+    InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) :=
+  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
 
 /-- A function an export resolves to is a selected function. -/
 theorem machFuncOfExport_lt {mach : mach.PhysMachProgram} {m f a g : Nat}
@@ -82,7 +84,7 @@ the certified validator accepted (`hv`) and whose image `final` the object agree
 by a runtime whose BIF table is `R-RT-BIFTABLE` over its own names: exactly the `ahead` field of
 `nativeMachEv_x86`. -/
 theorem ahead_instX86 {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {final out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : Mem}
@@ -90,34 +92,40 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)))
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
     (loads : model.link.names = obj.atoms)
-    (bifTable : OtpBifTableN model.link model.link.names) :
+    (bifTable : OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0 := by
   intro call process s0 lowered point built entered safe boot
   have cert := certified_certifiedMode
   have linear := cutSwitch_certifiedMode
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
-    (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
+    (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
   have mirror := strictMirror_of_compileSpec cs cert linear inst
   obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert linear
   -- the BIF table over the lowered program's atoms
   have names := atomsOf_layout hv agrees hatoms loads
   have atoms := atomsEq_of_compileSpec cs cert
+  have lowNames : (alloc.vec.Vec.deref (lowOf st).atom_table).val = model.link.names := by
+    have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
+      simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
+    rw [e0, names]; exact (atoms.1.trans atoms.2.1).symm
   have table : OtpBifTableN model.link (alloc.vec.Vec.deref (lowOf st).atom_table).val := by
-    have e : (alloc.vec.Vec.deref (lowOf st).atom_table).val = model.link.names := by
-      have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
-        simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
-      rw [e0, names]; exact (atoms.1.trans atoms.2.1).symm
-    rw [e]; exact bifTable
+    rw [lowNames]; exact bifTable
+  -- R2c-b: the source unwraps `erlang:apply/2,3` by the runtime's names, which are the loaded
+  -- table (`interned.names`); no F0 builtin and no program export is apply there
+  have applyFree := f0ApplyFree_of_names inst ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans names)
+  have exportsFree := exportsApplyFree_of_compileSpec cs cert built
+    ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans lowNames.symm)
   have chk := progChecked_of_compileSpec cs cert linear inst built table
   have terms := certOf_entryParamsTerm mirror (lowOf st)
     (entryTerm_of_compileSpec cs cert linear (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
@@ -130,14 +138,14 @@ theorem ahead_instX86 {World : Type} {obj : Image}
       entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert linear)
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
-  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 entered
+  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
     safe init entryLink boot.argsRepr_reg boot.world boot.mailbox
 
 /-- **The native hop's boot guard** (`X86Ahead` at every boot state of an exported call of the
 selected program, at every validated layout): what `nativeMachEv_x86_sel` takes. On the certified
 build `aheadX86_of_compileSpec` gives it (F0's `progChecked`, through the strict check); on the CUT
 build it is `CUT-AHEAD` (Route B's boot relation, `bootAt_cut`, kept along steps, with `GuardOb`). -/
-def AheadX86 {World : Type} (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)) →
@@ -147,22 +155,23 @@ def AheadX86 {World : Type} (obj : Image) (model : NativeModel (x86LTSR obj.text
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0
 
 /-- The certified build's boot guard (`ahead_instX86` at every layout). -/
 theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {bootRet : BitVec 64} {literals : Mem}
     (cs : CompileSpec certifiedMode raw .LinuxX86_64 witness extra st)
     (loads : model.link.names = obj.atoms)
-    (bifTable : OtpBifTableN model.link model.link.names) :
+    (bifTable : OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree) :
     AheadX86 obj model st bootRet literals :=
-  fun _ _ _ _ _ _ hv agrees hatoms => ahead_instX86 cs hv agrees hatoms loads bifTable
+  fun _ _ _ _ _ _ hv agrees hatoms => ahead_instX86 cs hv agrees hatoms loads bifTable interned
 
 end BeamcProofs.Top.General

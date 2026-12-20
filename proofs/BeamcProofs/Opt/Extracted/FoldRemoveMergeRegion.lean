@@ -50,9 +50,10 @@ theorem merge_stage (checked : FoldRemoveMergeRegion input output fi external so
 
 private theorem invocation_preserved {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveMergeRegion input output fi external source target)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (valid : call.ValidFor source) :
+    (runtimeLinked : source.RuntimeLinked runtime) (atomNames : runtime.atomNames = source.atomTable)
+    (call : ExportedCall) (valid : call.ValidFor source) :
     checked.prunedCode.RuntimeLinked runtime ∧ call.ValidFor checked.prunedCode := by
-  have folded := checked.foldRemove.fold_stage.sound runtime trivial
+  have folded := checked.foldRemove.fold_stage.sound runtime atomNames
   obtain ⟨region, _, reference⟩ := checked.foldRemove.relocated_region
   have signatures := region.layout.closure_signatures region.reference.funs
   rw [← region.funs, reference] at signatures
@@ -72,7 +73,8 @@ private theorem invocation_preserved {World : Type} {runtime : Runtime World}
 production merge. Every boundary uses the actual lowered output of its pass. -/
 theorem refines_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveMergeRegion input output fi external source target)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldRemove.foldedCode = some point →
       checked.foldRemove.closed.inside point) :
@@ -80,8 +82,8 @@ theorem refines_export {World : Type} {runtime : Runtime World}
       ForwardRewrite.Refines runtime source target (State.initial entry process call.args)
         (State.initial finalEntry process call.args) := by
   obtain ⟨middle, middleEntry, firstRefines⟩ := checked.foldRemove.refines_export
-    runtimeLinked call process valid opened inside
-  obtain ⟨midLinked, midValid⟩ := checked.invocation_preserved runtimeLinked call valid
+    runtimeLinked atoms call process valid opened inside
+  obtain ⟨midLinked, midValid⟩ := checked.invocation_preserved runtimeLinked atoms call valid
   have merged := checked.merge_stage.sound runtime trivial
   obtain ⟨finalEntry, finalFound⟩ : ∃ point, call.entry target = some point := by
     have available := merged.exports call
@@ -98,7 +100,8 @@ as the three checked passes. -/
 theorem verified_optimizer_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveMergeRegion input output fi external source target)
     {plan : witness.ProgramWitness} (run : Sim.EndToEnd.OptimizerResult input plan output)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldRemove.foldedCode = some point →
       checked.foldRemove.closed.inside point) :
@@ -106,7 +109,7 @@ theorem verified_optimizer_export {World : Type} {runtime : Runtime World}
       Sim.EndToEnd.VerifiedOptimizerRun runtime input plan output source target
         (State.initial entry process call.args) (State.initial finalEntry process call.args) := by
   obtain ⟨finalEntry, finalExport, refinement⟩ :=
-    checked.refines_export runtimeLinked call process valid opened inside
+    checked.refines_export runtimeLinked atoms call process valid opened inside
   exact ⟨finalEntry, finalExport, ⟨run,
     ⟨external, external, source, State.initial entry process call.args,
       checked.foldRemove.sourceLowered, checked.targetLowered, Pipeline.refines_refl _ _ _, refinement⟩⟩⟩

@@ -24,6 +24,8 @@ lowered FullSsa, V2) and the composition lemma (V5) share:
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open BeamcCore.Opt BeamcCore.Mach
 open BeamcProofs.Spec FullMachine
@@ -50,9 +52,9 @@ def archOf : Target → Arch
 
 /-- The native ISA of a target on the loaded object: the object's text under its own
 relocations, with the reduction-check backend of that text. -/
-def IsaOf (target : Target) (obj : Image) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) : Prop :=
+def IsaOf (target : Target) (obj : Image) (dataAddr : String → Option (BitVec 64)) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) : Prop :=
   match target with
-  | .LinuxX86_64 => isa = x86LTSR obj.text obj.relocs ∧ HEq reds (x86RedsBackend obj.text)
+  | .LinuxX86_64 => isa = x86LTSR obj.text obj.relocs dataAddr ∧ HEq reds (x86RedsBackend obj.text)
   | .LinuxAArch64 | .MacOSAArch64 =>
     isa = a64LTSR obj.text obj.relocs ∧ HEq reds (a64RedsBackend obj.text)
 
@@ -121,6 +123,25 @@ def targetConsts : Target → MachConsts → Prop
   | .LinuxAArch64, c | .MacOSAArch64, c => c.div = some ⟨17, 15, false⟩ ∧ c.fneg = some ⟨none⟩ ∧
       c.logicFlags = false ∧ c.shiftFlags = false
 
+/-- **The selected program's dense jump tables** (MACHEV-JUMP-TABLE): function `g`'s `Dense`
+`JumpTable` with dispatch label `d` (`mach.rs` `SwitchTableKind::Dense`), its target labels. -/
+def machDenseTables (fns : List mach.PhysMachFunction) (g : Nat) (d : Std.U32) :
+    Option (List Std.U32) :=
+  (fns[g]?).bind fun mf =>
+    (mf.jump_tables.val.find? fun jt =>
+      jt.dispatch == d && match jt.kind with | .Dense => true | _ => false).map (·.targets.val)
+
+/-- A program whose functions have no jump tables has no dense table. -/
+theorem machDenseTables_none {fns : List mach.PhysMachFunction}
+    (h : ∀ g (hg : g < fns.length), fns[g].jump_tables.val = []) (g : Nat) (d : Std.U32) :
+    machDenseTables fns g d = none := by
+  unfold machDenseTables
+  cases e : fns[g]? with
+  | none => rfl
+  | some mf =>
+    obtain ⟨hg, rfl⟩ := List.getElem?_eq_some_iff.mp e
+    simp [h g hg]
+
 /-- **The instance of a certified run.** -/
 structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvInst) : Prop where
   arch : i.arch = archOf target
@@ -135,7 +156,10 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
     i.prog.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
   modAtom : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
+  atomCount : i.prog.atomCount = st.mach.atom_table.val.length
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
+  /-- The dense jump tables are the selected program's (MACHEV-JUMP-TABLE). -/
+  denseTables : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
   -- No layout property of the return points: `MachEv` returns through its `frames` (function,

@@ -32,6 +32,8 @@ and THUNK-RETURN are the statement's own (program-independent) premises.
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Mach BeamcCore.Verify
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
@@ -44,7 +46,7 @@ structural facts (`SelFactsX86`) and the boot guard (`AheadX86`): the certified 
 its strict check (`nativeMachEv_x86`), the CUT build from its structural check and Route B
 (`CUT-NATIVE` / `CUT-AHEAD`). -/
 theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     {mode : Std.U64} (hc : certified mode = true)
@@ -62,13 +64,15 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
       literals obj.text.length bootRet.toNat)
     (loads : model.link.names = obj.atoms)
     (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj)) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
+  have noLit := BeamcProofs.Top.NoLiteralLeaCut.noLiteralLea_of_compileSpec cs hc
   have paramsFit := sf.nparams
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := sf.csrRows
   rw [hc] at hfin
@@ -76,9 +80,9 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
   obtain ⟨dep, D⟩ := sf.depth
-    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) rfl
   have P := sf.pinned
-    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) rfl
   have etext : (Image.ofProgram final).text = out.text.val := by
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
   have erelocs : (Image.ofProgram final).relocs = out.relocs.val := by
@@ -117,26 +121,26 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     subst hcfv
     exact (hO fi hfi f b fx hx hf hb).2 x h1 h2 j hj
   have hME := MovesEncX86.movesEnc_of_certified
-    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) ht hv rfl
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) ht hv rfl
     (fun g k => instX86_opAddr_enc g k) sf.hmask
     sf.hfr
   have hPl := PlainX86.plain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
-    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr) ht hv
     sf.hmask sf.hfr hdj.2
   have hSP := SitePlainX86.sitePlain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
-    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr) ht hv
     sf.hmask sf.hfr hdj.2
     (CallFieldX86.callField_of_certified ht hv rfl (fun g k => instX86_opAddr_enc g k))
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
-    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr) ht hv
     sf.hreg sf.hfreg
     sf.hpreg sf.hmask
     sf.hfr
   have hrA := RedsAtInstX86.redsAt_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
-    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr) ht hv
     sf.hreg hdj.1 hdj.2
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
-    (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
+    (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
     sf.hreg sf.hfreg sf.hpreg
     sf.hmask sf.hfr
@@ -154,17 +158,25 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     intro s hs
     refine (codeQuietX86_of marks.quiet) s ?_
     rw [hpad, List.length_append, etext]; omega
-  have hLea := LeaSymInstX86.leaSym_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
+  have hLea := LeaSymInstX86.leaSym_instX86 (dataAddr := model.link.dataAddr) (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) (abi := model.abi) (runtime := model.runtime)
     (redsB := x86RedsBackend out.text.val) ht hv
     sf.hreg sf.hfreg
     sf.hpreg sf.hmask
     sf.hfr sf.hleaSym
-    (BeamcProofs.Top.NoLiteralLeaCut.noLiteralLea_of_compileSpec cs hc) quietI (fun _ => rfl) P D
+    (fun g f hf k d n hk => absurd hk (noLit g f hf k d n))
+    quietI (fun _ => rfl) P D
     (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
+    (fun f k d n hop => by
+      -- E1 still refuses a literal's `LeaSym` (reason 69), so the literal zone is never needed
+      obtain ⟨hlt, hopF⟩ := OpFactsX86Cert.opAt_mach (mp := st.mach) rfl hop
+      have hf : st.mach.functions.val[f]? = some st.mach.functions.val[f] :=
+        List.getElem?_eq_getElem hlt
+      rw [VerifyLocalX86.fnOps_of hf] at hopF
+      exact absurd hopF (noLit _ _ hf _ _ _))
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
       bootRet.toNat (fun f => (fnMask st.mach f).val) reservedThunk
       OpFactsX86Cert.x86CalleeSym (X86EnvOk st.mach out w)
       (x86SymLitName st.mach) (x86XSymAddr out) := by
@@ -173,7 +185,7 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
-    (sf.frameFits (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
+    (sf.frameFits (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
       (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo)
     (ahead _ _ _ _ _ _ hv agrees hatoms)
@@ -182,7 +194,7 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
 the boot guard come from the run's strict check (`selFactsX86_of_compileSpec`,
 `aheadX86_of_compileSpec`). -/
 theorem nativeMachEv_x86 {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
@@ -194,20 +206,21 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
       literals obj.text.length bootRet.toNat)
     (loads : model.link.names = obj.atoms)
     (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj)) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, hx, hfin⟩ := run
   exact nativeMachEv_x86_sel certified_certifiedMode ⟨eR, extra, e1, cs, hx, hfin⟩
     (selFactsX86_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode)
-    (aheadX86_of_compileSpec cs loads bifTable) agrees boots marks loads bifTable thunks
+    (aheadX86_of_compileSpec cs loads bifTable interned) agrees boots marks loads bifTable interned thunks
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
-    ∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
@@ -222,15 +235,16 @@ theorem stmt_nativeMachEv_x86 :
     -- with the compiler's BIF-first reading on them (`R-RT-BIFTABLE`, `LoadsImage.bifTable`)
     model.link.names = obj.atoms →
     Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names →
+    model.InternedAtomsAgree →
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
-    loads bifTable thunks
-  exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks
+    loads bifTable interned thunks
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks
 
 /-- **`Stmt.nativeMachEv`** (x86-64). -/
 theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86

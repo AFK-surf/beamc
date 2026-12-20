@@ -40,7 +40,7 @@ open BeamcProofs.Top
 /-- **The x86-64 native hop from a CUT run** (`CUT-NATIVE`), given the selected program's structural
 facts and the boot guard (named premises, see the module doc). -/
 theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
@@ -54,12 +54,13 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
       literals obj.text.length bootRet.toNat)
     (loads : model.link.names = obj.atoms)
     (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
-      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj)) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals :=
-  nativeMachEv_x86_sel certified_cutMode run sf ahead agrees boots marks loads bifTable thunks
+  nativeMachEv_x86_sel certified_cutMode run sf ahead agrees boots marks loads bifTable interned thunks
 
 end BeamcProofs.Top.General

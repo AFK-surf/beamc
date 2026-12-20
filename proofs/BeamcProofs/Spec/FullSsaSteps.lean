@@ -321,7 +321,7 @@ theorem enterCall_next_nil {s after : State World} {point : Point} {args : List 
     enterCall s point args mode = .next [] after := by
   cases mode <;> simp_all [enterCall]
 
-/-- A successful invocation of an export or builtin from `before` (`invokeExport`): it enters the
+/-- A successful invocation of an export or builtin from `before` (`invokeResolved`): it enters the
 function, writes a builtin's result into the caller, returns it through a builtin tail call, or
 raises from `before`'s frame and stack (an undefined function, a builtin that raised). -/
 inductive Invocation (runtime : Runtime World) (exports : Exports) (before : State World)
@@ -347,11 +347,11 @@ inductive Invocation (runtime : Runtime World) (exports : Exports) (before : Sta
       RaisedFrom before.frame before.stack after →
       Invocation runtime exports before m n args mode after
 
-theorem invokeExport_next {runtime : Runtime World} {exports : Exports} {before after : State World}
+theorem invokeResolved_next {runtime : Runtime World} {exports : Exports} {before after : State World}
     {m n : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
-    (taken : invokeExport runtime exports before m n args mode = .next trace after) :
+    (taken : invokeResolved runtime exports before m n args mode = .next trace after) :
     Invocation runtime exports before m n args mode after := by
-  unfold invokeExport at taken
+  unfold invokeResolved at taken
   cases resolved : exports m n args.length <;> rw [resolved] at taken
   case function pc => exact .enter resolved taken
   case undefined => exact .raised (RaisedFrom.of_raise rfl rfl taken)
@@ -379,16 +379,65 @@ theorem invokeExport_next {runtime : Runtime World} {exports : Exports} {before 
             exact .write resolved called (.inr rfl)
           · simp [returnCall] at inner
 
+/-- A successful `M:F(Args)` call from `before` (`invokeExport`): not `erlang:apply/2,3`, the
+export-table invocation from `before`; an `apply` that unwraps to `M':F'(Args')`, that
+invocation from the state charged for the unwrapped levels; an `apply` of a local fun, its entry
+from that state; or it raised from `before`'s frame and stack. -/
+inductive ExtInvocation (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (before : State World) (m n : Nat) (args : List FullVal) (mode : CallMode) :
+    State World → Prop where
+  | resolved {after : State World} :
+      runtime.isApply m n args.length = false →
+      Invocation runtime exports before m n args mode after →
+      ExtInvocation runtime exports funs before m n args mode after
+  | unwrapped {m' n' : Nat} {args' : List FullVal} {evs : Trace} {cost : Nat} {after : State World} :
+      runtime.isApply m n args.length = true →
+      unwrapApply runtime m n args = .call m' n' args' evs cost →
+      Invocation runtime exports (before.charge runtime cost).2 m' n' args' mode after →
+      ExtInvocation runtime exports funs before m n args mode after
+  | localFun {funVal : FullVal} {m' index arity : Nat} {captures args' : List FullVal} {evs : Trace}
+      {cost : Nat} {trace : Trace} {after : State World} :
+      runtime.isApply m n args.length = true →
+      unwrapApply runtime m n args = .localFun funVal m' index arity captures args' evs cost →
+      enterLocalFun runtime funs (before.charge runtime cost).2 funVal m' index arity captures args' mode =
+        .next trace after →
+      ExtInvocation runtime exports funs before m n args mode after
+  | raised {after : State World} :
+      RaisedFrom before.frame before.stack after →
+      ExtInvocation runtime exports funs before m n args mode after
+
+theorem invokeExport_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World} {m n : Nat} {args : List FullVal} {mode : CallMode}
+    {trace : Trace} (taken : invokeExport runtime exports funs before m n args mode = .next trace after) :
+    ExtInvocation runtime exports funs before m n args mode after := by
+  unfold invokeExport at taken
+  split at taken
+  · rename_i isApp
+    split at taken
+    · rename_i unw
+      obtain ⟨_, taken⟩ := prepend_next taken
+      obtain ⟨_, taken⟩ := prepend_next taken
+      exact .unwrapped isApp unw (invokeResolved_next taken)
+    · rename_i unw
+      obtain ⟨_, taken⟩ := prepend_next taken
+      obtain ⟨_, taken⟩ := prepend_next taken
+      exact .localFun isApp unw taken
+    · obtain ⟨_, taken⟩ := prepend_next taken
+      obtain ⟨_, taken⟩ := prepend_next taken
+      exact .raised (RaisedFrom.of_raise (charge_state _ runtime _).1 (charge_state _ runtime _).2 taken)
+  · rename_i notApp
+    exact .resolved (by simpa using notApp) (invokeResolved_next taken)
+
 /-- The charged state of a call has the frame and stack of the caller. -/
 theorem charged_frame (runtime : Runtime World) (s : State World) :
     (s.charge runtime 1).2.frame = s.frame ∧ (s.charge runtime 1).2.stack = s.stack :=
   charge_state s runtime 1
 
 /-- An import call runs the invocation from the charged state. -/
-theorem callExt_next {runtime : Runtime World} {exports : Exports} {before after : State World}
-    {m n : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
-    (taken : callExt runtime exports before m n args mode = .next trace after) :
-    Invocation runtime exports (before.charge runtime 1).2 m n args mode after := by
+theorem callExt_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World} {m n : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
+    (taken : callExt runtime exports funs before m n args mode = .next trace after) :
+    ExtInvocation runtime exports funs (before.charge runtime 1).2 m n args mode after := by
   unfold callExt at taken
   split at taken
   rename_i tr next heq
@@ -413,7 +462,7 @@ inductive ClosureInvocation (runtime : Runtime World) (exports : Exports) (funs 
       ClosureInvocation runtime exports funs charged closure args mode after
   | exported {m n : Nat} {captures : List FullVal} {after : State World} :
       closure = .fn (.exported m n args.length) captures →
-      Invocation runtime exports charged m n args mode after →
+      ExtInvocation runtime exports funs charged m n args mode after →
       ClosureInvocation runtime exports funs charged closure args mode after
   | raised {after : State World} :
       RaisedFrom charged.frame charged.stack after →
@@ -442,32 +491,34 @@ theorem callFun_next {runtime : Runtime World} {exports : Exports} {funs : FunEn
           split at taken
           · rename_i signature
             exact .localFunction rfl (by omega) found signature taken
-          · cases taken
-        · cases taken
+          · exact .raised (RaisedFrom.of_raise rfl rfl taken)
+        · exact .raised (RaisedFrom.of_raise rfl rfl taken)
     · -- an exported closure
       split at taken
       · rename_i matched
         exact .exported (by subst matched; rfl) (invokeExport_next taken)
       · exact .raised (RaisedFrom.of_raise rfl rfl taken)
-    · cases taken
+    · exact .raised (RaisedFrom.of_raise rfl rfl taken)
   · exact .raised (RaisedFrom.of_raise rfl rfl taken)
 
 /-- A successful apply from `before` (from the charged state `charged`): atoms invoke the export,
 anything else raises `badarg`. -/
-inductive ApplyInvocation (runtime : Runtime World) (exports : Exports) (charged : State World)
-    (modValue funValue : FullVal) (args : List FullVal) (mode : CallMode) : State World → Prop where
+inductive ApplyInvocation (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (charged : State World) (modValue funValue : FullVal) (args : List FullVal) (mode : CallMode) :
+    State World → Prop where
   | invoke {m n : Nat} {after : State World} :
       modValue = .atom m → funValue = .atom n →
-      Invocation runtime exports charged m n args mode after →
-      ApplyInvocation runtime exports charged modValue funValue args mode after
+      ExtInvocation runtime exports funs charged m n args mode after →
+      ApplyInvocation runtime exports funs charged modValue funValue args mode after
   | raised {after : State World} :
       RaisedFrom charged.frame charged.stack after →
-      ApplyInvocation runtime exports charged modValue funValue args mode after
+      ApplyInvocation runtime exports funs charged modValue funValue args mode after
 
-theorem apply_next {runtime : Runtime World} {exports : Exports} {before after : State World}
-    {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode} {trace : Trace}
-    (taken : FullMachine.apply runtime exports before modValue funValue args mode = .next trace after) :
-    ApplyInvocation runtime exports (before.charge runtime 1).2 modValue funValue args mode after := by
+theorem apply_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World} {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode}
+    {trace : Trace}
+    (taken : FullMachine.apply runtime exports funs before modValue funValue args mode = .next trace after) :
+    ApplyInvocation runtime exports funs (before.charge runtime 1).2 modValue funValue args mode after := by
   unfold FullMachine.apply at taken
   split at taken
   rename_i tr next heq
@@ -524,7 +575,7 @@ inductive ExtTransition (runtime : Runtime World) (program : Program)
       (program.blocks before.currentModule)[before.frame.point.pc]? =
         some (.control (.callImport m n args mode)) →
       args.mapM (Operand.read before.frame.regs) = some values →
-      Invocation runtime program.exports (before.charge runtime 1).2 m n values mode after →
+      ExtInvocation runtime program.exports program.funs (before.charge runtime 1).2 m n values mode after →
       ExtTransition runtime program before after
   /-- A closure call. -/
   | closureCall {closure : Operand} {args : List Operand} {mode : CallMode} {handle : FullVal}
@@ -544,7 +595,7 @@ inductive ExtTransition (runtime : Runtime World) (program : Program)
       m.read before.frame.regs = some modValue →
       n.read before.frame.regs = some funValue →
       args.mapM (Operand.read before.frame.regs) = some values →
-      ApplyInvocation runtime program.exports (before.charge runtime 1).2 modValue funValue values mode
+      ApplyInvocation runtime program.exports program.funs (before.charge runtime 1).2 modValue funValue values mode
         after →
       ExtTransition runtime program before after
   /-- A return of the read values. -/
@@ -575,7 +626,7 @@ inductive ExtTransition (runtime : Runtime World) (program : Program)
         some (.ext (.nifStart modOp funOp arityOp args writes boxed)) →
       (before.stack = after.stack ∧ before.currentModule = after.currentModule) ∨
         (before.frame.handlers = [] ∧ ∃ modAtom funAtom values,
-          ApplyInvocation runtime nifExports (before.charge runtime 1).2 (.atom modAtom) (.atom funAtom)
+          ApplyInvocation runtime nifExports nifFuns (before.charge runtime 1).2 (.atom modAtom) (.atom funAtom)
             values .tail after) →
       ExtTransition runtime program before after
 
@@ -722,10 +773,10 @@ theorem noBlock_returnValues (s : State World) (values : List FullVal) :
   unfold returnValues
   split <;> split <;> trivial
 
-theorem noBlock_invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
-    (m n : Nat) (args : List FullVal) (mode : CallMode) :
-    NoBlock (invokeExport runtime exports s m n args mode) := by
-  unfold invokeExport
+theorem noBlock_invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m n : Nat) (args : List FullVal) (mode : CallMode) :
+    NoBlock (invokeExport runtime exports funs s m n args mode) := by
+  unfold invokeExport invokeResolved enterLocalFun
   repeat' first
     | trivial
     | exact noBlock_raise _ _
@@ -751,7 +802,7 @@ theorem noBlock_execTerm (runtime : Runtime World) (p : Program) (s : State Worl
       | exact noBlock_raise _ _
       | exact noBlock_jump _ _ _
       | exact noBlock_returnValues _ _
-      | exact noBlock_invokeExport _ _ _ _ _ _ _
+      | exact noBlock_invokeExport _ _ _ _ _ _ _ _
       | apply NoBlock.prepend
       | unfold execEdge
       | unfold callLocal callExt

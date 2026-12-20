@@ -290,6 +290,36 @@ def abi_names.is_closed_world_override
               else ok false
             else ok false
 
+/-- [beamc_core::abi_names::is_override_shadowed]:
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+def abi_names.is_override_shadowed
+  (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "erlang")
+  if b
+  then
+    let b1 ← abi_names.is_closed_world_override module function arity
+    if b1
+    then
+      let b2 ←
+        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "garbage_collect")
+      if b2
+      then
+        match arity with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | _ => ok false
+      else
+        let b3 ←
+          Str.Insts.CoreCmpPartialEqStr.eq function (toStr "hibernate")
+        if b3
+        then match arity with
+             | 0#uscalar => ok true
+             | _ => ok false
+        else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::beam::opcodes::OP_RETURN]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -3520,6 +3550,16 @@ def ssa.bifs.resolves_to_bif
   then ok true
   else ssa.bifs.is_direct_fast_bif m f a
 
+/-- [beamc_core::ssa::bifs::export_shadowed]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
+def ssa.bifs.export_shadowed
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← abi_names.is_override_shadowed m f a
+  if b
+  then ok true
+  else ssa.bifs.resolves_to_bif m f a
+
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
     Visibility: public -/
@@ -6658,18 +6698,72 @@ def ssa.lift.FnLift.atom_name
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_default_size_flag]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bs_default_size_flag
-  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg) :
-  Result Std.U32
+  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
+  (default : Option Str) (idx : Std.Usize) :
+  Result (core.result.Result Std.U32 CompileError)
   := do
-  let «name» ← ssa.lift.FnLift.atom_name self input a
-  let b ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "all")
+  let b ←
+    match a with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
   if b
-  then ok ssa.BS_FLAG_DEFAULT_SIZE
-  else
-    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "undefined")
-    if b1
-    then ok ssa.BS_FLAG_DEFAULT_SIZE
-    else ok 0#u32
+  then
+    let «name» ← ssa.lift.FnLift.atom_name self input a
+    match default with
+    | none =>
+      let b1 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "all")
+      if b1
+      then
+        let ce ←
+          ssa.lift.FnLift.err self input (toStr
+            "literal default size not accepted for this segment") idx
+        ok (core.result.Result.Err ce)
+      else
+        let b2 ←
+          Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "undefined")
+        if b2
+        then
+          let ce ←
+            ssa.lift.FnLift.err self input (toStr
+              "literal default size not accepted for this segment") idx
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok 0#u32)
+    | some d =>
+      let b1 ← Str.Insts.CoreCmpPartialEqStr.eq «name» d
+      if b1
+      then ok (core.result.Result.Ok ssa.BS_FLAG_DEFAULT_SIZE)
+      else
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "all")
+        if b2
+        then
+          let ce ←
+            ssa.lift.FnLift.err self input (toStr
+              "literal default size not accepted for this segment") idx
+          ok (core.result.Result.Err ce)
+        else
+          let b3 ←
+            Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "undefined")
+          if b3
+          then
+            let ce ←
+              ssa.lift.FnLift.err self input (toStr
+                "literal default size not accepted for this segment") idx
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok 0#u32)
+  else ok (core.result.Result.Ok 0#u32)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_segment]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
@@ -6716,62 +6810,114 @@ def ssa.lift.FnLift.lift_bs_segment
                 ssa.BsKind.PrivateAppend
             if b3
             then
-              let i2 ← k + 5#usize
-              let ba3 ← Slice.index_usize l i2
-              let i3 ← ssa.lift.FnLift.bs_default_size_flag self input ba3
-              let flags ← lift (val1 ||| i3)
               let b4 ←
                 ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Integer
-                  ssa.BsKind.String
+                  ssa.BsKind.Binary
               if b4
               then
-                let i4 ← k + 4#usize
-                let ba4 ← Slice.index_usize l i4
-                let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                let i2 ← k + 5#usize
+                let ba3 ← Slice.index_usize l i2
+                let r2 ←
+                  ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                    (toStr "all")) idx
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let off ← lift (UScalar.cast .Usize val2)
-                  let ba5 ← Slice.index_usize l i2
-                  let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                  match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let len ← lift (UScalar.cast .Usize val3)
-                    let i5 := alloc.vec.Vec.len input.m.strings
-                    if off > i5
-                    then
-                      let ce ←
-                        ssa.lift.FnLift.err self input (toStr
-                          "bs_create_bin string outside the string table") idx
-                      ok (core.result.Result.Err ce, self, args)
-                    else
-                      let i6 := alloc.vec.Vec.len input.m.strings
-                      let i7 ← i6 - off
-                      if len > i7
-                      then
-                        let ce ←
-                          ssa.lift.FnLift.err self input (toStr
-                            "bs_create_bin string outside the string table")
-                            idx
-                        ok (core.result.Result.Err ce, self, args)
-                      else
-                        let i8 ← off + len
-                        let s ←
-                          alloc.vec.Vec.index
-                            (core.slice.index.SliceIndexRangeUsizeSlice Std.U8)
-                            input.m.strings { start := off, «end» := i8 }
-                        let bytes ←
-                          alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                  let flags ← lift (val1 ||| val2)
+                  let b5 ←
+                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                      ssa.BsKind.Integer ssa.BsKind.String
+                  if b5
+                  then
+                    let i3 ← k + 4#usize
+                    let ba4 ← Slice.index_usize l i3
+                    let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                    match cf3 with
+                    | core.ops.control_flow.ControlFlow.Continue val3 =>
+                      let off ← lift (UScalar.cast .Usize val3)
+                      let ba5 ← Slice.index_usize l i2
+                      let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                      let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                      match cf4 with
+                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                        let len ← lift (UScalar.cast .Usize val4)
+                        let i4 := alloc.vec.Vec.len input.m.strings
+                        if off > i4
+                        then
+                          let ce ←
+                            ssa.lift.FnLift.err self input (toStr
+                              "bs_create_bin string outside the string table")
+                              idx
+                          ok (core.result.Result.Err ce, self, args)
+                        else
+                          let i5 := alloc.vec.Vec.len input.m.strings
+                          let i6 ← i5 - off
+                          if len > i6
+                          then
+                            let ce ←
+                              ssa.lift.FnLift.err self input (toStr
+                                "bs_create_bin string outside the string table")
+                                idx
+                            ok (core.result.Result.Err ce, self, args)
+                          else
+                            let i7 ← off + len
+                            let s ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                Std.U8) input.m.strings
+                                { start := off, «end» := i7 }
+                            let bytes ←
+                              alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                            ok (core.result.Result.Ok
+                              { kind := ssa.BsKind.Integer, unit, flags, bytes
+                              }, self, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r5 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r5, self, args)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r4 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          ssa.BsSegment (core.convert.FromSame CompileError)
+                          residual
+                      ok (r4, self, args)
+                  else
+                    let i3 ← k + 4#usize
+                    let ba4 ← Slice.index_usize l i3
+                    let (r3, self1) ← ssa.lift.FnLift.read self input ba4 idx
+                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                    match cf3 with
+                    | core.ops.control_flow.ControlFlow.Continue val3 =>
+                      let args1 ← alloc.vec.Vec.push args val3
+                      let ba5 ← Slice.index_usize l i2
+                      let (r4, self2) ←
+                        ssa.lift.FnLift.read self1 input ba5 idx
+                      let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                      match cf4 with
+                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                        let args2 ← alloc.vec.Vec.push args1 val4
                         ok (core.result.Result.Ok
-                          { kind := ssa.BsKind.Integer, unit, flags, bytes },
-                          self, args)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r4 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        ssa.BsSegment (core.convert.FromSame CompileError)
-                        residual
-                    ok (r4, self, args)
+                          {
+                            kind := ssa.BsKind.Integer,
+                            unit,
+                            flags,
+                            bytes := (alloc.vec.Vec.new Std.U8)
+                          }, self2, args2)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r5 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r5, self2, args1)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r4 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          ssa.BsSegment (core.convert.FromSame CompileError)
+                          residual
+                      ok (r4, self1, args)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -6779,38 +6925,504 @@ def ssa.lift.FnLift.lift_bs_segment
                       residual
                   ok (r3, self, args)
               else
-                let i4 ← k + 4#usize
-                let ba4 ← Slice.index_usize l i4
-                let (r2, self1) ← ssa.lift.FnLift.read self input ba4 idx
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let args1 ← alloc.vec.Vec.push args val2
-                  let ba5 ← Slice.index_usize l i2
-                  let (r3, self2) ← ssa.lift.FnLift.read self1 input ba5 idx
-                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                  match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let args2 ← alloc.vec.Vec.push args1 val3
-                    ok (core.result.Result.Ok
-                      {
-                        kind := ssa.BsKind.Integer,
-                        unit,
-                        flags,
-                        bytes := (alloc.vec.Vec.new Std.U8)
-                      }, self2, args2)
+                let b5 ←
+                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Integer
+                    ssa.BsKind.Utf8
+                if b5
+                then
+                  let i2 ← k + 5#usize
+                  let ba3 ← Slice.index_usize l i2
+                  let r2 ←
+                    ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                      (toStr "undefined")) idx
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
+                    let flags ← lift (val1 ||| val2)
+                    let b6 ←
+                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                        ssa.BsKind.Integer ssa.BsKind.String
+                    if b6
+                    then
+                      let i3 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i3
+                      let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                      match cf3 with
+                      | core.ops.control_flow.ControlFlow.Continue val3 =>
+                        let off ← lift (UScalar.cast .Usize val3)
+                        let ba5 ← Slice.index_usize l i2
+                        let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                        let cf4 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r4
+                        match cf4 with
+                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                          let len ← lift (UScalar.cast .Usize val4)
+                          let i4 := alloc.vec.Vec.len input.m.strings
+                          if off > i4
+                          then
+                            let ce ←
+                              ssa.lift.FnLift.err self input (toStr
+                                "bs_create_bin string outside the string table")
+                                idx
+                            ok (core.result.Result.Err ce, self, args)
+                          else
+                            let i5 := alloc.vec.Vec.len input.m.strings
+                            let i6 ← i5 - off
+                            if len > i6
+                            then
+                              let ce ←
+                                ssa.lift.FnLift.err self input (toStr
+                                  "bs_create_bin string outside the string table")
+                                  idx
+                              ok (core.result.Result.Err ce, self, args)
+                            else
+                              let i7 ← off + len
+                              let s ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                  Std.U8) input.m.strings
+                                  { start := off, «end» := i7 }
+                              let bytes ←
+                                alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                              ok (core.result.Result.Ok
+                                {
+                                  kind := ssa.BsKind.Integer,
+                                  unit,
+                                  flags,
+                                  bytes
+                                }, self, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r5 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r5, self, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r4 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r4, self, args)
+                    else
+                      let i3 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i3
+                      let (r3, self1) ←
+                        ssa.lift.FnLift.read self input ba4 idx
+                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                      match cf3 with
+                      | core.ops.control_flow.ControlFlow.Continue val3 =>
+                        let args1 ← alloc.vec.Vec.push args val3
+                        let ba5 ← Slice.index_usize l i2
+                        let (r4, self2) ←
+                          ssa.lift.FnLift.read self1 input ba5 idx
+                        let cf4 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r4
+                        match cf4 with
+                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                          let args2 ← alloc.vec.Vec.push args1 val4
+                          ok (core.result.Result.Ok
+                            {
+                              kind := ssa.BsKind.Integer,
+                              unit,
+                              flags,
+                              bytes := (alloc.vec.Vec.new Std.U8)
+                            }, self2, args2)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r5 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r5, self2, args1)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r4 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r4, self1, args)
                   | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r4 ←
+                    let r3 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         ssa.BsSegment (core.convert.FromSame CompileError)
                         residual
-                    ok (r4, self2, args1)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r3 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      ssa.BsSegment (core.convert.FromSame CompileError)
-                      residual
-                  ok (r3, self1, args)
+                    ok (r3, self, args)
+                else
+                  let b6 ←
+                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                      ssa.BsKind.Integer ssa.BsKind.Utf16
+                  if b6
+                  then
+                    let i2 ← k + 5#usize
+                    let ba3 ← Slice.index_usize l i2
+                    let r2 ←
+                      ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                        (toStr "undefined")) idx
+                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                    match cf2 with
+                    | core.ops.control_flow.ControlFlow.Continue val2 =>
+                      let flags ← lift (val1 ||| val2)
+                      let b7 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.Integer ssa.BsKind.String
+                      if b7
+                      then
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let off ← lift (UScalar.cast .Usize val3)
+                          let ba5 ← Slice.index_usize l i2
+                          let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let len ← lift (UScalar.cast .Usize val4)
+                            let i4 := alloc.vec.Vec.len input.m.strings
+                            if off > i4
+                            then
+                              let ce ←
+                                ssa.lift.FnLift.err self input (toStr
+                                  "bs_create_bin string outside the string table")
+                                  idx
+                              ok (core.result.Result.Err ce, self, args)
+                            else
+                              let i5 := alloc.vec.Vec.len input.m.strings
+                              let i6 ← i5 - off
+                              if len > i6
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i7 ← off + len
+                                let s ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                    Std.U8) input.m.strings
+                                    { start := off, «end» := i7 }
+                                let bytes ←
+                                  alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Integer,
+                                    unit,
+                                    flags,
+                                    bytes
+                                  }, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self, args)
+                      else
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let (r3, self1) ←
+                          ssa.lift.FnLift.read self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let args1 ← alloc.vec.Vec.push args val3
+                          let ba5 ← Slice.index_usize l i2
+                          let (r4, self2) ←
+                            ssa.lift.FnLift.read self1 input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let args2 ← alloc.vec.Vec.push args1 val4
+                            ok (core.result.Result.Ok
+                              {
+                                kind := ssa.BsKind.Integer,
+                                unit,
+                                flags,
+                                bytes := (alloc.vec.Vec.new Std.U8)
+                              }, self2, args2)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self2, args1)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self1, args)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r3 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          ssa.BsSegment (core.convert.FromSame CompileError)
+                          residual
+                      ok (r3, self, args)
+                  else
+                    let b7 ←
+                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                        ssa.BsKind.Integer ssa.BsKind.Utf32
+                    if b7
+                    then
+                      let i2 ← k + 5#usize
+                      let ba3 ← Slice.index_usize l i2
+                      let r2 ←
+                        ssa.lift.FnLift.bs_default_size_flag self input ba3
+                          (some (toStr "undefined")) idx
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let flags ← lift (val1 ||| val2)
+                        let b8 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Integer ssa.BsKind.String
+                        if b8
+                        then
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let off ← lift (UScalar.cast .Usize val3)
+                            let ba5 ← Slice.index_usize l i2
+                            let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let len ← lift (UScalar.cast .Usize val4)
+                              let i4 := alloc.vec.Vec.len input.m.strings
+                              if off > i4
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i5 := alloc.vec.Vec.len input.m.strings
+                                let i6 ← i5 - off
+                                if len > i6
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i7 ← off + len
+                                  let s ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                      Std.U8) input.m.strings
+                                      { start := off, «end» := i7 }
+                                  let bytes ←
+                                    alloc.slice.Slice.to_vec core.clone.CloneU8
+                                      s
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Integer,
+                                      unit,
+                                      flags,
+                                      bytes
+                                    }, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self, args)
+                        else
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let (r3, self1) ←
+                            ssa.lift.FnLift.read self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let args1 ← alloc.vec.Vec.push args val3
+                            let ba5 ← Slice.index_usize l i2
+                            let (r4, self2) ←
+                              ssa.lift.FnLift.read self1 input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let args2 ← alloc.vec.Vec.push args1 val4
+                              ok (core.result.Result.Ok
+                                {
+                                  kind := ssa.BsKind.Integer,
+                                  unit,
+                                  flags,
+                                  bytes := (alloc.vec.Vec.new Std.U8)
+                                }, self2, args2)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self2, args1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self1, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r3, self, args)
+                    else
+                      let i2 ← k + 5#usize
+                      let ba3 ← Slice.index_usize l i2
+                      let r2 ←
+                        ssa.lift.FnLift.bs_default_size_flag self input ba3
+                          none idx
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let flags ← lift (val1 ||| val2)
+                        let b8 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Integer ssa.BsKind.String
+                        if b8
+                        then
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let off ← lift (UScalar.cast .Usize val3)
+                            let ba5 ← Slice.index_usize l i2
+                            let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let len ← lift (UScalar.cast .Usize val4)
+                              let i4 := alloc.vec.Vec.len input.m.strings
+                              if off > i4
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i5 := alloc.vec.Vec.len input.m.strings
+                                let i6 ← i5 - off
+                                if len > i6
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i7 ← off + len
+                                  let s ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                      Std.U8) input.m.strings
+                                      { start := off, «end» := i7 }
+                                  let bytes ←
+                                    alloc.slice.Slice.to_vec core.clone.CloneU8
+                                      s
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Integer,
+                                      unit,
+                                      flags,
+                                      bytes
+                                    }, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self, args)
+                        else
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let (r3, self1) ←
+                            ssa.lift.FnLift.read self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let args1 ← alloc.vec.Vec.push args val3
+                            let ba5 ← Slice.index_usize l i2
+                            let (r4, self2) ←
+                              ssa.lift.FnLift.read self1 input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let args2 ← alloc.vec.Vec.push args1 val4
+                              ok (core.result.Result.Ok
+                                {
+                                  kind := ssa.BsKind.Integer,
+                                  unit,
+                                  flags,
+                                  bytes := (alloc.vec.Vec.new Std.U8)
+                                }, self2, args2)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self2, args1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self1, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r3, self, args)
             else
               let b4 ←
                 ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Integer
@@ -7137,64 +7749,117 @@ def ssa.lift.FnLift.lift_bs_segment
                   ssa.BsKind.PrivateAppend
               if b4
               then
-                let i2 ← k + 5#usize
-                let ba3 ← Slice.index_usize l i2
-                let i3 ← ssa.lift.FnLift.bs_default_size_flag self input ba3
-                let flags ← lift (val1 ||| i3)
                 let b5 ←
                   ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Binary
-                    ssa.BsKind.String
+                    ssa.BsKind.Binary
                 if b5
                 then
-                  let i4 ← k + 4#usize
-                  let ba4 ← Slice.index_usize l i4
-                  let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                  let i2 ← k + 5#usize
+                  let ba3 ← Slice.index_usize l i2
+                  let r2 ←
+                    ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                      (toStr "all")) idx
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let off ← lift (UScalar.cast .Usize val2)
-                    let ba5 ← Slice.index_usize l i2
-                    let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                    match cf3 with
-                    | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let len ← lift (UScalar.cast .Usize val3)
-                      let i5 := alloc.vec.Vec.len input.m.strings
-                      if off > i5
-                      then
-                        let ce ←
-                          ssa.lift.FnLift.err self input (toStr
-                            "bs_create_bin string outside the string table")
-                            idx
-                        ok (core.result.Result.Err ce, self, args)
-                      else
-                        let i6 := alloc.vec.Vec.len input.m.strings
-                        let i7 ← i6 - off
-                        if len > i7
-                        then
-                          let ce ←
-                            ssa.lift.FnLift.err self input (toStr
-                              "bs_create_bin string outside the string table")
-                              idx
-                          ok (core.result.Result.Err ce, self, args)
-                        else
-                          let i8 ← off + len
-                          let s ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexRangeUsizeSlice
-                              Std.U8) input.m.strings
-                              { start := off, «end» := i8 }
-                          let bytes ←
-                            alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                    let flags ← lift (val1 ||| val2)
+                    let b6 ←
+                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                        ssa.BsKind.Binary ssa.BsKind.String
+                    if b6
+                    then
+                      let i3 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i3
+                      let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                      match cf3 with
+                      | core.ops.control_flow.ControlFlow.Continue val3 =>
+                        let off ← lift (UScalar.cast .Usize val3)
+                        let ba5 ← Slice.index_usize l i2
+                        let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                        let cf4 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r4
+                        match cf4 with
+                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                          let len ← lift (UScalar.cast .Usize val4)
+                          let i4 := alloc.vec.Vec.len input.m.strings
+                          if off > i4
+                          then
+                            let ce ←
+                              ssa.lift.FnLift.err self input (toStr
+                                "bs_create_bin string outside the string table")
+                                idx
+                            ok (core.result.Result.Err ce, self, args)
+                          else
+                            let i5 := alloc.vec.Vec.len input.m.strings
+                            let i6 ← i5 - off
+                            if len > i6
+                            then
+                              let ce ←
+                                ssa.lift.FnLift.err self input (toStr
+                                  "bs_create_bin string outside the string table")
+                                  idx
+                              ok (core.result.Result.Err ce, self, args)
+                            else
+                              let i7 ← off + len
+                              let s ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                  Std.U8) input.m.strings
+                                  { start := off, «end» := i7 }
+                              let bytes ←
+                                alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                              ok (core.result.Result.Ok
+                                { kind := ssa.BsKind.Binary, unit, flags, bytes
+                                }, self, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r5 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r5, self, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r4 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r4, self, args)
+                    else
+                      let i3 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i3
+                      let (r3, self1) ←
+                        ssa.lift.FnLift.read self input ba4 idx
+                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                      match cf3 with
+                      | core.ops.control_flow.ControlFlow.Continue val3 =>
+                        let args1 ← alloc.vec.Vec.push args val3
+                        let ba5 ← Slice.index_usize l i2
+                        let (r4, self2) ←
+                          ssa.lift.FnLift.read self1 input ba5 idx
+                        let cf4 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r4
+                        match cf4 with
+                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                          let args2 ← alloc.vec.Vec.push args1 val4
                           ok (core.result.Result.Ok
-                            { kind := ssa.BsKind.Binary, unit, flags, bytes },
-                            self, args)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r4 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          ssa.BsSegment (core.convert.FromSame CompileError)
-                          residual
-                      ok (r4, self, args)
+                            {
+                              kind := ssa.BsKind.Binary,
+                              unit,
+                              flags,
+                              bytes := (alloc.vec.Vec.new Std.U8)
+                            }, self2, args2)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r5 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r5, self2, args1)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r4 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r4, self1, args)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r3 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -7202,39 +7867,523 @@ def ssa.lift.FnLift.lift_bs_segment
                         residual
                     ok (r3, self, args)
                 else
-                  let i4 ← k + 4#usize
-                  let ba4 ← Slice.index_usize l i4
-                  let (r2, self1) ← ssa.lift.FnLift.read self input ba4 idx
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let args1 ← alloc.vec.Vec.push args val2
-                    let ba5 ← Slice.index_usize l i2
-                    let (r3, self2) ←
-                      ssa.lift.FnLift.read self1 input ba5 idx
-                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                    match cf3 with
-                    | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let args2 ← alloc.vec.Vec.push args1 val3
-                      ok (core.result.Result.Ok
-                        {
-                          kind := ssa.BsKind.Binary,
-                          unit,
-                          flags,
-                          bytes := (alloc.vec.Vec.new Std.U8)
-                        }, self2, args2)
+                  let b6 ←
+                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                      ssa.BsKind.Binary ssa.BsKind.Utf8
+                  if b6
+                  then
+                    let i2 ← k + 5#usize
+                    let ba3 ← Slice.index_usize l i2
+                    let r2 ←
+                      ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                        (toStr "undefined")) idx
+                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                    match cf2 with
+                    | core.ops.control_flow.ControlFlow.Continue val2 =>
+                      let flags ← lift (val1 ||| val2)
+                      let b7 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.Binary ssa.BsKind.String
+                      if b7
+                      then
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let off ← lift (UScalar.cast .Usize val3)
+                          let ba5 ← Slice.index_usize l i2
+                          let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let len ← lift (UScalar.cast .Usize val4)
+                            let i4 := alloc.vec.Vec.len input.m.strings
+                            if off > i4
+                            then
+                              let ce ←
+                                ssa.lift.FnLift.err self input (toStr
+                                  "bs_create_bin string outside the string table")
+                                  idx
+                              ok (core.result.Result.Err ce, self, args)
+                            else
+                              let i5 := alloc.vec.Vec.len input.m.strings
+                              let i6 ← i5 - off
+                              if len > i6
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i7 ← off + len
+                                let s ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                    Std.U8) input.m.strings
+                                    { start := off, «end» := i7 }
+                                let bytes ←
+                                  alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Binary,
+                                    unit,
+                                    flags,
+                                    bytes
+                                  }, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self, args)
+                      else
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let (r3, self1) ←
+                          ssa.lift.FnLift.read self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let args1 ← alloc.vec.Vec.push args val3
+                          let ba5 ← Slice.index_usize l i2
+                          let (r4, self2) ←
+                            ssa.lift.FnLift.read self1 input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let args2 ← alloc.vec.Vec.push args1 val4
+                            ok (core.result.Result.Ok
+                              {
+                                kind := ssa.BsKind.Binary,
+                                unit,
+                                flags,
+                                bytes := (alloc.vec.Vec.new Std.U8)
+                              }, self2, args2)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self2, args1)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self1, args)
                     | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r4 ←
+                      let r3 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           ssa.BsSegment (core.convert.FromSame CompileError)
                           residual
-                      ok (r4, self2, args1)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        ssa.BsSegment (core.convert.FromSame CompileError)
-                        residual
-                    ok (r3, self1, args)
+                      ok (r3, self, args)
+                  else
+                    let b7 ←
+                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                        ssa.BsKind.Binary ssa.BsKind.Utf16
+                    if b7
+                    then
+                      let i2 ← k + 5#usize
+                      let ba3 ← Slice.index_usize l i2
+                      let r2 ←
+                        ssa.lift.FnLift.bs_default_size_flag self input ba3
+                          (some (toStr "undefined")) idx
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let flags ← lift (val1 ||| val2)
+                        let b8 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Binary ssa.BsKind.String
+                        if b8
+                        then
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let off ← lift (UScalar.cast .Usize val3)
+                            let ba5 ← Slice.index_usize l i2
+                            let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let len ← lift (UScalar.cast .Usize val4)
+                              let i4 := alloc.vec.Vec.len input.m.strings
+                              if off > i4
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i5 := alloc.vec.Vec.len input.m.strings
+                                let i6 ← i5 - off
+                                if len > i6
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i7 ← off + len
+                                  let s ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                      Std.U8) input.m.strings
+                                      { start := off, «end» := i7 }
+                                  let bytes ←
+                                    alloc.slice.Slice.to_vec core.clone.CloneU8
+                                      s
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Binary,
+                                      unit,
+                                      flags,
+                                      bytes
+                                    }, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self, args)
+                        else
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let (r3, self1) ←
+                            ssa.lift.FnLift.read self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let args1 ← alloc.vec.Vec.push args val3
+                            let ba5 ← Slice.index_usize l i2
+                            let (r4, self2) ←
+                              ssa.lift.FnLift.read self1 input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let args2 ← alloc.vec.Vec.push args1 val4
+                              ok (core.result.Result.Ok
+                                {
+                                  kind := ssa.BsKind.Binary,
+                                  unit,
+                                  flags,
+                                  bytes := (alloc.vec.Vec.new Std.U8)
+                                }, self2, args2)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self2, args1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self1, args)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            ssa.BsSegment (core.convert.FromSame CompileError)
+                            residual
+                        ok (r3, self, args)
+                    else
+                      let b8 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.Binary ssa.BsKind.Utf32
+                      if b8
+                      then
+                        let i2 ← k + 5#usize
+                        let ba3 ← Slice.index_usize l i2
+                        let r2 ←
+                          ssa.lift.FnLift.bs_default_size_flag self input ba3
+                            (some (toStr "undefined")) idx
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r2
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let flags ← lift (val1 ||| val2)
+                          let b9 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Binary ssa.BsKind.String
+                          if b9
+                          then
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let off ← lift (UScalar.cast .Usize val3)
+                              let ba5 ← Slice.index_usize l i2
+                              let r4 ←
+                                ssa.lift.FnLift.uarg self input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let len ← lift (UScalar.cast .Usize val4)
+                                let i4 := alloc.vec.Vec.len input.m.strings
+                                if off > i4
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i5 := alloc.vec.Vec.len input.m.strings
+                                  let i6 ← i5 - off
+                                  if len > i6
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i7 ← off + len
+                                    let s ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexRangeUsizeSlice
+                                        Std.U8) input.m.strings
+                                        { start := off, «end» := i7 }
+                                    let bytes ←
+                                      alloc.slice.Slice.to_vec
+                                        core.clone.CloneU8 s
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Binary,
+                                        unit,
+                                        flags,
+                                        bytes
+                                      }, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self, args)
+                          else
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let (r3, self1) ←
+                              ssa.lift.FnLift.read self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let args1 ← alloc.vec.Vec.push args val3
+                              let ba5 ← Slice.index_usize l i2
+                              let (r4, self2) ←
+                                ssa.lift.FnLift.read self1 input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let args2 ← alloc.vec.Vec.push args1 val4
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Binary,
+                                    unit,
+                                    flags,
+                                    bytes := (alloc.vec.Vec.new Std.U8)
+                                  }, self2, args2)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self2, args1)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self1, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r3 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r3, self, args)
+                      else
+                        let i2 ← k + 5#usize
+                        let ba3 ← Slice.index_usize l i2
+                        let r2 ←
+                          ssa.lift.FnLift.bs_default_size_flag self input ba3
+                            none idx
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r2
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let flags ← lift (val1 ||| val2)
+                          let b9 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Binary ssa.BsKind.String
+                          if b9
+                          then
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let off ← lift (UScalar.cast .Usize val3)
+                              let ba5 ← Slice.index_usize l i2
+                              let r4 ←
+                                ssa.lift.FnLift.uarg self input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let len ← lift (UScalar.cast .Usize val4)
+                                let i4 := alloc.vec.Vec.len input.m.strings
+                                if off > i4
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i5 := alloc.vec.Vec.len input.m.strings
+                                  let i6 ← i5 - off
+                                  if len > i6
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i7 ← off + len
+                                    let s ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexRangeUsizeSlice
+                                        Std.U8) input.m.strings
+                                        { start := off, «end» := i7 }
+                                    let bytes ←
+                                      alloc.slice.Slice.to_vec
+                                        core.clone.CloneU8 s
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Binary,
+                                        unit,
+                                        flags,
+                                        bytes
+                                      }, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self, args)
+                          else
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let (r3, self1) ←
+                              ssa.lift.FnLift.read self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let args1 ← alloc.vec.Vec.push args val3
+                              let ba5 ← Slice.index_usize l i2
+                              let (r4, self2) ←
+                                ssa.lift.FnLift.read self1 input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let args2 ← alloc.vec.Vec.push args1 val4
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Binary,
+                                    unit,
+                                    flags,
+                                    bytes := (alloc.vec.Vec.new Std.U8)
+                                  }, self2, args2)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self2, args1)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self1, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r3 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r3, self, args)
               else
                 let b5 ←
                   ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Binary
@@ -7570,65 +8719,123 @@ def ssa.lift.FnLift.lift_bs_segment
                     ssa.BsKind.PrivateAppend
                 if b5
                 then
-                  let i2 ← k + 5#usize
-                  let ba3 ← Slice.index_usize l i2
-                  let i3 ←
-                    ssa.lift.FnLift.bs_default_size_flag self input ba3
-                  let flags ← lift (val1 ||| i3)
                   let b6 ←
                     ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Float
-                      ssa.BsKind.String
+                      ssa.BsKind.Binary
                   if b6
                   then
-                    let i4 ← k + 4#usize
-                    let ba4 ← Slice.index_usize l i4
-                    let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                    let i2 ← k + 5#usize
+                    let ba3 ← Slice.index_usize l i2
+                    let r2 ←
+                      ssa.lift.FnLift.bs_default_size_flag self input ba3 (some
+                        (toStr "all")) idx
                     let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                     match cf2 with
                     | core.ops.control_flow.ControlFlow.Continue val2 =>
-                      let off ← lift (UScalar.cast .Usize val2)
-                      let ba5 ← Slice.index_usize l i2
-                      let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                      match cf3 with
-                      | core.ops.control_flow.ControlFlow.Continue val3 =>
-                        let len ← lift (UScalar.cast .Usize val3)
-                        let i5 := alloc.vec.Vec.len input.m.strings
-                        if off > i5
-                        then
-                          let ce ←
-                            ssa.lift.FnLift.err self input (toStr
-                              "bs_create_bin string outside the string table")
-                              idx
-                          ok (core.result.Result.Err ce, self, args)
-                        else
-                          let i6 := alloc.vec.Vec.len input.m.strings
-                          let i7 ← i6 - off
-                          if len > i7
-                          then
-                            let ce ←
-                              ssa.lift.FnLift.err self input (toStr
-                                "bs_create_bin string outside the string table")
-                                idx
-                            ok (core.result.Result.Err ce, self, args)
-                          else
-                            let i8 ← off + len
-                            let s ←
-                              alloc.vec.Vec.index
-                                (core.slice.index.SliceIndexRangeUsizeSlice
-                                Std.U8) input.m.strings
-                                { start := off, «end» := i8 }
-                            let bytes ←
-                              alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                      let flags ← lift (val1 ||| val2)
+                      let b7 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.Float ssa.BsKind.String
+                      if b7
+                      then
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let off ← lift (UScalar.cast .Usize val3)
+                          let ba5 ← Slice.index_usize l i2
+                          let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let len ← lift (UScalar.cast .Usize val4)
+                            let i4 := alloc.vec.Vec.len input.m.strings
+                            if off > i4
+                            then
+                              let ce ←
+                                ssa.lift.FnLift.err self input (toStr
+                                  "bs_create_bin string outside the string table")
+                                  idx
+                              ok (core.result.Result.Err ce, self, args)
+                            else
+                              let i5 := alloc.vec.Vec.len input.m.strings
+                              let i6 ← i5 - off
+                              if len > i6
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i7 ← off + len
+                                let s ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                    Std.U8) input.m.strings
+                                    { start := off, «end» := i7 }
+                                let bytes ←
+                                  alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Float,
+                                    unit,
+                                    flags,
+                                    bytes
+                                  }, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self, args)
+                      else
+                        let i3 ← k + 4#usize
+                        let ba4 ← Slice.index_usize l i3
+                        let (r3, self1) ←
+                          ssa.lift.FnLift.read self input ba4 idx
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let args1 ← alloc.vec.Vec.push args val3
+                          let ba5 ← Slice.index_usize l i2
+                          let (r4, self2) ←
+                            ssa.lift.FnLift.read self1 input ba5 idx
+                          let cf4 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf4 with
+                          | core.ops.control_flow.ControlFlow.Continue val4 =>
+                            let args2 ← alloc.vec.Vec.push args1 val4
                             ok (core.result.Result.Ok
-                              { kind := ssa.BsKind.Float, unit, flags, bytes },
-                              self, args)
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r4 ←
-                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            ssa.BsSegment (core.convert.FromSame CompileError)
-                            residual
-                        ok (r4, self, args)
+                              {
+                                kind := ssa.BsKind.Float,
+                                unit,
+                                flags,
+                                bytes := (alloc.vec.Vec.new Std.U8)
+                              }, self2, args2)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r5, self2, args1)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r4, self1, args)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r3 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -7636,39 +8843,538 @@ def ssa.lift.FnLift.lift_bs_segment
                           residual
                       ok (r3, self, args)
                   else
-                    let i4 ← k + 4#usize
-                    let ba4 ← Slice.index_usize l i4
-                    let (r2, self1) ← ssa.lift.FnLift.read self input ba4 idx
-                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                    match cf2 with
-                    | core.ops.control_flow.ControlFlow.Continue val2 =>
-                      let args1 ← alloc.vec.Vec.push args val2
-                      let ba5 ← Slice.index_usize l i2
-                      let (r3, self2) ←
-                        ssa.lift.FnLift.read self1 input ba5 idx
-                      let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                      match cf3 with
-                      | core.ops.control_flow.ControlFlow.Continue val3 =>
-                        let args2 ← alloc.vec.Vec.push args1 val3
-                        ok (core.result.Result.Ok
-                          {
-                            kind := ssa.BsKind.Float,
-                            unit,
-                            flags,
-                            bytes := (alloc.vec.Vec.new Std.U8)
-                          }, self2, args2)
+                    let b7 ←
+                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                        ssa.BsKind.Float ssa.BsKind.Utf8
+                    if b7
+                    then
+                      let i2 ← k + 5#usize
+                      let ba3 ← Slice.index_usize l i2
+                      let r2 ←
+                        ssa.lift.FnLift.bs_default_size_flag self input ba3
+                          (some (toStr "undefined")) idx
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let flags ← lift (val1 ||| val2)
+                        let b8 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Float ssa.BsKind.String
+                        if b8
+                        then
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let off ← lift (UScalar.cast .Usize val3)
+                            let ba5 ← Slice.index_usize l i2
+                            let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let len ← lift (UScalar.cast .Usize val4)
+                              let i4 := alloc.vec.Vec.len input.m.strings
+                              if off > i4
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i5 := alloc.vec.Vec.len input.m.strings
+                                let i6 ← i5 - off
+                                if len > i6
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i7 ← off + len
+                                  let s ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                      Std.U8) input.m.strings
+                                      { start := off, «end» := i7 }
+                                  let bytes ←
+                                    alloc.slice.Slice.to_vec core.clone.CloneU8
+                                      s
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Float,
+                                      unit,
+                                      flags,
+                                      bytes
+                                    }, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self, args)
+                        else
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let (r3, self1) ←
+                            ssa.lift.FnLift.read self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let args1 ← alloc.vec.Vec.push args val3
+                            let ba5 ← Slice.index_usize l i2
+                            let (r4, self2) ←
+                              ssa.lift.FnLift.read self1 input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let args2 ← alloc.vec.Vec.push args1 val4
+                              ok (core.result.Result.Ok
+                                {
+                                  kind := ssa.BsKind.Float,
+                                  unit,
+                                  flags,
+                                  bytes := (alloc.vec.Vec.new Std.U8)
+                                }, self2, args2)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self2, args1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self1, args)
                       | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r4 ←
+                        let r3 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             ssa.BsSegment (core.convert.FromSame CompileError)
                             residual
-                        ok (r4, self2, args1)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r3 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          ssa.BsSegment (core.convert.FromSame CompileError)
-                          residual
-                      ok (r3, self1, args)
+                        ok (r3, self, args)
+                    else
+                      let b8 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.Float ssa.BsKind.Utf16
+                      if b8
+                      then
+                        let i2 ← k + 5#usize
+                        let ba3 ← Slice.index_usize l i2
+                        let r2 ←
+                          ssa.lift.FnLift.bs_default_size_flag self input ba3
+                            (some (toStr "undefined")) idx
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r2
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let flags ← lift (val1 ||| val2)
+                          let b9 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Float ssa.BsKind.String
+                          if b9
+                          then
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let off ← lift (UScalar.cast .Usize val3)
+                              let ba5 ← Slice.index_usize l i2
+                              let r4 ←
+                                ssa.lift.FnLift.uarg self input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let len ← lift (UScalar.cast .Usize val4)
+                                let i4 := alloc.vec.Vec.len input.m.strings
+                                if off > i4
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i5 := alloc.vec.Vec.len input.m.strings
+                                  let i6 ← i5 - off
+                                  if len > i6
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i7 ← off + len
+                                    let s ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexRangeUsizeSlice
+                                        Std.U8) input.m.strings
+                                        { start := off, «end» := i7 }
+                                    let bytes ←
+                                      alloc.slice.Slice.to_vec
+                                        core.clone.CloneU8 s
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Float,
+                                        unit,
+                                        flags,
+                                        bytes
+                                      }, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self, args)
+                          else
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let (r3, self1) ←
+                              ssa.lift.FnLift.read self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let args1 ← alloc.vec.Vec.push args val3
+                              let ba5 ← Slice.index_usize l i2
+                              let (r4, self2) ←
+                                ssa.lift.FnLift.read self1 input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let args2 ← alloc.vec.Vec.push args1 val4
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.Float,
+                                    unit,
+                                    flags,
+                                    bytes := (alloc.vec.Vec.new Std.U8)
+                                  }, self2, args2)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self2, args1)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self1, args)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r3 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              ssa.BsSegment (core.convert.FromSame
+                              CompileError) residual
+                          ok (r3, self, args)
+                      else
+                        let b9 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Float ssa.BsKind.Utf32
+                        if b9
+                        then
+                          let i2 ← k + 5#usize
+                          let ba3 ← Slice.index_usize l i2
+                          let r2 ←
+                            ssa.lift.FnLift.bs_default_size_flag self input ba3
+                              (some (toStr "undefined")) idx
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r2
+                          match cf2 with
+                          | core.ops.control_flow.ControlFlow.Continue val2 =>
+                            let flags ← lift (val1 ||| val2)
+                            let b10 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Float ssa.BsKind.String
+                            if b10
+                            then
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let r3 ←
+                                ssa.lift.FnLift.uarg self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let off ← lift (UScalar.cast .Usize val3)
+                                let ba5 ← Slice.index_usize l i2
+                                let r4 ←
+                                  ssa.lift.FnLift.uarg self input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let len ← lift (UScalar.cast .Usize val4)
+                                  let i4 := alloc.vec.Vec.len input.m.strings
+                                  if off > i4
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i5 := alloc.vec.Vec.len input.m.strings
+                                    let i6 ← i5 - off
+                                    if len > i6
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i7 ← off + len
+                                      let s ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexRangeUsizeSlice
+                                          Std.U8) input.m.strings
+                                          { start := off, «end» := i7 }
+                                      let bytes ←
+                                        alloc.slice.Slice.to_vec
+                                          core.clone.CloneU8 s
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Float,
+                                          unit,
+                                          flags,
+                                          bytes
+                                        }, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self, args)
+                            else
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let (r3, self1) ←
+                                ssa.lift.FnLift.read self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let args1 ← alloc.vec.Vec.push args val3
+                                let ba5 ← Slice.index_usize l i2
+                                let (r4, self2) ←
+                                  ssa.lift.FnLift.read self1 input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let args2 ← alloc.vec.Vec.push args1 val4
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Float,
+                                      unit,
+                                      flags,
+                                      bytes := (alloc.vec.Vec.new Std.U8)
+                                    }, self2, args2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self2, args1)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self1, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r3 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r3, self, args)
+                        else
+                          let i2 ← k + 5#usize
+                          let ba3 ← Slice.index_usize l i2
+                          let r2 ←
+                            ssa.lift.FnLift.bs_default_size_flag self input ba3
+                              none idx
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r2
+                          match cf2 with
+                          | core.ops.control_flow.ControlFlow.Continue val2 =>
+                            let flags ← lift (val1 ||| val2)
+                            let b10 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Float ssa.BsKind.String
+                            if b10
+                            then
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let r3 ←
+                                ssa.lift.FnLift.uarg self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let off ← lift (UScalar.cast .Usize val3)
+                                let ba5 ← Slice.index_usize l i2
+                                let r4 ←
+                                  ssa.lift.FnLift.uarg self input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let len ← lift (UScalar.cast .Usize val4)
+                                  let i4 := alloc.vec.Vec.len input.m.strings
+                                  if off > i4
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i5 := alloc.vec.Vec.len input.m.strings
+                                    let i6 ← i5 - off
+                                    if len > i6
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i7 ← off + len
+                                      let s ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexRangeUsizeSlice
+                                          Std.U8) input.m.strings
+                                          { start := off, «end» := i7 }
+                                      let bytes ←
+                                        alloc.slice.Slice.to_vec
+                                          core.clone.CloneU8 s
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Float,
+                                          unit,
+                                          flags,
+                                          bytes
+                                        }, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self, args)
+                            else
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let (r3, self1) ←
+                                ssa.lift.FnLift.read self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let args1 ← alloc.vec.Vec.push args val3
+                                let ba5 ← Slice.index_usize l i2
+                                let (r4, self2) ←
+                                  ssa.lift.FnLift.read self1 input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let args2 ← alloc.vec.Vec.push args1 val4
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Float,
+                                      unit,
+                                      flags,
+                                      bytes := (alloc.vec.Vec.new Std.U8)
+                                    }, self2, args2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self2, args1)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self1, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r3 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r3, self, args)
                 else
                   let b6 ←
                     ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq ssa.BsKind.Float
@@ -8014,66 +9720,128 @@ def ssa.lift.FnLift.lift_bs_segment
                       ssa.BsKind.PrivateAppend
                   if b6
                   then
-                    let i2 ← k + 5#usize
-                    let ba3 ← Slice.index_usize l i2
-                    let i3 ←
-                      ssa.lift.FnLift.bs_default_size_flag self input ba3
-                    let flags ← lift (val1 ||| i3)
                     let b7 ←
                       ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                        ssa.BsKind.String ssa.BsKind.String
+                        ssa.BsKind.String ssa.BsKind.Binary
                     if b7
                     then
-                      let i4 ← k + 4#usize
-                      let ba4 ← Slice.index_usize l i4
-                      let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                      let i2 ← k + 5#usize
+                      let ba3 ← Slice.index_usize l i2
+                      let r2 ←
+                        ssa.lift.FnLift.bs_default_size_flag self input ba3
+                          (some (toStr "all")) idx
                       let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                       match cf2 with
                       | core.ops.control_flow.ControlFlow.Continue val2 =>
-                        let off ← lift (UScalar.cast .Usize val2)
-                        let ba5 ← Slice.index_usize l i2
-                        let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                        let cf3 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r3
-                        match cf3 with
-                        | core.ops.control_flow.ControlFlow.Continue val3 =>
-                          let len ← lift (UScalar.cast .Usize val3)
-                          let i5 := alloc.vec.Vec.len input.m.strings
-                          if off > i5
-                          then
-                            let ce ←
-                              ssa.lift.FnLift.err self input (toStr
-                                "bs_create_bin string outside the string table")
-                                idx
-                            ok (core.result.Result.Err ce, self, args)
-                          else
-                            let i6 := alloc.vec.Vec.len input.m.strings
-                            let i7 ← i6 - off
-                            if len > i7
-                            then
-                              let ce ←
-                                ssa.lift.FnLift.err self input (toStr
-                                  "bs_create_bin string outside the string table")
-                                  idx
-                              ok (core.result.Result.Err ce, self, args)
-                            else
-                              let i8 ← off + len
-                              let s ←
-                                alloc.vec.Vec.index
-                                  (core.slice.index.SliceIndexRangeUsizeSlice
-                                  Std.U8) input.m.strings
-                                  { start := off, «end» := i8 }
-                              let bytes ←
-                                alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                        let flags ← lift (val1 ||| val2)
+                        let b8 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.String ssa.BsKind.String
+                        if b8
+                        then
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let off ← lift (UScalar.cast .Usize val3)
+                            let ba5 ← Slice.index_usize l i2
+                            let r4 ← ssa.lift.FnLift.uarg self input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let len ← lift (UScalar.cast .Usize val4)
+                              let i4 := alloc.vec.Vec.len input.m.strings
+                              if off > i4
+                              then
+                                let ce ←
+                                  ssa.lift.FnLift.err self input (toStr
+                                    "bs_create_bin string outside the string table")
+                                    idx
+                                ok (core.result.Result.Err ce, self, args)
+                              else
+                                let i5 := alloc.vec.Vec.len input.m.strings
+                                let i6 ← i5 - off
+                                if len > i6
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i7 ← off + len
+                                  let s ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                      Std.U8) input.m.strings
+                                      { start := off, «end» := i7 }
+                                  let bytes ←
+                                    alloc.slice.Slice.to_vec core.clone.CloneU8
+                                      s
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.String,
+                                      unit,
+                                      flags,
+                                      bytes
+                                    }, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self, args)
+                        else
+                          let i3 ← k + 4#usize
+                          let ba4 ← Slice.index_usize l i3
+                          let (r3, self1) ←
+                            ssa.lift.FnLift.read self input ba4 idx
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let args1 ← alloc.vec.Vec.push args val3
+                            let ba5 ← Slice.index_usize l i2
+                            let (r4, self2) ←
+                              ssa.lift.FnLift.read self1 input ba5 idx
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let args2 ← alloc.vec.Vec.push args1 val4
                               ok (core.result.Result.Ok
-                                { kind := ssa.BsKind.String, unit, flags, bytes
-                                }, self, args)
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r4 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              ssa.BsSegment (core.convert.FromSame
-                              CompileError) residual
-                          ok (r4, self, args)
+                                {
+                                  kind := ssa.BsKind.String,
+                                  unit,
+                                  flags,
+                                  bytes := (alloc.vec.Vec.new Std.U8)
+                                }, self2, args2)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r5, self2, args1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r4 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r4, self1, args)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r3 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -8081,41 +9849,558 @@ def ssa.lift.FnLift.lift_bs_segment
                             residual
                         ok (r3, self, args)
                     else
-                      let i4 ← k + 4#usize
-                      let ba4 ← Slice.index_usize l i4
-                      let (r2, self1) ←
-                        ssa.lift.FnLift.read self input ba4 idx
-                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                      match cf2 with
-                      | core.ops.control_flow.ControlFlow.Continue val2 =>
-                        let args1 ← alloc.vec.Vec.push args val2
-                        let ba5 ← Slice.index_usize l i2
-                        let (r3, self2) ←
-                          ssa.lift.FnLift.read self1 input ba5 idx
-                        let cf3 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r3
-                        match cf3 with
-                        | core.ops.control_flow.ControlFlow.Continue val3 =>
-                          let args2 ← alloc.vec.Vec.push args1 val3
-                          ok (core.result.Result.Ok
-                            {
-                              kind := ssa.BsKind.String,
-                              unit,
-                              flags,
-                              bytes := (alloc.vec.Vec.new Std.U8)
-                            }, self2, args2)
+                      let b8 ←
+                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                          ssa.BsKind.String ssa.BsKind.Utf8
+                      if b8
+                      then
+                        let i2 ← k + 5#usize
+                        let ba3 ← Slice.index_usize l i2
+                        let r2 ←
+                          ssa.lift.FnLift.bs_default_size_flag self input ba3
+                            (some (toStr "undefined")) idx
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r2
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let flags ← lift (val1 ||| val2)
+                          let b9 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.String ssa.BsKind.String
+                          if b9
+                          then
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let off ← lift (UScalar.cast .Usize val3)
+                              let ba5 ← Slice.index_usize l i2
+                              let r4 ←
+                                ssa.lift.FnLift.uarg self input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let len ← lift (UScalar.cast .Usize val4)
+                                let i4 := alloc.vec.Vec.len input.m.strings
+                                if off > i4
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i5 := alloc.vec.Vec.len input.m.strings
+                                  let i6 ← i5 - off
+                                  if len > i6
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i7 ← off + len
+                                    let s ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexRangeUsizeSlice
+                                        Std.U8) input.m.strings
+                                        { start := off, «end» := i7 }
+                                    let bytes ←
+                                      alloc.slice.Slice.to_vec
+                                        core.clone.CloneU8 s
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.String,
+                                        unit,
+                                        flags,
+                                        bytes
+                                      }, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self, args)
+                          else
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let (r3, self1) ←
+                              ssa.lift.FnLift.read self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let args1 ← alloc.vec.Vec.push args val3
+                              let ba5 ← Slice.index_usize l i2
+                              let (r4, self2) ←
+                                ssa.lift.FnLift.read self1 input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let args2 ← alloc.vec.Vec.push args1 val4
+                                ok (core.result.Result.Ok
+                                  {
+                                    kind := ssa.BsKind.String,
+                                    unit,
+                                    flags,
+                                    bytes := (alloc.vec.Vec.new Std.U8)
+                                  }, self2, args2)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self2, args1)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self1, args)
                         | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r4 ←
+                          let r3 ←
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               ssa.BsSegment (core.convert.FromSame
                               CompileError) residual
-                          ok (r4, self2, args1)
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r3 ←
-                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            ssa.BsSegment (core.convert.FromSame CompileError)
-                            residual
-                        ok (r3, self1, args)
+                          ok (r3, self, args)
+                      else
+                        let b9 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.String ssa.BsKind.Utf16
+                        if b9
+                        then
+                          let i2 ← k + 5#usize
+                          let ba3 ← Slice.index_usize l i2
+                          let r2 ←
+                            ssa.lift.FnLift.bs_default_size_flag self input ba3
+                              (some (toStr "undefined")) idx
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r2
+                          match cf2 with
+                          | core.ops.control_flow.ControlFlow.Continue val2 =>
+                            let flags ← lift (val1 ||| val2)
+                            let b10 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.String ssa.BsKind.String
+                            if b10
+                            then
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let r3 ←
+                                ssa.lift.FnLift.uarg self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let off ← lift (UScalar.cast .Usize val3)
+                                let ba5 ← Slice.index_usize l i2
+                                let r4 ←
+                                  ssa.lift.FnLift.uarg self input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let len ← lift (UScalar.cast .Usize val4)
+                                  let i4 := alloc.vec.Vec.len input.m.strings
+                                  if off > i4
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i5 := alloc.vec.Vec.len input.m.strings
+                                    let i6 ← i5 - off
+                                    if len > i6
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i7 ← off + len
+                                      let s ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexRangeUsizeSlice
+                                          Std.U8) input.m.strings
+                                          { start := off, «end» := i7 }
+                                      let bytes ←
+                                        alloc.slice.Slice.to_vec
+                                          core.clone.CloneU8 s
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.String,
+                                          unit,
+                                          flags,
+                                          bytes
+                                        }, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self, args)
+                            else
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let (r3, self1) ←
+                                ssa.lift.FnLift.read self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let args1 ← alloc.vec.Vec.push args val3
+                                let ba5 ← Slice.index_usize l i2
+                                let (r4, self2) ←
+                                  ssa.lift.FnLift.read self1 input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let args2 ← alloc.vec.Vec.push args1 val4
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.String,
+                                      unit,
+                                      flags,
+                                      bytes := (alloc.vec.Vec.new Std.U8)
+                                    }, self2, args2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self2, args1)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self1, args)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r3 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                ssa.BsSegment (core.convert.FromSame
+                                CompileError) residual
+                            ok (r3, self, args)
+                        else
+                          let b10 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.String ssa.BsKind.Utf32
+                          if b10
+                          then
+                            let i2 ← k + 5#usize
+                            let ba3 ← Slice.index_usize l i2
+                            let r2 ←
+                              ssa.lift.FnLift.bs_default_size_flag self input
+                                ba3 (some (toStr "undefined")) idx
+                            let cf2 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r2
+                            match cf2 with
+                            | core.ops.control_flow.ControlFlow.Continue val2
+                              =>
+                              let flags ← lift (val1 ||| val2)
+                              let b11 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.String ssa.BsKind.String
+                              if b11
+                              then
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let r3 ←
+                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let off ← lift (UScalar.cast .Usize val3)
+                                  let ba5 ← Slice.index_usize l i2
+                                  let r4 ←
+                                    ssa.lift.FnLift.uarg self input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let len ← lift (UScalar.cast .Usize val4)
+                                    let i4 := alloc.vec.Vec.len input.m.strings
+                                    if off > i4
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i5 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      let i6 ← i5 - off
+                                      if len > i6
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i7 ← off + len
+                                        let s ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexRangeUsizeSlice
+                                            Std.U8) input.m.strings
+                                            { start := off, «end» := i7 }
+                                        let bytes ←
+                                          alloc.slice.Slice.to_vec
+                                            core.clone.CloneU8 s
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.String,
+                                            unit,
+                                            flags,
+                                            bytes
+                                          }, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self, args)
+                              else
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let (r3, self1) ←
+                                  ssa.lift.FnLift.read self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let args1 ← alloc.vec.Vec.push args val3
+                                  let ba5 ← Slice.index_usize l i2
+                                  let (r4, self2) ←
+                                    ssa.lift.FnLift.read self1 input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let args2 ← alloc.vec.Vec.push args1 val4
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.String,
+                                        unit,
+                                        flags,
+                                        bytes := (alloc.vec.Vec.new Std.U8)
+                                      }, self2, args2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self2, args1)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self1, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r3 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r3, self, args)
+                          else
+                            let i2 ← k + 5#usize
+                            let ba3 ← Slice.index_usize l i2
+                            let r2 ←
+                              ssa.lift.FnLift.bs_default_size_flag self input
+                                ba3 none idx
+                            let cf2 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r2
+                            match cf2 with
+                            | core.ops.control_flow.ControlFlow.Continue val2
+                              =>
+                              let flags ← lift (val1 ||| val2)
+                              let b11 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.String ssa.BsKind.String
+                              if b11
+                              then
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let r3 ←
+                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let off ← lift (UScalar.cast .Usize val3)
+                                  let ba5 ← Slice.index_usize l i2
+                                  let r4 ←
+                                    ssa.lift.FnLift.uarg self input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let len ← lift (UScalar.cast .Usize val4)
+                                    let i4 := alloc.vec.Vec.len input.m.strings
+                                    if off > i4
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i5 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      let i6 ← i5 - off
+                                      if len > i6
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i7 ← off + len
+                                        let s ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexRangeUsizeSlice
+                                            Std.U8) input.m.strings
+                                            { start := off, «end» := i7 }
+                                        let bytes ←
+                                          alloc.slice.Slice.to_vec
+                                            core.clone.CloneU8 s
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.String,
+                                            unit,
+                                            flags,
+                                            bytes
+                                          }, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self, args)
+                              else
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let (r3, self1) ←
+                                  ssa.lift.FnLift.read self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let args1 ← alloc.vec.Vec.push args val3
+                                  let ba5 ← Slice.index_usize l i2
+                                  let (r4, self2) ←
+                                    ssa.lift.FnLift.read self1 input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let args2 ← alloc.vec.Vec.push args1 val4
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.String,
+                                        unit,
+                                        flags,
+                                        bytes := (alloc.vec.Vec.new Std.U8)
+                                      }, self2, args2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self2, args1)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self1, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r3 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r3, self, args)
                   else
                     let b7 ←
                       ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -8467,67 +10752,134 @@ def ssa.lift.FnLift.lift_bs_segment
                         ssa.BsKind.PrivateAppend
                     if b7
                     then
-                      let i2 ← k + 5#usize
-                      let ba3 ← Slice.index_usize l i2
-                      let i3 ←
-                        ssa.lift.FnLift.bs_default_size_flag self input ba3
-                      let flags ← lift (val1 ||| i3)
                       let b8 ←
                         ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                          ssa.BsKind.Utf8 ssa.BsKind.String
+                          ssa.BsKind.Utf8 ssa.BsKind.Binary
                       if b8
                       then
-                        let i4 ← k + 4#usize
-                        let ba4 ← Slice.index_usize l i4
-                        let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                        let i2 ← k + 5#usize
+                        let ba3 ← Slice.index_usize l i2
+                        let r2 ←
+                          ssa.lift.FnLift.bs_default_size_flag self input ba3
+                            (some (toStr "all")) idx
                         let cf2 ←
                           core.result.Result.Insts.CoreOpsTry.branch r2
                         match cf2 with
                         | core.ops.control_flow.ControlFlow.Continue val2 =>
-                          let off ← lift (UScalar.cast .Usize val2)
-                          let ba5 ← Slice.index_usize l i2
-                          let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                          let cf3 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r3
-                          match cf3 with
-                          | core.ops.control_flow.ControlFlow.Continue val3 =>
-                            let len ← lift (UScalar.cast .Usize val3)
-                            let i5 := alloc.vec.Vec.len input.m.strings
-                            if off > i5
-                            then
-                              let ce ←
-                                ssa.lift.FnLift.err self input (toStr
-                                  "bs_create_bin string outside the string table")
-                                  idx
-                              ok (core.result.Result.Err ce, self, args)
-                            else
-                              let i6 := alloc.vec.Vec.len input.m.strings
-                              let i7 ← i6 - off
-                              if len > i7
-                              then
-                                let ce ←
-                                  ssa.lift.FnLift.err self input (toStr
-                                    "bs_create_bin string outside the string table")
-                                    idx
-                                ok (core.result.Result.Err ce, self, args)
-                              else
-                                let i8 ← off + len
-                                let s ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexRangeUsizeSlice
-                                    Std.U8) input.m.strings
-                                    { start := off, «end» := i8 }
-                                let bytes ←
-                                  alloc.slice.Slice.to_vec core.clone.CloneU8 s
+                          let flags ← lift (val1 ||| val2)
+                          let b9 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Utf8 ssa.BsKind.String
+                          if b9
+                          then
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let r3 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let off ← lift (UScalar.cast .Usize val3)
+                              let ba5 ← Slice.index_usize l i2
+                              let r4 ←
+                                ssa.lift.FnLift.uarg self input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let len ← lift (UScalar.cast .Usize val4)
+                                let i4 := alloc.vec.Vec.len input.m.strings
+                                if off > i4
+                                then
+                                  let ce ←
+                                    ssa.lift.FnLift.err self input (toStr
+                                      "bs_create_bin string outside the string table")
+                                      idx
+                                  ok (core.result.Result.Err ce, self, args)
+                                else
+                                  let i5 := alloc.vec.Vec.len input.m.strings
+                                  let i6 ← i5 - off
+                                  if len > i6
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i7 ← off + len
+                                    let s ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexRangeUsizeSlice
+                                        Std.U8) input.m.strings
+                                        { start := off, «end» := i7 }
+                                    let bytes ←
+                                      alloc.slice.Slice.to_vec
+                                        core.clone.CloneU8 s
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Utf8,
+                                        unit,
+                                        flags,
+                                        bytes
+                                      }, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self, args)
+                          else
+                            let i3 ← k + 4#usize
+                            let ba4 ← Slice.index_usize l i3
+                            let (r3, self1) ←
+                              ssa.lift.FnLift.read self input ba4 idx
+                            let cf3 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r3
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let args1 ← alloc.vec.Vec.push args val3
+                              let ba5 ← Slice.index_usize l i2
+                              let (r4, self2) ←
+                                ssa.lift.FnLift.read self1 input ba5 idx
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r4
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let args2 ← alloc.vec.Vec.push args1 val4
                                 ok (core.result.Result.Ok
-                                  { kind := ssa.BsKind.Utf8, unit, flags, bytes
-                                  }, self, args)
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            let r4 ←
-                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                ssa.BsSegment (core.convert.FromSame
-                                CompileError) residual
-                            ok (r4, self, args)
+                                  {
+                                    kind := ssa.BsKind.Utf8,
+                                    unit,
+                                    flags,
+                                    bytes := (alloc.vec.Vec.new Std.U8)
+                                  }, self2, args2)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r5 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r5, self2, args1)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r4 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r4, self1, args)
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           let r3 ←
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -8535,42 +10887,582 @@ def ssa.lift.FnLift.lift_bs_segment
                               CompileError) residual
                           ok (r3, self, args)
                       else
-                        let i4 ← k + 4#usize
-                        let ba4 ← Slice.index_usize l i4
-                        let (r2, self1) ←
-                          ssa.lift.FnLift.read self input ba4 idx
-                        let cf2 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r2
-                        match cf2 with
-                        | core.ops.control_flow.ControlFlow.Continue val2 =>
-                          let args1 ← alloc.vec.Vec.push args val2
-                          let ba5 ← Slice.index_usize l i2
-                          let (r3, self2) ←
-                            ssa.lift.FnLift.read self1 input ba5 idx
-                          let cf3 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r3
-                          match cf3 with
-                          | core.ops.control_flow.ControlFlow.Continue val3 =>
-                            let args2 ← alloc.vec.Vec.push args1 val3
-                            ok (core.result.Result.Ok
-                              {
-                                kind := ssa.BsKind.Utf8,
-                                unit,
-                                flags,
-                                bytes := (alloc.vec.Vec.new Std.U8)
-                              }, self2, args2)
+                        let b9 ←
+                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                            ssa.BsKind.Utf8 ssa.BsKind.Utf8
+                        if b9
+                        then
+                          let i2 ← k + 5#usize
+                          let ba3 ← Slice.index_usize l i2
+                          let r2 ←
+                            ssa.lift.FnLift.bs_default_size_flag self input ba3
+                              (some (toStr "undefined")) idx
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r2
+                          match cf2 with
+                          | core.ops.control_flow.ControlFlow.Continue val2 =>
+                            let flags ← lift (val1 ||| val2)
+                            let b10 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Utf8 ssa.BsKind.String
+                            if b10
+                            then
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let r3 ←
+                                ssa.lift.FnLift.uarg self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let off ← lift (UScalar.cast .Usize val3)
+                                let ba5 ← Slice.index_usize l i2
+                                let r4 ←
+                                  ssa.lift.FnLift.uarg self input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let len ← lift (UScalar.cast .Usize val4)
+                                  let i4 := alloc.vec.Vec.len input.m.strings
+                                  if off > i4
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i5 := alloc.vec.Vec.len input.m.strings
+                                    let i6 ← i5 - off
+                                    if len > i6
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i7 ← off + len
+                                      let s ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexRangeUsizeSlice
+                                          Std.U8) input.m.strings
+                                          { start := off, «end» := i7 }
+                                      let bytes ←
+                                        alloc.slice.Slice.to_vec
+                                          core.clone.CloneU8 s
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf8,
+                                          unit,
+                                          flags,
+                                          bytes
+                                        }, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self, args)
+                            else
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let (r3, self1) ←
+                                ssa.lift.FnLift.read self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let args1 ← alloc.vec.Vec.push args val3
+                                let ba5 ← Slice.index_usize l i2
+                                let (r4, self2) ←
+                                  ssa.lift.FnLift.read self1 input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let args2 ← alloc.vec.Vec.push args1 val4
+                                  ok (core.result.Result.Ok
+                                    {
+                                      kind := ssa.BsKind.Utf8,
+                                      unit,
+                                      flags,
+                                      bytes := (alloc.vec.Vec.new Std.U8)
+                                    }, self2, args2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self2, args1)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self1, args)
                           | core.ops.control_flow.ControlFlow.Break residual =>
-                            let r4 ←
+                            let r3 ←
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 ssa.BsSegment (core.convert.FromSame
                                 CompileError) residual
-                            ok (r4, self2, args1)
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r3 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              ssa.BsSegment (core.convert.FromSame
-                              CompileError) residual
-                          ok (r3, self1, args)
+                            ok (r3, self, args)
+                        else
+                          let b10 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Utf8 ssa.BsKind.Utf16
+                          if b10
+                          then
+                            let i2 ← k + 5#usize
+                            let ba3 ← Slice.index_usize l i2
+                            let r2 ←
+                              ssa.lift.FnLift.bs_default_size_flag self input
+                                ba3 (some (toStr "undefined")) idx
+                            let cf2 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r2
+                            match cf2 with
+                            | core.ops.control_flow.ControlFlow.Continue val2
+                              =>
+                              let flags ← lift (val1 ||| val2)
+                              let b11 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Utf8 ssa.BsKind.String
+                              if b11
+                              then
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let r3 ←
+                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let off ← lift (UScalar.cast .Usize val3)
+                                  let ba5 ← Slice.index_usize l i2
+                                  let r4 ←
+                                    ssa.lift.FnLift.uarg self input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let len ← lift (UScalar.cast .Usize val4)
+                                    let i4 := alloc.vec.Vec.len input.m.strings
+                                    if off > i4
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i5 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      let i6 ← i5 - off
+                                      if len > i6
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i7 ← off + len
+                                        let s ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexRangeUsizeSlice
+                                            Std.U8) input.m.strings
+                                            { start := off, «end» := i7 }
+                                        let bytes ←
+                                          alloc.slice.Slice.to_vec
+                                            core.clone.CloneU8 s
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf8,
+                                            unit,
+                                            flags,
+                                            bytes
+                                          }, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self, args)
+                              else
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let (r3, self1) ←
+                                  ssa.lift.FnLift.read self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let args1 ← alloc.vec.Vec.push args val3
+                                  let ba5 ← Slice.index_usize l i2
+                                  let (r4, self2) ←
+                                    ssa.lift.FnLift.read self1 input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let args2 ← alloc.vec.Vec.push args1 val4
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Utf8,
+                                        unit,
+                                        flags,
+                                        bytes := (alloc.vec.Vec.new Std.U8)
+                                      }, self2, args2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self2, args1)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self1, args)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r3 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  ssa.BsSegment (core.convert.FromSame
+                                  CompileError) residual
+                              ok (r3, self, args)
+                          else
+                            let b11 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Utf8 ssa.BsKind.Utf32
+                            if b11
+                            then
+                              let i2 ← k + 5#usize
+                              let ba3 ← Slice.index_usize l i2
+                              let r2 ←
+                                ssa.lift.FnLift.bs_default_size_flag self input
+                                  ba3 (some (toStr "undefined")) idx
+                              let cf2 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r2
+                              match cf2 with
+                              | core.ops.control_flow.ControlFlow.Continue val2
+                                =>
+                                let flags ← lift (val1 ||| val2)
+                                let b12 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Utf8 ssa.BsKind.String
+                                if b12
+                                then
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let r3 ←
+                                    ssa.lift.FnLift.uarg self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let off ← lift (UScalar.cast .Usize val3)
+                                    let ba5 ← Slice.index_usize l i2
+                                    let r4 ←
+                                      ssa.lift.FnLift.uarg self input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let len ←
+                                        lift (UScalar.cast .Usize val4)
+                                      let i4 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      if off > i4
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i5 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        let i6 ← i5 - off
+                                        if len > i6
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i7 ← off + len
+                                          let s ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexRangeUsizeSlice
+                                              Std.U8) input.m.strings
+                                              { start := off, «end» := i7 }
+                                          let bytes ←
+                                            alloc.slice.Slice.to_vec
+                                              core.clone.CloneU8 s
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf8,
+                                              unit,
+                                              flags,
+                                              bytes
+                                            }, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self, args)
+                                else
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let (r3, self1) ←
+                                    ssa.lift.FnLift.read self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let args1 ← alloc.vec.Vec.push args val3
+                                    let ba5 ← Slice.index_usize l i2
+                                    let (r4, self2) ←
+                                      ssa.lift.FnLift.read self1 input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let args2 ←
+                                        alloc.vec.Vec.push args1 val4
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf8,
+                                          unit,
+                                          flags,
+                                          bytes := (alloc.vec.Vec.new Std.U8)
+                                        }, self2, args2)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self2, args1)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self1, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r3 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r3, self, args)
+                            else
+                              let i2 ← k + 5#usize
+                              let ba3 ← Slice.index_usize l i2
+                              let r2 ←
+                                ssa.lift.FnLift.bs_default_size_flag self input
+                                  ba3 none idx
+                              let cf2 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r2
+                              match cf2 with
+                              | core.ops.control_flow.ControlFlow.Continue val2
+                                =>
+                                let flags ← lift (val1 ||| val2)
+                                let b12 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Utf8 ssa.BsKind.String
+                                if b12
+                                then
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let r3 ←
+                                    ssa.lift.FnLift.uarg self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let off ← lift (UScalar.cast .Usize val3)
+                                    let ba5 ← Slice.index_usize l i2
+                                    let r4 ←
+                                      ssa.lift.FnLift.uarg self input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let len ←
+                                        lift (UScalar.cast .Usize val4)
+                                      let i4 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      if off > i4
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i5 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        let i6 ← i5 - off
+                                        if len > i6
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i7 ← off + len
+                                          let s ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexRangeUsizeSlice
+                                              Std.U8) input.m.strings
+                                              { start := off, «end» := i7 }
+                                          let bytes ←
+                                            alloc.slice.Slice.to_vec
+                                              core.clone.CloneU8 s
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf8,
+                                              unit,
+                                              flags,
+                                              bytes
+                                            }, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self, args)
+                                else
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let (r3, self1) ←
+                                    ssa.lift.FnLift.read self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let args1 ← alloc.vec.Vec.push args val3
+                                    let ba5 ← Slice.index_usize l i2
+                                    let (r4, self2) ←
+                                      ssa.lift.FnLift.read self1 input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let args2 ←
+                                        alloc.vec.Vec.push args1 val4
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf8,
+                                          unit,
+                                          flags,
+                                          bytes := (alloc.vec.Vec.new Std.U8)
+                                        }, self2, args2)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self2, args1)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self1, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r3 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r3, self, args)
                     else
                       let b8 ←
                         ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -8927,74 +11819,136 @@ def ssa.lift.FnLift.lift_bs_segment
                           ssa.BsKind.Utf16 ssa.BsKind.PrivateAppend
                       if b8
                       then
-                        let i2 ← k + 5#usize
-                        let ba3 ← Slice.index_usize l i2
-                        let i3 ←
-                          ssa.lift.FnLift.bs_default_size_flag self input ba3
-                        let flags ← lift (val1 ||| i3)
                         let b9 ←
                           ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                            ssa.BsKind.Utf16 ssa.BsKind.String
+                            ssa.BsKind.Utf16 ssa.BsKind.Binary
                         if b9
                         then
-                          let i4 ← k + 4#usize
-                          let ba4 ← Slice.index_usize l i4
-                          let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                          let i2 ← k + 5#usize
+                          let ba3 ← Slice.index_usize l i2
+                          let r2 ←
+                            ssa.lift.FnLift.bs_default_size_flag self input ba3
+                              (some (toStr "all")) idx
                           let cf2 ←
                             core.result.Result.Insts.CoreOpsTry.branch r2
                           match cf2 with
                           | core.ops.control_flow.ControlFlow.Continue val2 =>
-                            let off ← lift (UScalar.cast .Usize val2)
-                            let ba5 ← Slice.index_usize l i2
-                            let r3 ← ssa.lift.FnLift.uarg self input ba5 idx
-                            let cf3 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r3
-                            match cf3 with
-                            | core.ops.control_flow.ControlFlow.Continue val3
-                              =>
-                              let len ← lift (UScalar.cast .Usize val3)
-                              let i5 := alloc.vec.Vec.len input.m.strings
-                              if off > i5
-                              then
-                                let ce ←
-                                  ssa.lift.FnLift.err self input (toStr
-                                    "bs_create_bin string outside the string table")
-                                    idx
-                                ok (core.result.Result.Err ce, self, args)
-                              else
-                                let i6 := alloc.vec.Vec.len input.m.strings
-                                let i7 ← i6 - off
-                                if len > i7
-                                then
-                                  let ce ←
-                                    ssa.lift.FnLift.err self input (toStr
-                                      "bs_create_bin string outside the string table")
-                                      idx
-                                  ok (core.result.Result.Err ce, self, args)
-                                else
-                                  let i8 ← off + len
-                                  let s ←
-                                    alloc.vec.Vec.index
-                                      (core.slice.index.SliceIndexRangeUsizeSlice
-                                      Std.U8) input.m.strings
-                                      { start := off, «end» := i8 }
-                                  let bytes ←
-                                    alloc.slice.Slice.to_vec core.clone.CloneU8
-                                      s
+                            let flags ← lift (val1 ||| val2)
+                            let b10 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Utf16 ssa.BsKind.String
+                            if b10
+                            then
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let r3 ←
+                                ssa.lift.FnLift.uarg self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let off ← lift (UScalar.cast .Usize val3)
+                                let ba5 ← Slice.index_usize l i2
+                                let r4 ←
+                                  ssa.lift.FnLift.uarg self input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let len ← lift (UScalar.cast .Usize val4)
+                                  let i4 := alloc.vec.Vec.len input.m.strings
+                                  if off > i4
+                                  then
+                                    let ce ←
+                                      ssa.lift.FnLift.err self input (toStr
+                                        "bs_create_bin string outside the string table")
+                                        idx
+                                    ok (core.result.Result.Err ce, self, args)
+                                  else
+                                    let i5 := alloc.vec.Vec.len input.m.strings
+                                    let i6 ← i5 - off
+                                    if len > i6
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i7 ← off + len
+                                      let s ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexRangeUsizeSlice
+                                          Std.U8) input.m.strings
+                                          { start := off, «end» := i7 }
+                                      let bytes ←
+                                        alloc.slice.Slice.to_vec
+                                          core.clone.CloneU8 s
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf16,
+                                          unit,
+                                          flags,
+                                          bytes
+                                        }, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self, args)
+                            else
+                              let i3 ← k + 4#usize
+                              let ba4 ← Slice.index_usize l i3
+                              let (r3, self1) ←
+                                ssa.lift.FnLift.read self input ba4 idx
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r3
+                              match cf3 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let args1 ← alloc.vec.Vec.push args val3
+                                let ba5 ← Slice.index_usize l i2
+                                let (r4, self2) ←
+                                  ssa.lift.FnLift.read self1 input ba5 idx
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r4
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let args2 ← alloc.vec.Vec.push args1 val4
                                   ok (core.result.Result.Ok
                                     {
                                       kind := ssa.BsKind.Utf16,
                                       unit,
                                       flags,
-                                      bytes
-                                    }, self, args)
-                            | core.ops.control_flow.ControlFlow.Break residual
-                              =>
-                              let r4 ←
-                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                  ssa.BsSegment (core.convert.FromSame
-                                  CompileError) residual
-                              ok (r4, self, args)
+                                      bytes := (alloc.vec.Vec.new Std.U8)
+                                    }, self2, args2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r5 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r5, self2, args1)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r4 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r4, self1, args)
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             let r3 ←
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -9002,44 +11956,612 @@ def ssa.lift.FnLift.lift_bs_segment
                                 CompileError) residual
                             ok (r3, self, args)
                         else
-                          let i4 ← k + 4#usize
-                          let ba4 ← Slice.index_usize l i4
-                          let (r2, self1) ←
-                            ssa.lift.FnLift.read self input ba4 idx
-                          let cf2 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r2
-                          match cf2 with
-                          | core.ops.control_flow.ControlFlow.Continue val2 =>
-                            let args1 ← alloc.vec.Vec.push args val2
-                            let ba5 ← Slice.index_usize l i2
-                            let (r3, self2) ←
-                              ssa.lift.FnLift.read self1 input ba5 idx
-                            let cf3 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r3
-                            match cf3 with
-                            | core.ops.control_flow.ControlFlow.Continue val3
+                          let b10 ←
+                            ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                              ssa.BsKind.Utf16 ssa.BsKind.Utf8
+                          if b10
+                          then
+                            let i2 ← k + 5#usize
+                            let ba3 ← Slice.index_usize l i2
+                            let r2 ←
+                              ssa.lift.FnLift.bs_default_size_flag self input
+                                ba3 (some (toStr "undefined")) idx
+                            let cf2 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r2
+                            match cf2 with
+                            | core.ops.control_flow.ControlFlow.Continue val2
                               =>
-                              let args2 ← alloc.vec.Vec.push args1 val3
-                              ok (core.result.Result.Ok
-                                {
-                                  kind := ssa.BsKind.Utf16,
-                                  unit,
-                                  flags,
-                                  bytes := (alloc.vec.Vec.new Std.U8)
-                                }, self2, args2)
+                              let flags ← lift (val1 ||| val2)
+                              let b11 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Utf16 ssa.BsKind.String
+                              if b11
+                              then
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let r3 ←
+                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let off ← lift (UScalar.cast .Usize val3)
+                                  let ba5 ← Slice.index_usize l i2
+                                  let r4 ←
+                                    ssa.lift.FnLift.uarg self input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let len ← lift (UScalar.cast .Usize val4)
+                                    let i4 := alloc.vec.Vec.len input.m.strings
+                                    if off > i4
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i5 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      let i6 ← i5 - off
+                                      if len > i6
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i7 ← off + len
+                                        let s ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexRangeUsizeSlice
+                                            Std.U8) input.m.strings
+                                            { start := off, «end» := i7 }
+                                        let bytes ←
+                                          alloc.slice.Slice.to_vec
+                                            core.clone.CloneU8 s
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf16,
+                                            unit,
+                                            flags,
+                                            bytes
+                                          }, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self, args)
+                              else
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let (r3, self1) ←
+                                  ssa.lift.FnLift.read self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let args1 ← alloc.vec.Vec.push args val3
+                                  let ba5 ← Slice.index_usize l i2
+                                  let (r4, self2) ←
+                                    ssa.lift.FnLift.read self1 input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let args2 ← alloc.vec.Vec.push args1 val4
+                                    ok (core.result.Result.Ok
+                                      {
+                                        kind := ssa.BsKind.Utf16,
+                                        unit,
+                                        flags,
+                                        bytes := (alloc.vec.Vec.new Std.U8)
+                                      }, self2, args2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self2, args1)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self1, args)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
-                              let r4 ←
+                              let r3 ←
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   ssa.BsSegment (core.convert.FromSame
                                   CompileError) residual
-                              ok (r4, self2, args1)
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            let r3 ←
-                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                ssa.BsSegment (core.convert.FromSame
-                                CompileError) residual
-                            ok (r3, self1, args)
+                              ok (r3, self, args)
+                          else
+                            let b11 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Utf16 ssa.BsKind.Utf16
+                            if b11
+                            then
+                              let i2 ← k + 5#usize
+                              let ba3 ← Slice.index_usize l i2
+                              let r2 ←
+                                ssa.lift.FnLift.bs_default_size_flag self input
+                                  ba3 (some (toStr "undefined")) idx
+                              let cf2 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r2
+                              match cf2 with
+                              | core.ops.control_flow.ControlFlow.Continue val2
+                                =>
+                                let flags ← lift (val1 ||| val2)
+                                let b12 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Utf16 ssa.BsKind.String
+                                if b12
+                                then
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let r3 ←
+                                    ssa.lift.FnLift.uarg self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let off ← lift (UScalar.cast .Usize val3)
+                                    let ba5 ← Slice.index_usize l i2
+                                    let r4 ←
+                                      ssa.lift.FnLift.uarg self input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let len ←
+                                        lift (UScalar.cast .Usize val4)
+                                      let i4 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      if off > i4
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i5 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        let i6 ← i5 - off
+                                        if len > i6
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i7 ← off + len
+                                          let s ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexRangeUsizeSlice
+                                              Std.U8) input.m.strings
+                                              { start := off, «end» := i7 }
+                                          let bytes ←
+                                            alloc.slice.Slice.to_vec
+                                              core.clone.CloneU8 s
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf16,
+                                              unit,
+                                              flags,
+                                              bytes
+                                            }, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self, args)
+                                else
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let (r3, self1) ←
+                                    ssa.lift.FnLift.read self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let args1 ← alloc.vec.Vec.push args val3
+                                    let ba5 ← Slice.index_usize l i2
+                                    let (r4, self2) ←
+                                      ssa.lift.FnLift.read self1 input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let args2 ←
+                                        alloc.vec.Vec.push args1 val4
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf16,
+                                          unit,
+                                          flags,
+                                          bytes := (alloc.vec.Vec.new Std.U8)
+                                        }, self2, args2)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self2, args1)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self1, args)
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r3 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    ssa.BsSegment (core.convert.FromSame
+                                    CompileError) residual
+                                ok (r3, self, args)
+                            else
+                              let b12 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Utf16 ssa.BsKind.Utf32
+                              if b12
+                              then
+                                let i2 ← k + 5#usize
+                                let ba3 ← Slice.index_usize l i2
+                                let r2 ←
+                                  ssa.lift.FnLift.bs_default_size_flag self
+                                    input ba3 (some (toStr "undefined")) idx
+                                let cf2 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r2
+                                match cf2 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val2 =>
+                                  let flags ← lift (val1 ||| val2)
+                                  let b13 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.Utf16 ssa.BsKind.String
+                                  if b13
+                                  then
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let r3 ←
+                                      ssa.lift.FnLift.uarg self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let off ←
+                                        lift (UScalar.cast .Usize val3)
+                                      let ba5 ← Slice.index_usize l i2
+                                      let r4 ←
+                                        ssa.lift.FnLift.uarg self input ba5 idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let len ←
+                                          lift (UScalar.cast .Usize val4)
+                                        let i4 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        if off > i4
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i5 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          let i6 ← i5 - off
+                                          if len > i6
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i7 ← off + len
+                                            let s ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                                Std.U8) input.m.strings
+                                                { start := off, «end» := i7 }
+                                            let bytes ←
+                                              alloc.slice.Slice.to_vec
+                                                core.clone.CloneU8 s
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Utf16,
+                                                unit,
+                                                flags,
+                                                bytes
+                                              }, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self, args)
+                                  else
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let (r3, self1) ←
+                                      ssa.lift.FnLift.read self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let args1 ←
+                                        alloc.vec.Vec.push args val3
+                                      let ba5 ← Slice.index_usize l i2
+                                      let (r4, self2) ←
+                                        ssa.lift.FnLift.read self1 input ba5
+                                          idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let args2 ←
+                                          alloc.vec.Vec.push args1 val4
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf16,
+                                            unit,
+                                            flags,
+                                            bytes := (alloc.vec.Vec.new Std.U8)
+                                          }, self2, args2)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self2, args1)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self1, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r3 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r3, self, args)
+                              else
+                                let i2 ← k + 5#usize
+                                let ba3 ← Slice.index_usize l i2
+                                let r2 ←
+                                  ssa.lift.FnLift.bs_default_size_flag self
+                                    input ba3 none idx
+                                let cf2 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r2
+                                match cf2 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val2 =>
+                                  let flags ← lift (val1 ||| val2)
+                                  let b13 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.Utf16 ssa.BsKind.String
+                                  if b13
+                                  then
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let r3 ←
+                                      ssa.lift.FnLift.uarg self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let off ←
+                                        lift (UScalar.cast .Usize val3)
+                                      let ba5 ← Slice.index_usize l i2
+                                      let r4 ←
+                                        ssa.lift.FnLift.uarg self input ba5 idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let len ←
+                                          lift (UScalar.cast .Usize val4)
+                                        let i4 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        if off > i4
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i5 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          let i6 ← i5 - off
+                                          if len > i6
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i7 ← off + len
+                                            let s ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                                Std.U8) input.m.strings
+                                                { start := off, «end» := i7 }
+                                            let bytes ←
+                                              alloc.slice.Slice.to_vec
+                                                core.clone.CloneU8 s
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Utf16,
+                                                unit,
+                                                flags,
+                                                bytes
+                                              }, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self, args)
+                                  else
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let (r3, self1) ←
+                                      ssa.lift.FnLift.read self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let args1 ←
+                                        alloc.vec.Vec.push args val3
+                                      let ba5 ← Slice.index_usize l i2
+                                      let (r4, self2) ←
+                                        ssa.lift.FnLift.read self1 input ba5
+                                          idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let args2 ←
+                                          alloc.vec.Vec.push args1 val4
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf16,
+                                            unit,
+                                            flags,
+                                            bytes := (alloc.vec.Vec.new Std.U8)
+                                          }, self2, args2)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self2, args1)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self1, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r3 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r3, self, args)
                       else
                         let b9 ←
                           ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -9407,76 +12929,141 @@ def ssa.lift.FnLift.lift_bs_segment
                             ssa.BsKind.Utf32 ssa.BsKind.PrivateAppend
                         if b9
                         then
-                          let i2 ← k + 5#usize
-                          let ba3 ← Slice.index_usize l i2
-                          let i3 ←
-                            ssa.lift.FnLift.bs_default_size_flag self input ba3
-                          let flags ← lift (val1 ||| i3)
                           let b10 ←
                             ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                              ssa.BsKind.Utf32 ssa.BsKind.String
+                              ssa.BsKind.Utf32 ssa.BsKind.Binary
                           if b10
                           then
-                            let i4 ← k + 4#usize
-                            let ba4 ← Slice.index_usize l i4
-                            let r2 ← ssa.lift.FnLift.uarg self input ba4 idx
+                            let i2 ← k + 5#usize
+                            let ba3 ← Slice.index_usize l i2
+                            let r2 ←
+                              ssa.lift.FnLift.bs_default_size_flag self input
+                                ba3 (some (toStr "all")) idx
                             let cf2 ←
                               core.result.Result.Insts.CoreOpsTry.branch r2
                             match cf2 with
                             | core.ops.control_flow.ControlFlow.Continue val2
                               =>
-                              let off ← lift (UScalar.cast .Usize val2)
-                              let ba5 ← Slice.index_usize l i2
-                              let r3 ←
-                                ssa.lift.FnLift.uarg self input ba5 idx
-                              let cf3 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r3
-                              match cf3 with
-                              | core.ops.control_flow.ControlFlow.Continue val3
-                                =>
-                                let len ← lift (UScalar.cast .Usize val3)
-                                let i5 := alloc.vec.Vec.len input.m.strings
-                                if off > i5
-                                then
-                                  let ce ←
-                                    ssa.lift.FnLift.err self input (toStr
-                                      "bs_create_bin string outside the string table")
-                                      idx
-                                  ok (core.result.Result.Err ce, self, args)
-                                else
-                                  let i6 := alloc.vec.Vec.len input.m.strings
-                                  let i7 ← i6 - off
-                                  if len > i7
-                                  then
-                                    let ce ←
-                                      ssa.lift.FnLift.err self input (toStr
-                                        "bs_create_bin string outside the string table")
-                                        idx
-                                    ok (core.result.Result.Err ce, self, args)
-                                  else
-                                    let i8 ← off + len
-                                    let s ←
-                                      alloc.vec.Vec.index
-                                        (core.slice.index.SliceIndexRangeUsizeSlice
-                                        Std.U8) input.m.strings
-                                        { start := off, «end» := i8 }
-                                    let bytes ←
-                                      alloc.slice.Slice.to_vec
-                                        core.clone.CloneU8 s
+                              let flags ← lift (val1 ||| val2)
+                              let b11 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Utf32 ssa.BsKind.String
+                              if b11
+                              then
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let r3 ←
+                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let off ← lift (UScalar.cast .Usize val3)
+                                  let ba5 ← Slice.index_usize l i2
+                                  let r4 ←
+                                    ssa.lift.FnLift.uarg self input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let len ← lift (UScalar.cast .Usize val4)
+                                    let i4 := alloc.vec.Vec.len input.m.strings
+                                    if off > i4
+                                    then
+                                      let ce ←
+                                        ssa.lift.FnLift.err self input (toStr
+                                          "bs_create_bin string outside the string table")
+                                          idx
+                                      ok (core.result.Result.Err ce, self,
+                                        args)
+                                    else
+                                      let i5 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      let i6 ← i5 - off
+                                      if len > i6
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i7 ← off + len
+                                        let s ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexRangeUsizeSlice
+                                            Std.U8) input.m.strings
+                                            { start := off, «end» := i7 }
+                                        let bytes ←
+                                          alloc.slice.Slice.to_vec
+                                            core.clone.CloneU8 s
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf32,
+                                            unit,
+                                            flags,
+                                            bytes
+                                          }, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self, args)
+                              else
+                                let i3 ← k + 4#usize
+                                let ba4 ← Slice.index_usize l i3
+                                let (r3, self1) ←
+                                  ssa.lift.FnLift.read self input ba4 idx
+                                let cf3 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r3
+                                match cf3 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let args1 ← alloc.vec.Vec.push args val3
+                                  let ba5 ← Slice.index_usize l i2
+                                  let (r4, self2) ←
+                                    ssa.lift.FnLift.read self1 input ba5 idx
+                                  let cf4 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r4
+                                  match cf4 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let args2 ← alloc.vec.Vec.push args1 val4
                                     ok (core.result.Result.Ok
                                       {
                                         kind := ssa.BsKind.Utf32,
                                         unit,
                                         flags,
-                                        bytes
-                                      }, self, args)
-                              | core.ops.control_flow.ControlFlow.Break
-                                residual =>
-                                let r4 ←
-                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                    ssa.BsSegment (core.convert.FromSame
-                                    CompileError) residual
-                                ok (r4, self, args)
+                                        bytes := (alloc.vec.Vec.new Std.U8)
+                                      }, self2, args2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r5 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r5, self2, args1)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r4 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r4, self1, args)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               let r3 ←
@@ -9485,46 +13072,644 @@ def ssa.lift.FnLift.lift_bs_segment
                                   CompileError) residual
                               ok (r3, self, args)
                           else
-                            let i4 ← k + 4#usize
-                            let ba4 ← Slice.index_usize l i4
-                            let (r2, self1) ←
-                              ssa.lift.FnLift.read self input ba4 idx
-                            let cf2 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r2
-                            match cf2 with
-                            | core.ops.control_flow.ControlFlow.Continue val2
-                              =>
-                              let args1 ← alloc.vec.Vec.push args val2
-                              let ba5 ← Slice.index_usize l i2
-                              let (r3, self2) ←
-                                ssa.lift.FnLift.read self1 input ba5 idx
-                              let cf3 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r3
-                              match cf3 with
-                              | core.ops.control_flow.ControlFlow.Continue val3
+                            let b11 ←
+                              ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                ssa.BsKind.Utf32 ssa.BsKind.Utf8
+                            if b11
+                            then
+                              let i2 ← k + 5#usize
+                              let ba3 ← Slice.index_usize l i2
+                              let r2 ←
+                                ssa.lift.FnLift.bs_default_size_flag self input
+                                  ba3 (some (toStr "undefined")) idx
+                              let cf2 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r2
+                              match cf2 with
+                              | core.ops.control_flow.ControlFlow.Continue val2
                                 =>
-                                let args2 ← alloc.vec.Vec.push args1 val3
-                                ok (core.result.Result.Ok
-                                  {
-                                    kind := ssa.BsKind.Utf32,
-                                    unit,
-                                    flags,
-                                    bytes := (alloc.vec.Vec.new Std.U8)
-                                  }, self2, args2)
+                                let flags ← lift (val1 ||| val2)
+                                let b12 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Utf32 ssa.BsKind.String
+                                if b12
+                                then
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let r3 ←
+                                    ssa.lift.FnLift.uarg self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let off ← lift (UScalar.cast .Usize val3)
+                                    let ba5 ← Slice.index_usize l i2
+                                    let r4 ←
+                                      ssa.lift.FnLift.uarg self input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let len ←
+                                        lift (UScalar.cast .Usize val4)
+                                      let i4 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      if off > i4
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i5 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        let i6 ← i5 - off
+                                        if len > i6
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i7 ← off + len
+                                          let s ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexRangeUsizeSlice
+                                              Std.U8) input.m.strings
+                                              { start := off, «end» := i7 }
+                                          let bytes ←
+                                            alloc.slice.Slice.to_vec
+                                              core.clone.CloneU8 s
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf32,
+                                              unit,
+                                              flags,
+                                              bytes
+                                            }, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self, args)
+                                else
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let (r3, self1) ←
+                                    ssa.lift.FnLift.read self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let args1 ← alloc.vec.Vec.push args val3
+                                    let ba5 ← Slice.index_usize l i2
+                                    let (r4, self2) ←
+                                      ssa.lift.FnLift.read self1 input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let args2 ←
+                                        alloc.vec.Vec.push args1 val4
+                                      ok (core.result.Result.Ok
+                                        {
+                                          kind := ssa.BsKind.Utf32,
+                                          unit,
+                                          flags,
+                                          bytes := (alloc.vec.Vec.new Std.U8)
+                                        }, self2, args2)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self2, args1)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self1, args)
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
-                                let r4 ←
+                                let r3 ←
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                     ssa.BsSegment (core.convert.FromSame
                                     CompileError) residual
-                                ok (r4, self2, args1)
-                            | core.ops.control_flow.ControlFlow.Break residual
-                              =>
-                              let r3 ←
-                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                  ssa.BsSegment (core.convert.FromSame
-                                  CompileError) residual
-                              ok (r3, self1, args)
+                                ok (r3, self, args)
+                            else
+                              let b12 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Utf32 ssa.BsKind.Utf16
+                              if b12
+                              then
+                                let i2 ← k + 5#usize
+                                let ba3 ← Slice.index_usize l i2
+                                let r2 ←
+                                  ssa.lift.FnLift.bs_default_size_flag self
+                                    input ba3 (some (toStr "undefined")) idx
+                                let cf2 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r2
+                                match cf2 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val2 =>
+                                  let flags ← lift (val1 ||| val2)
+                                  let b13 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.Utf32 ssa.BsKind.String
+                                  if b13
+                                  then
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let r3 ←
+                                      ssa.lift.FnLift.uarg self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let off ←
+                                        lift (UScalar.cast .Usize val3)
+                                      let ba5 ← Slice.index_usize l i2
+                                      let r4 ←
+                                        ssa.lift.FnLift.uarg self input ba5 idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let len ←
+                                          lift (UScalar.cast .Usize val4)
+                                        let i4 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        if off > i4
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i5 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          let i6 ← i5 - off
+                                          if len > i6
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i7 ← off + len
+                                            let s ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                                Std.U8) input.m.strings
+                                                { start := off, «end» := i7 }
+                                            let bytes ←
+                                              alloc.slice.Slice.to_vec
+                                                core.clone.CloneU8 s
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Utf32,
+                                                unit,
+                                                flags,
+                                                bytes
+                                              }, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self, args)
+                                  else
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let (r3, self1) ←
+                                      ssa.lift.FnLift.read self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let args1 ←
+                                        alloc.vec.Vec.push args val3
+                                      let ba5 ← Slice.index_usize l i2
+                                      let (r4, self2) ←
+                                        ssa.lift.FnLift.read self1 input ba5
+                                          idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let args2 ←
+                                          alloc.vec.Vec.push args1 val4
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Utf32,
+                                            unit,
+                                            flags,
+                                            bytes := (alloc.vec.Vec.new Std.U8)
+                                          }, self2, args2)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self2, args1)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self1, args)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r3 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      ssa.BsSegment (core.convert.FromSame
+                                      CompileError) residual
+                                  ok (r3, self, args)
+                              else
+                                let b13 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Utf32 ssa.BsKind.Utf32
+                                if b13
+                                then
+                                  let i2 ← k + 5#usize
+                                  let ba3 ← Slice.index_usize l i2
+                                  let r2 ←
+                                    ssa.lift.FnLift.bs_default_size_flag self
+                                      input ba3 (some (toStr "undefined")) idx
+                                  let cf2 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r2
+                                  match cf2 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val2 =>
+                                    let flags ← lift (val1 ||| val2)
+                                    let b14 ←
+                                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                        ssa.BsKind.Utf32 ssa.BsKind.String
+                                    if b14
+                                    then
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let r3 ←
+                                        ssa.lift.FnLift.uarg self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let off ←
+                                          lift (UScalar.cast .Usize val3)
+                                        let ba5 ← Slice.index_usize l i2
+                                        let r4 ←
+                                          ssa.lift.FnLift.uarg self input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let len ←
+                                            lift (UScalar.cast .Usize val4)
+                                          let i4 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          if off > i4
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i5 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            let i6 ← i5 - off
+                                            if len > i6
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i7 ← off + len
+                                              let s ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                                  Std.U8) input.m.strings
+                                                  { start := off, «end» := i7
+                                                  }
+                                              let bytes ←
+                                                alloc.slice.Slice.to_vec
+                                                  core.clone.CloneU8 s
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind := ssa.BsKind.Utf32,
+                                                  unit,
+                                                  flags,
+                                                  bytes
+                                                }, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self, args)
+                                    else
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let (r3, self1) ←
+                                        ssa.lift.FnLift.read self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let args1 ←
+                                          alloc.vec.Vec.push args val3
+                                        let ba5 ← Slice.index_usize l i2
+                                        let (r4, self2) ←
+                                          ssa.lift.FnLift.read self1 input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let args2 ←
+                                            alloc.vec.Vec.push args1 val4
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf32,
+                                              unit,
+                                              flags,
+                                              bytes :=
+                                                (alloc.vec.Vec.new Std.U8)
+                                            }, self2, args2)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self2, args1)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self1, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r3 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r3, self, args)
+                                else
+                                  let i2 ← k + 5#usize
+                                  let ba3 ← Slice.index_usize l i2
+                                  let r2 ←
+                                    ssa.lift.FnLift.bs_default_size_flag self
+                                      input ba3 none idx
+                                  let cf2 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r2
+                                  match cf2 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val2 =>
+                                    let flags ← lift (val1 ||| val2)
+                                    let b14 ←
+                                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                        ssa.BsKind.Utf32 ssa.BsKind.String
+                                    if b14
+                                    then
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let r3 ←
+                                        ssa.lift.FnLift.uarg self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let off ←
+                                          lift (UScalar.cast .Usize val3)
+                                        let ba5 ← Slice.index_usize l i2
+                                        let r4 ←
+                                          ssa.lift.FnLift.uarg self input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let len ←
+                                            lift (UScalar.cast .Usize val4)
+                                          let i4 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          if off > i4
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i5 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            let i6 ← i5 - off
+                                            if len > i6
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i7 ← off + len
+                                              let s ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                                  Std.U8) input.m.strings
+                                                  { start := off, «end» := i7
+                                                  }
+                                              let bytes ←
+                                                alloc.slice.Slice.to_vec
+                                                  core.clone.CloneU8 s
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind := ssa.BsKind.Utf32,
+                                                  unit,
+                                                  flags,
+                                                  bytes
+                                                }, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self, args)
+                                    else
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let (r3, self1) ←
+                                        ssa.lift.FnLift.read self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let args1 ←
+                                          alloc.vec.Vec.push args val3
+                                        let ba5 ← Slice.index_usize l i2
+                                        let (r4, self2) ←
+                                          ssa.lift.FnLift.read self1 input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let args2 ←
+                                            alloc.vec.Vec.push args1 val4
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Utf32,
+                                              unit,
+                                              flags,
+                                              bytes :=
+                                                (alloc.vec.Vec.new Std.U8)
+                                            }, self2, args2)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self2, args1)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self1, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r3 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r3, self, args)
                         else
                           let b10 ←
                             ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -9906,79 +14091,149 @@ def ssa.lift.FnLift.lift_bs_segment
                               ssa.BsKind.Append ssa.BsKind.PrivateAppend
                           if b10
                           then
-                            let i2 ← k + 5#usize
-                            let ba3 ← Slice.index_usize l i2
-                            let i3 ←
-                              ssa.lift.FnLift.bs_default_size_flag self input
-                                ba3
-                            let flags ← lift (val1 ||| i3)
                             let b11 ←
                               ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                                ssa.BsKind.Append ssa.BsKind.String
+                                ssa.BsKind.Append ssa.BsKind.Binary
                             if b11
                             then
-                              let i4 ← k + 4#usize
-                              let ba4 ← Slice.index_usize l i4
+                              let i2 ← k + 5#usize
+                              let ba3 ← Slice.index_usize l i2
                               let r2 ←
-                                ssa.lift.FnLift.uarg self input ba4 idx
+                                ssa.lift.FnLift.bs_default_size_flag self input
+                                  ba3 (some (toStr "all")) idx
                               let cf2 ←
                                 core.result.Result.Insts.CoreOpsTry.branch r2
                               match cf2 with
                               | core.ops.control_flow.ControlFlow.Continue val2
                                 =>
-                                let off ← lift (UScalar.cast .Usize val2)
-                                let ba5 ← Slice.index_usize l i2
-                                let r3 ←
-                                  ssa.lift.FnLift.uarg self input ba5 idx
-                                let cf3 ←
-                                  core.result.Result.Insts.CoreOpsTry.branch r3
-                                match cf3 with
-                                | core.ops.control_flow.ControlFlow.Continue
-                                  val3 =>
-                                  let len ← lift (UScalar.cast .Usize val3)
-                                  let i5 := alloc.vec.Vec.len input.m.strings
-                                  if off > i5
-                                  then
-                                    let ce ←
-                                      ssa.lift.FnLift.err self input (toStr
-                                        "bs_create_bin string outside the string table")
-                                        idx
-                                    ok (core.result.Result.Err ce, self, args)
-                                  else
-                                    let i6 := alloc.vec.Vec.len input.m.strings
-                                    let i7 ← i6 - off
-                                    if len > i7
-                                    then
-                                      let ce ←
-                                        ssa.lift.FnLift.err self input (toStr
-                                          "bs_create_bin string outside the string table")
-                                          idx
-                                      ok (core.result.Result.Err ce, self,
-                                        args)
-                                    else
-                                      let i8 ← off + len
-                                      let s ←
-                                        alloc.vec.Vec.index
-                                          (core.slice.index.SliceIndexRangeUsizeSlice
-                                          Std.U8) input.m.strings
-                                          { start := off, «end» := i8 }
-                                      let bytes ←
-                                        alloc.slice.Slice.to_vec
-                                          core.clone.CloneU8 s
+                                let flags ← lift (val1 ||| val2)
+                                let b12 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Append ssa.BsKind.String
+                                if b12
+                                then
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let r3 ←
+                                    ssa.lift.FnLift.uarg self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let off ← lift (UScalar.cast .Usize val3)
+                                    let ba5 ← Slice.index_usize l i2
+                                    let r4 ←
+                                      ssa.lift.FnLift.uarg self input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let len ←
+                                        lift (UScalar.cast .Usize val4)
+                                      let i4 :=
+                                        alloc.vec.Vec.len input.m.strings
+                                      if off > i4
+                                      then
+                                        let ce ←
+                                          ssa.lift.FnLift.err self input (toStr
+                                            "bs_create_bin string outside the string table")
+                                            idx
+                                        ok (core.result.Result.Err ce, self,
+                                          args)
+                                      else
+                                        let i5 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        let i6 ← i5 - off
+                                        if len > i6
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i7 ← off + len
+                                          let s ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexRangeUsizeSlice
+                                              Std.U8) input.m.strings
+                                              { start := off, «end» := i7 }
+                                          let bytes ←
+                                            alloc.slice.Slice.to_vec
+                                              core.clone.CloneU8 s
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Append,
+                                              unit,
+                                              flags,
+                                              bytes
+                                            }, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self, args)
+                                else
+                                  let i3 ← k + 4#usize
+                                  let ba4 ← Slice.index_usize l i3
+                                  let (r3, self1) ←
+                                    ssa.lift.FnLift.read self input ba4 idx
+                                  let cf3 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r3
+                                  match cf3 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val3 =>
+                                    let args1 ← alloc.vec.Vec.push args val3
+                                    let ba5 ← Slice.index_usize l i2
+                                    let (r4, self2) ←
+                                      ssa.lift.FnLift.read self1 input ba5 idx
+                                    let cf4 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r4
+                                    match cf4 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val4 =>
+                                      let args2 ←
+                                        alloc.vec.Vec.push args1 val4
                                       ok (core.result.Result.Ok
                                         {
                                           kind := ssa.BsKind.Append,
                                           unit,
                                           flags,
-                                          bytes
-                                        }, self, args)
-                                | core.ops.control_flow.ControlFlow.Break
-                                  residual =>
-                                  let r4 ←
-                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                      ssa.BsSegment (core.convert.FromSame
-                                      CompileError) residual
-                                  ok (r4, self, args)
+                                          bytes := (alloc.vec.Vec.new Std.U8)
+                                        }, self2, args2)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r5 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r5, self2, args1)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r4 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r4, self1, args)
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
                                 let r3 ←
@@ -9987,46 +14242,677 @@ def ssa.lift.FnLift.lift_bs_segment
                                     CompileError) residual
                                 ok (r3, self, args)
                             else
-                              let i4 ← k + 4#usize
-                              let ba4 ← Slice.index_usize l i4
-                              let (r2, self1) ←
-                                ssa.lift.FnLift.read self input ba4 idx
-                              let cf2 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r2
-                              match cf2 with
-                              | core.ops.control_flow.ControlFlow.Continue val2
-                                =>
-                                let args1 ← alloc.vec.Vec.push args val2
-                                let ba5 ← Slice.index_usize l i2
-                                let (r3, self2) ←
-                                  ssa.lift.FnLift.read self1 input ba5 idx
-                                let cf3 ←
-                                  core.result.Result.Insts.CoreOpsTry.branch r3
-                                match cf3 with
+                              let b12 ←
+                                ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                  ssa.BsKind.Append ssa.BsKind.Utf8
+                              if b12
+                              then
+                                let i2 ← k + 5#usize
+                                let ba3 ← Slice.index_usize l i2
+                                let r2 ←
+                                  ssa.lift.FnLift.bs_default_size_flag self
+                                    input ba3 (some (toStr "undefined")) idx
+                                let cf2 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r2
+                                match cf2 with
                                 | core.ops.control_flow.ControlFlow.Continue
-                                  val3 =>
-                                  let args2 ← alloc.vec.Vec.push args1 val3
-                                  ok (core.result.Result.Ok
-                                    {
-                                      kind := ssa.BsKind.Append,
-                                      unit,
-                                      flags,
-                                      bytes := (alloc.vec.Vec.new Std.U8)
-                                    }, self2, args2)
+                                  val2 =>
+                                  let flags ← lift (val1 ||| val2)
+                                  let b13 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.Append ssa.BsKind.String
+                                  if b13
+                                  then
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let r3 ←
+                                      ssa.lift.FnLift.uarg self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let off ←
+                                        lift (UScalar.cast .Usize val3)
+                                      let ba5 ← Slice.index_usize l i2
+                                      let r4 ←
+                                        ssa.lift.FnLift.uarg self input ba5 idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let len ←
+                                          lift (UScalar.cast .Usize val4)
+                                        let i4 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        if off > i4
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i5 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          let i6 ← i5 - off
+                                          if len > i6
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i7 ← off + len
+                                            let s ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                                Std.U8) input.m.strings
+                                                { start := off, «end» := i7 }
+                                            let bytes ←
+                                              alloc.slice.Slice.to_vec
+                                                core.clone.CloneU8 s
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Append,
+                                                unit,
+                                                flags,
+                                                bytes
+                                              }, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self, args)
+                                  else
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let (r3, self1) ←
+                                      ssa.lift.FnLift.read self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let args1 ←
+                                        alloc.vec.Vec.push args val3
+                                      let ba5 ← Slice.index_usize l i2
+                                      let (r4, self2) ←
+                                        ssa.lift.FnLift.read self1 input ba5
+                                          idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let args2 ←
+                                          alloc.vec.Vec.push args1 val4
+                                        ok (core.result.Result.Ok
+                                          {
+                                            kind := ssa.BsKind.Append,
+                                            unit,
+                                            flags,
+                                            bytes := (alloc.vec.Vec.new Std.U8)
+                                          }, self2, args2)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self2, args1)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self1, args)
                                 | core.ops.control_flow.ControlFlow.Break
                                   residual =>
-                                  let r4 ←
+                                  let r3 ←
                                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                       ssa.BsSegment (core.convert.FromSame
                                       CompileError) residual
-                                  ok (r4, self2, args1)
-                              | core.ops.control_flow.ControlFlow.Break
-                                residual =>
-                                let r3 ←
-                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                    ssa.BsSegment (core.convert.FromSame
-                                    CompileError) residual
-                                ok (r3, self1, args)
+                                  ok (r3, self, args)
+                              else
+                                let b13 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.Append ssa.BsKind.Utf16
+                                if b13
+                                then
+                                  let i2 ← k + 5#usize
+                                  let ba3 ← Slice.index_usize l i2
+                                  let r2 ←
+                                    ssa.lift.FnLift.bs_default_size_flag self
+                                      input ba3 (some (toStr "undefined")) idx
+                                  let cf2 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r2
+                                  match cf2 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val2 =>
+                                    let flags ← lift (val1 ||| val2)
+                                    let b14 ←
+                                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                        ssa.BsKind.Append ssa.BsKind.String
+                                    if b14
+                                    then
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let r3 ←
+                                        ssa.lift.FnLift.uarg self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let off ←
+                                          lift (UScalar.cast .Usize val3)
+                                        let ba5 ← Slice.index_usize l i2
+                                        let r4 ←
+                                          ssa.lift.FnLift.uarg self input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let len ←
+                                            lift (UScalar.cast .Usize val4)
+                                          let i4 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          if off > i4
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i5 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            let i6 ← i5 - off
+                                            if len > i6
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i7 ← off + len
+                                              let s ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                                  Std.U8) input.m.strings
+                                                  { start := off, «end» := i7
+                                                  }
+                                              let bytes ←
+                                                alloc.slice.Slice.to_vec
+                                                  core.clone.CloneU8 s
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind := ssa.BsKind.Append,
+                                                  unit,
+                                                  flags,
+                                                  bytes
+                                                }, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self, args)
+                                    else
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let (r3, self1) ←
+                                        ssa.lift.FnLift.read self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let args1 ←
+                                          alloc.vec.Vec.push args val3
+                                        let ba5 ← Slice.index_usize l i2
+                                        let (r4, self2) ←
+                                          ssa.lift.FnLift.read self1 input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let args2 ←
+                                            alloc.vec.Vec.push args1 val4
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.Append,
+                                              unit,
+                                              flags,
+                                              bytes :=
+                                                (alloc.vec.Vec.new Std.U8)
+                                            }, self2, args2)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self2, args1)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self1, args)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r3 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        ssa.BsSegment (core.convert.FromSame
+                                        CompileError) residual
+                                    ok (r3, self, args)
+                                else
+                                  let b14 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.Append ssa.BsKind.Utf32
+                                  if b14
+                                  then
+                                    let i2 ← k + 5#usize
+                                    let ba3 ← Slice.index_usize l i2
+                                    let r2 ←
+                                      ssa.lift.FnLift.bs_default_size_flag self
+                                        input ba3 (some (toStr "undefined"))
+                                        idx
+                                    let cf2 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r2
+                                    match cf2 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val2 =>
+                                      let flags ← lift (val1 ||| val2)
+                                      let b15 ←
+                                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                          ssa.BsKind.Append ssa.BsKind.String
+                                      if b15
+                                      then
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let r3 ←
+                                          ssa.lift.FnLift.uarg self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let off ←
+                                            lift (UScalar.cast .Usize val3)
+                                          let ba5 ← Slice.index_usize l i2
+                                          let r4 ←
+                                            ssa.lift.FnLift.uarg self input ba5
+                                              idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let len ←
+                                              lift (UScalar.cast .Usize val4)
+                                            let i4 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            if off > i4
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i5 :=
+                                                alloc.vec.Vec.len
+                                                  input.m.strings
+                                              let i6 ← i5 - off
+                                              if len > i6
+                                              then
+                                                let ce ←
+                                                  ssa.lift.FnLift.err self
+                                                    input (toStr
+                                                    "bs_create_bin string outside the string table")
+                                                    idx
+                                                ok (core.result.Result.Err ce,
+                                                  self, args)
+                                              else
+                                                let i7 ← off + len
+                                                let s ←
+                                                  alloc.vec.Vec.index
+                                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                                    Std.U8) input.m.strings
+                                                    {
+                                                      start := off,
+                                                      «end» := i7
+                                                    }
+                                                let bytes ←
+                                                  alloc.slice.Slice.to_vec
+                                                    core.clone.CloneU8 s
+                                                ok (core.result.Result.Ok
+                                                  {
+                                                    kind := ssa.BsKind.Append,
+                                                    unit,
+                                                    flags,
+                                                    bytes
+                                                  }, self, args)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self, args)
+                                      else
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let (r3, self1) ←
+                                          ssa.lift.FnLift.read self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let args1 ←
+                                            alloc.vec.Vec.push args val3
+                                          let ba5 ← Slice.index_usize l i2
+                                          let (r4, self2) ←
+                                            ssa.lift.FnLift.read self1 input
+                                              ba5 idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let args2 ←
+                                              alloc.vec.Vec.push args1 val4
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Append,
+                                                unit,
+                                                flags,
+                                                bytes :=
+                                                  (alloc.vec.Vec.new Std.U8)
+                                              }, self2, args2)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self2, args1)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self1, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r3 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r3, self, args)
+                                  else
+                                    let i2 ← k + 5#usize
+                                    let ba3 ← Slice.index_usize l i2
+                                    let r2 ←
+                                      ssa.lift.FnLift.bs_default_size_flag self
+                                        input ba3 none idx
+                                    let cf2 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r2
+                                    match cf2 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val2 =>
+                                      let flags ← lift (val1 ||| val2)
+                                      let b15 ←
+                                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                          ssa.BsKind.Append ssa.BsKind.String
+                                      if b15
+                                      then
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let r3 ←
+                                          ssa.lift.FnLift.uarg self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let off ←
+                                            lift (UScalar.cast .Usize val3)
+                                          let ba5 ← Slice.index_usize l i2
+                                          let r4 ←
+                                            ssa.lift.FnLift.uarg self input ba5
+                                              idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let len ←
+                                              lift (UScalar.cast .Usize val4)
+                                            let i4 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            if off > i4
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i5 :=
+                                                alloc.vec.Vec.len
+                                                  input.m.strings
+                                              let i6 ← i5 - off
+                                              if len > i6
+                                              then
+                                                let ce ←
+                                                  ssa.lift.FnLift.err self
+                                                    input (toStr
+                                                    "bs_create_bin string outside the string table")
+                                                    idx
+                                                ok (core.result.Result.Err ce,
+                                                  self, args)
+                                              else
+                                                let i7 ← off + len
+                                                let s ←
+                                                  alloc.vec.Vec.index
+                                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                                    Std.U8) input.m.strings
+                                                    {
+                                                      start := off,
+                                                      «end» := i7
+                                                    }
+                                                let bytes ←
+                                                  alloc.slice.Slice.to_vec
+                                                    core.clone.CloneU8 s
+                                                ok (core.result.Result.Ok
+                                                  {
+                                                    kind := ssa.BsKind.Append,
+                                                    unit,
+                                                    flags,
+                                                    bytes
+                                                  }, self, args)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self, args)
+                                      else
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let (r3, self1) ←
+                                          ssa.lift.FnLift.read self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let args1 ←
+                                            alloc.vec.Vec.push args val3
+                                          let ba5 ← Slice.index_usize l i2
+                                          let (r4, self2) ←
+                                            ssa.lift.FnLift.read self1 input
+                                              ba5 idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let args2 ←
+                                              alloc.vec.Vec.push args1 val4
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind := ssa.BsKind.Append,
+                                                unit,
+                                                flags,
+                                                bytes :=
+                                                  (alloc.vec.Vec.new Std.U8)
+                                              }, self2, args2)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self2, args1)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self1, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r3 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r3, self, args)
                           else
                             let b11 ←
                               ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -10422,82 +15308,159 @@ def ssa.lift.FnLift.lift_bs_segment
                                 ssa.BsKind.PrivateAppend
                             if b11
                             then
-                              let i2 ← k + 5#usize
-                              let ba3 ← Slice.index_usize l i2
-                              let i3 ←
-                                ssa.lift.FnLift.bs_default_size_flag self input
-                                  ba3
-                              let flags ← lift (val1 ||| i3)
                               let b12 ←
                                 ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
-                                  ssa.BsKind.PrivateAppend ssa.BsKind.String
+                                  ssa.BsKind.PrivateAppend ssa.BsKind.Binary
                               if b12
                               then
-                                let i4 ← k + 4#usize
-                                let ba4 ← Slice.index_usize l i4
+                                let i2 ← k + 5#usize
+                                let ba3 ← Slice.index_usize l i2
                                 let r2 ←
-                                  ssa.lift.FnLift.uarg self input ba4 idx
+                                  ssa.lift.FnLift.bs_default_size_flag self
+                                    input ba3 (some (toStr "all")) idx
                                 let cf2 ←
                                   core.result.Result.Insts.CoreOpsTry.branch r2
                                 match cf2 with
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val2 =>
-                                  let off ← lift (UScalar.cast .Usize val2)
-                                  let ba5 ← Slice.index_usize l i2
-                                  let r3 ←
-                                    ssa.lift.FnLift.uarg self input ba5 idx
-                                  let cf3 ←
-                                    core.result.Result.Insts.CoreOpsTry.branch
-                                      r3
-                                  match cf3 with
-                                  | core.ops.control_flow.ControlFlow.Continue
-                                    val3 =>
-                                    let len ← lift (UScalar.cast .Usize val3)
-                                    let i5 := alloc.vec.Vec.len input.m.strings
-                                    if off > i5
-                                    then
-                                      let ce ←
-                                        ssa.lift.FnLift.err self input (toStr
-                                          "bs_create_bin string outside the string table")
+                                  let flags ← lift (val1 ||| val2)
+                                  let b13 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.PrivateAppend
+                                      ssa.BsKind.String
+                                  if b13
+                                  then
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let r3 ←
+                                      ssa.lift.FnLift.uarg self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let off ←
+                                        lift (UScalar.cast .Usize val3)
+                                      let ba5 ← Slice.index_usize l i2
+                                      let r4 ←
+                                        ssa.lift.FnLift.uarg self input ba5 idx
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let len ←
+                                          lift (UScalar.cast .Usize val4)
+                                        let i4 :=
+                                          alloc.vec.Vec.len input.m.strings
+                                        if off > i4
+                                        then
+                                          let ce ←
+                                            ssa.lift.FnLift.err self input
+                                              (toStr
+                                              "bs_create_bin string outside the string table")
+                                              idx
+                                          ok (core.result.Result.Err ce, self,
+                                            args)
+                                        else
+                                          let i5 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          let i6 ← i5 - off
+                                          if len > i6
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i7 ← off + len
+                                            let s ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                                Std.U8) input.m.strings
+                                                { start := off, «end» := i7 }
+                                            let bytes ←
+                                              alloc.slice.Slice.to_vec
+                                                core.clone.CloneU8 s
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind :=
+                                                  ssa.BsKind.PrivateAppend,
+                                                unit,
+                                                flags,
+                                                bytes
+                                              }, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self, args)
+                                  else
+                                    let i3 ← k + 4#usize
+                                    let ba4 ← Slice.index_usize l i3
+                                    let (r3, self1) ←
+                                      ssa.lift.FnLift.read self input ba4 idx
+                                    let cf3 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r3
+                                    match cf3 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val3 =>
+                                      let args1 ←
+                                        alloc.vec.Vec.push args val3
+                                      let ba5 ← Slice.index_usize l i2
+                                      let (r4, self2) ←
+                                        ssa.lift.FnLift.read self1 input ba5
                                           idx
-                                      ok (core.result.Result.Err ce, self,
-                                        args)
-                                    else
-                                      let i6 :=
-                                        alloc.vec.Vec.len input.m.strings
-                                      let i7 ← i6 - off
-                                      if len > i7
-                                      then
-                                        let ce ←
-                                          ssa.lift.FnLift.err self input (toStr
-                                            "bs_create_bin string outside the string table")
-                                            idx
-                                        ok (core.result.Result.Err ce, self,
-                                          args)
-                                      else
-                                        let i8 ← off + len
-                                        let s ←
-                                          alloc.vec.Vec.index
-                                            (core.slice.index.SliceIndexRangeUsizeSlice
-                                            Std.U8) input.m.strings
-                                            { start := off, «end» := i8 }
-                                        let bytes ←
-                                          alloc.slice.Slice.to_vec
-                                            core.clone.CloneU8 s
+                                      let cf4 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r4
+                                      match cf4 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val4 =>
+                                        let args2 ←
+                                          alloc.vec.Vec.push args1 val4
                                         ok (core.result.Result.Ok
                                           {
                                             kind := ssa.BsKind.PrivateAppend,
                                             unit,
                                             flags,
-                                            bytes
-                                          }, self, args)
-                                  | core.ops.control_flow.ControlFlow.Break
-                                    residual =>
-                                    let r4 ←
-                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                        ssa.BsSegment (core.convert.FromSame
-                                        CompileError) residual
-                                    ok (r4, self, args)
+                                            bytes := (alloc.vec.Vec.new Std.U8)
+                                          }, self2, args2)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r5 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r5, self2, args1)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r4 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r4, self1, args)
                                 | core.ops.control_flow.ControlFlow.Break
                                   residual =>
                                   let r3 ←
@@ -10506,47 +15469,710 @@ def ssa.lift.FnLift.lift_bs_segment
                                       CompileError) residual
                                   ok (r3, self, args)
                               else
-                                let i4 ← k + 4#usize
-                                let ba4 ← Slice.index_usize l i4
-                                let (r2, self1) ←
-                                  ssa.lift.FnLift.read self input ba4 idx
-                                let cf2 ←
-                                  core.result.Result.Insts.CoreOpsTry.branch r2
-                                match cf2 with
-                                | core.ops.control_flow.ControlFlow.Continue
-                                  val2 =>
-                                  let args1 ← alloc.vec.Vec.push args val2
-                                  let ba5 ← Slice.index_usize l i2
-                                  let (r3, self2) ←
-                                    ssa.lift.FnLift.read self1 input ba5 idx
-                                  let cf3 ←
+                                let b13 ←
+                                  ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                    ssa.BsKind.PrivateAppend ssa.BsKind.Utf8
+                                if b13
+                                then
+                                  let i2 ← k + 5#usize
+                                  let ba3 ← Slice.index_usize l i2
+                                  let r2 ←
+                                    ssa.lift.FnLift.bs_default_size_flag self
+                                      input ba3 (some (toStr "undefined")) idx
+                                  let cf2 ←
                                     core.result.Result.Insts.CoreOpsTry.branch
-                                      r3
-                                  match cf3 with
+                                      r2
+                                  match cf2 with
                                   | core.ops.control_flow.ControlFlow.Continue
-                                    val3 =>
-                                    let args2 ← alloc.vec.Vec.push args1 val3
-                                    ok (core.result.Result.Ok
-                                      {
-                                        kind := ssa.BsKind.PrivateAppend,
-                                        unit,
-                                        flags,
-                                        bytes := (alloc.vec.Vec.new Std.U8)
-                                      }, self2, args2)
+                                    val2 =>
+                                    let flags ← lift (val1 ||| val2)
+                                    let b14 ←
+                                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                        ssa.BsKind.PrivateAppend
+                                        ssa.BsKind.String
+                                    if b14
+                                    then
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let r3 ←
+                                        ssa.lift.FnLift.uarg self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let off ←
+                                          lift (UScalar.cast .Usize val3)
+                                        let ba5 ← Slice.index_usize l i2
+                                        let r4 ←
+                                          ssa.lift.FnLift.uarg self input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let len ←
+                                            lift (UScalar.cast .Usize val4)
+                                          let i4 :=
+                                            alloc.vec.Vec.len input.m.strings
+                                          if off > i4
+                                          then
+                                            let ce ←
+                                              ssa.lift.FnLift.err self input
+                                                (toStr
+                                                "bs_create_bin string outside the string table")
+                                                idx
+                                            ok (core.result.Result.Err ce,
+                                              self, args)
+                                          else
+                                            let i5 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            let i6 ← i5 - off
+                                            if len > i6
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i7 ← off + len
+                                              let s ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                                  Std.U8) input.m.strings
+                                                  { start := off, «end» := i7
+                                                  }
+                                              let bytes ←
+                                                alloc.slice.Slice.to_vec
+                                                  core.clone.CloneU8 s
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind :=
+                                                    ssa.BsKind.PrivateAppend,
+                                                  unit,
+                                                  flags,
+                                                  bytes
+                                                }, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self, args)
+                                    else
+                                      let i3 ← k + 4#usize
+                                      let ba4 ← Slice.index_usize l i3
+                                      let (r3, self1) ←
+                                        ssa.lift.FnLift.read self input ba4 idx
+                                      let cf3 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r3
+                                      match cf3 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val3 =>
+                                        let args1 ←
+                                          alloc.vec.Vec.push args val3
+                                        let ba5 ← Slice.index_usize l i2
+                                        let (r4, self2) ←
+                                          ssa.lift.FnLift.read self1 input ba5
+                                            idx
+                                        let cf4 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r4
+                                        match cf4 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val4 =>
+                                          let args2 ←
+                                            alloc.vec.Vec.push args1 val4
+                                          ok (core.result.Result.Ok
+                                            {
+                                              kind := ssa.BsKind.PrivateAppend,
+                                              unit,
+                                              flags,
+                                              bytes :=
+                                                (alloc.vec.Vec.new Std.U8)
+                                            }, self2, args2)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r5 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r5, self2, args1)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r4 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r4, self1, args)
                                   | core.ops.control_flow.ControlFlow.Break
                                     residual =>
-                                    let r4 ←
+                                    let r3 ←
                                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                         ssa.BsSegment (core.convert.FromSame
                                         CompileError) residual
-                                    ok (r4, self2, args1)
-                                | core.ops.control_flow.ControlFlow.Break
-                                  residual =>
-                                  let r3 ←
-                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                      ssa.BsSegment (core.convert.FromSame
-                                      CompileError) residual
-                                  ok (r3, self1, args)
+                                    ok (r3, self, args)
+                                else
+                                  let b14 ←
+                                    ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                      ssa.BsKind.PrivateAppend ssa.BsKind.Utf16
+                                  if b14
+                                  then
+                                    let i2 ← k + 5#usize
+                                    let ba3 ← Slice.index_usize l i2
+                                    let r2 ←
+                                      ssa.lift.FnLift.bs_default_size_flag self
+                                        input ba3 (some (toStr "undefined"))
+                                        idx
+                                    let cf2 ←
+                                      core.result.Result.Insts.CoreOpsTry.branch
+                                        r2
+                                    match cf2 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val2 =>
+                                      let flags ← lift (val1 ||| val2)
+                                      let b15 ←
+                                        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                          ssa.BsKind.PrivateAppend
+                                          ssa.BsKind.String
+                                      if b15
+                                      then
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let r3 ←
+                                          ssa.lift.FnLift.uarg self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let off ←
+                                            lift (UScalar.cast .Usize val3)
+                                          let ba5 ← Slice.index_usize l i2
+                                          let r4 ←
+                                            ssa.lift.FnLift.uarg self input ba5
+                                              idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let len ←
+                                              lift (UScalar.cast .Usize val4)
+                                            let i4 :=
+                                              alloc.vec.Vec.len input.m.strings
+                                            if off > i4
+                                            then
+                                              let ce ←
+                                                ssa.lift.FnLift.err self input
+                                                  (toStr
+                                                  "bs_create_bin string outside the string table")
+                                                  idx
+                                              ok (core.result.Result.Err ce,
+                                                self, args)
+                                            else
+                                              let i5 :=
+                                                alloc.vec.Vec.len
+                                                  input.m.strings
+                                              let i6 ← i5 - off
+                                              if len > i6
+                                              then
+                                                let ce ←
+                                                  ssa.lift.FnLift.err self
+                                                    input (toStr
+                                                    "bs_create_bin string outside the string table")
+                                                    idx
+                                                ok (core.result.Result.Err ce,
+                                                  self, args)
+                                              else
+                                                let i7 ← off + len
+                                                let s ←
+                                                  alloc.vec.Vec.index
+                                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                                    Std.U8) input.m.strings
+                                                    {
+                                                      start := off,
+                                                      «end» := i7
+                                                    }
+                                                let bytes ←
+                                                  alloc.slice.Slice.to_vec
+                                                    core.clone.CloneU8 s
+                                                ok (core.result.Result.Ok
+                                                  {
+                                                    kind :=
+                                                      ssa.BsKind.PrivateAppend,
+                                                    unit,
+                                                    flags,
+                                                    bytes
+                                                  }, self, args)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self, args)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self, args)
+                                      else
+                                        let i3 ← k + 4#usize
+                                        let ba4 ← Slice.index_usize l i3
+                                        let (r3, self1) ←
+                                          ssa.lift.FnLift.read self input ba4
+                                            idx
+                                        let cf3 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r3
+                                        match cf3 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          val3 =>
+                                          let args1 ←
+                                            alloc.vec.Vec.push args val3
+                                          let ba5 ← Slice.index_usize l i2
+                                          let (r4, self2) ←
+                                            ssa.lift.FnLift.read self1 input
+                                              ba5 idx
+                                          let cf4 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r4
+                                          match cf4 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val4 =>
+                                            let args2 ←
+                                              alloc.vec.Vec.push args1 val4
+                                            ok (core.result.Result.Ok
+                                              {
+                                                kind :=
+                                                  ssa.BsKind.PrivateAppend,
+                                                unit,
+                                                flags,
+                                                bytes :=
+                                                  (alloc.vec.Vec.new Std.U8)
+                                              }, self2, args2)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r5 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r5, self2, args1)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r4 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              ssa.BsSegment
+                                              (core.convert.FromSame
+                                              CompileError) residual
+                                          ok (r4, self1, args)
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      let r3 ←
+                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                          ssa.BsSegment (core.convert.FromSame
+                                          CompileError) residual
+                                      ok (r3, self, args)
+                                  else
+                                    let b15 ←
+                                      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                        ssa.BsKind.PrivateAppend
+                                        ssa.BsKind.Utf32
+                                    if b15
+                                    then
+                                      let i2 ← k + 5#usize
+                                      let ba3 ← Slice.index_usize l i2
+                                      let r2 ←
+                                        ssa.lift.FnLift.bs_default_size_flag
+                                          self input ba3 (some (toStr
+                                          "undefined")) idx
+                                      let cf2 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r2
+                                      match cf2 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val2 =>
+                                        let flags ← lift (val1 ||| val2)
+                                        let b16 ←
+                                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                            ssa.BsKind.PrivateAppend
+                                            ssa.BsKind.String
+                                        if b16
+                                        then
+                                          let i3 ← k + 4#usize
+                                          let ba4 ← Slice.index_usize l i3
+                                          let r3 ←
+                                            ssa.lift.FnLift.uarg self input ba4
+                                              idx
+                                          let cf3 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r3
+                                          match cf3 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val3 =>
+                                            let off ←
+                                              lift (UScalar.cast .Usize val3)
+                                            let ba5 ← Slice.index_usize l i2
+                                            let r4 ←
+                                              ssa.lift.FnLift.uarg self input
+                                                ba5 idx
+                                            let cf4 ←
+                                              core.result.Result.Insts.CoreOpsTry.branch
+                                                r4
+                                            match cf4 with
+                                            |
+                                              core.ops.control_flow.ControlFlow.Continue
+                                              val4 =>
+                                              let len ←
+                                                lift (UScalar.cast .Usize val4)
+                                              let i4 :=
+                                                alloc.vec.Vec.len
+                                                  input.m.strings
+                                              if off > i4
+                                              then
+                                                let ce ←
+                                                  ssa.lift.FnLift.err self
+                                                    input (toStr
+                                                    "bs_create_bin string outside the string table")
+                                                    idx
+                                                ok (core.result.Result.Err ce,
+                                                  self, args)
+                                              else
+                                                let i5 :=
+                                                  alloc.vec.Vec.len
+                                                    input.m.strings
+                                                let i6 ← i5 - off
+                                                if len > i6
+                                                then
+                                                  let ce ←
+                                                    ssa.lift.FnLift.err self
+                                                      input (toStr
+                                                      "bs_create_bin string outside the string table")
+                                                      idx
+                                                  ok (core.result.Result.Err
+                                                    ce, self, args)
+                                                else
+                                                  let i7 ← off + len
+                                                  let s ←
+                                                    alloc.vec.Vec.index
+                                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                                      Std.U8) input.m.strings
+                                                      {
+                                                        start := off,
+                                                        «end» := i7
+                                                      }
+                                                  let bytes ←
+                                                    alloc.slice.Slice.to_vec
+                                                      core.clone.CloneU8 s
+                                                  ok (core.result.Result.Ok
+                                                    {
+                                                      kind :=
+                                                        ssa.BsKind.PrivateAppend,
+                                                      unit,
+                                                      flags,
+                                                      bytes
+                                                    }, self, args)
+                                            |
+                                              core.ops.control_flow.ControlFlow.Break
+                                              residual =>
+                                              let r5 ←
+                                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                  ssa.BsSegment
+                                                  (core.convert.FromSame
+                                                  CompileError) residual
+                                              ok (r5, self, args)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r4 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r4, self, args)
+                                        else
+                                          let i3 ← k + 4#usize
+                                          let ba4 ← Slice.index_usize l i3
+                                          let (r3, self1) ←
+                                            ssa.lift.FnLift.read self input ba4
+                                              idx
+                                          let cf3 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r3
+                                          match cf3 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val3 =>
+                                            let args1 ←
+                                              alloc.vec.Vec.push args val3
+                                            let ba5 ← Slice.index_usize l i2
+                                            let (r4, self2) ←
+                                              ssa.lift.FnLift.read self1 input
+                                                ba5 idx
+                                            let cf4 ←
+                                              core.result.Result.Insts.CoreOpsTry.branch
+                                                r4
+                                            match cf4 with
+                                            |
+                                              core.ops.control_flow.ControlFlow.Continue
+                                              val4 =>
+                                              let args2 ←
+                                                alloc.vec.Vec.push args1 val4
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind :=
+                                                    ssa.BsKind.PrivateAppend,
+                                                  unit,
+                                                  flags,
+                                                  bytes :=
+                                                    (alloc.vec.Vec.new Std.U8)
+                                                }, self2, args2)
+                                            |
+                                              core.ops.control_flow.ControlFlow.Break
+                                              residual =>
+                                              let r5 ←
+                                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                  ssa.BsSegment
+                                                  (core.convert.FromSame
+                                                  CompileError) residual
+                                              ok (r5, self2, args1)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r4 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r4, self1, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r3 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r3, self, args)
+                                    else
+                                      let i2 ← k + 5#usize
+                                      let ba3 ← Slice.index_usize l i2
+                                      let r2 ←
+                                        ssa.lift.FnLift.bs_default_size_flag
+                                          self input ba3 none idx
+                                      let cf2 ←
+                                        core.result.Result.Insts.CoreOpsTry.branch
+                                          r2
+                                      match cf2 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val2 =>
+                                        let flags ← lift (val1 ||| val2)
+                                        let b16 ←
+                                          ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
+                                            ssa.BsKind.PrivateAppend
+                                            ssa.BsKind.String
+                                        if b16
+                                        then
+                                          let i3 ← k + 4#usize
+                                          let ba4 ← Slice.index_usize l i3
+                                          let r3 ←
+                                            ssa.lift.FnLift.uarg self input ba4
+                                              idx
+                                          let cf3 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r3
+                                          match cf3 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val3 =>
+                                            let off ←
+                                              lift (UScalar.cast .Usize val3)
+                                            let ba5 ← Slice.index_usize l i2
+                                            let r4 ←
+                                              ssa.lift.FnLift.uarg self input
+                                                ba5 idx
+                                            let cf4 ←
+                                              core.result.Result.Insts.CoreOpsTry.branch
+                                                r4
+                                            match cf4 with
+                                            |
+                                              core.ops.control_flow.ControlFlow.Continue
+                                              val4 =>
+                                              let len ←
+                                                lift (UScalar.cast .Usize val4)
+                                              let i4 :=
+                                                alloc.vec.Vec.len
+                                                  input.m.strings
+                                              if off > i4
+                                              then
+                                                let ce ←
+                                                  ssa.lift.FnLift.err self
+                                                    input (toStr
+                                                    "bs_create_bin string outside the string table")
+                                                    idx
+                                                ok (core.result.Result.Err ce,
+                                                  self, args)
+                                              else
+                                                let i5 :=
+                                                  alloc.vec.Vec.len
+                                                    input.m.strings
+                                                let i6 ← i5 - off
+                                                if len > i6
+                                                then
+                                                  let ce ←
+                                                    ssa.lift.FnLift.err self
+                                                      input (toStr
+                                                      "bs_create_bin string outside the string table")
+                                                      idx
+                                                  ok (core.result.Result.Err
+                                                    ce, self, args)
+                                                else
+                                                  let i7 ← off + len
+                                                  let s ←
+                                                    alloc.vec.Vec.index
+                                                      (core.slice.index.SliceIndexRangeUsizeSlice
+                                                      Std.U8) input.m.strings
+                                                      {
+                                                        start := off,
+                                                        «end» := i7
+                                                      }
+                                                  let bytes ←
+                                                    alloc.slice.Slice.to_vec
+                                                      core.clone.CloneU8 s
+                                                  ok (core.result.Result.Ok
+                                                    {
+                                                      kind :=
+                                                        ssa.BsKind.PrivateAppend,
+                                                      unit,
+                                                      flags,
+                                                      bytes
+                                                    }, self, args)
+                                            |
+                                              core.ops.control_flow.ControlFlow.Break
+                                              residual =>
+                                              let r5 ←
+                                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                  ssa.BsSegment
+                                                  (core.convert.FromSame
+                                                  CompileError) residual
+                                              ok (r5, self, args)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r4 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r4, self, args)
+                                        else
+                                          let i3 ← k + 4#usize
+                                          let ba4 ← Slice.index_usize l i3
+                                          let (r3, self1) ←
+                                            ssa.lift.FnLift.read self input ba4
+                                              idx
+                                          let cf3 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r3
+                                          match cf3 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val3 =>
+                                            let args1 ←
+                                              alloc.vec.Vec.push args val3
+                                            let ba5 ← Slice.index_usize l i2
+                                            let (r4, self2) ←
+                                              ssa.lift.FnLift.read self1 input
+                                                ba5 idx
+                                            let cf4 ←
+                                              core.result.Result.Insts.CoreOpsTry.branch
+                                                r4
+                                            match cf4 with
+                                            |
+                                              core.ops.control_flow.ControlFlow.Continue
+                                              val4 =>
+                                              let args2 ←
+                                                alloc.vec.Vec.push args1 val4
+                                              ok (core.result.Result.Ok
+                                                {
+                                                  kind :=
+                                                    ssa.BsKind.PrivateAppend,
+                                                  unit,
+                                                  flags,
+                                                  bytes :=
+                                                    (alloc.vec.Vec.new Std.U8)
+                                                }, self2, args2)
+                                            |
+                                              core.ops.control_flow.ControlFlow.Break
+                                              residual =>
+                                              let r5 ←
+                                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                  ssa.BsSegment
+                                                  (core.convert.FromSame
+                                                  CompileError) residual
+                                              ok (r5, self2, args1)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r4 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                ssa.BsSegment
+                                                (core.convert.FromSame
+                                                CompileError) residual
+                                            ok (r4, self1, args)
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        let r3 ←
+                                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                            ssa.BsSegment
+                                            (core.convert.FromSame
+                                            CompileError) residual
+                                        ok (r3, self, args)
                             else
                               let b12 ←
                                 ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
@@ -11510,63 +17136,74 @@ def ssa.lift.FnLift.lift_bs_match_command
           then
             if b2
             then
-              let i2 ← k + 2#usize
+              let i2 ← k + 3#usize
               let ba1 ← Slice.index_usize l i2
-              let r1 ← ssa.lift.FnLift.bs_flags self input ba1 idx
+              let r1 ←
+                ssa.lift.FnLift.bs_default_size_flag self input ba1 none idx
               let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
               match cf1 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i3 ← k + 3#usize
+                let i3 ← k + 2#usize
                 let ba2 ← Slice.index_usize l i3
-                let i4 ← ssa.lift.FnLift.bs_default_size_flag self input ba2
-                let flags ← lift (val1 ||| i4)
-                let ba3 ← Slice.index_usize l i3
-                let (r2, self1) ← ssa.lift.FnLift.read self input ba3 idx
+                let r2 ← ssa.lift.FnLift.bs_flags self input ba2 idx
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let i5 ← k + 4#usize
-                  let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
+                  let flags ← lift (val2 ||| val1)
+                  let ba3 ← Slice.index_usize l i2
+                  let (r3, self1) ← ssa.lift.FnLift.read self input ba3 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let (r4, self2) ←
-                      ssa.lift.FnLift.exc_edge self1 input idx
+                    let i4 ← k + 4#usize
+                    let ba4 ← Slice.index_usize l i4
+                    let r4 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                     match cf4 with
                     | core.ops.control_flow.ControlFlow.Continue val4 =>
-                      let y ←
-                        lift (Std.Array.to_slice
-                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                          2#usize))
-                      let ret := alloc.slice.Slice.into_vec y
-                      let (d, self3) ←
-                        ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
-                          val4
-                      let i6 ← k + 5#usize
-                      let ba5 ← Slice.index_usize l i6
-                      let (r5, self4) ←
-                        ssa.lift.FnLift.write self3 input ba5 d idx
+                      let (r5, self2) ←
+                        ssa.lift.FnLift.exc_edge self1 input idx
                       let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                       match cf5 with
-                      | core.ops.control_flow.ControlFlow.Continue _ =>
-                        let i7 ← val + 1#usize
-                        let i8 ← k + i7
-                        ok (core.result.Result.Ok i8, self4)
+                      | core.ops.control_flow.ControlFlow.Continue val5 =>
+                        let y ←
+                          lift (Std.Array.to_slice
+                            (Array.make 2#usize [ ctx_v, val3 ] : Array
+                            ssa.ValId 2#usize))
+                        let ret := alloc.slice.Slice.into_vec y
+                        let (d, self3) ←
+                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                            ssa.BsKind.Integer val4 flags) ret ssa.ValType.Term
+                            val5
+                        let i5 ← k + 5#usize
+                        let ba5 ← Slice.index_usize l i5
+                        let (r6, self4) ←
+                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let cf6 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r6
+                        match cf6 with
+                        | core.ops.control_flow.ControlFlow.Continue _ =>
+                          let i6 ← val + 1#usize
+                          let i7 ← k + i6
+                          ok (core.result.Result.Ok i7, self4)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r7 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Std.Usize (core.convert.FromSame CompileError)
+                              residual
+                          ok (r7, self4)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r6 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r6, self4)
+                        ok (r6, self2)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r5 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           Std.Usize (core.convert.FromSame CompileError)
                           residual
-                      ok (r5, self2)
+                      ok (r5, self1)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r4 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11576,70 +17213,81 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Std.Usize (core.convert.FromSame CompileError) residual
-                  ok (r3, self1)
+                  ok (r3, self)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r2 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Std.Usize (core.convert.FromSame CompileError) residual
                 ok (r2, self)
             else
-              let i2 ← k + 2#usize
+              let i2 ← k + 3#usize
               let ba1 ← Slice.index_usize l i2
-              let r1 ← ssa.lift.FnLift.bs_flags self input ba1 idx
+              let r1 ←
+                ssa.lift.FnLift.bs_default_size_flag self input ba1 none idx
               let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
               match cf1 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i3 ← k + 3#usize
+                let i3 ← k + 2#usize
                 let ba2 ← Slice.index_usize l i3
-                let i4 ← ssa.lift.FnLift.bs_default_size_flag self input ba2
-                let flags ← lift (val1 ||| i4)
-                let ba3 ← Slice.index_usize l i3
-                let (r2, self1) ← ssa.lift.FnLift.read self input ba3 idx
+                let r2 ← ssa.lift.FnLift.bs_flags self input ba2 idx
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let i5 ← k + 4#usize
-                  let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
+                  let flags ← lift (val2 ||| val1)
+                  let ba3 ← Slice.index_usize l i2
+                  let (r3, self1) ← ssa.lift.FnLift.read self input ba3 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let (r4, self2) ←
-                      ssa.lift.FnLift.exc_edge self1 input idx
+                    let i4 ← k + 4#usize
+                    let ba4 ← Slice.index_usize l i4
+                    let r4 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                     match cf4 with
                     | core.ops.control_flow.ControlFlow.Continue val4 =>
-                      let y ←
-                        lift (Std.Array.to_slice
-                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                          2#usize))
-                      let ret := alloc.slice.Slice.into_vec y
-                      let (d, self3) ←
-                        ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
-                          val4
-                      let i6 ← k + 5#usize
-                      let ba5 ← Slice.index_usize l i6
-                      let (r5, self4) ←
-                        ssa.lift.FnLift.write self3 input ba5 d idx
+                      let (r5, self2) ←
+                        ssa.lift.FnLift.exc_edge self1 input idx
                       let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                       match cf5 with
-                      | core.ops.control_flow.ControlFlow.Continue _ =>
-                        let i7 ← val + 1#usize
-                        let i8 ← k + i7
-                        ok (core.result.Result.Ok i8, self4)
+                      | core.ops.control_flow.ControlFlow.Continue val5 =>
+                        let y ←
+                          lift (Std.Array.to_slice
+                            (Array.make 2#usize [ ctx_v, val3 ] : Array
+                            ssa.ValId 2#usize))
+                        let ret := alloc.slice.Slice.into_vec y
+                        let (d, self3) ←
+                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                            ssa.BsKind.Binary val4 flags) ret ssa.ValType.Term
+                            val5
+                        let i5 ← k + 5#usize
+                        let ba5 ← Slice.index_usize l i5
+                        let (r6, self4) ←
+                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let cf6 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r6
+                        match cf6 with
+                        | core.ops.control_flow.ControlFlow.Continue _ =>
+                          let i6 ← val + 1#usize
+                          let i7 ← k + i6
+                          ok (core.result.Result.Ok i7, self4)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r7 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Std.Usize (core.convert.FromSame CompileError)
+                              residual
+                          ok (r7, self4)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r6 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r6, self4)
+                        ok (r6, self2)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r5 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           Std.Usize (core.convert.FromSame CompileError)
                           residual
-                      ok (r5, self2)
+                      ok (r5, self1)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r4 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11649,7 +17297,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Std.Usize (core.convert.FromSame CompileError) residual
-                  ok (r3, self1)
+                  ok (r3, self)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r2 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11662,65 +17310,75 @@ def ssa.lift.FnLift.lift_bs_match_command
             then
               if b2
               then
-                let i2 ← k + 2#usize
+                let i2 ← k + 3#usize
                 let ba1 ← Slice.index_usize l i2
-                let r1 ← ssa.lift.FnLift.bs_flags self input ba1 idx
+                let r1 ←
+                  ssa.lift.FnLift.bs_default_size_flag self input ba1 none idx
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 match cf1 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let i3 ← k + 3#usize
+                  let i3 ← k + 2#usize
                   let ba2 ← Slice.index_usize l i3
-                  let i4 ←
-                    ssa.lift.FnLift.bs_default_size_flag self input ba2
-                  let flags ← lift (val1 ||| i4)
-                  let ba3 ← Slice.index_usize l i3
-                  let (r2, self1) ← ssa.lift.FnLift.read self input ba3 idx
+                  let r2 ← ssa.lift.FnLift.bs_flags self input ba2 idx
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let i5 ← k + 4#usize
-                    let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
+                    let flags ← lift (val2 ||| val1)
+                    let ba3 ← Slice.index_usize l i2
+                    let (r3, self1) ← ssa.lift.FnLift.read self input ba3 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let (r4, self2) ←
-                        ssa.lift.FnLift.exc_edge self1 input idx
+                      let i4 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i4
+                      let r4 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                       let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                       match cf4 with
                       | core.ops.control_flow.ControlFlow.Continue val4 =>
-                        let y ←
-                          lift (Std.Array.to_slice
-                            (Array.make 2#usize [ ctx_v, val2 ] : Array
-                            ssa.ValId 2#usize))
-                        let ret := alloc.slice.Slice.into_vec y
-                        let (d, self3) ←
-                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
-                            ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
-                            val4
-                        let i6 ← k + 5#usize
-                        let ba5 ← Slice.index_usize l i6
-                        let (r5, self4) ←
-                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let (r5, self2) ←
+                          ssa.lift.FnLift.exc_edge self1 input idx
                         let cf5 ←
                           core.result.Result.Insts.CoreOpsTry.branch r5
                         match cf5 with
-                        | core.ops.control_flow.ControlFlow.Continue _ =>
-                          let i7 ← val + 1#usize
-                          let i8 ← k + i7
-                          ok (core.result.Result.Ok i8, self4)
+                        | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          let y ←
+                            lift (Std.Array.to_slice
+                              (Array.make 2#usize [ ctx_v, val3 ] : Array
+                              ssa.ValId 2#usize))
+                          let ret := alloc.slice.Slice.into_vec y
+                          let (d, self3) ←
+                            ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                              ssa.BsKind.Integer val4 flags) ret
+                              ssa.ValType.Term val5
+                          let i5 ← k + 5#usize
+                          let ba5 ← Slice.index_usize l i5
+                          let (r6, self4) ←
+                            ssa.lift.FnLift.write self3 input ba5 d idx
+                          let cf6 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r6
+                          match cf6 with
+                          | core.ops.control_flow.ControlFlow.Continue _ =>
+                            let i6 ← val + 1#usize
+                            let i7 ← k + i6
+                            ok (core.result.Result.Ok i7, self4)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r7 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                Std.Usize (core.convert.FromSame CompileError)
+                                residual
+                            ok (r7, self4)
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           let r6 ←
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               Std.Usize (core.convert.FromSame CompileError)
                               residual
-                          ok (r6, self4)
+                          ok (r6, self2)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r5 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r5, self2)
+                        ok (r5, self1)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r4 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11731,72 +17389,82 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let r3 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         Std.Usize (core.convert.FromSame CompileError) residual
-                    ok (r3, self1)
+                    ok (r3, self)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r2 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Std.Usize (core.convert.FromSame CompileError) residual
                   ok (r2, self)
               else
-                let i2 ← k + 2#usize
+                let i2 ← k + 3#usize
                 let ba1 ← Slice.index_usize l i2
-                let r1 ← ssa.lift.FnLift.bs_flags self input ba1 idx
+                let r1 ←
+                  ssa.lift.FnLift.bs_default_size_flag self input ba1 none idx
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 match cf1 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let i3 ← k + 3#usize
+                  let i3 ← k + 2#usize
                   let ba2 ← Slice.index_usize l i3
-                  let i4 ←
-                    ssa.lift.FnLift.bs_default_size_flag self input ba2
-                  let flags ← lift (val1 ||| i4)
-                  let ba3 ← Slice.index_usize l i3
-                  let (r2, self1) ← ssa.lift.FnLift.read self input ba3 idx
+                  let r2 ← ssa.lift.FnLift.bs_flags self input ba2 idx
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let i5 ← k + 4#usize
-                    let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
+                    let flags ← lift (val2 ||| val1)
+                    let ba3 ← Slice.index_usize l i2
+                    let (r3, self1) ← ssa.lift.FnLift.read self input ba3 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let (r4, self2) ←
-                        ssa.lift.FnLift.exc_edge self1 input idx
+                      let i4 ← k + 4#usize
+                      let ba4 ← Slice.index_usize l i4
+                      let r4 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                       let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                       match cf4 with
                       | core.ops.control_flow.ControlFlow.Continue val4 =>
-                        let y ←
-                          lift (Std.Array.to_slice
-                            (Array.make 2#usize [ ctx_v, val2 ] : Array
-                            ssa.ValId 2#usize))
-                        let ret := alloc.slice.Slice.into_vec y
-                        let (d, self3) ←
-                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
-                            ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
-                            val4
-                        let i6 ← k + 5#usize
-                        let ba5 ← Slice.index_usize l i6
-                        let (r5, self4) ←
-                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let (r5, self2) ←
+                          ssa.lift.FnLift.exc_edge self1 input idx
                         let cf5 ←
                           core.result.Result.Insts.CoreOpsTry.branch r5
                         match cf5 with
-                        | core.ops.control_flow.ControlFlow.Continue _ =>
-                          let i7 ← val + 1#usize
-                          let i8 ← k + i7
-                          ok (core.result.Result.Ok i8, self4)
+                        | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          let y ←
+                            lift (Std.Array.to_slice
+                              (Array.make 2#usize [ ctx_v, val3 ] : Array
+                              ssa.ValId 2#usize))
+                          let ret := alloc.slice.Slice.into_vec y
+                          let (d, self3) ←
+                            ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                              ssa.BsKind.Binary val4 flags) ret
+                              ssa.ValType.Term val5
+                          let i5 ← k + 5#usize
+                          let ba5 ← Slice.index_usize l i5
+                          let (r6, self4) ←
+                            ssa.lift.FnLift.write self3 input ba5 d idx
+                          let cf6 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r6
+                          match cf6 with
+                          | core.ops.control_flow.ControlFlow.Continue _ =>
+                            let i6 ← val + 1#usize
+                            let i7 ← k + i6
+                            ok (core.result.Result.Ok i7, self4)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r7 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                Std.Usize (core.convert.FromSame CompileError)
+                                residual
+                            ok (r7, self4)
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           let r6 ←
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               Std.Usize (core.convert.FromSame CompileError)
                               residual
-                          ok (r6, self4)
+                          ok (r6, self2)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r5 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r5, self2)
+                        ok (r5, self1)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r4 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11807,7 +17475,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let r3 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         Std.Usize (core.convert.FromSame CompileError) residual
-                    ok (r3, self1)
+                    ok (r3, self)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r2 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11820,38 +17488,48 @@ def ssa.lift.FnLift.lift_bs_match_command
               then
                 let i2 ← k + 1#usize
                 let ba1 ← Slice.index_usize l i2
-                let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
+                let r1 ←
+                  ssa.lift.FnLift.bs_default_size_flag self input ba1 none idx
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 match cf1 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let (r2, self2) ← ssa.lift.FnLift.exc_edge self1 input idx
+                  let ba2 ← Slice.index_usize l i2
+                  let (r2, self1) ← ssa.lift.FnLift.read self input ba2 idx
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let ba2 ← Slice.index_usize l i2
-                    let i3 ←
-                      ssa.lift.FnLift.bs_default_size_flag self2 input ba2
-                    let y ←
-                      lift (Std.Array.to_slice
-                        (Array.make 2#usize [ ctx_v, val1 ] : Array ssa.ValId
-                        2#usize))
-                    let ret := alloc.slice.Slice.into_vec y
-                    let self3 ←
-                      ssa.lift.FnLift.prim0 self2 (ssa.PrimOp.BsSkip
-                        ssa.BsKind.Integer 1#u32 i3) ret val2
-                    let i4 ← val + 1#usize
-                    let i5 ← k + i4
-                    ok (core.result.Result.Ok i5, self3)
+                    let (r3, self2) ←
+                      ssa.lift.FnLift.exc_edge self1 input idx
+                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                    match cf3 with
+                    | core.ops.control_flow.ControlFlow.Continue val3 =>
+                      let y ←
+                        lift (Std.Array.to_slice
+                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
+                          2#usize))
+                      let ret := alloc.slice.Slice.into_vec y
+                      let self3 ←
+                        ssa.lift.FnLift.prim0 self2 (ssa.PrimOp.BsSkip
+                          ssa.BsKind.Integer 1#u32 val1) ret val3
+                      let i3 ← val + 1#usize
+                      let i4 ← k + i3
+                      ok (core.result.Result.Ok i4, self3)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r4 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Std.Usize (core.convert.FromSame CompileError)
+                          residual
+                      ok (r4, self2)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r3 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         Std.Usize (core.convert.FromSame CompileError) residual
-                    ok (r3, self2)
+                    ok (r3, self1)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r2 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Std.Usize (core.convert.FromSame CompileError) residual
-                  ok (r2, self1)
+                  ok (r2, self)
               else
                 let b5 ←
                   Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "get_tail")
@@ -12909,8 +18587,9 @@ def ssa.lift.FnLift.lift_bitstring
       ok (r1, self1)
   | 119#uscalar =>
     let ba ← Slice.index_usize a 3#usize
-    let i ← ssa.lift.FnLift.bs_default_size_flag self input ba
-    if i != 0#u32
+    let s ← ssa.lift.FnLift.atom_name self input ba
+    let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "all")
+    if b
     then
       let (r, self1) ←
         ssa.lift.FnLift.lift_bs_get_binary_all self input a idx
@@ -12924,122 +18603,280 @@ def ssa.lift.FnLift.lift_bitstring
             Unit (core.convert.FromSame CompileError) residual
         ok (r1, self1)
     else
-      let kind ←
-        match op with
-        | 117#uscalar => ok ssa.BsKind.Integer
-        | 118#uscalar => ok ssa.BsKind.Float
-        | _ => ok ssa.BsKind.Binary
-      let ba1 ← Slice.index_usize a 1#usize
-      let (r, self1) ← ssa.lift.FnLift.read self input ba1 idx
-      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue val =>
-        let (r1, self2) ← ssa.lift.FnLift.read self1 input ba idx
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let ba2 ← Slice.index_usize a 0#usize
-          let (r2, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
-          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-          match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val2 =>
-            let ba3 ← Slice.index_usize a 4#usize
-            let i1 ← ssa.lift.uval ba3
-            let i2 ← lift (UScalar.cast .U32 i1)
-            let ba4 ← Slice.index_usize a 5#usize
-            let r3 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
-            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-            match cf3 with
-            | core.ops.control_flow.ControlFlow.Continue val3 =>
-              let i3 ← ssa.lift.FnLift.bs_default_size_flag self3 input ba
-              let i4 ← lift (val3 ||| i3)
-              let y ←
-                lift (Std.Array.to_slice (Array.make 2#usize [ val, val1 ] :
-                  Array ssa.ValId 2#usize))
-              let ret := alloc.slice.Slice.into_vec y
-              let (d, self4) ←
-                ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet kind i2 i4) ret
-                  ssa.ValType.Term val2
-              let ba5 ← Slice.index_usize a 6#usize
-              let (r4, self5) ← ssa.lift.FnLift.write self4 input ba5 d idx
-              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-              match cf4 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok (), self5)
+      match op with
+      | 117#uscalar =>
+        let r ← ssa.lift.FnLift.bs_default_size_flag self input ba none idx
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let ba1 ← Slice.index_usize a 1#usize
+          let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let ba2 ← Slice.index_usize a 0#usize
+              let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue val3 =>
+                let ba3 ← Slice.index_usize a 4#usize
+                let i ← ssa.lift.uval ba3
+                let i1 ← lift (UScalar.cast .U32 i)
+                let ba4 ← Slice.index_usize a 5#usize
+                let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue val4 =>
+                  let i2 ← lift (val4 ||| val)
+                  let y ←
+                    lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ]
+                      : Array ssa.ValId 2#usize))
+                  let ret := alloc.slice.Slice.into_vec y
+                  let (d, self4) ←
+                    ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet
+                      ssa.BsKind.Integer i1 i2) ret ssa.ValType.Term val3
+                  let ba5 ← Slice.index_usize a 6#usize
+                  let (r5, self5) ←
+                    ssa.lift.FnLift.write self4 input ba5 d idx
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok (), self5)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame CompileError) residual
+                    ok (r6, self5)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                  ok (r5, self3)
               | core.ops.control_flow.ControlFlow.Break residual =>
-                let r5 ←
+                let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame CompileError) residual
-                ok (r5, self5)
+                ok (r4, self3)
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r4 ←
+              let r3 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
-              ok (r4, self3)
+              ok (r3, self2)
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let r3 ←
+            let r2 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame CompileError) residual
-            ok (r3, self3)
+            ok (r2, self1)
         | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
+          let r1 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
-          ok (r2, self2)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Unit (core.convert.FromSame CompileError) residual
-        ok (r1, self1)
+          ok (r1, self)
+      | 118#uscalar =>
+        let r ← ssa.lift.FnLift.bs_default_size_flag self input ba none idx
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let ba1 ← Slice.index_usize a 1#usize
+          let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let ba2 ← Slice.index_usize a 0#usize
+              let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue val3 =>
+                let ba3 ← Slice.index_usize a 4#usize
+                let i ← ssa.lift.uval ba3
+                let i1 ← lift (UScalar.cast .U32 i)
+                let ba4 ← Slice.index_usize a 5#usize
+                let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue val4 =>
+                  let i2 ← lift (val4 ||| val)
+                  let y ←
+                    lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ]
+                      : Array ssa.ValId 2#usize))
+                  let ret := alloc.slice.Slice.into_vec y
+                  let (d, self4) ←
+                    ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet
+                      ssa.BsKind.Float i1 i2) ret ssa.ValType.Term val3
+                  let ba5 ← Slice.index_usize a 6#usize
+                  let (r5, self5) ←
+                    ssa.lift.FnLift.write self4 input ba5 d idx
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok (), self5)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame CompileError) residual
+                    ok (r6, self5)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                  ok (r5, self3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r4 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+                ok (r4, self3)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r3 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+              ok (r3, self2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r2 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+            ok (r2, self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r1, self)
+      | _ =>
+        let r ← ssa.lift.FnLift.bs_default_size_flag self input ba none idx
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let ba1 ← Slice.index_usize a 1#usize
+          let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let ba2 ← Slice.index_usize a 0#usize
+              let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue val3 =>
+                let ba3 ← Slice.index_usize a 4#usize
+                let i ← ssa.lift.uval ba3
+                let i1 ← lift (UScalar.cast .U32 i)
+                let ba4 ← Slice.index_usize a 5#usize
+                let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue val4 =>
+                  let i2 ← lift (val4 ||| val)
+                  let y ←
+                    lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ]
+                      : Array ssa.ValId 2#usize))
+                  let ret := alloc.slice.Slice.into_vec y
+                  let (d, self4) ←
+                    ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet
+                      ssa.BsKind.Binary i1 i2) ret ssa.ValType.Term val3
+                  let ba5 ← Slice.index_usize a 6#usize
+                  let (r5, self5) ←
+                    ssa.lift.FnLift.write self4 input ba5 d idx
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok (), self5)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame CompileError) residual
+                    ok (r6, self5)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                  ok (r5, self3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r4 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+                ok (r4, self3)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r3 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+              ok (r3, self2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r2 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+            ok (r2, self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r1, self)
   | 117#uscalar =>
     let kind ←
       match op with
       | 117#uscalar => ok ssa.BsKind.Integer
       | 118#uscalar => ok ssa.BsKind.Float
       | _ => ok ssa.BsKind.Binary
-    let ba ← Slice.index_usize a 1#usize
-    let (r, self1) ← ssa.lift.FnLift.read self input ba idx
+    let ba ← Slice.index_usize a 3#usize
+    let r ← ssa.lift.FnLift.bs_default_size_flag self input ba none idx
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 3#usize
-      let (r1, self2) ← ssa.lift.FnLift.read self1 input ba1 idx
+      let ba1 ← Slice.index_usize a 1#usize
+      let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let ba2 ← Slice.index_usize a 0#usize
-        let (r2, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+        let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
         | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let ba3 ← Slice.index_usize a 4#usize
-          let i ← ssa.lift.uval ba3
-          let i1 ← lift (UScalar.cast .U32 i)
-          let ba4 ← Slice.index_usize a 5#usize
-          let r3 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+          let ba2 ← Slice.index_usize a 0#usize
+          let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
           let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
           match cf3 with
           | core.ops.control_flow.ControlFlow.Continue val3 =>
-            let i2 ← ssa.lift.FnLift.bs_default_size_flag self3 input ba1
-            let i3 ← lift (val3 ||| i2)
-            let y ←
-              lift (Std.Array.to_slice (Array.make 2#usize [ val, val1 ] :
-                Array ssa.ValId 2#usize))
-            let ret := alloc.slice.Slice.into_vec y
-            let (d, self4) ←
-              ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet kind i1 i3) ret
-                ssa.ValType.Term val2
-            let ba5 ← Slice.index_usize a 6#usize
-            let (r4, self5) ← ssa.lift.FnLift.write self4 input ba5 d idx
+            let ba3 ← Slice.index_usize a 4#usize
+            let i ← ssa.lift.uval ba3
+            let i1 ← lift (UScalar.cast .U32 i)
+            let ba4 ← Slice.index_usize a 5#usize
+            let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
             let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
             match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok (), self5)
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let i2 ← lift (val4 ||| val)
+              let y ←
+                lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ] :
+                  Array ssa.ValId 2#usize))
+              let ret := alloc.slice.Slice.into_vec y
+              let (d, self4) ←
+                ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet kind i1 i2) ret
+                  ssa.ValType.Term val3
+              let ba5 ← Slice.index_usize a 6#usize
+              let (r5, self5) ← ssa.lift.FnLift.write self4 input ba5 d idx
+              let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+              match cf5 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok (), self5)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r6 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+                ok (r6, self5)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r5 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
-              ok (r5, self5)
+              ok (r5, self3)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13049,66 +18886,74 @@ def ssa.lift.FnLift.lift_bitstring
           let r3 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
-          ok (r3, self3)
+          ok (r3, self2)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self2)
+        ok (r2, self1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self1)
+      ok (r1, self)
   | 118#uscalar =>
     let kind ←
       match op with
       | 117#uscalar => ok ssa.BsKind.Integer
       | 118#uscalar => ok ssa.BsKind.Float
       | _ => ok ssa.BsKind.Binary
-    let ba ← Slice.index_usize a 1#usize
-    let (r, self1) ← ssa.lift.FnLift.read self input ba idx
+    let ba ← Slice.index_usize a 3#usize
+    let r ← ssa.lift.FnLift.bs_default_size_flag self input ba none idx
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 3#usize
-      let (r1, self2) ← ssa.lift.FnLift.read self1 input ba1 idx
+      let ba1 ← Slice.index_usize a 1#usize
+      let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let ba2 ← Slice.index_usize a 0#usize
-        let (r2, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+        let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
         | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let ba3 ← Slice.index_usize a 4#usize
-          let i ← ssa.lift.uval ba3
-          let i1 ← lift (UScalar.cast .U32 i)
-          let ba4 ← Slice.index_usize a 5#usize
-          let r3 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+          let ba2 ← Slice.index_usize a 0#usize
+          let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
           let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
           match cf3 with
           | core.ops.control_flow.ControlFlow.Continue val3 =>
-            let i2 ← ssa.lift.FnLift.bs_default_size_flag self3 input ba1
-            let i3 ← lift (val3 ||| i2)
-            let y ←
-              lift (Std.Array.to_slice (Array.make 2#usize [ val, val1 ] :
-                Array ssa.ValId 2#usize))
-            let ret := alloc.slice.Slice.into_vec y
-            let (d, self4) ←
-              ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet kind i1 i3) ret
-                ssa.ValType.Term val2
-            let ba5 ← Slice.index_usize a 6#usize
-            let (r4, self5) ← ssa.lift.FnLift.write self4 input ba5 d idx
+            let ba3 ← Slice.index_usize a 4#usize
+            let i ← ssa.lift.uval ba3
+            let i1 ← lift (UScalar.cast .U32 i)
+            let ba4 ← Slice.index_usize a 5#usize
+            let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
             let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
             match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok (), self5)
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let i2 ← lift (val4 ||| val)
+              let y ←
+                lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ] :
+                  Array ssa.ValId 2#usize))
+              let ret := alloc.slice.Slice.into_vec y
+              let (d, self4) ←
+                ssa.lift.FnLift.prim1 self3 (ssa.PrimOp.BsGet kind i1 i2) ret
+                  ssa.ValType.Term val3
+              let ba5 ← Slice.index_usize a 6#usize
+              let (r5, self5) ← ssa.lift.FnLift.write self4 input ba5 d idx
+              let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+              match cf5 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok (), self5)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r6 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+                ok (r6, self5)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r5 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
-              ok (r5, self5)
+              ok (r5, self3)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13118,51 +18963,61 @@ def ssa.lift.FnLift.lift_bitstring
           let r3 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
-          ok (r3, self3)
+          ok (r3, self2)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self2)
+        ok (r2, self1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self1)
+      ok (r1, self)
   | 120#uscalar =>
-    let ba ← Slice.index_usize a 1#usize
-    let (r, self1) ← ssa.lift.FnLift.read self input ba idx
+    let ba ← Slice.index_usize a 2#usize
+    let r ←
+      ssa.lift.FnLift.bs_default_size_flag self input ba (some (toStr "all"))
+        idx
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 2#usize
-      let (r1, self2) ← ssa.lift.FnLift.read self1 input ba1 idx
+      let ba1 ← Slice.index_usize a 1#usize
+      let (r1, self1) ← ssa.lift.FnLift.read self input ba1 idx
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let ba2 ← Slice.index_usize a 0#usize
-        let (r2, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
+        let (r2, self2) ← ssa.lift.FnLift.read self1 input ba idx
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
         | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let ba3 ← Slice.index_usize a 3#usize
-          let i ← ssa.lift.uval ba3
-          let i1 ← lift (UScalar.cast .U32 i)
-          let ba4 ← Slice.index_usize a 4#usize
-          let r3 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+          let ba2 ← Slice.index_usize a 0#usize
+          let (r3, self3) ← ssa.lift.FnLift.fail_edge self2 input ba2 idx
           let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
           match cf3 with
           | core.ops.control_flow.ControlFlow.Continue val3 =>
-            let i2 ← ssa.lift.FnLift.bs_default_size_flag self3 input ba1
-            let i3 ← lift (val3 ||| i2)
-            let y ←
-              lift (Std.Array.to_slice (Array.make 2#usize [ val, val1 ] :
-                Array ssa.ValId 2#usize))
-            let ret := alloc.slice.Slice.into_vec y
-            let self4 ←
-              ssa.lift.FnLift.prim0 self3 (ssa.PrimOp.BsSkip ssa.BsKind.Integer
-                i1 i3) ret val2
-            ok (core.result.Result.Ok (), self4)
+            let ba3 ← Slice.index_usize a 3#usize
+            let i ← ssa.lift.uval ba3
+            let i1 ← lift (UScalar.cast .U32 i)
+            let ba4 ← Slice.index_usize a 4#usize
+            let r4 ← ssa.lift.FnLift.bs_flags self3 input ba4 idx
+            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let i2 ← lift (val4 ||| val)
+              let y ←
+                lift (Std.Array.to_slice (Array.make 2#usize [ val1, val2 ] :
+                  Array ssa.ValId 2#usize))
+              let ret := alloc.slice.Slice.into_vec y
+              let self4 ←
+                ssa.lift.FnLift.prim0 self3 (ssa.PrimOp.BsSkip
+                  ssa.BsKind.Integer i1 i2) ret val3
+              ok (core.result.Result.Ok (), self4)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r5 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+              ok (r5, self3)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13172,17 +19027,17 @@ def ssa.lift.FnLift.lift_bitstring
           let r3 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
-          ok (r3, self3)
+          ok (r3, self2)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self2)
+        ok (r2, self1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self1)
+      ok (r1, self)
   | 138#uscalar =>
     let kind ←
       match op with
@@ -31733,7 +37588,7 @@ def ssa.program.visible_exports_loop.body
     let i2 ← lift (UScalar.cast .Usize f)
     let s2 ← Slice.index_usize names i2
     let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-    let b ← ssa.bifs.resolves_to_bif s1 s3 a
+    let b ← ssa.bifs.export_shadowed s1 s3 a
     let out1 ← if b
                  then ok out
                  else alloc.vec.Vec.push out (m, f, a, id)
@@ -31882,10 +37737,11 @@ def ssa.program.append_nodes
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def ssa.program.CERTIFIED_OPCODES : Array Std.U16 15#usize :=
-  Array.make 15#usize [
-    1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 16#u16, 19#u16, 61#u16, 64#u16,
-    75#u16, 78#u16, 153#u16, 171#u16, 178#u16
+def ssa.program.CERTIFIED_OPCODES : Array Std.U16 20#usize :=
+  Array.make 20#usize [
+    1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 12#u16, 13#u16, 16#u16, 18#u16,
+    19#u16, 61#u16, 64#u16, 75#u16, 78#u16, 153#u16, 169#u16, 171#u16, 172#u16,
+    178#u16
     ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
@@ -31930,6 +37786,26 @@ def ssa.program.narrow_src (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.BigInt _ => ok false
   | beam.BeamArg.Atom _ => ok true
   | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::narrow_src_x]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.narrow_src_x (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt v => ssa.program.small_fits v
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
   | beam.BeamArg.YReg _ => ok false
   | beam.BeamArg.FReg _ => ok false
   | beam.BeamArg.Label _ => ok false
@@ -31950,7 +37826,7 @@ def ssa.program.narrow_arg (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.BigInt _ => ok false
   | beam.BeamArg.Atom _ => ok true
   | beam.BeamArg.XReg _ => ok true
-  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.YReg _ => ok true
   | beam.BeamArg.FReg _ => ok false
   | beam.BeamArg.Label _ => ok true
   | beam.BeamArg.LiteralRef _ => ok true
@@ -32016,6 +37892,76 @@ def ssa.program.arity_below (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::all_y]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.all_y_loop.body
+  (items : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len items
+  if k < i
+  then
+    let ba ← Slice.index_usize items k
+    let b ←
+      match ba with
+      | beam.BeamArg.LiteralInt _ => ok false
+      | beam.BeamArg.BigInt _ => ok false
+      | beam.BeamArg.Atom _ => ok false
+      | beam.BeamArg.XReg _ => ok false
+      | beam.BeamArg.YReg _ => ok true
+      | beam.BeamArg.FReg _ => ok false
+      | beam.BeamArg.Label _ => ok false
+      | beam.BeamArg.LiteralRef _ => ok false
+      | beam.BeamArg.FloatBits _ => ok false
+      | beam.BeamArg.List _ => ok false
+      | beam.BeamArg.AllocList _ => ok false
+      | beam.BeamArg.TypedReg _ _ _ => ok false
+      | beam.BeamArg.Unsigned _ => ok false
+      | beam.BeamArg.Nil => ok false
+      | beam.BeamArg.Char _ => ok false
+    let all1 ← if b
+                 then ok all
+                 else ok false
+    let k1 ← k + 1#usize
+    ok (cont (all1, k1))
+  else ok (done all)
+
+/-- [beamc_core::ssa::program::all_y]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.all_y_loop
+  (items : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (all1, k1) => ssa.program.all_y_loop.body items all1 k1)
+    (all, k)
+
+/-- [beamc_core::ssa::program::all_y]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.all_y (items : Slice beam.BeamArg) : Result Bool := do
+  ssa.program.all_y_loop items true 0#usize
+
+/-- [beamc_core::ssa::program::plain_reg]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.plain_reg (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
 /-- [beamc_core::ssa::program::narrow_srcs]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -32027,7 +37973,7 @@ def ssa.program.narrow_srcs_loop.body
   if k < i
   then
     let ba ← Slice.index_usize args k
-    let b ← ssa.program.narrow_src ba
+    let b ← ssa.program.narrow_src_x ba
     let all1 ← if b
                  then ok all
                  else ok false
@@ -32129,37 +38075,39 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
     let b ← ssa.program.opcode_allowed ins.opcode
     if b
     then
-      let s := alloc.vec.Vec.deref ins.args
-      let b1 ← ssa.program.narrow_args s
-      if b1
+      if ins.opcode = 172#u16
       then
-        if ins.opcode = 78#u16
+        let i := alloc.vec.Vec.len ins.args
+        if i = 1#usize
         then
-          let i := alloc.vec.Vec.len ins.args
-          if i = 2#usize
-          then
-            let ba ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                beam.BeamArg) ins.args 0#usize
-            match ba with
-            | beam.BeamArg.LiteralInt _ => ok true
-            | beam.BeamArg.BigInt _ => ok true
-            | beam.BeamArg.Atom _ => ok true
-            | beam.BeamArg.XReg _ => ok true
-            | beam.BeamArg.YReg _ => ok true
-            | beam.BeamArg.FReg _ => ok true
-            | beam.BeamArg.Label _ => ok true
-            | beam.BeamArg.LiteralRef _ => ok true
-            | beam.BeamArg.FloatBits _ => ok true
-            | beam.BeamArg.List _ => ok true
-            | beam.BeamArg.AllocList _ => ok true
-            | beam.BeamArg.TypedReg _ _ _ => ok true
-            | beam.BeamArg.Unsigned n => ok (n <= 255#u64)
-            | beam.BeamArg.Nil => ok true
-            | beam.BeamArg.Char _ => ok true
-          else ok false
-        else
-          if ins.opcode = 64#u16
+          let ba ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) ins.args 0#usize
+          match ba with
+          | beam.BeamArg.LiteralInt _ => ok false
+          | beam.BeamArg.BigInt _ => ok false
+          | beam.BeamArg.Atom _ => ok false
+          | beam.BeamArg.XReg _ => ok false
+          | beam.BeamArg.YReg _ => ok false
+          | beam.BeamArg.FReg _ => ok false
+          | beam.BeamArg.Label _ => ok false
+          | beam.BeamArg.LiteralRef _ => ok false
+          | beam.BeamArg.FloatBits _ => ok false
+          | beam.BeamArg.List items =>
+            let s := alloc.vec.Vec.deref items
+            ssa.program.all_y s
+          | beam.BeamArg.AllocList _ => ok false
+          | beam.BeamArg.TypedReg _ _ _ => ok false
+          | beam.BeamArg.Unsigned _ => ok false
+          | beam.BeamArg.Nil => ok false
+          | beam.BeamArg.Char _ => ok false
+        else ok false
+      else
+        let s := alloc.vec.Vec.deref ins.args
+        let b1 ← ssa.program.narrow_args s
+        if b1
+        then
+          if ins.opcode = 78#u16
           then
             let i := alloc.vec.Vec.len ins.args
             if i = 2#usize
@@ -32167,32 +38115,25 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
               let ba ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   beam.BeamArg) ins.args 0#usize
-              let b2 ← ssa.program.narrow_src ba
-              if b2
-              then
-                let ba1 ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    beam.BeamArg) ins.args 1#usize
-                match ba1 with
-                | beam.BeamArg.LiteralInt _ => ok false
-                | beam.BeamArg.BigInt _ => ok false
-                | beam.BeamArg.Atom _ => ok false
-                | beam.BeamArg.XReg _ => ok true
-                | beam.BeamArg.YReg _ => ok false
-                | beam.BeamArg.FReg _ => ok false
-                | beam.BeamArg.Label _ => ok false
-                | beam.BeamArg.LiteralRef _ => ok false
-                | beam.BeamArg.FloatBits _ => ok false
-                | beam.BeamArg.List _ => ok false
-                | beam.BeamArg.AllocList _ => ok false
-                | beam.BeamArg.TypedReg _ _ _ => ok false
-                | beam.BeamArg.Unsigned _ => ok false
-                | beam.BeamArg.Nil => ok false
-                | beam.BeamArg.Char _ => ok false
-              else ok false
+              match ba with
+              | beam.BeamArg.LiteralInt _ => ok true
+              | beam.BeamArg.BigInt _ => ok true
+              | beam.BeamArg.Atom _ => ok true
+              | beam.BeamArg.XReg _ => ok true
+              | beam.BeamArg.YReg _ => ok true
+              | beam.BeamArg.FReg _ => ok true
+              | beam.BeamArg.Label _ => ok true
+              | beam.BeamArg.LiteralRef _ => ok true
+              | beam.BeamArg.FloatBits _ => ok true
+              | beam.BeamArg.List _ => ok true
+              | beam.BeamArg.AllocList _ => ok true
+              | beam.BeamArg.TypedReg _ _ _ => ok true
+              | beam.BeamArg.Unsigned n => ok (n <= 255#u64)
+              | beam.BeamArg.Nil => ok true
+              | beam.BeamArg.Char _ => ok true
             else ok false
           else
-            if ins.opcode = 4#u16
+            if ins.opcode = 64#u16
             then
               let i := alloc.vec.Vec.len ins.args
               if i = 2#usize
@@ -32200,32 +38141,58 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                 let ba ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     beam.BeamArg) ins.args 0#usize
-                let b2 ← ssa.program.arity_below ba
+                let b2 ← ssa.program.narrow_src ba
                 if b2
                 then
                   let ba1 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       beam.BeamArg) ins.args 1#usize
-                  match ba1 with
-                  | beam.BeamArg.LiteralInt _ => ok false
-                  | beam.BeamArg.BigInt _ => ok false
-                  | beam.BeamArg.Atom _ => ok false
-                  | beam.BeamArg.XReg _ => ok false
-                  | beam.BeamArg.YReg _ => ok false
-                  | beam.BeamArg.FReg _ => ok false
-                  | beam.BeamArg.Label _ => ok true
-                  | beam.BeamArg.LiteralRef _ => ok false
-                  | beam.BeamArg.FloatBits _ => ok false
-                  | beam.BeamArg.List _ => ok false
-                  | beam.BeamArg.AllocList _ => ok false
-                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                  | beam.BeamArg.Unsigned _ => ok false
-                  | beam.BeamArg.Nil => ok false
-                  | beam.BeamArg.Char _ => ok false
+                  let b3 ← ssa.program.plain_reg ba1
+                  if b3
+                  then
+                    let b4 ←
+                      match ba1 with
+                      | beam.BeamArg.LiteralInt _ => ok false
+                      | beam.BeamArg.BigInt _ => ok false
+                      | beam.BeamArg.Atom _ => ok false
+                      | beam.BeamArg.XReg _ => ok true
+                      | beam.BeamArg.YReg _ => ok false
+                      | beam.BeamArg.FReg _ => ok false
+                      | beam.BeamArg.Label _ => ok false
+                      | beam.BeamArg.LiteralRef _ => ok false
+                      | beam.BeamArg.FloatBits _ => ok false
+                      | beam.BeamArg.List _ => ok false
+                      | beam.BeamArg.AllocList _ => ok false
+                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                      | beam.BeamArg.Unsigned _ => ok false
+                      | beam.BeamArg.Nil => ok false
+                      | beam.BeamArg.Char _ => ok false
+                    if b4
+                    then ok true
+                    else
+                      let b5 ←
+                        match ba with
+                        | beam.BeamArg.LiteralInt _ => ok false
+                        | beam.BeamArg.BigInt _ => ok false
+                        | beam.BeamArg.Atom _ => ok false
+                        | beam.BeamArg.XReg _ => ok false
+                        | beam.BeamArg.YReg _ => ok false
+                        | beam.BeamArg.FReg _ => ok false
+                        | beam.BeamArg.Label _ => ok false
+                        | beam.BeamArg.LiteralRef _ => ok true
+                        | beam.BeamArg.FloatBits _ => ok false
+                        | beam.BeamArg.List _ => ok false
+                        | beam.BeamArg.AllocList _ => ok false
+                        | beam.BeamArg.TypedReg _ _ _ => ok false
+                        | beam.BeamArg.Unsigned _ => ok false
+                        | beam.BeamArg.Nil => ok false
+                        | beam.BeamArg.Char _ => ok false
+                      ok (¬ b5)
+                  else ok false
                 else ok false
               else ok false
             else
-              if ins.opcode = 6#u16
+              if ins.opcode = 169#u16
               then
                 let i := alloc.vec.Vec.len ins.args
                 if i = 2#usize
@@ -32233,7 +38200,23 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                   let ba ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       beam.BeamArg) ins.args 0#usize
-                  let b2 ← ssa.program.arity_below ba
+                  let b2 ←
+                    match ba with
+                    | beam.BeamArg.LiteralInt _ => ok false
+                    | beam.BeamArg.BigInt _ => ok false
+                    | beam.BeamArg.Atom _ => ok false
+                    | beam.BeamArg.XReg _ => ok true
+                    | beam.BeamArg.YReg _ => ok false
+                    | beam.BeamArg.FReg _ => ok false
+                    | beam.BeamArg.Label _ => ok false
+                    | beam.BeamArg.LiteralRef _ => ok false
+                    | beam.BeamArg.FloatBits _ => ok false
+                    | beam.BeamArg.List _ => ok false
+                    | beam.BeamArg.AllocList _ => ok false
+                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                    | beam.BeamArg.Unsigned _ => ok false
+                    | beam.BeamArg.Nil => ok false
+                    | beam.BeamArg.Char _ => ok false
                   if b2
                   then
                     let ba1 ←
@@ -32244,10 +38227,10 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                     | beam.BeamArg.LiteralInt _ => ok false
                     | beam.BeamArg.BigInt _ => ok false
                     | beam.BeamArg.Atom _ => ok false
-                    | beam.BeamArg.XReg _ => ok false
+                    | beam.BeamArg.XReg _ => ok true
                     | beam.BeamArg.YReg _ => ok false
                     | beam.BeamArg.FReg _ => ok false
-                    | beam.BeamArg.Label _ => ok true
+                    | beam.BeamArg.Label _ => ok false
                     | beam.BeamArg.LiteralRef _ => ok false
                     | beam.BeamArg.FloatBits _ => ok false
                     | beam.BeamArg.List _ => ok false
@@ -32259,149 +38242,381 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                   else ok false
                 else ok false
               else
-                if ins.opcode = 75#u16
+                if ins.opcode = 4#u16
                 then
                   let i := alloc.vec.Vec.len ins.args
-                  if i = 1#usize
+                  if i = 2#usize
                   then
                     let ba ←
                       alloc.vec.Vec.index
                         (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
                         ins.args 0#usize
-                    ssa.program.arity_below ba
+                    let b2 ← ssa.program.arity_below ba
+                    if b2
+                    then
+                      let ba1 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                          ins.args 1#usize
+                      match ba1 with
+                      | beam.BeamArg.LiteralInt _ => ok false
+                      | beam.BeamArg.BigInt _ => ok false
+                      | beam.BeamArg.Atom _ => ok false
+                      | beam.BeamArg.XReg _ => ok false
+                      | beam.BeamArg.YReg _ => ok false
+                      | beam.BeamArg.FReg _ => ok false
+                      | beam.BeamArg.Label _ => ok true
+                      | beam.BeamArg.LiteralRef _ => ok false
+                      | beam.BeamArg.FloatBits _ => ok false
+                      | beam.BeamArg.List _ => ok false
+                      | beam.BeamArg.AllocList _ => ok false
+                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                      | beam.BeamArg.Unsigned _ => ok false
+                      | beam.BeamArg.Nil => ok false
+                      | beam.BeamArg.Char _ => ok false
+                    else ok false
                   else ok false
                 else
-                  if ins.opcode = 178#u16
+                  if ins.opcode = 6#u16
                   then
                     let i := alloc.vec.Vec.len ins.args
-                    if i = 3#usize
+                    if i = 2#usize
                     then
                       let ba ←
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
-                          ins.args 1#usize
+                          ins.args 0#usize
                       let b2 ← ssa.program.arity_below ba
                       if b2
                       then
                         let ba1 ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice
-                            beam.BeamArg) ins.args 2#usize
-                        let b3 ← ssa.program.narrow_src ba1
-                        if b3
-                        then
-                          let b4 ←
-                            match ba1 with
-                            | beam.BeamArg.LiteralInt _ => ok false
-                            | beam.BeamArg.BigInt _ => ok false
-                            | beam.BeamArg.Atom _ => ok false
-                            | beam.BeamArg.XReg _ => ok false
-                            | beam.BeamArg.YReg _ => ok false
-                            | beam.BeamArg.FReg _ => ok false
-                            | beam.BeamArg.Label _ => ok false
-                            | beam.BeamArg.LiteralRef _ => ok true
-                            | beam.BeamArg.FloatBits _ => ok false
-                            | beam.BeamArg.List _ => ok false
-                            | beam.BeamArg.AllocList _ => ok false
-                            | beam.BeamArg.TypedReg _ _ _ => ok false
-                            | beam.BeamArg.Unsigned _ => ok false
-                            | beam.BeamArg.Nil => ok false
-                            | beam.BeamArg.Char _ => ok false
-                          ok (¬ b4)
-                        else ok false
+                            beam.BeamArg) ins.args 1#usize
+                        match ba1 with
+                        | beam.BeamArg.LiteralInt _ => ok false
+                        | beam.BeamArg.BigInt _ => ok false
+                        | beam.BeamArg.Atom _ => ok false
+                        | beam.BeamArg.XReg _ => ok false
+                        | beam.BeamArg.YReg _ => ok false
+                        | beam.BeamArg.FReg _ => ok false
+                        | beam.BeamArg.Label _ => ok true
+                        | beam.BeamArg.LiteralRef _ => ok false
+                        | beam.BeamArg.FloatBits _ => ok false
+                        | beam.BeamArg.List _ => ok false
+                        | beam.BeamArg.AllocList _ => ok false
+                        | beam.BeamArg.TypedReg _ _ _ => ok false
+                        | beam.BeamArg.Unsigned _ => ok false
+                        | beam.BeamArg.Nil => ok false
+                        | beam.BeamArg.Char _ => ok false
                       else ok false
                     else ok false
                   else
-                    if ins.opcode = 5#u16
+                    if ins.opcode = 75#u16
                     then
                       let i := alloc.vec.Vec.len ins.args
-                      if i = 3#usize
+                      if i = 1#usize
                       then
                         let ba ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice
                             beam.BeamArg) ins.args 0#usize
-                        let b2 ← ssa.program.arity_below ba
-                        if b2
-                        then
-                          let ba1 ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice
-                              beam.BeamArg) ins.args 1#usize
-                          let b3 ←
-                            match ba1 with
-                            | beam.BeamArg.LiteralInt _ => ok false
-                            | beam.BeamArg.BigInt _ => ok false
-                            | beam.BeamArg.Atom _ => ok false
-                            | beam.BeamArg.XReg _ => ok false
-                            | beam.BeamArg.YReg _ => ok false
-                            | beam.BeamArg.FReg _ => ok false
-                            | beam.BeamArg.Label _ => ok true
-                            | beam.BeamArg.LiteralRef _ => ok false
-                            | beam.BeamArg.FloatBits _ => ok false
-                            | beam.BeamArg.List _ => ok false
-                            | beam.BeamArg.AllocList _ => ok false
-                            | beam.BeamArg.TypedReg _ _ _ => ok false
-                            | beam.BeamArg.Unsigned _ => ok false
-                            | beam.BeamArg.Nil => ok false
-                            | beam.BeamArg.Char _ => ok false
-                          if b3
-                          then
-                            let ba2 ←
-                              alloc.vec.Vec.index
-                                (core.slice.index.SliceIndexUsizeSlice
-                                beam.BeamArg) ins.args 2#usize
-                            match ba2 with
-                            | beam.BeamArg.LiteralInt _ => ok false
-                            | beam.BeamArg.BigInt _ => ok false
-                            | beam.BeamArg.Atom _ => ok false
-                            | beam.BeamArg.XReg _ => ok false
-                            | beam.BeamArg.YReg _ => ok false
-                            | beam.BeamArg.FReg _ => ok false
-                            | beam.BeamArg.Label _ => ok false
-                            | beam.BeamArg.LiteralRef _ => ok false
-                            | beam.BeamArg.FloatBits _ => ok false
-                            | beam.BeamArg.List _ => ok false
-                            | beam.BeamArg.AllocList _ => ok false
-                            | beam.BeamArg.TypedReg _ _ _ => ok false
-                            | beam.BeamArg.Unsigned i1 =>
-                              match i1 with
-                              | 0#uscalar => ok true
-                              | _ => ok false
-                            | beam.BeamArg.Nil => ok false
-                            | beam.BeamArg.Char _ => ok false
-                          else ok false
-                        else ok false
+                        ssa.program.arity_below ba
                       else ok false
                     else
-                      if ins.opcode = 61#u16
+                      if ins.opcode = 178#u16
                       then
                         let i := alloc.vec.Vec.len ins.args
-                        if i = 1#usize
+                        if i = 3#usize
                         then
                           let ba ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice
-                              beam.BeamArg) ins.args 0#usize
-                          match ba with
-                          | beam.BeamArg.LiteralInt _ => ok false
-                          | beam.BeamArg.BigInt _ => ok false
-                          | beam.BeamArg.Atom _ => ok false
-                          | beam.BeamArg.XReg _ => ok false
-                          | beam.BeamArg.YReg _ => ok false
-                          | beam.BeamArg.FReg _ => ok false
-                          | beam.BeamArg.Label _ => ok true
-                          | beam.BeamArg.LiteralRef _ => ok false
-                          | beam.BeamArg.FloatBits _ => ok false
-                          | beam.BeamArg.List _ => ok false
-                          | beam.BeamArg.AllocList _ => ok false
-                          | beam.BeamArg.TypedReg _ _ _ => ok false
-                          | beam.BeamArg.Unsigned _ => ok false
-                          | beam.BeamArg.Nil => ok false
-                          | beam.BeamArg.Char _ => ok false
+                              beam.BeamArg) ins.args 1#usize
+                          let b2 ← ssa.program.arity_below ba
+                          if b2
+                          then
+                            let ba1 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                beam.BeamArg) ins.args 2#usize
+                            let b3 ← ssa.program.narrow_src_x ba1
+                            if b3
+                            then
+                              let b4 ←
+                                match ba1 with
+                                | beam.BeamArg.LiteralInt _ => ok false
+                                | beam.BeamArg.BigInt _ => ok false
+                                | beam.BeamArg.Atom _ => ok false
+                                | beam.BeamArg.XReg _ => ok false
+                                | beam.BeamArg.YReg _ => ok false
+                                | beam.BeamArg.FReg _ => ok false
+                                | beam.BeamArg.Label _ => ok false
+                                | beam.BeamArg.LiteralRef _ => ok true
+                                | beam.BeamArg.FloatBits _ => ok false
+                                | beam.BeamArg.List _ => ok false
+                                | beam.BeamArg.AllocList _ => ok false
+                                | beam.BeamArg.TypedReg _ _ _ => ok false
+                                | beam.BeamArg.Unsigned _ => ok false
+                                | beam.BeamArg.Nil => ok false
+                                | beam.BeamArg.Char _ => ok false
+                              ok (¬ b4)
+                            else ok false
+                          else ok false
                         else ok false
-                      else ok true
-      else ok false
+                      else
+                        if ins.opcode = 5#u16
+                        then
+                          let i := alloc.vec.Vec.len ins.args
+                          if i = 3#usize
+                          then
+                            let ba ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                beam.BeamArg) ins.args 0#usize
+                            let b2 ← ssa.program.arity_below ba
+                            if b2
+                            then
+                              let ba1 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  beam.BeamArg) ins.args 1#usize
+                              let b3 ←
+                                match ba1 with
+                                | beam.BeamArg.LiteralInt _ => ok false
+                                | beam.BeamArg.BigInt _ => ok false
+                                | beam.BeamArg.Atom _ => ok false
+                                | beam.BeamArg.XReg _ => ok false
+                                | beam.BeamArg.YReg _ => ok false
+                                | beam.BeamArg.FReg _ => ok false
+                                | beam.BeamArg.Label _ => ok true
+                                | beam.BeamArg.LiteralRef _ => ok false
+                                | beam.BeamArg.FloatBits _ => ok false
+                                | beam.BeamArg.List _ => ok false
+                                | beam.BeamArg.AllocList _ => ok false
+                                | beam.BeamArg.TypedReg _ _ _ => ok false
+                                | beam.BeamArg.Unsigned _ => ok false
+                                | beam.BeamArg.Nil => ok false
+                                | beam.BeamArg.Char _ => ok false
+                              if b3
+                              then
+                                let ba2 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 2#usize
+                                match ba2 with
+                                | beam.BeamArg.LiteralInt _ => ok false
+                                | beam.BeamArg.BigInt _ => ok false
+                                | beam.BeamArg.Atom _ => ok false
+                                | beam.BeamArg.XReg _ => ok false
+                                | beam.BeamArg.YReg _ => ok false
+                                | beam.BeamArg.FReg _ => ok false
+                                | beam.BeamArg.Label _ => ok false
+                                | beam.BeamArg.LiteralRef _ => ok false
+                                | beam.BeamArg.FloatBits _ => ok false
+                                | beam.BeamArg.List _ => ok false
+                                | beam.BeamArg.AllocList _ => ok false
+                                | beam.BeamArg.TypedReg _ _ _ => ok false
+                                | beam.BeamArg.Unsigned _ => ok true
+                                | beam.BeamArg.Nil => ok false
+                                | beam.BeamArg.Char _ => ok false
+                              else ok false
+                            else ok false
+                          else ok false
+                        else
+                          if ins.opcode = 61#u16
+                          then
+                            let i := alloc.vec.Vec.len ins.args
+                            if i = 1#usize
+                            then
+                              let ba ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  beam.BeamArg) ins.args 0#usize
+                              match ba with
+                              | beam.BeamArg.LiteralInt _ => ok false
+                              | beam.BeamArg.BigInt _ => ok false
+                              | beam.BeamArg.Atom _ => ok false
+                              | beam.BeamArg.XReg _ => ok false
+                              | beam.BeamArg.YReg _ => ok false
+                              | beam.BeamArg.FReg _ => ok false
+                              | beam.BeamArg.Label _ => ok true
+                              | beam.BeamArg.LiteralRef _ => ok false
+                              | beam.BeamArg.FloatBits _ => ok false
+                              | beam.BeamArg.List _ => ok false
+                              | beam.BeamArg.AllocList _ => ok false
+                              | beam.BeamArg.TypedReg _ _ _ => ok false
+                              | beam.BeamArg.Unsigned _ => ok false
+                              | beam.BeamArg.Nil => ok false
+                              | beam.BeamArg.Char _ => ok false
+                            else ok false
+                          else
+                            if ins.opcode = 12#u16
+                            then
+                              let i := alloc.vec.Vec.len ins.args
+                              if i = 2#usize
+                              then
+                                let ba ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 0#usize
+                                let b2 ←
+                                  match ba with
+                                  | beam.BeamArg.LiteralInt _ => ok false
+                                  | beam.BeamArg.BigInt _ => ok false
+                                  | beam.BeamArg.Atom _ => ok false
+                                  | beam.BeamArg.XReg _ => ok false
+                                  | beam.BeamArg.YReg _ => ok false
+                                  | beam.BeamArg.FReg _ => ok false
+                                  | beam.BeamArg.Label _ => ok false
+                                  | beam.BeamArg.LiteralRef _ => ok false
+                                  | beam.BeamArg.FloatBits _ => ok false
+                                  | beam.BeamArg.List _ => ok false
+                                  | beam.BeamArg.AllocList _ => ok false
+                                  | beam.BeamArg.TypedReg _ _ _ => ok false
+                                  | beam.BeamArg.Unsigned _ => ok true
+                                  | beam.BeamArg.Nil => ok false
+                                  | beam.BeamArg.Char _ => ok false
+                                if b2
+                                then
+                                  let ba1 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 1#usize
+                                  match ba1 with
+                                  | beam.BeamArg.LiteralInt _ => ok false
+                                  | beam.BeamArg.BigInt _ => ok false
+                                  | beam.BeamArg.Atom _ => ok false
+                                  | beam.BeamArg.XReg _ => ok false
+                                  | beam.BeamArg.YReg _ => ok false
+                                  | beam.BeamArg.FReg _ => ok false
+                                  | beam.BeamArg.Label _ => ok false
+                                  | beam.BeamArg.LiteralRef _ => ok false
+                                  | beam.BeamArg.FloatBits _ => ok false
+                                  | beam.BeamArg.List _ => ok false
+                                  | beam.BeamArg.AllocList _ => ok false
+                                  | beam.BeamArg.TypedReg _ _ _ => ok false
+                                  | beam.BeamArg.Unsigned _ => ok true
+                                  | beam.BeamArg.Nil => ok false
+                                  | beam.BeamArg.Char _ => ok false
+                                else ok false
+                              else ok false
+                            else
+                              if ins.opcode = 13#u16
+                              then
+                                let i := alloc.vec.Vec.len ins.args
+                                if i = 3#usize
+                                then
+                                  let ba ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 0#usize
+                                  let b2 ←
+                                    match ba with
+                                    | beam.BeamArg.LiteralInt _ => ok false
+                                    | beam.BeamArg.BigInt _ => ok false
+                                    | beam.BeamArg.Atom _ => ok false
+                                    | beam.BeamArg.XReg _ => ok false
+                                    | beam.BeamArg.YReg _ => ok false
+                                    | beam.BeamArg.FReg _ => ok false
+                                    | beam.BeamArg.Label _ => ok false
+                                    | beam.BeamArg.LiteralRef _ => ok false
+                                    | beam.BeamArg.FloatBits _ => ok false
+                                    | beam.BeamArg.List _ => ok false
+                                    | beam.BeamArg.AllocList _ => ok false
+                                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                                    | beam.BeamArg.Unsigned _ => ok true
+                                    | beam.BeamArg.Nil => ok false
+                                    | beam.BeamArg.Char _ => ok false
+                                  if b2
+                                  then
+                                    let ba1 ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        beam.BeamArg) ins.args 1#usize
+                                    let b3 ←
+                                      match ba1 with
+                                      | beam.BeamArg.LiteralInt _ => ok false
+                                      | beam.BeamArg.BigInt _ => ok false
+                                      | beam.BeamArg.Atom _ => ok false
+                                      | beam.BeamArg.XReg _ => ok false
+                                      | beam.BeamArg.YReg _ => ok false
+                                      | beam.BeamArg.FReg _ => ok false
+                                      | beam.BeamArg.Label _ => ok false
+                                      | beam.BeamArg.LiteralRef _ => ok false
+                                      | beam.BeamArg.FloatBits _ => ok false
+                                      | beam.BeamArg.List _ => ok false
+                                      | beam.BeamArg.AllocList _ => ok false
+                                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                                      | beam.BeamArg.Unsigned _ => ok true
+                                      | beam.BeamArg.Nil => ok false
+                                      | beam.BeamArg.Char _ => ok false
+                                    if b3
+                                    then
+                                      let ba2 ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          beam.BeamArg) ins.args 2#usize
+                                      match ba2 with
+                                      | beam.BeamArg.LiteralInt _ => ok false
+                                      | beam.BeamArg.BigInt _ => ok false
+                                      | beam.BeamArg.Atom _ => ok false
+                                      | beam.BeamArg.XReg _ => ok false
+                                      | beam.BeamArg.YReg _ => ok false
+                                      | beam.BeamArg.FReg _ => ok false
+                                      | beam.BeamArg.Label _ => ok false
+                                      | beam.BeamArg.LiteralRef _ => ok false
+                                      | beam.BeamArg.FloatBits _ => ok false
+                                      | beam.BeamArg.List _ => ok false
+                                      | beam.BeamArg.AllocList _ => ok false
+                                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                                      | beam.BeamArg.Unsigned _ => ok true
+                                      | beam.BeamArg.Nil => ok false
+                                      | beam.BeamArg.Char _ => ok false
+                                    else ok false
+                                  else ok false
+                                else ok false
+                              else
+                                if ins.opcode = 18#u16
+                                then
+                                  let i := alloc.vec.Vec.len ins.args
+                                  if i = 1#usize
+                                  then
+                                    let ba ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        beam.BeamArg) ins.args 0#usize
+                                    match ba with
+                                    | beam.BeamArg.LiteralInt _ => ok false
+                                    | beam.BeamArg.BigInt _ => ok false
+                                    | beam.BeamArg.Atom _ => ok false
+                                    | beam.BeamArg.XReg _ => ok false
+                                    | beam.BeamArg.YReg _ => ok false
+                                    | beam.BeamArg.FReg _ => ok false
+                                    | beam.BeamArg.Label _ => ok false
+                                    | beam.BeamArg.LiteralRef _ => ok false
+                                    | beam.BeamArg.FloatBits _ => ok false
+                                    | beam.BeamArg.List _ => ok false
+                                    | beam.BeamArg.AllocList _ => ok false
+                                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                                    | beam.BeamArg.Unsigned _ => ok true
+                                    | beam.BeamArg.Nil => ok false
+                                    | beam.BeamArg.Char _ => ok false
+                                  else ok false
+                                else
+                                  if ins.opcode = 2#u16
+                                  then
+                                    let i := alloc.vec.Vec.len ins.args
+                                    if i = 3#usize
+                                    then
+                                      let ba ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          beam.BeamArg) ins.args 2#usize
+                                      ssa.program.arity_below ba
+                                    else ok false
+                                  else ok true
+        else ok false
     else ok false
 
 /-- [beamc_core::ssa::program::first_wide_module]: loop body 1:
@@ -32592,6 +38807,43 @@ def ssa.program.apply_bif
       else ok false
     else ok false
 
+/-- [beamc_core::ssa::program::bif_named_callee]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bif_named_callee
+  (lifted : ssa.SsaProgram) (callee : ssa.FuncId) : Result Bool := do
+  let c ← lift (UScalar.cast .Usize callee)
+  let i := alloc.vec.Vec.len lifted.functions
+  if c < i
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) lifted.functions c
+    let m ← lift (UScalar.cast .Usize f.mod_atom)
+    let n ← lift (UScalar.cast .Usize f.fun_atom)
+    let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq f.id callee
+    if b
+    then
+      let i1 := alloc.vec.Vec.len lifted.atom_table
+      if m < i1
+      then
+        let i2 := alloc.vec.Vec.len lifted.atom_table
+        if n < i2
+        then
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table m
+          let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+          let s2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table n
+          let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+          let i3 ← lift (UScalar.cast .U32 f.arity)
+          ssa.bifs.export_shadowed s1 s3 i3
+        else ok true
+      else ok true
+    else ok true
+  else ok true
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
@@ -32632,10 +38884,16 @@ def ssa.program.refused_instr
   | ssa.SsaInstr.MakeCons _ _ _ => ok false
   | ssa.SsaInstr.ConsHead _ _ => ok false
   | ssa.SsaInstr.ConsTail _ _ => ok false
-  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-  | ssa.SsaInstr.CallBif _ mod_atom fun_atom _ exc =>
+  | ssa.SsaInstr.CallDirect _ callee _ _ =>
+    ssa.program.bif_named_callee lifted callee
+  | ssa.SsaInstr.CallBif _ mod_atom fun_atom args exc =>
     let b := core.option.Option.is_some exc
-    ssa.program.caught_send lifted mod_atom fun_atom b
+    let b1 ← ssa.program.caught_send lifted mod_atom fun_atom b
+    if b1
+    then ok true
+    else
+      let i := alloc.vec.Vec.len args
+      ssa.program.apply_bif lifted mod_atom fun_atom i
   | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
   | ssa.SsaInstr.Send _ _ _ _ => ok false
   | ssa.SsaInstr.RecvPeek _ _ => ok false
@@ -32705,10 +38963,25 @@ def ssa.program.ids_below
   (ids : Slice Std.U32) (k : Std.Usize) : Result Bool := do
   ssa.program.ids_below_loop ids k true 0#usize
 
+/-- [beamc_core::ssa::program::pool_fun_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.pool_fun_narrow
+  (lifted : ssa.SsaProgram) (mod_atom : Std.U32) (fun_atom : Std.U32)
+  (arity : Std.U32) :
+  Result Bool
+  := do
+  let i ← lift (UScalar.cast .Usize arity)
+  let b ← ssa.program.apply_bif lifted mod_atom fun_atom i
+  if b
+  then ok false
+  else ok true
+
 /-- [beamc_core::ssa::program::pool_node_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.pool_node_narrow
-  (node : ssa.LitNode) (k : Std.Usize) : Result Bool := do
+  (lifted : ssa.SsaProgram) (node : ssa.LitNode) (k : Std.Usize) :
+  Result Bool
+  := do
   match node with
   | ssa.LitNode.Small _ => ok true
   | ssa.LitNode.BigInt _ _ => ok true
@@ -32741,30 +39014,504 @@ def ssa.program.pool_node_narrow
            ssa.program.ids_below s1 k
       else ok false
     else ok false
-  | ssa.LitNode.ExternalFun _ _ _ => ok true
+  | ssa.LitNode.ExternalFun mod_atom fun_atom arity =>
+    ssa.program.pool_fun_narrow lifted mod_atom fun_atom arity
   | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::ssa::program::small_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.small_same (v : Std.I64) (y : ssa.LitNode) : Result Bool := do
+  match y with
+  | ssa.LitNode.Small w => ok (v = w)
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok false
+  | ssa.LitNode.Nil => ok false
+  | ssa.LitNode.FloatBits _ => ok false
+  | ssa.LitNode.Tuple _ => ok false
+  | ssa.LitNode.Cons _ _ => ok false
+  | ssa.LitNode.Binary _ _ => ok false
+  | ssa.LitNode.Map _ _ => ok false
+  | ssa.LitNode.ExternalFun _ _ _ => ok false
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::ssa::program::big_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.big_same (y : ssa.LitNode) : Result Bool := do
+  match y with
+  | ssa.LitNode.Small _ => ok true
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok false
+  | ssa.LitNode.Nil => ok false
+  | ssa.LitNode.FloatBits _ => ok false
+  | ssa.LitNode.Tuple _ => ok false
+  | ssa.LitNode.Cons _ _ => ok false
+  | ssa.LitNode.Binary _ _ => ok false
+  | ssa.LitNode.Map _ _ => ok false
+  | ssa.LitNode.ExternalFun _ _ _ => ok false
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::ssa::program::bits_same]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.bits_same_loop.body
+  (a : Slice Std.U8) (b : Slice Std.U8) (whole : Std.Usize) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if i < whole
+  then
+    let i1 ← Slice.index_usize a i
+    let i2 ← Slice.index_usize b i
+    let same1 ← if i1 != i2
+                  then ok false
+                  else ok same
+    let i3 ← i + 1#usize
+    ok (cont (same1, i3))
+  else ok (done same)
+
+/-- [beamc_core::ssa::program::bits_same]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.bits_same_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (whole : Std.Usize) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => ssa.program.bits_same_loop.body a b whole same1 i1)
+    (same, i)
+
+/-- [beamc_core::ssa::program::bits_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bits_same
+  (a : Slice Std.U8) (sa : Std.U64) (b : Slice Std.U8) (sb : Std.U64) :
+  Result Bool
+  := do
+  if sa != sb
+  then ok false
+  else
+    let i ← sa / 8#u64
+    let whole ← lift (UScalar.cast .Usize i)
+    let i1 := Slice.len a
+    if whole > i1
+    then ok true
+    else
+      let i2 := Slice.len b
+      if whole > i2
+      then ok true
+      else ssa.program.bits_same_loop a b whole true 0#usize
+
+/-- [beamc_core::ssa::program::children_push]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.children_push_loop0.body
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (ordered : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize xs i
+    let ordered1 ←
+      if i2 >= x
+      then ok false
+      else
+        do
+        let i3 ← Slice.index_usize ys i
+        if i3 >= y
+        then ok false
+        else ok ordered
+    let i3 ← i + 1#usize
+    ok (cont (ordered1, i3))
+  else ok (done ordered)
+
+/-- [beamc_core::ssa::program::children_push]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.children_push_loop0
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (ordered : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ordered1, i1) => ssa.program.children_push_loop0.body xs x ys y
+      ordered1 i1)
+    (ordered, i)
+
+/-- [beamc_core::ssa::program::children_push]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.children_push_loop1.body
+  (xs : Slice Std.U32) (ys : Slice Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let i1 ← Slice.index_usize xs j
+    let i2 ← Slice.index_usize ys j
+    let work1 ← alloc.vec.Vec.push work (i1, i2)
+    let j1 ← j + 1#usize
+    ok (cont (work1, j1))
+  else ok (done work)
+
+/-- [beamc_core::ssa::program::children_push]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.children_push_loop1
+  (xs : Slice Std.U32) (ys : Slice Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) (j : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (work1, j1) => ssa.program.children_push_loop1.body xs ys work1 j1)
+    (work, j)
+
+/-- [beamc_core::ssa::program::children_push]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.children_push
+  (xs : Slice Std.U32) (x : Std.U32) (ys : Slice Std.U32) (y : Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := Slice.len xs
+  let i1 := Slice.len ys
+  if i != i1
+  then ok (false, work)
+  else
+    let ordered ← ssa.program.children_push_loop0 xs x ys y true 0#usize
+    if ordered
+    then
+      let work1 ← ssa.program.children_push_loop1 xs ys work 0#usize
+      ok (true, work1)
+    else ok (true, work)
+
+/-- [beamc_core::ssa::program::node_same_push]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.node_same_push
+  (pool : Slice ssa.LitNode) (x : Std.U32) (y : Std.U32)
+  (work : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i ← lift (UScalar.cast .Usize y)
+  let ny ← Slice.index_usize pool i
+  let i1 ← lift (UScalar.cast .Usize x)
+  let ln ← Slice.index_usize pool i1
+  match ln with
+  | ssa.LitNode.Small v => let b ← ssa.program.small_same v ny
+                           ok (b, work)
+  | ssa.LitNode.BigInt _ _ => let b ← ssa.program.big_same ny
+                              ok (b, work)
+  | ssa.LitNode.Atom p =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom q => ok (p = q, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Nil =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (true, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.FloatBits p =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits q => ok (p = q, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Tuple xs =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple ys =>
+      let s := alloc.vec.Vec.deref xs
+      let s1 := alloc.vec.Vec.deref ys
+      ssa.program.children_push s x s1 y work
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Cons head tail =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons head2 tail2 =>
+      let s ← lift (Array.to_slice (Array.make 2#usize [ head, tail ]))
+      let s1 ← lift (Array.to_slice (Array.make 2#usize [ head2, tail2 ]))
+      ssa.program.children_push s x s1 y work
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Binary bytes bit_size =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary bytes2 bit_size2 =>
+      let s := alloc.vec.Vec.deref bytes
+      let s1 := alloc.vec.Vec.deref bytes2
+      let b ← ssa.program.bits_same s bit_size s1 bit_size2
+      ok (b, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.Map _ _ =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (true, work)
+    | ssa.LitNode.ExternalFun _ _ _ => ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.ExternalFun mod_atom fun_atom arity =>
+    match ny with
+    | ssa.LitNode.Small _ => ok (false, work)
+    | ssa.LitNode.BigInt _ _ => ok (false, work)
+    | ssa.LitNode.Atom _ => ok (false, work)
+    | ssa.LitNode.Nil => ok (false, work)
+    | ssa.LitNode.FloatBits _ => ok (false, work)
+    | ssa.LitNode.Tuple _ => ok (false, work)
+    | ssa.LitNode.Cons _ _ => ok (false, work)
+    | ssa.LitNode.Binary _ _ => ok (false, work)
+    | ssa.LitNode.Map _ _ => ok (false, work)
+    | ssa.LitNode.ExternalFun m2 f2 a2 =>
+      if mod_atom = m2
+      then if fun_atom = f2
+           then ok (arity = a2, work)
+           else ok (false, work)
+      else ok (false, work)
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (false, work)
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok (true, work)
+
+/-- [beamc_core::ssa::program::lit_same]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.lit_same_loop.body
+  (pool : Slice ssa.LitNode) (work : alloc.vec.Vec (Std.U32 × Std.U32))
+  (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool ×
+    Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := alloc.vec.Vec.len work
+    if i < i1
+    then
+      let (x, y) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) work i
+      let i2 ← i + 1#usize
+      if x != y
+      then
+        let i3 ← lift (UScalar.cast .Usize x)
+        let i4 := Slice.len pool
+        if i3 < i4
+        then
+          let i5 ← lift (UScalar.cast .Usize y)
+          let i6 := Slice.len pool
+          if i5 < i6
+          then
+            let (same1, work1) ← ssa.program.node_same_push pool x y work
+            ok (cont (work1, same1, i2))
+          else ok (cont (work, same, i2))
+        else ok (cont (work, same, i2))
+      else ok (cont (work, same, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::ssa::program::lit_same]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.lit_same_loop
+  (pool : Slice ssa.LitNode) (work : alloc.vec.Vec (Std.U32 × Std.U32))
+  (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (work1, same1, i1) => ssa.program.lit_same_loop.body pool work1 same1
+      i1)
+    (work, same, i)
+
+/-- [beamc_core::ssa::program::lit_same]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.lit_same
+  (pool : Slice ssa.LitNode) (a : Std.U32) (b : Std.U32) : Result Bool := do
+  let work ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (a, b)
+  ssa.program.lit_same_loop pool work true 0#usize
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.map_keys_distinct_loop0_loop0.body
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (distinct : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len keys
+  if j < i1
+  then
+    if distinct
+    then
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          keys i
+      let i3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          keys j
+      let b ← ssa.program.lit_same pool i2 i3
+      let j1 ← j + 1#usize
+      ok (cont (¬ b, j1))
+    else ok (done distinct)
+  else ok (done distinct)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.map_keys_distinct_loop0_loop0
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (distinct1, j1) => ssa.program.map_keys_distinct_loop0_loop0.body pool
+      keys i distinct1 j1)
+    (distinct, j)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.map_keys_distinct_loop0.body
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len keys
+  if i < i1
+  then
+    if distinct
+    then
+      let j ← i + 1#usize
+      let distinct1 ←
+        ssa.program.map_keys_distinct_loop0_loop0 pool keys distinct i j
+      let i2 ← i + 1#usize
+      ok (cont (distinct1, i2))
+    else ok (done distinct)
+  else ok (done distinct)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.map_keys_distinct_loop0
+  (pool : Slice ssa.LitNode) (keys : alloc.vec.Vec Std.U32) (distinct : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (distinct1, i1) => ssa.program.map_keys_distinct_loop0.body pool keys
+      distinct1 i1)
+    (distinct, i)
+
+/-- [beamc_core::ssa::program::map_keys_distinct]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.map_keys_distinct
+  (pool : Slice ssa.LitNode) (k : Std.Usize) : Result Bool := do
+  let ln ← Slice.index_usize pool k
+  match ln with
+  | ssa.LitNode.Small _ => ok true
+  | ssa.LitNode.BigInt _ _ => ok true
+  | ssa.LitNode.Atom _ => ok true
+  | ssa.LitNode.Nil => ok true
+  | ssa.LitNode.FloatBits _ => ok true
+  | ssa.LitNode.Tuple _ => ok true
+  | ssa.LitNode.Cons _ _ => ok true
+  | ssa.LitNode.Binary _ _ => ok true
+  | ssa.LitNode.Map keys _ =>
+    ssa.program.map_keys_distinct_loop0 pool keys true 0#usize
+  | ssa.LitNode.ExternalFun _ _ _ => ok true
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok true
 
 /-- [beamc_core::ssa::program::first_wide_pool_node]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.first_wide_pool_node_loop.body
-  (v : alloc.vec.Vec ssa.LitNode) (bad : Std.Usize) (k : Std.Usize) :
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (bad : Std.Usize) (k : Std.Usize) :
   Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
   := do
-  let i := alloc.vec.Vec.len v
+  let i := alloc.vec.Vec.len v3
   if k < i
   then
-    let i1 := alloc.vec.Vec.len v
+    let i1 := alloc.vec.Vec.len v3
     let bad1 ←
       if bad = i1
       then
         do
         let ln ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.LitNode) v k
-        let b ← ssa.program.pool_node_narrow ln k
+            ssa.LitNode) v3 k
+        let b ←
+          ssa.program.pool_node_narrow
+            {
+              atom_table := v,
+              functions := v1,
+              exports := v2,
+              literals := v3,
+              on_load := v4,
+              records := v5
+            } ln k
         if b
-        then ok bad
+        then
+          let s := alloc.vec.Vec.deref v3
+          let b1 ← ssa.program.map_keys_distinct s k
+          if b1
+          then ok bad
+          else ok k
         else ok k
       else ok bad
     let k1 ← k + 1#usize
@@ -32775,11 +39522,15 @@ def ssa.program.first_wide_pool_node_loop.body
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.first_wide_pool_node_loop
-  (v : alloc.vec.Vec ssa.LitNode) (bad : Std.Usize) (k : Std.Usize) :
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (bad : Std.Usize) (k : Std.Usize) :
   Result Std.Usize
   := do
   loop
-    (fun (bad1, k1) => ssa.program.first_wide_pool_node_loop.body v bad1 k1)
+    (fun (bad1, k1) => ssa.program.first_wide_pool_node_loop.body v v1 v2 v3 v4
+      v5 bad1 k1)
     (bad, k)
 
 /-- [beamc_core::ssa::program::first_wide_pool_node]:
@@ -32787,7 +39538,8 @@ def ssa.program.first_wide_pool_node_loop
 def ssa.program.first_wide_pool_node
   (lifted : ssa.SsaProgram) : Result Std.Usize := do
   let bad := alloc.vec.Vec.len lifted.literals
-  ssa.program.first_wide_pool_node_loop lifted.literals bad 0#usize
+  ssa.program.first_wide_pool_node_loop lifted.atom_table lifted.functions
+    lifted.exports lifted.literals lifted.on_load lifted.records bad 0#usize
 
 /-- [beamc_core::ssa::program::refused_block]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -32836,7 +39588,8 @@ def ssa.program.refused_block
     | ssa.SsaTerm.Return _ => ok false
     | ssa.SsaTerm.Jump _ _ => ok false
     | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
-    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect callee _ =>
+      ssa.program.bif_named_callee lifted callee
     | ssa.SsaTerm.Raise _ _ => ok false
     | ssa.SsaTerm.Unreachable => ok false
     | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
@@ -32947,6 +39700,16 @@ def ssa.program.first_refused_function
   ssa.program.first_refused_function_loop0 lifted.atom_table lifted.functions
     lifted.exports lifted.literals lifted.on_load lifted.records bad 0#usize
 
+/-- [beamc_core::ssa::program::line_op]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.line_op (op : Std.U16) : Result Bool := do
+  if op = beam.opcodes.OP_LINE
+  then ok true
+  else
+    if op = beam.opcodes.OP_EXECUTABLE_LINE
+    then ok true
+    else ok (op = beam.opcodes.OP_DEBUG_LINE)
+
 /-- [beamc_core::ssa::program::range_ok]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -32977,8 +39740,20 @@ def ssa.program.range_ok_loop.body
                else ok ok2
           else ok ok2
         else ok ok2
+      let ok4 ←
+        if start < k
+        then
+          if k < info_idx
+          then
+            do
+            let b ← ssa.program.line_op bi.opcode
+            if b
+            then ok ok3
+            else ok false
+          else ok ok3
+        else ok ok3
       let k1 ← k + 1#usize
-      ok (cont (ok3, k1))
+      ok (cont (ok4, k1))
     else ok (done ok1)
   else ok (done ok1)
 
@@ -33079,16 +39854,17 @@ def ssa.program.function_ranges_ok (m : beam.BeamModule) : Result Bool := do
     ssa.program.function_ranges_ok_loop m fns true 0#usize
   | core.result.Result.Err _ => ok false
 
-/-- [beamc_core::ssa::program::erlang_module]:
+/-- [beamc_core::ssa::program::override_unshadowed]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
-def ssa.program.erlang_module (m : beam.BeamModule) : Result Bool := do
-  let i := alloc.vec.Vec.len m.atoms
-  if i > 0#usize
+def ssa.program.override_unshadowed
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← abi_names.is_closed_world_override m f a
+  if b
   then
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-        m.atoms 0#usize
-    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr "erlang")
+    let b1 ← abi_names.is_override_shadowed m f a
+    if b1
+    then ok false
+    else ok true
   else ok false
 
 /-- [beamc_core::ssa::program::exports_override]: loop body 0:
@@ -33126,7 +39902,7 @@ def ssa.program.exports_override_loop.body
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 String) m.atoms f
             let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-            let b ← abi_names.is_closed_world_override s1 s3 ee.arity
+            let b ← ssa.program.override_unshadowed s1 s3 ee.arity
             if b
             then ok true
             else ok found
@@ -33170,14 +39946,10 @@ def ssa.program.first_unranged_module_loop.body
         if b
         then
           do
-          let b1 ← ssa.program.erlang_module bm
+          let b1 ← ssa.program.exports_override bm
           if b1
           then ok i
-          else
-            let b2 ← ssa.program.exports_override bm
-            if b2
-            then ok i
-            else ok bad
+          else ok bad
         else ok i
       let i3 ← i + 1#usize
       ok (cont (bad1, i3))
@@ -33378,6 +40150,55 @@ def ssa.program.typed_register (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::list_untyped]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.list_untyped_loop.body
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len items
+  if i < i1
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        items i
+    let b ← ssa.program.typed_register ba
+    let i2 ← i + 1#usize
+    ok (cont (ok1 && (¬ b), i2))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::list_untyped]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.list_untyped_loop
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => ssa.program.list_untyped_loop.body items ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::ssa::program::list_untyped]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.list_untyped (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok true
+  | beam.BeamArg.BigInt _ => ok true
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok true
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok true
+  | beam.BeamArg.List items => ssa.program.list_untyped_loop items true 0#usize
+  | beam.BeamArg.AllocList _ => ok true
+  | beam.BeamArg.TypedReg _ _ _ => ok true
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok true
+
 /-- [beamc_core::ssa::program::registers_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -33398,7 +40219,12 @@ def ssa.program.registers_narrow_loop.body
         do
         let b1 ← ssa.program.typed_register ba
         ok ((ok1 && b) && (¬ b1))
-      else ok (ok1 && b)
+      else
+        if ins.opcode = beam.opcodes.OP_BS_MATCH
+        then do
+             let b1 ← ssa.program.list_untyped ba
+             ok ((ok1 && b) && b1)
+        else ok (ok1 && b)
     let k1 ← k + 1#usize
     ok (cont (ok2, k1))
   else ok (done ok1)
@@ -35363,7 +42189,7 @@ def ssa.program.check_narrow
         then
           let ce ←
             ssa.program.lerr (toStr
-              "function range, erlang module or override export outside the certified build\'s shape")
+              "function range or override export outside the certified build\'s shape")
           ok (core.result.Result.Err ce)
         else
           let a ← ssa.program.first_repeated_atoms_module prog
@@ -35381,7 +42207,7 @@ def ssa.program.check_narrow
             then
               let ce ←
                 ssa.program.lerr (toStr
-                  "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+                  "fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build")
               ok (core.result.Result.Err ce)
             else
               let t ← ssa.program.first_untabled_module prog
@@ -35417,7 +42243,7 @@ def ssa.program.check_narrow
                     then
                       let ce ←
                         ssa.program.lerr (toStr
-                          "literal pool node naming a later node, a map with unequal key and value counts, a bitstring beyond its bytes or a native record in the certified build")
+                          "literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build")
                       ok (core.result.Result.Err ce)
                     else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())

@@ -36,7 +36,7 @@ def accepted (hit : Bool) : Trace :=
 
 def answer (hit : Bool) : FullVal := .int (if hit then 7 else 0)
 
-def linkage : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
+def linkage : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def external : Exports := fun _ _ _ => .undefined
 
 def source : FullBeam.Program :=

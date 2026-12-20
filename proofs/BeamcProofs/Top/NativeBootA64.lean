@@ -113,7 +113,7 @@ theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
       simp only [a64BootState, ho, Option.orElse_none] at hv
       exact core.literalsMem a v hv
   · refine ⟨fun a ha => ?_, bins.1, bins.2, core.xsep prog lits⟩
-    rw [lits] at ha
+    rw [lits] at ha ⊢
     exact core.offSep a ha
 
 /-- The heap view of the boot state is G1's (`bootHeap` on the constant area). -/

@@ -8,10 +8,19 @@
 #           runner (DiffFuzzMain/BeamRunner.lean, BIF answers from OTP through bif_oracle.py) and
 #           beamc, `--known known_module.tsv --known known_module_v1.tsv`. Needs OTP 29.1.2, cargo and
 #           the Lean build of BeamcProofs.DiffFuzz.BeamRunner.
+#   bif     beamrt against the reference BIF outcomes, in beamc-compiled programs (bifrt.py; with and
+#           without the optimizer, each request as a non-tail call, a tail call and through
+#           erlang:apply/3): inlinebif.sh --beamrt, the 16 inline BIFs against inlineBifOutcome
+#           (it closed U-INLINE-BIF-OUTCOME), and every request the module part's BIF oracle answered
+#           (corpus/bif_answers.txt, plus the answers a module run in REFSEM_OUT added) against the
+#           oracle's answer (U-ORACLE-BEAMRT); and the three-way resolution check of a dynamic call
+#           M:F/A (scripts/bif-resolution.py on beamc-bench's bif-resolution-dump: the compiler's
+#           tables, beamrt's registry and OTP 29.1.2, R-RT-BIFTABLE). Needs OTP 29.1.2, cargo and the
+#           Lean build of BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome.
 # Each part exits non-zero on a new or changed mismatch, on a recorded mismatch that no longer
 # happens (the lists only shrink: refresh them in the PR that fixes it) and when the executed or
 # skipped counts change.
-# usage: scripts/refsem-check.sh [spec|module|all] [--otp-bin DIR]   (from the repository root)
+# usage: scripts/refsem-check.sh [spec|module|bif|all] [--otp-bin DIR]   (from the repository root)
 #   env REFSEM_OTP_BIN (the OTP 29.1.2 bin directory; else --otp-bin, else `erl` on PATH),
 #       REFSEM_PROOFS_CACHE (a built proofs tree whose .lake / .deps are copied in when proofs/
 #       has none, e.g. ~/beamc-cache/proofs), REFSEM_OUT (default target/refsem),
@@ -19,7 +28,7 @@
 #       the cargo / lake builds do not count against it), REFSEM_BUILD_BUDGET (seconds for each
 #       build, default 3600: a stale cache rebuilds).
 # Exit 2: wrong setup (no OTP 29.1.2, unknown argument); 1: a mismatch, a failed step or the budget
-# exceeded; 0: both parts agree with their lists.
+# exceeded; 0: every part agrees (with its list).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -120,7 +129,36 @@ module_part() {
   return $rc
 }
 
-case "$what" in spec|module|all) ;; *) echo "refsem-check: spec, module or all"; exit 2;; esac
+bif_part() {
+  echo "== refsem bif: beamrt against inlineBifOutcome and the BIF oracle, OTP $otp_version at $otp_bin"
+  local rc=0
+  building cargo build --release -q -p beamc-driver -p beamrt-static || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "cargo build")"; return 1; }
+  # a separate command: `--bin` would narrow the build above to that one binary
+  building cargo build --release -q -p beamc-bench --bin bif-resolution-dump || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "cargo build bif-resolution-dump")"; return 1; }
+  building lake -d proofs build -q BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome BeamcProofs.Spec.FullPrim > "$out/bif-build.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "lake build InlineBifOutcome")"; tail -5 "$out/bif-build.log"; return 1; }
+  within scripts/specfuzz/inlinebif.sh "$otp_root" --beamrt "$root/target/release" > "$out/bif-inline.txt" 2>&1 || rc=$?
+  grep '^#' "$out/bif-inline.txt"
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "inlinebif.sh --beamrt")"; grep -v '^#' "$out/bif-inline.txt" | tail -20; return 1; }
+  local answers=($corpus/bif_answers.txt)
+  [ ! -s "$out/answers.txt" ] || answers+=("$out/answers.txt")
+  python3 scripts/specfuzz/bifrt_reqs.py answers "${answers[@]}" "$out/oracle.reqs" "$out/oracle.expect"
+  within python3 scripts/specfuzz/bifrt.py "$out/oracle.reqs" -o "$out/oracle.tsv" --otp "$otp_root" \
+    --build target/release --runtime target/release/libbeamrt.a > "$out/bif-oracle.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "bifrt.py on the oracle's requests")"; tail -5 "$out/bif-oracle.log"; return 1; }
+  python3 scripts/specfuzz/bifrt_compare.py "$out/oracle.reqs" "$out/oracle.expect" "$out/oracle.tsv" > "$out/bif-oracle.txt" || rc=$?
+  grep '^#' "$out/bif-oracle.txt"
+  [ "$rc" -eq 0 ] || { echo "refsem bif: beamrt disagrees with the BIF oracle"; grep -v '^#' "$out/bif-oracle.txt" | awk -F'\t' 'NF == 1' | head -20; return $rc; }
+  target/release/bif-resolution-dump > "$out/bif-resolution-dump.tsv" || { echo "refsem bif: bif-resolution-dump failed"; return 1; }
+  within python3 scripts/bif-resolution.py "$out/bif-resolution-dump.tsv" "$otp_root" -o "$out/bif-resolution.tsv" > "$out/bif-resolution.txt" 2>&1 || rc=$?
+  grep '^#' "$out/bif-resolution.txt"
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "bif-resolution.py")"; grep -A3 FAIL "$out/bif-resolution.txt" | head -20; }
+  return $rc
+}
+
+case "$what" in spec|module|bif|all) ;; *) echo "refsem-check: spec, module, bif or all"; exit 2;; esac
 if [ "$what" != spec ]; then
   # the module part runs OTP: it must be 29.1.2 exactly, else the comparison is against the wrong
   # reference (a false green)
@@ -141,7 +179,8 @@ part() {
 case "$what" in
   spec) part spec || status=1;;
   module) part module || status=1;;
-  all) part spec || status=1; part module || status=1;;
+  bif) part bif || status=1;;
+  all) part spec || status=1; part module || status=1; part bif || status=1;;
 esac
 echo "refsem-check: $what exit $status (outputs in $out)"
 exit $status
