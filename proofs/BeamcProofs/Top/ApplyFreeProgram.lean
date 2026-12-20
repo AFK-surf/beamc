@@ -107,13 +107,13 @@ theorem directCall_applyFree {caller : Nat} {entry : List ssa.ValId} {link : Lin
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, Option.map_eq_some_iff] at h
   obtain ⟨⟨callee, pc⟩, -, h⟩ := h
   dsimp only at h
-  split_ifs at h
-  cases hc : callee.conv <;> simp only [hc] at h
-  · split_ifs at h <;> (cases h; exact operands_applyFree _ _)
-  · split_ifs at h
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, Option.map_eq_some_iff] at h
-    obtain ⟨_, -, h⟩ := h
-    cases h; exact operands_applyFree _ _
+  split_ifs at h <;> cases hc : callee.conv <;> simp only [hc] at h <;> (try split_ifs at h)
+  all_goals first
+    | (cases h; exact operands_applyFree _ _)
+    | (simp at h; done)
+    | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+       obtain ⟨_, -, h⟩ := h
+       cases h; exact operands_applyFree _ _)
 
 theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} (hlink : LinkApplyFree names link) {b : Block}
@@ -162,11 +162,15 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     simp only [instr, divide] at h
     split at h
     all_goals first
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, Option.map_eq_some_iff] at h
-         obtain ⟨_, -, h⟩ := h
-         subst h
-         exact op_block _ _ _ (two_ops _ _ _) (by split_ifs <;> exact trivial))
-      | cases h
+      | (revert h
+         cases continuation f base (some fail) with
+         | none => intro h; simp at h
+         | some exit =>
+           intro h
+           simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+           subst h
+           exact op_block _ _ _ (two_ops _ _ _) (by split_ifs <;> exact trivial))
+      | (simp at h; done)
   | CmpEq dst l r | CmpLt dst l r =>
     simp only [instr] at h
     split_ifs at h
