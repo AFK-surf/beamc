@@ -378,6 +378,29 @@ class TestLandedPR(unittest.TestCase):
             check("HEAD")
         self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=proof, GITHUB_EVENT_NAME="workflow_dispatch"), [])
 
+        # A PR forked more than a checkout depth ago. The merge's first parent
+        # includes a runtime change that doesn't belong to the PR.
+        git("checkout", "-qb", "trunk", base)
+        commit("crates/new.rs")
+        for _ in range(35):
+            git("commit", "--allow-empty", "-qm", "advance")
+        base = git("rev-parse", "HEAD")
+        for path in (None, "crates/beamrt/x.rs", "tools/machev-probe/x"):
+            git("checkout", "-q", "--detach", proof)
+            head = commit(path) if path else proof
+            git("checkout", "-q", "trunk")
+            git("merge", "-q", "--no-ff", "--no-edit", head)
+            with tempfile.TemporaryDirectory() as clone:
+                git("clone", "-q", "--depth=32", self.root.as_uri(), clone)
+                shallow = {"GIT_DIR": str(Path(clone) / ".git")}
+                self.assertEqual(subprocess.run(["git", "merge-base", base, head], cwd=clone).returncode, 1)
+                args = dict(shallow, BASE_SHA=base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request")
+                self.assertEqual(self.outputs(script, **args), [] if path else ["hv_only=true"])
+                self.assertEqual(self.outputs(script, **dict(args, HEAD_SHA=base)), [])
+                subprocess.run(["git", "checkout", "-q", "--detach", head], cwd=clone, check=True)
+                self.assertEqual(self.outputs(script, **args), [])
+            git("reset", "--hard", base)
+
     def test_machev_hv_only_cannot_supply_full_reuse(self) -> None:
         spec = mod.MACHEV_JOB_SPECS["skip"]
         steps = {name: "skipped" for name in spec["required_steps"]}

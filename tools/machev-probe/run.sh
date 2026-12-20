@@ -14,14 +14,16 @@ mkdir -p "$out"
 # hold no common cargo lock and run in parallel.
 rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}
 if [ "${1:-}" != "--no-build" ]; then
-  # Only the host tools: keep the production runtime below on its exact release pipeline.
+  # sm-dump only imports beamc-core. Link the driver's copy directly so Cargo
+  # doesn't build beamc-bench's unused beamrt dependency a third time.
   (cd "$root" && CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
-    cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump) & b1=$!
+    cargo build --release -q -p beamc-driver -p beamc-core &&
+    rustc --edition=2021 -O crates/beamc-bench/src/bin/sm-dump.rs \
+      --extern beamc_core="$target/release/libbeamc_core.rlib" -o "$target/release/sm-dump") & b1=$!
   (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
-  # C10's Process offsets: the same runtime built with debug info, read by layout.py (type layout
-  # does not depend on debug info, nor on LTO or codegen units, which only this build turns off to
-  # build faster; the probed program links the build above, without it)
-  (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+  # Only layout.py reads this image. Keep the runtime profile's cfg and panic
+  # strategy but skip optimization for DWARF. All executions use the runtime above.
+  (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
     cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") & b3=$!
   rc=0
   for p in $b1 $b2 $b3; do wait "$p" || rc=$?; done

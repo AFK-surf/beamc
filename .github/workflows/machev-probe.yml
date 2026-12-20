@@ -76,8 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.pr-state.outputs.skip != 'true'
         with:
-          # Both PR parents and a short history for the merge base. Fall back to full probes
-          # for older forks or pushes whose previous tip is outside this checkout.
+          # Both PR parents and a short history for pushes and landed-PR detection.
           fetch-depth: 32
       - name: Check whether PR head landed or matches the checkout tree
         id: same-tree-check
@@ -102,7 +101,16 @@ jobs:
           changed=$(mktemp)
           trap 'rm -f -- "$changed"' EXIT
           case "$GITHUB_EVENT_NAME" in
-            pull_request) range="$BASE_SHA...$HEAD_SHA" ;;
+            pull_request)
+              # Compare the tested merge with its base even when the fork point
+              # is beyond our shallow history. Never trust an unrelated merge.
+              if git rev-parse --verify -q HEAD^2 >/dev/null; then
+                [[ $(git show -s --format=%P HEAD) == "$BASE_SHA $HEAD_SHA" ]] || exit 0
+                range="HEAD^1..HEAD"
+              else
+                range="$BASE_SHA...$HEAD_SHA"
+              fi
+              ;;
             push) range="$BASE_SHA..$HEAD_SHA" ;;
             *) exit 0 ;;
           esac

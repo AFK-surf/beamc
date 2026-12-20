@@ -147,6 +147,10 @@ def decode(w):
         k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
         if k == "tuple":
             kinds.add(("tuple", nested))
+            # Each queued child costs at least one node. C9 treats a truncated
+            # traversal as undecided regardless of its partial set of kinds.
+            if n + len(work) + (hw >> 6) > DEC_LIMIT:
+                trunc = True; break
             for i in range(hw >> 6):
                 e = word(p + 8 + 8 * i)
                 if e is None:
