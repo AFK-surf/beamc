@@ -89,6 +89,8 @@ def snap():
         out["pe"] = pb.hex() if pb else None
         if "id" in LAYOUT:
             out["pid"] = rd64(r["r15"] + LAYOUT["id"])
+            # F1 (R-RT-FETCH-LOCAL): fetch_signals calls on this process so far (C12Fetch counts)
+            out["fetches"] = c12_fetches.get(out["pid"], 0)
     return out
 
 def where(pc):
@@ -1080,6 +1082,7 @@ class Entry(gdb.Breakpoint):
 C12_ON = LAYOUT is not None and "pending_exit" in LAYOUT and "id" in LAYOUT
 c12_last_pe, c12_set_in_fetch, c12_last_entry = {}, {}, {}
 c12_last_arg = {}
+c12_fetches = collections.Counter()
 C12_NONE = []
 
 def c12_pid(p):
@@ -1125,6 +1128,7 @@ class C12Fetch(gdb.Breakpoint):
     def stop(self):
         try:
             p = int(gdb.parse_and_eval("$rdi")); pid, pre = c12_pid(p), c12_pe(p)
+            c12_fetches[pid] += 1
             if not C12_NONE:
                 C12_NONE.append(pre)  # the first fetch of the first process: nothing pending
             if pid in c12_last_pe and pre != c12_last_pe[pid] and pre != C12_NONE[0]:

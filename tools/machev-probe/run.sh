@@ -100,6 +100,11 @@ if grep -q "C9 map not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 accepted no flat or no HAMT map result (probe error)"
   exit 2
 fi
+# F1 (R-RT-FETCH-LOCAL) must have decided admitted calls with a live counter: else a probe failure
+if grep -q "F1 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'F1 not observed: [^(]*' "$out/check.txt")"
+  exit 2
+fi
 # C9 must have decoded a reference and a port result (U-RT-REF-PORT): none is a probe failure
 if grep -q "C9 ref/port not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 decoded no reference or no port result (probe error)"

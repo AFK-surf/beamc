@@ -421,6 +421,19 @@ def admitted_builtins():
         sys.exit(2)
     return rows
 
+def admitted_fetch_local():
+    """`m:f/a` -> the admitted row's `fetch_local` (R-RT-FETCH-LOCAL; F1 checks the true ones)."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    rows = {"%s:%s/%s" % m.groups()[:3]: re.search(r"fetch_local: true", m.group(4)) is not None
+            for m in re.finditer(r'Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src)}
+    # fail closed, as admitted_builtins: a list read short would turn F1 off silently
+    if set(rows) != set(admitted_builtins()):
+        print("check.py: read %d ADMITTED rows for fetch_local from %s, admitted_builtins has %d" % (len(rows), p, len(admitted_builtins())))
+        sys.exit(2)
+    return rows
+
 def suspend_keys():
     """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
     (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
@@ -997,6 +1010,7 @@ def main():
             return "cons" in frc and "tuple" in frc
         return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
+    f1 = collections.Counter()
     fun_ids = {}
     rt_rows = None
     if "--rt-rows" in sys.argv:
@@ -1018,6 +1032,7 @@ def main():
             funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): (r[2], r[3], r[4]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
+    fetch_local = admitted_fetch_local()
     susp = suspend_keys()
     name_at = {v: k for k, v in off.items()}
     def mfa_of(e, row, a):
@@ -1265,6 +1280,19 @@ def main():
         r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
         builtin = row["sem"] == "bifDirect" or (row["sem"] == "applyMfa" and dec is not None and
                                                  (b[ret] == 0 or e["post"].get("rax_sym", "").startswith("beamc_xret")))
+        # F1 (R-RT-FETCH-LOCAL, TCB_UNTESTED U-RT-FETCH-LOCAL): an admitted builtin whose row says
+        # fetch_local = true reads no inbound signal: no fetch_signals of the calling process runs
+        # inside the call (probe.py counts them per process at every entry and return), so its
+        # answer cannot depend on an early drain of the queue; red: a fetch inside such a call
+        if builtin and fetch_local.get(mfa_of(e, row, a)[0]):
+            mfa = mfa_of(e, row, a)[0]
+            if e["pre"].get("fetches") is None or e["post"].get("fetches") is None:
+                f1["(undecided)"] += 1
+            else:
+                d = e["post"]["fetches"] - e["pre"]["fetches"]
+                f1[mfa] += 1
+                if d:
+                    fail("F1 fetch_local (admitted builtin fetched signals)", "%s: %d fetch_signals inside the call" % (mfa, d))
         if builtin and r0 and r1 and "context_switches" in r0:
             stats[(e["callee"], "c11-checked")] += 1
             if r1["context_switches"] != r0["context_switches"]:
@@ -1491,7 +1519,7 @@ def main():
               (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
                c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
     # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
-    # of a certified runtime entry (Yield, Raise, ApplyMfaPacked) entered with no pending exit
+    # of a certified runtime entry (Yield, Raise, ApplyMfaPacked, ...) entered with no pending exit
     # that returns to compiled code returns with no pending exit. Yield: the scheduler's
     # `prepare_slice` fetches the signals and finalizes a process with an exit pending. Raise
     # fetches nothing. ApplyMfaPacked: for the admitted builtins only (none of them fetches
@@ -1506,7 +1534,11 @@ def main():
     # decides; the payload bytes of None are whatever the field last held
     def pending(h):
         return None if h is None else h[:2] != "00"
-    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked")
+    # and (RowSat.17 holds for every row) the other rows the probe sees: bifDirect (the admitted
+    # builtins fetch nothing; a trapping one goes through the scheduler as above), GcAlloc and
+    # MakeFun (allocate / collect, fetch nothing), ApplyFun (a local closure's entry or an export
+    # resolved through the ApplyMfa helper)
+    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked", "thunk.bifDirect", "rt.GcAlloc", "rt.MakeFun", "rt.ApplyFun")
     xc = collections.Counter()
     for e in evs:
         c = e["callee"]
@@ -1531,7 +1563,9 @@ def main():
     # record: the process's last runtime entry is the row's thunk) and the process's last call
     # event is of that row and did not return (the process ended inside it)
     # (the packed thunk resolves through the ApplyMfa helper, the last entry C12 records for it)
-    ROW_KEY = {"rt.Yield": ("Yield",), "thunk.applyMfaPacked": ("ApplyMfaPacked", "ApplyMfa"), "rt.Raise": ("Raise",)}
+    ROW_KEY = {"rt.Yield": ("Yield",), "thunk.applyMfaPacked": ("ApplyMfaPacked", "ApplyMfa"), "rt.Raise": ("Raise",),
+               "thunk.bifDirect": ("CallBifDirect",), "rt.GcAlloc": ("GcAlloc",), "rt.MakeFun": ("MakeFun",),
+               "rt.ApplyFun": ("ApplyFun", "ApplyMfa")}
     last_ev = {}
     for e in evs:
         pid = e["pre"].get("pid")
@@ -1541,10 +1575,25 @@ def main():
         e = last_ev.get(cs.get("pid"))
         if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
             xc[(e["callee"], "killed-in-call")] += 1
+    # the counter is live: the run's fetch_signals calls (the largest per-process count seen)
+    fmax = collections.Counter()
+    for x in evs:
+        for side in (x["pre"], x["post"]):
+            if side is not None and side.get("pid") is not None:
+                fmax[side["pid"]] = max(fmax[side["pid"]], side.get("fetches") or 0)
+    nfetch = sum(fmax.values())
+    f1u = f1.pop("(undecided)", 0)
+    print("- F1 fetch_local (R-RT-FETCH-LOCAL): admitted fetch_local builtin calls checked %d (%s), undecided %d (no fetch count), fetch_signals inside any of them: %d (fetch_signals counted in the run: %d)" %
+          (sum(f1.values()), ", ".join("%s %d" % kv for kv in sorted(f1.items())) or "none", f1u,
+           sum(len(v) for k, v in fails.items() if k[1].startswith("F1 ")), nfetch))
+    # never an empty green: no admitted call checked, a call not decided, or a dead counter
+    if not f1 or f1u or not nfetch:
+        print("F1 not observed: %s (probe error)" % ("no admitted fetch_local call checked" if not f1 else
+              "%d calls without a fetch count" % f1u if f1u else "no fetch_signals counted"))
     if not any(e["pre"].get("pe") is not None for e in evs):
         print("- exit clause A1 not checked: no pending_exit read (the layout lacks it)")
     else:
-        print("- exit clause A1 (Yield / Raise / ApplyMfaPacked entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
+        print("- exit clause A1 (every probed row entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
               ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
                          (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
                sum(v for (c, k), v in xc.items() if k == "returned-pending")))
