@@ -227,8 +227,6 @@ theorem ctx_apart_num {c : BitVec 64} {o o' : Nat} (ho : o + 8 ≤ 2 ^ 31) (ho' 
   rw [key o' ho'] at nw' ⊢
   split_ifs at nw nw' ⊢ <;> omega
 
-variable {W : Type}
-
 /-- **A real `ctx` word is apart from x register `i < 256`** as numbers (other than x register `i`
 itself): below 16 two `ctx` words, from 16 on the overflow buffer, which `XExtraPlaced` keeps apart
 from every `ctx` word. -/
@@ -595,7 +593,6 @@ theorem x86BootState_init
     rw [sp, x86BootState_read core sep xs hn (a := x.r Arch.x86.spReg) fun j hj => apart8_of_num
         (stack_xAddr_num sep xs.placed spLo spHi' (by omega)) (by omega)
         (xAddr_nw sep xs.placed (by omega)), landing]
-    rfl
   · rw [ctx]; exact core.ctx
   · rw [sp]; exact core.spLo
   · rw [sp]; exact core.spHi
