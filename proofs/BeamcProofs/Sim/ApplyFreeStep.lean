@@ -265,8 +265,13 @@ def SendApplyFree (runtime : Runtime World) : Prop :=
   ∀ world pid d m e w, runtime.send world pid d m = (.raised e, w) → e.ApplyFree names
 
 variable (names) in
-/-- Messages from other processes are `ApplyFree` (an oracle fact of the single-process model; a
-closed-world multi-process invariant, `ArrivalsOk`, in step 5). -/
+/-- Messages from other processes are `ApplyFree`: the closed-world multi-process premise (with the
+arguments of a spawned or user-I/O start, `ApplyFreeInit.boot_applyFree`). It is satisfiable
+because no process of a certified image can build such a value: no literal is one (the narrow
+build refuses an export-fun literal `fun erlang:apply/2,3`, `pool_no_apply_of_narrow`, step 1, and
+builds no `.legacy` fun), no admitted builtin returns one (`erlang:make_fun/3`, `binary_to_term`
+and every other builtin that decodes external terms are outside `ADMITTED`, R-RT-BIF-GATE; the
+admitted ones are R-RT-BIF-APPLYFREE, #2022), and every step keeps it (`step_ok`, step 3). -/
 def ArrivalsApplyFree (runtime : Runtime World) : Prop :=
   ∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
     ∀ m ∈ msgs, m.2.ApplyFree names

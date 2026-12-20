@@ -74,7 +74,9 @@ def maxBootArgWords : Nat := 2 ^ 44
 /-- The calls the boot promise covers (`ExportBoot.nonempty`, the first conjunct of the headline):
 at most `maxEntryArgs` arguments, each a value of the program that a heap lays out
 (`BootArgsHeap.ArgFits`: a legacy term or a top-level bitstring), together at most
-`maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked).
+`maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked:
+`peeked = none` only rules out a start that cannot exist, a peeked message with no message in the
+mailbox; every start path enters the code before any `loop_rec`, `ExportBoot.entered_fresh`).
 Wider calls are `SCOPE` `BOOT-ARGS`. -/
 def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
     Prop :=

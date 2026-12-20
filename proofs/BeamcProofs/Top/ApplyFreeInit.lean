@@ -88,8 +88,13 @@ theorem initial_applyFree {World : Type} (point : Point) {process : Process Worl
   simp [State.initial, unpeeked] at hp
 
 /-- **A booted process starts `ApplyFree`** (META-LOAD `entered_fresh`) when its arguments and
-mailbox are: the closed-world multi-process premise for a spawned start, proved for a `BootArgs`
-call (`bootArgs_start_applyFree`). -/
+mailbox are. For a `BootArgs` call (the root process's argv) that is proved
+(`bootArgs_start_applyFree`); for a spawned or user-I/O start it is the closed-world
+multi-process premise, with `ArrivalsApplyFree`: no process of a certified image can build such a
+value (no literal: the narrow build refuses `fun erlang:apply/2,3`, `pool_no_apply_of_narrow`,
+and no `.legacy` fun; no admitted builtin: `erlang:make_fun/3` and the external-term decoders are
+outside `ADMITTED`, R-RT-BIF-GATE, the admitted ones are R-RT-BIF-APPLYFREE; every step keeps
+it, `Sim.ApplyFree.step_ok`). -/
 theorem boot_applyFree {St World : Type} {pc : St → Nat} {ret : St → BitVec 64}
     {funs : FunSignatures} {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
     (b : ExportBoot St World pc ret funs bootRet isa) {entry : Nat} {args : List FullVal}
