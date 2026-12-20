@@ -105,7 +105,7 @@ jobs:
       # RowSat / TCB has a verdict pinned to its text and every cited HELLO_VACUOUS / TCB_UNTESTED id
       # exists; a new or changed assertion without one is red (it would leave hv's count unaudited).
       - name: Trusted-assertion verdicts (hv_probe --check)
-        if: steps.pr-state.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true'
         run: python3 tools/machev-probe/hv_probe.py --check > /dev/null || { python3 tools/machev-probe/hv_probe.py --check | tail -3; echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"; exit 1; }
       - name: gdb (background)
         if: steps.reuse.outputs.skip != 'true'
