@@ -162,9 +162,11 @@ theorem returnValues_applyFree {s : State World} (h : State.ApplyFree names s)
   · rename_i caller stack hstack
     split
     · rename_i regs hw
-      have hc := h.2.1 caller (by rw [hstack]; exact List.mem_cons_self ..)
-      refine ⟨⟨regs_writeMany hc.1 hv hw, hc.2⟩, fun c hm => h.2.1 c (by rw [hstack]; exact
-        List.mem_cons_of_mem _ hm), h.2.2⟩
+      have hst : ∀ c ∈ caller :: stack, Frame.ApplyFree names c.frame := by
+        rw [← hstack]; exact h.2.1
+      have hc := hst caller (List.mem_cons_self ..)
+      exact ⟨⟨regs_writeMany hc.1 hv hw, hc.2⟩, fun c hm => hst c (List.mem_cons_of_mem _ hm),
+        h.2.2⟩
     · trivial
 
 theorem returnValue_applyFree {s : State World} (h : State.ApplyFree names s) {v : FullVal}
@@ -215,9 +217,23 @@ theorem catchEnd_applyFree {s : State World} (h : State.ApplyFree names s) (runt
     · refine ⟨⟨regs_write h.1.1 ?_, fun _ _ hc' => by cases hc'⟩, h.2⟩
       split
       · exact he.1
-      · exact .tuple (by intro x hx; simp at hx; rcases hx with rfl | rfl; exacts [.atom _, he.1])
-      · refine .tuple (by intro x hx; simp at hx; rcases hx with rfl | rfl; exacts [.atom _, ?_])
-        exact .tuple (by intro y hy; simp at hy; rcases hy with rfl | rfl; exacts [he.1, he.2])
+      · refine .tuple ?_
+        intro x hx
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with rfl | rfl
+        · exact .atom _
+        · exact he.1
+      · refine .tuple ?_
+        intro x hx
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with rfl | rfl
+        · exact .atom _
+        · refine .tuple ?_
+          intro y hy
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+          rcases hy with rfl | rfl
+          · exact he.1
+          · exact he.2
     · trivial
   · exact popHandler_applyFree h slot .catchHandler
 
