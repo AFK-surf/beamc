@@ -522,16 +522,18 @@ theorem verify_certified_runtime (prog : BeamcCore.Mach.mach.PhysMachProgram)
 /-- `runtime_relocs_modeled` returning `true`, unpacked. -/
 theorem runtime_relocs_modeled_true (out : encode.CompiledProgram)
     (h : encode.verify.runtime_relocs_modeled out = ok true) :
-    (∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r) ∧ NoThunkNames out := by
+    (∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r) ∧ NoThunkNames out ∧
+      encode.verify.relocs_disjoint out = ok true := by
   unfold encode.verify.runtime_relocs_modeled at h
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
   have hand := Result.ok_injective h
-  cases b1 <;> cases b2 <;> cases b3 <;> (try simp at hand)
+  cases b1 <;> cases b2 <;> cases b3 <;> cases b4 <;> (try simp at hand)
   have h1 := relocs_modeled_true out _ hb1
   have h2 := relocs_modeled_true out _ hb2
-  refine ⟨fun r hr => ?_, defines_thunk_name_false out hb3⟩
+  refine ⟨fun r hr => ?_, defines_thunk_name_false out hb3, hb4⟩
   rcases List.mem_append.mp hr with hr | hr
   · exact h1 r (by rw [deref_val]; exact hr)
   · exact h2 r (by rw [deref_val]; exact hr)
@@ -551,6 +553,156 @@ relocation against a thunk's name is never a `DefinedName`. -/
 theorem verify_certified_noThunkNames (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) : NoThunkNames out :=
-  (runtime_relocs_modeled_true out (verify_certified_runtime prog out w x h)).2
+  (runtime_relocs_modeled_true out (verify_certified_runtime prog out w x h)).2.1
+
+/-- A relocation's patch window (`reloc_width`): eight bytes for `Abs64`, four otherwise. -/
+def relocW (r : encode.Relocation) : Nat :=
+  match r.kind with
+  | .Abs64 => 8
+  | _ => 4
+
+/-- **The `.text` relocations' windows are in offset order and disjoint** (`relocs_disjoint`):
+each one ends at or before the offset of every later one. -/
+def RelocsDisjoint (rs : List encode.Relocation) : Prop :=
+  ∀ i j (hij : i < j) (hj : j < rs.length),
+    (rs[i]'(by omega)).offset.val + relocW (rs[i]'(by omega)) ≤ rs[j].offset.val
+
+private theorem relocs_get {out : encode.CompiledProgram} {k : Std.Usize} {r : encode.Relocation}
+    (hk : k.val < out.relocs.val.length)
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice encode.Relocation) out.relocs k = ok r) :
+    r = out.relocs.val[k.val] := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  unfold alloc.vec.Vec.index_usize at h
+  have e : out.relocs[k.val]? = out.relocs.val[k.val]? := rfl
+  rw [e, List.getElem?_eq_getElem hk] at h
+  exact (Result.ok_injective h).symm
+
+private theorem cast_u64 (x : Std.U32) : (UScalar.cast .U64 x).val = x.val := by simp
+
+private theorem reloc_width_relocW {out : encode.CompiledProgram} {k : Std.Usize} {wd : Std.Usize}
+    (hk : k.val < out.relocs.val.length) (h : encode.verify.reloc_width out k = ok wd) :
+    wd.val = relocW out.relocs.val[k.val] := by
+  unfold encode.verify.reloc_width at h
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hr' := relocs_get hk hr
+  subst hr'
+  unfold relocW
+  split at h <;> rename_i heq <;> cases Result.ok_injective h <;> simp [heq]
+
+/-- `relocs_disjoint` returning `true`: every relocation's window ends at or before the next one's
+offset. -/
+theorem relocs_disjoint_adj (out : encode.CompiledProgram)
+    (h : encode.verify.relocs_disjoint out = ok true) :
+    ∀ k (hk : k + 1 < out.relocs.val.length),
+      (out.relocs.val[k]'(by omega)).offset.val + relocW (out.relocs.val[k]'(by omega)) ≤
+        (out.relocs.val[k + 1]).offset.val := by
+  unfold encode.verify.relocs_disjoint encode.verify.relocs_disjoint_loop at h
+  have hlen : (alloc.vec.Vec.len out.relocs).val = out.relocs.val.length := by simp [alloc.vec.Vec.len]
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => out.relocs.val.length + 1 - z.2.val)
+    (fun z => 1 ≤ z.2.val ∧ (z.1 = true → ∀ k (hk : k + 1 < out.relocs.val.length), k + 1 < z.2.val →
+      (out.relocs.val[k]'(by omega)).offset.val + relocW (out.relocs.val[k]'(by omega)) ≤
+        (out.relocs.val[k + 1]).offset.val))
+    (fun y => y = true → ∀ k (hk : k + 1 < out.relocs.val.length),
+      (out.relocs.val[k]'(by omega)).offset.val + relocW (out.relocs.val[k]'(by omega)) ≤
+        (out.relocs.val[k + 1]).offset.val) ?_
+    (true, 1#usize) true ⟨by simp, fun _ k hk hk1 => absurd hk1 (by simp)⟩ h rfl
+  rintro ⟨okb, i⟩ ⟨hi1, hinv⟩
+  dsimp only at hi1 hinv
+  simp only [encode.verify.relocs_disjoint_loop.body]
+  constructor
+  · intro y hy hyt k hk
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : out.relocs.val.length ≤ i.val := by
+        have := hlen; simp only [not_lt] at hge
+        have h2 : (alloc.vec.Vec.len out.relocs).val ≤ i.val := hge
+        omega
+      exact hinv hyt k hk (by omega)
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hil : i.val < out.relocs.val.length := by rw [← hlen]; exact hlt
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have vi2 : i2.val = i.val - 1 := by
+        have := UScalar.sub_equiv i 1#usize; rw [hi2] at this; simp at this; omega
+      have hr2 : i2.val < out.relocs.val.length := by omega
+      obtain ⟨r, hr, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hr' := relocs_get hr2 hr
+      subst hr'
+      try simp only [lift, bind_ok] at hx
+      obtain ⟨i4, hi4, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have vi4 := reloc_width_relocW hr2 hi4
+      try simp only [lift, bind_ok] at hx
+      obtain ⟨e, he, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have ve : e.val = (out.relocs.val[i2.val]).offset.val + i4.val := by
+        have := UScalar.add_equiv (UScalar.cast .U64 (out.relocs.val[i2.val]).offset)
+          (UScalar.cast .U64 i4)
+        rw [he] at this; simp only [cast_u64] at this; simp at this; omega
+      obtain ⟨r1, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hr1' := relocs_get hil hr1
+      subst hr1'
+      try simp only [lift, bind_ok] at hx
+      obtain ⟨ok2, hok2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i7, hi7, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have vi7 : i7.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize; rw [hi7] at this; simp at this; omega
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨⟨by simp only; omega, fun hok k hk hk1 => ?_⟩, by simp only; omega⟩
+      dsimp only at hok hk1
+      split at hok2
+      · cases Result.ok_injective hok2; simp at hok
+      · rename_i hnot
+        cases Result.ok_injective hok2
+        rcases Nat.lt_or_ge (k + 1) i.val with hlt' | hge'
+        · exact hinv hok k hk hlt'
+        · have hk' : k = i2.val := by omega
+          subst hk'
+          have hi2' : i2.val + 1 = i.val := by omega
+          simp only [gt_iff_lt, not_lt] at hnot
+          have hle : e.val ≤ (UScalar.cast .U64 (out.relocs.val[i.val]).offset).val := hnot
+          rw [cast_u64] at hle
+          have : (out.relocs.val[i2.val + 1]) = out.relocs.val[i.val] := by simp only [hi2']
+          rw [this, ← vi4]
+          omega
+    · simp at hx
+
+/-- Adjacent windows in order give every pair in order (`RelocsDisjoint`). -/
+theorem relocsDisjoint_of_adj {rs : List encode.Relocation}
+    (h : ∀ k (hk : k + 1 < rs.length),
+      (rs[k]'(by omega)).offset.val + relocW (rs[k]'(by omega)) ≤ (rs[k + 1]).offset.val) :
+    RelocsDisjoint rs := by
+  intro i j hij hj
+  induction j, hij using Nat.le_induction with
+  | base => exact h i hj
+  | succ j hij ih =>
+    have := h j hj
+    have := ih (by omega)
+    have : 0 ≤ relocW (rs[j]'(by omega)) := Nat.zero_le _
+    omega
+
+/-- **The certified validator accepting**: the `.text` relocations' windows are in order and
+disjoint. -/
+theorem verify_certified_relocsDisjoint (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    RelocsDisjoint out.relocs.val :=
+  relocsDisjoint_of_adj (relocs_disjoint_adj out
+    (runtime_relocs_modeled_true out (verify_certified_runtime prog out w x h)).2.2)
 
 end BeamcProofs.EncodeVerify.Relocs

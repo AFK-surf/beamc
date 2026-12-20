@@ -34322,6 +34322,56 @@ def encode.verify.relocs_modeled
   := do
   encode.verify.relocs_modeled_loop out relocs true 0#usize
 
+/-- [beamc_core::encode::verify::relocs_disjoint]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.relocs_disjoint_loop.body
+  (out : encode.CompiledProgram) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len out.relocs
+  if i < i1
+  then
+    let i2 ← i - 1#usize
+    let r ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.Relocation) out.relocs i2
+    let i3 ← lift (UScalar.cast .U64 r.offset)
+    let i4 ← encode.verify.reloc_width out i2
+    let i5 ← lift (UScalar.cast .U64 i4)
+    let «end» ← i3 + i5
+    let r1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.Relocation) out.relocs i
+    let i6 ← lift (UScalar.cast .U64 r1.offset)
+    let ok2 ← if «end» > i6
+                then ok false
+                else ok ok1
+    let i7 ← i + 1#usize
+    ok (cont (ok2, i7))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::relocs_disjoint]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.relocs_disjoint_loop
+  (out : encode.CompiledProgram) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => encode.verify.relocs_disjoint_loop.body out ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::encode::verify::relocs_disjoint]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[reducible]
+def encode.verify.relocs_disjoint
+  (out : encode.CompiledProgram) : Result Bool := do
+  encode.verify.relocs_disjoint_loop out true 1#usize
+
 /-- [beamc_core::encode::verify::runtime_relocs_modeled]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.runtime_relocs_modeled
@@ -34331,7 +34381,8 @@ def encode.verify.runtime_relocs_modeled
   let s1 := alloc.vec.Vec.deref out.relro_relocs
   let b1 ← encode.verify.relocs_modeled out s1
   let b2 ← encode.verify.defines_thunk_name out
-  ok ((b && b1) && (¬ b2))
+  let b3 ← encode.verify.relocs_disjoint out
+  ok (((b && b1) && (¬ b2)) && b3)
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
@@ -34443,7 +34494,7 @@ def encode.verify.verify_encoded_layout_certified
           else
             let ce ←
               encode.verify.verr (toStr
-                "certified build: a runtime relocation outside the machine model\'s rows")
+                "certified build: a runtime relocation outside the machine model\'s rows, or relocation windows out of order or overlapping")
             ok (core.result.Result.Err ce)
         else
           let ce ←

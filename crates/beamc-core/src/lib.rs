@@ -526,8 +526,10 @@ mod certified_build_tests {
             .expect("certified build")
             .program;
         assert!(encode::verify::runtime_relocs_modeled(&out));
+        // Past every window (relocations stay in offset order and disjoint).
+        let end = out.text.len() as u32;
         let extra = |symbol: &str| encode::Relocation {
-            offset: 0,
+            offset: end,
             symbol: String::from(symbol),
             kind: encode::RelocKind::X86PcRel32,
             addend: -4,
@@ -554,6 +556,21 @@ mod certified_build_tests {
             let mut named = out.clone();
             named.symbols[0].name = String::from(thunk);
             assert!(!encode::verify::runtime_relocs_modeled(&named), "{thunk} defined");
+        }
+        // Relocation windows in offset order and disjoint (`relocs_disjoint`).
+        assert!(!out.relocs.is_empty());
+        assert!(encode::verify::relocs_disjoint(&out));
+        let last = out.relocs[out.relocs.len() - 1].clone();
+        for (offset, ok) in [(last.offset + 4, true), (last.offset + 3, false), (last.offset, false)] {
+            let mut text = out.clone();
+            text.relocs.push(encode::Relocation { offset, ..last.clone() });
+            assert_eq!(encode::verify::relocs_disjoint(&text), ok, "{offset}");
+            assert_eq!(encode::verify::runtime_relocs_modeled(&text), ok, "{offset}");
+        }
+        if out.relocs.len() >= 2 {
+            let mut swapped = out.clone();
+            swapped.relocs.swap(0, 1);
+            assert!(!encode::verify::relocs_disjoint(&swapped), "out of order");
         }
     }
 

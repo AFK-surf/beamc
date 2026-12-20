@@ -12,6 +12,7 @@ import BeamcProofs.Top.NativeAheadInstX86
 import BeamcProofs.Top.NativeSitePlainX86
 import BeamcProofs.Top.NativePlainInstX86
 import BeamcProofs.Top.NativeLeaSymXZoneX86
+import BeamcProofs.Top.NativeLeaSymLitZoneX86
 import BeamcProofs.Top.NativeMovesEncX86
 import BeamcProofs.Top.NativeLeaSymInstX86
 import BeamcProofs.Top.NativeStubsInstX86
@@ -168,13 +169,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (fun g f hf k d n hk => absurd hk (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict g f hf k d n))
     quietI (fun _ => rfl) P D
     (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
-    (fun f k d n hop => by
-      -- E1 still refuses a literal's `LeaSym` (reason 69), so the literal zone is never needed
-      obtain ⟨hlt, hopF⟩ := OpFactsX86Cert.opAt_mach (mp := st.mach) rfl hop
-      have hf : st.mach.functions.val[f]? = some st.mach.functions.val[f] :=
-        List.getElem?_eq_getElem hlt
-      rw [VerifyLocalX86.fnOps_of hf] at hopF
-      exact absurd hopF (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict _ _ hf _ _ _))
+    (LeaSymLitZoneX86.litZone_instX86 ht hv hdj.2)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog

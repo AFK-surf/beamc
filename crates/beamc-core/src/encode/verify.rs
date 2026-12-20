@@ -1789,9 +1789,27 @@ pub fn verify_encoded_layout_certified(
         return Err(verr("certified build: an export key twice, or an export of another arity or function"));
     }
     if !runtime_relocs_modeled(out) {
-        return Err(verr("certified build: a runtime relocation outside the machine model's rows"));
+        return Err(verr("certified build: a runtime relocation outside the machine model's rows, or relocation windows out of order or overlapping"));
     }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The relocations are in offset order and no two patch windows overlap: each one's window
+/// `[offset, offset + width)` ends at or before the next one's offset. A general property of an
+/// object file (a linker patches each byte at most once); the certified build's encoder emits its
+/// relocations in text order. Lean: `RelocsDisjoint` (two relocations whose windows meet are the
+/// same one), which the literal `lea`'s zone (`X86DataLeaZone`) reads.
+pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
+    let mut ok = true;
+    let mut i = 1;
+    while i < out.relocs.len() {
+        let end = out.relocs[i - 1].offset as u64 + reloc_width(out, i - 1) as u64;
+        if end > out.relocs[i].offset as u64 {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
 }
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
@@ -1856,9 +1874,11 @@ fn relocs_modeled(out: &CompiledProgram, relocs: &[super::Relocation]) -> bool {
 /// the program defines or one of the admitted runtime-entry rows (`certified_rt_symbol`), and no symbol the program defines carries
 /// a native thunk's name (`defines_thunk_name`). The machine model's trusted thunk-return
 /// clause quantifies over the object's runtime relocations; a callee without a row would make it
-/// unsatisfiable.
+/// unsatisfiable. And the `.text` relocations' patch windows are in offset order and disjoint
+/// (`relocs_disjoint`): the machine model patches each byte at most once.
 pub(crate) fn runtime_relocs_modeled(out: &CompiledProgram) -> bool {
     relocs_modeled(out, &out.relocs) & relocs_modeled(out, &out.relro_relocs) & !defines_thunk_name(out)
+        & relocs_disjoint(out)
 }
 
 /// `name` is the symbol of some native runtime thunk (`NativeThunk::func_symbol` of a reserved id,

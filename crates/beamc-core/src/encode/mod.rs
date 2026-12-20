@@ -992,6 +992,57 @@ pub struct FuncLayout {
 }
 
 /// Build symbols, StackMap/Pcln entries and the static tables once code layout is known.
+/// `relocs` in offset order (stable bottom-up merge sort): a function's symbol references are
+/// resolved after its other fixups, so the assembler's list is not in text order. The certified
+/// validator requires the windows in order and disjoint (`verify::relocs_disjoint`).
+fn relocs_by_offset(relocs: Vec<Relocation>) -> Vec<Relocation> {
+    let n = relocs.len();
+    let mut a: Vec<u32> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        a.push(i as u32);
+        i += 1;
+    }
+    let mut b: Vec<u32> = Vec::new();
+    b.resize(n, 0);
+    let mut width = 1;
+    while width < n {
+        let mut lo = 0;
+        while lo < n {
+            let mid = if lo + width < n { lo + width } else { n };
+            let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
+            let mut x = lo;
+            let mut y = mid;
+            let mut o = lo;
+            while o < hi {
+                let take_x = if x < mid && y < hi {
+                    relocs[a[x] as usize].offset <= relocs[a[y] as usize].offset
+                } else {
+                    x < mid
+                };
+                if take_x {
+                    b[o] = a[x];
+                    x += 1;
+                } else {
+                    b[o] = a[y];
+                    y += 1;
+                }
+                o += 1;
+            }
+            lo = hi;
+        }
+        core::mem::swap(&mut a, &mut b);
+        width *= 2;
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut k = 0;
+    while k < n {
+        out.push(relocs[a[k] as usize].clone());
+        k += 1;
+    }
+    out
+}
+
 fn finish_program(
     prog: &PhysMachProgram,
     prims: PrimTable,
@@ -1004,6 +1055,7 @@ fn finish_program(
     xret: (u32, u32),
     mut metas: Vec<FuncMeta>,
 ) -> Result<CompiledProgram, CompileError> {
+    let relocs = relocs_by_offset(relocs);
     if metas.len() != prog.functions.len() || layouts.len() != prog.functions.len() {
         return Err(enc_err(
             "one layout and symbol table entry per function expected",
