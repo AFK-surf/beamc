@@ -661,7 +661,7 @@ theorem step12 (w : W) :
     refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       fun _ _ => rfl, fun f hf hw => .inl ?_, fun _ a ha _ => .inr (.inl ?_),
       ⟨fun _ _ => rfl, rfl, fun _ => ⟨fun w v h => by rw [heapView_s2]; exact h, fun _ _ h => h⟩, rfl, rfl,
-        fun _ => List.take_length⟩, (s1 w).proc.world, ?_, ?_, rfl, ?_, ?_, ?_,
+        fun _ => List.take_length⟩, (s1 w).proc.world, ?_, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_,
       fun _ j hj _ => .inl ?_, fun h => ?_, fun h => ?_, fun h => h⟩
     · -- the `ctx` words the row does not write
       have hb := ctxOff_le f hf
@@ -682,8 +682,9 @@ theorem step12 (w : W) :
       · show LO.toNat + abiReal.stackGuard + 16 ≤ (mem2.read64 (CTX + BitVec.ofNat 64 16)).toNat
         rw [show CTX + BitVec.ofNat 64 16 = CTX + 16 from rfl, read_mem2_lim]
         decide
-    · try rw [if_pos rfl]
-      exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr, s2, s1, s0, proc0], le_rfl, rfl, fun _ => by first | (simp [s2, s1]; done) | (simp; rfl)⟩
+    · try rw [if_pos ⟨trivial, rfl⟩]
+      exact ⟨[], none, Spec.Runtime.Fetches.done _, by simp [ArgsRepr, s2, s1, s0, proc0], le_rfl,
+        by first | (simp [s2, s1]; done) | (simp; rfl), rfl⟩
     · intro h
       have hl : ctxWord abiReal (s2 w) .heapLimit = ctxWord abiReal (s1 w) .heapLimit :=
         read_mem2_other 8 (by decide) (.inl (by decide))

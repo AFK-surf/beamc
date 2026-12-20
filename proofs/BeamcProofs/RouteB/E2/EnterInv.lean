@@ -126,6 +126,7 @@ theorem entered_step {s s' : State W} {tr : Trace}
     revert hres
     cases (tbl.row _).resumes with
     | next => intro hres; exact .inl (hres.2.2.2.1.trans he)
+    | poll => intro hres; exact .inl (hres.2.2.2.1.trans he)
     | restart => intro hres; exact .inr (.inl hres.1)
   | callFunc _ _ _ _ _ hp => exact .inr (.inl hp.2.2.2.1)
   | callInd _ _ _ _ _ hp hx => exact .inr (.inl (hx.2.2.2.1.trans hp.2.2.2.1))

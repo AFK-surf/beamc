@@ -24,7 +24,7 @@ returns to compiled code is a contract, in two halves:
 | `liveX` | `live_x` unchanged | ghost count of root x registers (`Proc.liveX`) |
 | `reloc` | `Relocated`: every root that represented a value represents it after | values are `FullRepr` over `heapView` (constant area, `proc.off`, `proc.bins`): the old generation, heap fragments and binaries are Rust allocations, not ISA memory the model owns |
 | `sem` | the row's `RowSem` (yield: trace `[evYield]`, world unchanged by the row itself) and signal arrival (`signals`, mailbox suffix, `pendingExit`) | the event trace, the world, the mailbox and `pending_exit` are scheduler state (`Proc.world`, `mailbox`, `pendingExit`) |
-| `mboxCtl` | the process keeps its pid (the mailbox's bookkeeping moves only by arrivals, each on its lane: in `sem`) | `Proc.mbox` (`MsgQueue`), scheduler state |
+| `sem` / `mboxCtl` | the mailbox's bookkeeping moves only by the kept arrivals, each on its lane; the pid is kept | `Proc.mbox` (`MsgQueue`), scheduler state |
 | `sep` | `Separated` kept | where the runtime places the young generation (`youngLo`, `heap_limit`) after a collection; its one register clause (the heap pointer `r13` / `x26` at or below `heap_limit`) is an ISA fact, kept here only because `Separated` is one Mach predicate (to move into (I) with `Separated`'s split) |
 | `off` | `OffInMem` / `OffSeparated` kept | a collection moves and grows the heap outside the young generation (`proc.off`: old generation, `HeapFrag`, message fragments, Rust allocations); that each of its words is still the machine word at its address and still lies apart from the young generation, the stack and `ctx` is the runtime's placement (README `R-RT-SEPARATED`) |
 | `bins` | `BinsInMem` / `BinsSeparated` kept | the off-heap binaries (`RcBinary` headers and payloads) are Rust allocations the runtime places; that each `data` word still points to the published bytes and that each header and payload still lies apart from the young generation, the stack and `ctx` is the runtime's placement (README `R-RT-SEPARATED`) |
@@ -62,8 +62,8 @@ def RootField (f : CtxField) : Prop := f = .excReason ∨ f = .excTrace ∨ ∃ 
 /-- **(II) of `RT-COLLECT-CONTRACT` (trusted, `META-RT`)**: the runtime's own part of a collecting
 row's return to compiled code. `s'` is the Mach state after the row. -/
 structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    (signals : W → List (Bool × FullVal) → Option FullVal → W → Prop) (row : AbiRow)
-    (ms : State W) (tr : Trace) (s' : State W) : Prop where
+    (signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop)
+    (row : AbiRow) (ms : State W) (tr : Trace) (s' : State W) : Prop where
   ctxAddr : s'.proc.ctxAddr = ms.proc.ctxAddr
   excTrace : row.ctxWrites .excTrace = false → s'.proc.excTrace = ms.proc.excTrace
   liveX : s'.proc.liveX = ms.proc.liveX
@@ -71,20 +71,24 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   /-- The roots' words move by one function (`RelocFn`, beamrt's `evacuate` forwarding). -/
   relocFn : RelocFn arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
   sem : ∃ w₁, RowSem.holds arch abi prog runtime row.sem ms tr w₁ s' ∧
-    (if row.mayExhaust then
-      ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
+    (if row.mayExhaust = true ∧ row.sem.ownsMailbox = false then
+      ∃ msgs exit, signals runtime w₁ ms.proc.pid msgs exit s'.proc.world ∧
         ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop ms.proc.mailbox.length)
           (msgs.map (·.2)) ∧
         ms.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
-        s'.proc.pendingExit = (ms.proc.pendingExit.orElse fun _ => exit) ∧
-        (row.sem.ownsMailbox = false → s'.proc.mbox.ctl =
-          (((s'.proc.mailbox.drop ms.proc.mailbox.length).zip msgs).foldl
-            (fun mb p => mb.enqueue p.2.1 p.1) ms.proc.mbox).ctl)
+        s'.proc.mbox.ctl = (ms.proc.mbox.arrive (s'.proc.mailbox.drop ms.proc.mailbox.length)
+          (msgs.map (·.1))).ctl ∧
+        s'.proc.pendingExit = (ms.proc.pendingExit.orElse fun _ => exit)
     else
-      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = ms.proc.mailbox ∧
-        s'.proc.mbox.ctl = ms.proc.mbox.ctl) ∧
-        s'.proc.pendingExit = ms.proc.pendingExit)
-  mboxCtl : s'.proc.pid = ms.proc.pid
+      s'.proc.world = w₁ ∧
+        (row.sem.ownsMailbox = false →
+          s'.proc.mailbox = ms.proc.mailbox ∧ s'.proc.mbox.ctl = ms.proc.mbox.ctl ∧
+            s'.proc.pendingExit = ms.proc.pendingExit))
+  mboxCtl : s'.proc.pid = ms.proc.pid ∧ ((s'.proc.pendingExit = ms.proc.pendingExit ∨
+    ∃ w msgs e w', signals runtime w ms.proc.pid msgs (some e) w' ∧
+      s'.proc.pendingExit = ms.proc.pendingExit.orElse fun _ => some e) ∧
+    -- `RowSat`'s per-row exit clause (`U-RT-ROW-EXIT`).
+    (row.sem ≠ .recvPeek → ms.proc.pendingExit = none → s'.proc.pendingExit = none))
   sep : Separated arch abi ms → Separated arch abi s'
   off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem ms ∧ BinsSeparated abi ms → BinsInMem s' ∧ BinsSeparated abi s'
@@ -144,7 +148,7 @@ state: SP back, `rtKept` kept, writes only `RtWritable`) and (II). Premises from
 `hroots` (every root slot is an aligned stack word or a root `ctx` field) and `hdisj` (distinct
 real `ctx` fields are distinct words). -/
 theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} (row : AbiRow)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop} (row : AbiRow)
     (hcol : row.collects = true) (hkept : row.regsKept = []) (hres : row.resumes = .next)
     (ms : State W) (t' : X86St) (proc' : Proc W) (tr : Trace)
     (hrun : ms.outcome = .running) (henv : ms.m.env = prog.consts ms.func)

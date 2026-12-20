@@ -140,7 +140,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
     {sym : Callee → String} {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRetA64 mabi dep prog s' ∧ (s'.m.regs 31).toNat % 16 = 0)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →

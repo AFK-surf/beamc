@@ -110,6 +110,8 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
+    -- SIGNAL-FETCH-COMMUTE, message half (`NO-EXIT-SIGNAL`, false for hello, + `FETCH-LOCAL`)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
@@ -150,8 +152,8 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have inner := nativeMachEvConcl_x86_of (dataAddr := model.link.dataAddr) (funs := funs) (code := (Image.ofProgram final).text)
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
-    rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
-    (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
+    rfl rfl progOf boots (codeQuietX86_of marks.quiet marks.envEndScope (by rw [hpad]; exact hlen)) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
+    leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
   rw [hpad] at inner
   have outer := PrefixX86.nativeMachEvConcl_prefix (dataAddr := model.link.dataAddr) (relocs := (Image.ofProgram final).relocs)

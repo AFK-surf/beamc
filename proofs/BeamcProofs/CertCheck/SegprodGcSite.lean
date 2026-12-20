@@ -122,7 +122,8 @@ def HeapZone (Zn' : Zones) (ar1 : Arena) (st' : Coh.MState) (E : WEnv) (ρ : Nat
 
 /-- The frame part of `RowSat` at a row resuming at the next op with no written stack slots. -/
 theorem rowSat_frame {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat arch abi P runtime signals row s tr s')
     (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s) :
@@ -184,7 +185,8 @@ unchanged, so the producer lists it in `kept`, not in `roots`) `homeKeep`: at an
 `CallRt` from `gcSite_homeKeep`; at a cold stub (`R` / `R'` around the saves and restores) the
 user proves that the stub writes no carried CSR home slot (RULES GCSITE-COLLECT-HOMEKEEP, G7). -/
 theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
@@ -233,7 +235,8 @@ collecting row that resumes at `pc + 1`, and every producer root is a root of th
 Shared by the inline `CallRt` (`gcSite_collect`) and the T6 cold stubs (G7, `e2_gcStubProd`),
 whose roots are the stub-saved registers and the unsaved register roots. -/
 theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
@@ -262,7 +265,8 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
 satisfies a collecting row, and the producer's roots are `RootOf` the call's safepoint row
 (`e2_gcCallRt`, safepoint present). -/
 theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
@@ -300,7 +304,8 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
 /-- **`GcSite` at an inline `MachOp::GrowStack`** (the `.grow` row, non-collecting): the
 producer's roots are the argument registers (`e2_gcGrow`), which the row keeps; `g = id`. -/
 theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat arch abi P runtime signals row s tr s')
     (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
@@ -386,7 +391,8 @@ save-slot offsets, CHECKMACH-CSR-SLOTS) and `homeNotRoot`, asked only of a colle
 **CSR-SAVE-NOTROOT**, owner V2, from P-RA-CSR and the frame layout's save area being apart from
 the frame's StackSlot roots). -/
 theorem gcSite_homeKeep {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)

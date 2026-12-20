@@ -42,7 +42,7 @@ def CodeQuietX86 (code : List Std.U8) (abi : EventABI X86St W) : Prop :=
     abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
     (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧
     (∀ exception, ¬ abi.exitAt s exception) ∧ (∀ value, ¬ abi.returnAt s value) ∧
-    ¬ abi.failStopAt s
+    ¬ abi.failStopAt s ∧ ∀ world e, ¬ abi.envEndAt s world e
 
 /-- **`MachEv` heap outside the young generation is in machine memory** (WIP local form of the
 `MachEv.Guard` conjunct `OffInMem`, lead ruling 12-11 10:53 (A); owner V2): the runtime keeps the
@@ -335,10 +335,17 @@ def X86Stuck (u : EventState X86St W) (ms : State W) : Prop :=
   ms.outcome = .fault ∧ costs u.cpu.pc = none ∧
     ∃ bs i, X86BytesAt code u.cpu.pc bs ∧ decodeX86 (bs.map (·.bv)) = some i
 
-/-- The exit of a block of the first hop; its fail-stops are the model's (`failStopAt`). -/
+/-- Where a native run of the first hop may stop with no edge and no end: an instance fail-stop
+(`failStopAt`) or an end of the process the environment causes (`envEndAt`, ENV-END: a kill by a
+fetched exit inside a runtime call, THUNK-RETURN's per-row exit clause). The same disjunction as
+`NativeRefines.progress`'s last two. -/
+def x86Halt (abi : EventABI X86St W) (u : EventState X86St W) : Prop :=
+  abi.failStopAt u.cpu ∨ ∃ e, abi.envEndAt u.cpu u.world e
+
+/-- The exit of a block of the first hop; its stops are the model's (`x86Halt`). -/
 abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
   BlockExit (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
-    (fun u => abi.failStopAt u.cpu)
+    (x86Halt abi)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (X86Stuck code costs) (X86Block code relocs costs mabi prog ret dep start) ms [] u
 
@@ -857,7 +864,7 @@ def x86Cover (inv : State W → Prop)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
-      (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
+      (x86Halt abi) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
       (X86Stuck code costs) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by

@@ -133,7 +133,7 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog 0 s0)
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
-      BeamcProofs.Sim.F0.AbiWitness.abiReal prog s0 fcMax process [.i64 a, .i64 b])
+      BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs BeamcProofs.Sim.MachEv.Arch.a64.heapReg).toNat) :
     ∃ x, RelI (cutChecked (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank Exit) x (BeamcProofs.CertCheck.BootMax.s0 process a b) s0 := by

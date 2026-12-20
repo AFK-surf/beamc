@@ -26,8 +26,8 @@ every step the row allows:
   the closure's x-entry reads, `XEntryPost`; the source enters the closure's function on the same
   values, `enterCall`);
 * an export fun `m:f/n` of the call's arity, by the resolver's arm:
-  - an admitted builtin (`F0Builtin`): the call emits the builtin's trace (the source's, on the
-    same request and world) and the run ends with its result, `[.evReturn v]` through
+  - an admitted builtin (`F0Builtin`): the call emits the builtin's trace (the source's: the same
+    request, on a world a few fetches ahead, `FETCH-LOCAL`) and the run ends with its result, `[.evReturn v]` through
     `beamc_xret` or `[.evExit e]` through `cold_propagate`; the source, at a builtin export, ends
     the same way (`tail_mfa_top`'s shape);
   - an export's x-entry: no event; the run stands at `TailJmpInd CRET` with `CRET` that x-entry
@@ -253,12 +253,12 @@ moves to the `ApplyFun` call, where `CallSiteOk` and the row's `pre` hold; for e
 allows, the run reaches `TailFunAt` (a local closure of the call's arity), follows the MFA loop's
 arm for an export fun of the call's arity (a builtin's result, `TailExportAt`, or `undef`), or ends
 with the source's exception (`badarity`, `badfun`). -/
-theorem tail_fun_top (runtime : Runtime W) (code : Program)
+theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional) (xSmall : abi.xRegs < 2 ^ 32)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (funcAtZero : prog.funcAt 0 = none)
@@ -432,10 +432,10 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr xsep sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect_buf (fun _ _ _ _ h => h) xsep (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect_buf rfl (by simp) xsep (show RowSat arch abi prog runtime tbl.signals
       { osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 2).toNat)
           (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true } sc tr sr
-      from sat)
+      from sat) rel.noExit
   obtain ⟨fv', vals', fnRep', hlen', -, argsRep', branch⟩ := holds
   obtain rfl : fv = fv' := functional _ _ _ _ fnRep fnRep'
   have lenV' : vals'.length = vals.length := by rw [← hlen', arg2]
@@ -693,11 +693,16 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
           have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
             show prog.modAtom s.func = t.frame.point.modAtom
             rw [modAgree, hmod]
-          have sameWorld : sc.proc.world = t.process.world := rel.world
-          rw [sameCaller, sameWorld] at hinv
+          rw [sameCaller] at hinv
+          -- The machine calls the BIF on its world, a few fetches ahead of the source's: an
+          -- admitted BIF answers the same (`FETCH-LOCAL`), as in `tail_mfa_top`.
+          obtain ⟨pending, hfp, -⟩ := rel.ahead
+          have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
+            (by show F0Builtin _ _ _; exact hb) hfp
           let result := runtime.bifStep t.process.world t.frame.point.modAtom m f mvals
-          have hout : mout = result.1 := by rw [show result = _ from hinv]
-          have htr : tr = result.2.2 := by rw [show result = _ from hinv]
+          have hout : mout = result.1 := (congrArg Prod.fst hinv).symm.trans eo
+          have htr : tr = result.2.2 :=
+            (congrArg (fun r => r.2.2) hinv).symm.trans (runtime.bifStep_trace_of_outcome eo)
           have src : code.exports m f mvals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
               FullSsa.step runtime code t =
                 match result.1 with

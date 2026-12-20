@@ -16,6 +16,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 
 theorem savedCsrs_sublist : ∀ (rs : List Nat) (mask : Nat), (savedCsrs rs mask).Sublist rs
@@ -99,7 +100,7 @@ at the entry SP and the boot return address in place. -/
 theorem exit_frame {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {tbl : AbiTable W} {runtime : Runtime W} {s : MachEv.State W} {t : FullMachine.State W}
     (archOk : ArchOk arch) (fits : prog.FrameFits arch)
-    (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     (p : Proc W) {m1 : MState} (sp1 : m1.regs arch.spReg = s.m.regs arch.spReg)
     (ra1 : ∀ r, arch.raReg = some r → prog.frameSize s.func = 0 → m1.regs r = s.m.regs r)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)

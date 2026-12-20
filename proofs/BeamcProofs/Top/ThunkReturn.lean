@@ -91,13 +91,19 @@ theorem x86RtRestartAt_iff_le {mabi : Abi} {prog : Prog} {s' : State W} {x : X86
 
 /-- A return to compiled code from the thunk of `c` entered at `ms1`: a `RowSat` successor of
 `ms1` under `c`'s row represents it, at its op (a row resuming at the next op) or at the restarted
-function's x-entry (`X86RtRestartAt`). -/
+function's x-entry (`X86RtRestartAt`). **The per-row exit clause** (ENV-END v4 P1-2, lifts
+`NO-EXIT-SIGNAL` on x86-64; `U-RT-ROW-EXIT`): it returns with no exit pending if none was pending
+at the call: an exit fetched during the call ends the process inside it (`RowSat`'s clause, with the
+beamrt lines there). Quantified over the relocated callees only, which in a certified image are
+`Yield`, `Raise` and `ApplyMfaPacked` (CERT-RT-RELOCS); `RecvPeek`, whose fast path returns with an
+exit pending, is not one. -/
 def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState X86St W) : Prop :=
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = s'.proc.world ∧
+    (ms1.proc.pendingExit = none → s'.proc.pendingExit = none) ∧
     match (tbl.row c).resumes with
-    | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
+    | .next | .poll => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
     | .restart => X86RtRestartAt mabi prog s' v.cpu
 
 /-- The registers a runtime call's step sets before its `call` (plain encoding, E4): `r10` (the
@@ -142,7 +148,10 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (dataAddr : String
         ∃ last, MachEv.Ends Arch.x86 mabi prog tbl ms1 last final ∧
           eraseInternalEvents last = eraseInternalEvents out) ∧
       ((∃ out v, X86Edge code relocs dataAddr abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
-        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
+        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t ∨
+        -- the per-row exit clause: the runtime may end the process inside the call (an exit
+        -- fetched there, `EnvEndScope`'s `killed`): no edge, no end
+        ∃ e, abi.envEndAt t ms1.proc.world e)
 
 variable {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
@@ -171,7 +180,6 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (run : QuietN (x86LTSR code relocs dataAddr) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc) (entry0 : ∀ f, dep f 0 = false)
     (restartBlock : ∀ tr s' (v : EventState X86St W),
       RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -185,17 +193,13 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok pre rel.sep rel.ctx rel.stackLo rel.stackTop guard inm
     pending facts.1 facts.2.2 chain enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
-  · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
+  · obtain ⟨tr, s', rs, erased, hvw, hexit, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
-    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, hsig, -, hsep⟩ :=
+    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, -, -, hsep⟩ :=
       rs
-    have pending' : s'.proc.pendingExit = none := by
-      split at hsig
-      · obtain ⟨msgs, e, hs, -, -, hpe, -⟩ := hsig
-        rw [hpe, pending, noExit _ _ _ _ hs]; rfl
-      · rw [hsig.2.2, pending]
+    have pending' : s'.proc.pendingExit = none := hexit pending
     have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by
       have := hctxR; simp only [Arch.x86] at this; rw [this, hctxA]; exact rel.ctx
     have block : X86Block code relocs costs mabi prog ret dep start v s' [] := by
@@ -220,6 +224,31 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         · obtain ⟨-, hent0, hal⟩ := facts
           refine ⟨henv, fun h => ?_, by show (s'.m.regs 4).toNat % 8 = 0; rw [sp']; exact hal⟩
           rw [hfunc, hpc', depth] at h
+          rw [hent]; exact hent0 h
+      | poll =>
+        rw [hR] at hres hret
+        obtain ⟨hpcOr, hfunc, hframes, hent, hsp, -⟩ := hres
+        obtain ⟨hpc, regs'⟩ := hret
+        have sp' : s'.m.regs 4 = ms.m.regs 4 := hsp
+        have hdep : dep s'.func s'.m.pc = dep ms.func ms.m.pc := by
+          rcases hpcOr with e | e
+          · rw [hfunc, e, depth]
+          · rw [hfunc, e]
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep.1 rel.sep⟩, ?_, ?_,
+          allStart _ _, hvw⟩⟩
+        · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
+          rw [sp', hlo]; exact rel.stackLo
+        · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
+          rw [sp', htop]; exact rel.stackTop
+        · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
+          refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,
+            fun h => ?_, ?_⟩
+          · rw [hdep] at h
+            rw [hlo, hfunc, hframes]; exact room h
+          · rw [sp', hdep, hfunc, hframes]; exact hsp0
+        · obtain ⟨-, hent0, hal⟩ := facts
+          refine ⟨henv, fun h => ?_, by show (s'.m.regs 4).toNat % 8 = 0; rw [sp']; exact hal⟩
+          rw [hdep] at h
           rw [hent]; exact hent0 h
       | restart =>
         rw [hR] at hret
