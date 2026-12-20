@@ -1042,18 +1042,29 @@ theorem execWait_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFree n
   | blocked tr sus => intro hw; exact hw
   | stuck => intro hw; exact hw
 
+theorem selectDestination_mem {α : Type} (kind : SelectKind) (value : FullVal)
+    (cases : List (FullVal × α)) (fallback : α) :
+    selectDestination kind value cases fallback = fallback ∨
+      ∃ c ∈ cases, selectDestination kind value cases fallback = c.2 := by
+  unfold selectDestination
+  cases h : List.find? (fun (key, _) => kind.matches value key) cases with
+  | none => left; simp
+  | some c => right; exact ⟨c, List.mem_of_find?_eq_some h, by simp⟩
+
 theorem execExt_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
     (hsend : SendApplyFree names runtime) (harr : ArrivalsApplyFree names runtime) (p : Program)
     {s : State World} (h : State.ApplyFree names s) {block : ExtBlock}
     (hb : ExtBlock.ApplyFree names block) : StepOk names (execExt runtime p s block) := by
   cases block with
   | primitive op args writes failure =>
+    simp only [execExt]
     refine execExtPrimitive_ok hbif hsend h hb.1 hb.2 writes ?_
     intro next exc hn he
     split
     · exact jump_applyFree hn runtime _
     · exact raise_applyFree hn he
   | caughtPrimitive op args writes handler =>
+    simp only [execExt]
     refine execExtPrimitive_ok hbif hsend h hb.1 hb.2 writes ?_
     intro next exc hn he
     refine ⟨⟨hn.1.1, ?_⟩, hn.2.1, hn.2.2⟩
@@ -1067,7 +1078,7 @@ theorem execExt_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     · exact stepOk_of trivial
     · have hin : State.ApplyFree names
           { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } :=
-        ⟨⟨h.1.1, h.1.2⟩, fun c hc => by cases hc, h.2.2⟩
+        ⟨⟨h.1.1, h.1.2⟩, (fun c hc => by cases hc), h.2.2⟩
       have hx := execTerm_ok hbif harr p hin hb
       revert hx
       cases execTerm runtime p
@@ -1097,10 +1108,9 @@ theorem execExt_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     · exact stepOk_of trivial
     · apply stepOk_of
       apply execEdge_applyFree runtime h
-      unfold selectDestination
-      cases hf : cases.find? (fun (key, _) => kind.matches _ key) with
-      | none => exact hb.2.1
-      | some c => exact hb.2.2 c (List.mem_of_find?_eq_some hf)
+      rcases selectDestination_mem kind _ cases fallback with he | ⟨c, hc, he⟩
+      · rw [he]; exact hb.2.1
+      · rw [he]; exact hb.2.2 c hc
   | recvPeek message flag =>
     apply stepOk_of
     refine ⟨⟨regs_write ?_ (.bool _), h.1.2⟩, h.2.1, h.2.2.1, ?_⟩
