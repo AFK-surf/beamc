@@ -746,11 +746,11 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
   obtain ⟨top0, facts⟩ := x86Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   refine x86FirstHopNative_boot quiet pcOf hreds D P F hthunk noExit leaSym land noSite
-    (s0 := x86BootState _ prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
-    (xW := x86BootXW _ native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
+    (s0 := x86BootState Sim.F0.AbiWitness.abiReal prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
+    (xW := x86BootXW Sim.F0.AbiWitness.abiReal native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
     (fun i hi => ?_) ?_ ahead
   · have hi16 : i < 16 := by omega
-    show native.cpu.mem.read64 (proc.ctxAddr + _) = native.cpu.mem.read64 (xAddr _ (native.cpu.r Arch.x86.ctxReg) _ i)
+    show native.cpu.mem.read64 (proc.ctxAddr + _) = native.cpu.mem.read64 (xAddr Sim.F0.AbiWitness.abiReal (native.cpu.r Arch.x86.ctxReg) _ i)
     rw [xAddr_lt hi16, core.ctx]
   intro y ypc yrel
   refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,
