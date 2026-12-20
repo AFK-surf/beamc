@@ -4,6 +4,7 @@ import BeamcProofs.Spec.FullCompare
 import BeamcProofs.Spec.FullValueOrder
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Sim.MachToIsa.FloatArithmetic
+import BeamcProofs.Spec.ApplyFreeVal
 
 set_option Elab.async false
 set_option maxHeartbeats 2000000
@@ -1872,5 +1873,332 @@ theorem Prim.eval_truthResult {runtime : Runtime World} {caller : Nat} {process 
              | (cases run; done)
              | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩))
     · simp at run
+
+
+/-! ## Every primitive keeps `ApplyFree` (APPLY-VIA-CALLFUN-MACH step 3)
+
+A primitive builds its results from its arguments, the mailbox and the builtin oracle, and builds
+no export fun or `.legacy` fun except `makeFun` of its own target (`Prim.ApplyFreeOp`). So
+`ApplyFree` arguments, an `ApplyFree` mailbox and `ApplyFree` builtin results give `ApplyFree`
+results, exception and mailbox (`Prim.eval_applyFree`). -/
+
+section ApplyFree
+
+variable (names : Nat → String)
+
+/-- Every message of the mailbox, and the peeked one, is `ApplyFree`. -/
+def Mailbox.ApplyFree (mb : Mailbox) : Prop :=
+  (∀ m ∈ mb.messages, m.value.ApplyFree names) ∧ ∀ m, mb.peeked = some m → m.value.ApplyFree names
+
+/-- A primitive's outcome whose values (or exception) and mailbox are `ApplyFree`. -/
+def PrimOutcome.ApplyFree : PrimOutcome World → Prop
+  | .values vals process _ => (∀ v ∈ vals, v.ApplyFree names) ∧ process.mailbox.ApplyFree names
+  | .failed exception process _ => exception.ApplyFree names ∧ process.mailbox.ApplyFree names
+  | .malformed => True
+
+/-- The static operands of a primitive that may put a fun or a value into its result: `makeFun`'s
+target is no `.legacy` fun and no export fun naming `erlang:apply/2,3`, and a record layout's
+defaults are `ApplyFree`. -/
+def Prim.ApplyFreeOp : Prim → Prop
+  | .makeFun target => (∀ e, target ≠ .legacy e) ∧
+      ∀ m f a, target = .exported m f a → ¬ IsApplyName names m f a
+  | .putRecord layout _ _ => ∀ d ∈ layout.defaults, ∀ v, d.2 = some v → v.ApplyFree names
+  | .createRecord (some layout) _ _ _ => ∀ d ∈ layout.defaults, ∀ v, d.2 = some v → v.ApplyFree names
+  | _ => True
+
+variable {names}
+
+private theorem af_nil : FullVal.ApplyFree names .nil := .nil
+private theorem af_atom (a : Nat) : FullVal.ApplyFree names (.atom a) := .atom a
+private theorem af_int (n : Int) : FullVal.ApplyFree names (.int n) := .int n
+
+private theorem exc_af_atom (c : ExcClass) (a : Nat) :
+    Exception.ApplyFree names ⟨c, .atom a, .nil⟩ := ⟨.atom a, .nil⟩
+
+private theorem badarg_af : Exception.ApplyFree names badarg := exc_af_atom _ _
+
+private theorem taggedError_af {tag : Nat} {v : FullVal} (h : v.ApplyFree names) :
+    (taggedError tag v).ApplyFree names :=
+  ⟨.tuple (by intro x hx; simp at hx; rcases hx with rfl | rfl; exacts [.atom _, h]), .nil⟩
+
+private theorem recordFieldError_af (tag m n f : Nat) :
+    (recordFieldError tag m n f).ApplyFree names := by
+  refine ⟨.tuple ?_, .nil⟩
+  intro x hx
+  simp at hx
+  rcases hx with rfl | rfl
+  · exact .atom _
+  · refine .tuple ?_
+    intro y hy
+    simp at hy
+    rcases hy with rfl | rfl
+    · exact .tuple (by intro z hz; simp at hz; rcases hz with rfl | rfl <;> exact .atom _)
+    · exact .atom _
+
+theorem unpackStacktrace_af {raw : FullVal} (h : raw.ApplyFree names) :
+    (unpackStacktrace raw).2.ApplyFree names := by
+  cases raw <;> simp only [unpackStacktrace] <;> first | exact .nil | exact h | (cases h; assumption)
+
+private theorem mapGet_af {entries : List (FullVal × FullVal)}
+    (h : ∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names) {key v : FullVal}
+    (got : mapGet entries key = some v) : v.ApplyFree names := by
+  unfold mapGet at got
+  obtain ⟨⟨k, w⟩, mem, hw⟩ := List.exists_of_findSome?_eq_some got
+  split at hw
+  · cases hw; exact (h _ mem).2
+  · cases hw
+
+private theorem mapReplace_af {key value : FullVal} (hv : value.ApplyFree names) :
+    ∀ {entries : List (FullVal × FullVal)},
+      (∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names) →
+      ∀ e ∈ mapReplace entries key value, e.1.ApplyFree names ∧ e.2.ApplyFree names
+  | [], _, _, he => by simp [mapReplace] at he
+  | (k, w) :: rest, h, e, he => by
+    unfold mapReplace at he
+    split at he
+    · rcases List.mem_cons.mp he with rfl | he
+      · exact ⟨(h _ (List.mem_cons_self ..)).1, hv⟩
+      · exact h _ (List.mem_cons_of_mem _ he)
+    · rcases List.mem_cons.mp he with rfl | he
+      · exact h _ (List.mem_cons_self ..)
+      · exact mapReplace_af hv (fun x hx => h x (List.mem_cons_of_mem _ hx)) e he
+
+private theorem mapPut_af {entries : List (FullVal × FullVal)} {key value : FullVal}
+    (h : ∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names)
+    (hk : key.ApplyFree names) (hv : value.ApplyFree names) :
+    ∀ e ∈ mapPut entries key value, e.1.ApplyFree names ∧ e.2.ApplyFree names := by
+  unfold mapPut
+  split
+  · exact mapReplace_af hv h
+  · intro e he
+    rcases FullVal.mem_insertKey he with rfl | he
+    · exact ⟨hk, hv⟩
+    · exact h e he
+
+private theorem mapPutMany_af (exactOnly : Bool) (proc : Process World)
+    (hmb : proc.mailbox.ApplyFree names) :
+    ∀ (entries : List (FullVal × FullVal)) (args : List FullVal),
+      (∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names) →
+      (∀ a ∈ args, a.ApplyFree names) →
+      (mapPutMany exactOnly proc entries args).ApplyFree names
+  | entries, [], h, _ => by
+    unfold mapPutMany
+    refine ⟨?_, hmb⟩
+    intro v hv
+    simp at hv
+    subst hv
+    exact .map (fun e he => (h e he).1) (fun e he => (h e he).2)
+  | _, [_], _, _ => by unfold mapPutMany; trivial
+  | entries, a :: b :: tail, h, ha => by
+    unfold mapPutMany
+    split
+    · exact ⟨taggedError_af (ha a (by simp)), hmb⟩
+    · exact mapPutMany_af exactOnly proc hmb _ tail
+        (mapPut_af h (ha a (by simp)) (ha b (by simp)))
+        (fun x hx => ha x (by simp [hx]))
+  termination_by _ args => args.length
+
+private theorem mapGetMany_af (extract : Bool) (proc : Process World)
+    (hmb : proc.mailbox.ApplyFree names) (args : List FullVal)
+    (ha : ∀ a ∈ args, a.ApplyFree names) :
+    (mapGetMany extract proc args).ApplyFree names := by
+  unfold mapGetMany
+  split
+  · rename_i entries keys
+    have hm : (FullVal.map entries).ApplyFree names := ha _ (by simp)
+    have he : ∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names := by
+      cases hm with
+      | map h1 h2 => exact fun e m => ⟨h1 e m, h2 e m⟩
+    split
+    · rename_i vals got
+      refine ⟨?_, hmb⟩
+      split
+      · intro v hv
+        obtain ⟨k, -, hk⟩ := List.mapM_eq_some_iff_forall₂.mp got |>.mem_iff_left_of hv
+        exact mapGet_af he hk
+      · simp
+    · exact ⟨badarg_af, hmb⟩
+  · exact ⟨badarg_af, hmb⟩
+  · trivial
+
+private theorem givenValue_af {keys : List Nat} {values : List FullVal}
+    (h : ∀ v ∈ values, v.ApplyFree names) {key : Nat} {v : FullVal}
+    (got : givenValue keys values key = some v) : v.ApplyFree names := by
+  unfold givenValue at got
+  obtain ⟨⟨k, w⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp got
+  exact h _ (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
+
+private theorem updateFields_af {badfield m n : Nat} {fields : List (Nat × FullVal)}
+    {keys : List Nat} {values : List FullVal}
+    (hf : ∀ f ∈ fields, f.2.ApplyFree names) (hv : ∀ v ∈ values, v.ApplyFree names) :
+    match updateFields badfield m n fields keys values with
+    | .ok updated => ∀ f ∈ updated, f.2.ApplyFree names
+    | .error e => e.ApplyFree names := by
+  unfold updateFields
+  split
+  · exact recordFieldError_af _ _ _ _
+  · intro f hm
+    simp only [List.mem_map] at hm
+    obtain ⟨⟨k, old⟩, mem, rfl⟩ := hm
+    cases hg : givenValue keys values k with
+    | none => simpa [hg] using hf _ mem
+    | some w => simpa [hg] using givenValue_af hv hg
+
+private theorem createFields_af {layout : RecordLayout} {badfield novalue : Nat}
+    {keys : List Nat} {values : List FullVal}
+    (hd : ∀ d ∈ layout.defaults, ∀ v, d.2 = some v → v.ApplyFree names)
+    (hv : ∀ v ∈ values, v.ApplyFree names) :
+    match createFields layout badfield novalue keys values with
+    | .ok fields => ∀ f ∈ fields, f.2.ApplyFree names
+    | .error e => e.ApplyFree names := by
+  unfold createFields
+  split
+  · exact recordFieldError_af _ _ _ _
+  · dsimp only
+    split
+    · exact recordFieldError_af _ _ _ _
+    · intro f hm
+      simp only [List.mem_map] at hm
+      obtain ⟨⟨k, d⟩, mem, rfl⟩ := hm
+      cases hg : givenValue keys values k with
+      | some w => simpa [hg] using givenValue_af hv hg
+      | none =>
+        cases hdv : d with
+        | none => simp [hg, hdv]; exact .nil
+        | some w => simpa [hg, hdv] using hd _ mem w hdv
+
+private theorem updateTuple_af :
+    ∀ {fields : List FullVal} {indices : List Nat} {values updated : List FullVal},
+      (∀ f ∈ fields, f.ApplyFree names) → (∀ v ∈ values, v.ApplyFree names) →
+      updateTuple fields indices values = some updated → ∀ f ∈ updated, f.ApplyFree names
+  | fields, [], [], updated, hf, _, h => by
+    simp only [updateTuple, Option.some.injEq] at h; subst h; exact hf
+  | fields, i :: indices, v :: values, updated, hf, hv, h => by
+    simp only [updateTuple] at h
+    split at h
+    · refine updateTuple_af (fun x hx => ?_) (fun x hx => hv x (List.mem_cons_of_mem _ hx)) h
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hf x hx
+      · exact hv _ (List.mem_cons_self ..)
+    · cases h
+  | _, [], _ :: _, _, _, _, h => by simp [updateTuple] at h
+  | _, _ :: _, [], _, _, _, h => by simp [updateTuple] at h
+
+private theorem arithOutcome_af (proc : Process World) (hmb : proc.mailbox.ApplyFree names)
+    {r : Option FullVal} (hr : ∀ v, r = some v → v.ApplyFree names) :
+    (arithOutcome proc r).ApplyFree names := by
+  unfold arithOutcome
+  split
+  · split
+    · exact ⟨by simp; exact .int _, hmb⟩
+    · exact ⟨exc_af_atom _ _, hmb⟩
+  · rename_i v _
+    exact ⟨by simpa using hr v rfl, hmb⟩
+  · exact ⟨exc_af_atom _ _, hmb⟩
+
+private theorem mixedArithmetic_af {op : FloatOp} {f : Int → Int → Int} {a b v : FullVal}
+    (h : mixedArithmetic op f a b = some v) : v.ApplyFree names := by
+  unfold mixedArithmetic at h
+  split at h
+  · cases h; exact .int _
+  · obtain ⟨⟨bits, rfl⟩, -⟩ := mixedFloat_some h
+    exact .floatBits _
+
+private theorem consume_af (proc : Process World) (hmb : proc.mailbox.ApplyFree names)
+    (ref : FullVal) (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal)
+    (hread : ∀ s, ∀ v ∈ read s, v.ApplyFree names) :
+    (consume proc ref width read).ApplyFree names := by
+  unfold consume
+  split
+  · split
+    · exact ⟨hread _, hmb⟩
+    · exact ⟨badarg_af, hmb⟩
+  · exact ⟨badarg_af, hmb⟩
+
+private theorem consumeDecoded_af (proc : Process World) (hmb : proc.mailbox.ApplyFree names)
+    (ref : FullVal) (decode : List Bool → Option (List FullVal × Nat))
+    (hdec : ∀ bits vals w, decode bits = some (vals, w) → ∀ v ∈ vals, v.ApplyFree names) :
+    (consumeDecoded proc ref decode).ApplyFree names := by
+  unfold consumeDecoded
+  split
+  · split
+    · rename_i vals w hd
+      split
+      · exact ⟨hdec _ _ _ hd, hmb⟩
+      · exact ⟨badarg_af, hmb⟩
+    · exact ⟨badarg_af, hmb⟩
+  · exact ⟨badarg_af, hmb⟩
+
+private theorem mailbox_af_reserve {mb : Mailbox} (h : mb.ApplyFree names) (k : Nat) :
+    (mb.reserve k).2.ApplyFree names := h
+
+private theorem mailbox_af_bind {mb : Mailbox} (h : mb.ApplyFree names) (i : Nat) (r : EntityId) :
+    (mb.bind i r).ApplyFree names := h
+
+private theorem mailbox_af_useMarker {mb : Mailbox} (h : mb.ApplyFree names) (r : EntityId) :
+    (mb.useMarker r).ApplyFree names := by
+  unfold Mailbox.useMarker
+  split
+  · exact h
+  · exact ⟨h.1, fun _ hm => by cases hm⟩
+
+private theorem mailbox_af_clearMarker {mb : Mailbox} (h : mb.ApplyFree names) (r : EntityId) :
+    (mb.clearMarker r).ApplyFree names := h
+
+private theorem mailbox_af_advance {mb : Mailbox} (h : mb.ApplyFree names) :
+    mb.advance.ApplyFree names := by
+  unfold Mailbox.advance
+  split
+  · exact h
+  · split
+    · exact ⟨h.1, fun _ hm => by cases hm⟩
+    · exact ⟨h.1, fun _ hm => by cases hm⟩
+
+private theorem mailbox_af_reset {mb : Mailbox} (h : mb.ApplyFree names) :
+    mb.reset.ApplyFree names := ⟨h.1, fun _ hm => by cases hm⟩
+
+private theorem mailbox_af_peek {mb : Mailbox} (h : mb.ApplyFree names) {m : Message}
+    (hp : mb.peek = some m) : m.value.ApplyFree names := by
+  unfold Mailbox.peek at hp
+  rcases Option.orElse_eq_some.mp hp with hp | ⟨-, hp⟩
+  · exact h.1 _ (List.mem_of_find?_eq_some hp)
+  · exact h.1 _ (List.mem_of_find?_eq_some hp)
+
+private theorem mailbox_af_remove {mb : Mailbox} (h : mb.ApplyFree names) {v : FullVal}
+    {mb' : Mailbox} (hr : mb.remove = some (v, mb')) : v.ApplyFree names ∧ mb'.ApplyFree names := by
+  unfold Mailbox.remove at hr
+  cases hp : mb.peeked with
+  | none => simp [hp] at hr
+  | some msg =>
+    simp only [hp, Option.bind_eq_bind, Option.some_bind, Option.pure_def, Option.some.injEq,
+      Prod.mk.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := hr
+    refine ⟨h.2 _ hp, ?_, fun _ hm => by cases hm⟩
+    intro m hm
+    exact h.1 _ (List.mem_filter.mp hm).1
+
+theorem bitstringSizeArgs_af (proc : Process World) {args : List FullVal}
+    (ha : ∀ a ∈ args, a.ApplyFree names) : ∀ a ∈ bitstringSizeArgs proc args, a.ApplyFree names := by
+  unfold bitstringSizeArgs
+  split
+  · intro a hm
+    simp at hm
+    subst hm
+    split
+    · exact .bitstring _
+    · exact .matchCtx _
+  · exact ha
+
+/-- **Every primitive keeps `ApplyFree`.** -/
+theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : Prim) (args : List FullVal) (hop : op.ApplyFreeOp names)
+    (hargs : ∀ a ∈ args, a.ApplyFree names) (hmb : process.mailbox.ApplyFree names)
+    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callBitstringSize m f) →
+      ∀ args', (∀ a ∈ args', a.ApplyFree names) →
+        (runtime.bifStep process.world caller m f args').1.ApplyFree names) :
+    (Prim.eval runtime caller process op args).ApplyFree names := by
+  sorry
+
+end ApplyFree
 
 end BeamcProofs.Spec
