@@ -1556,6 +1556,59 @@ theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
+/-- What an accepted BRANCH-JOIN row did (`join_row … = ok (true, …)`): `syms` / `instr_sym` as a
+source row, a pure row with one definition `vi ↦ i1`, bound in `env` (and unreadable); the literals
+untouched; the old binding saved. -/
+theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Usize × U32)}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved')) :
+    ∃ uses args ar1 s3,
+      BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new _) = ok uses ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (args, ar1) ∧ ar1.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_none args.deref = ok false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar') ∧ ar'.overflow = false ∧
+      ((s3.kind = .Marker ∧ ps' = ps) ∨
+       (s3.kind = .Pure ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
+        envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.lits = ps.lits ∧ ps'.lit_at = ps.lit_at)) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_row at h
+  bindv h as uses with hu
+  bindv h as ⟨args, ar1⟩ with hs
+  bad_if ar1.overflow as hov1 in h
+  bindv h as b1 with hb1
+  bad_if b1 as hb1f in h
+  bindv h as b2 with hb2
+  bad_if b2 as hb2f in h
+  bindv h as ⟨s3, ar2⟩ with hq
+  bad_if ar2.overflow as hov in h
+  split at h
+  · rename_i hk
+    bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
+    obtain ⟨⟨vi0, i0⟩, hv⟩ := len_one (v := s3.defs) (by rw [hlen]; decide)
+    bindv h as ⟨vi, i1⟩ with hx
+    obtain ⟨e1, e2⟩ := Prod.mk.inj (idx0 hv hx)
+    subst e1 e2
+    bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+    bindv h as u with hu2
+    bad_ifp u >= alloc.vec.Vec.len ps.env as hue in h
+    bad_ifp u >= alloc.vec.Vec.len ps.readable as hur in h
+    bindv h as i4 with hi4
+    bindv h as saved1 with hsv
+    bindv h as ⟨z, back⟩ with hm
+    bindv h as ⟨z1, back1⟩ with hm1
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    refine ⟨uses, args, ar1, s3, hu, hs, hov1, by rw [hb1, hb1f], hq, hov, .inr ⟨hk, _, _, hv,
+      fun e => hne (by apply UScalar.eq_of_val_eq; rw [e, none_val]), ?_, rfl, rfl⟩⟩
+    have := envOf_index_mut (ps := ps) i1 hu2 hm
+    simpa [envOf] using this
+  case h_5 hk =>
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    exact ⟨uses, args, ar1, s3, hu, hs, hov1, by rw [hb1, hb1f], hq, hov, .inl ⟨hk, rfl⟩⟩
+  all_goals exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -2340,7 +2393,33 @@ theorem instr_grow {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {sy
   case unsupported =>
     exact absurd RR.2 hk
 
+/-- A pure row's definition (`instr_sym`'s one def `(vi, i1)`, `i1 ≠ NONE`) is an arena node with
+`vi`'s lane (BRANCH-JOIN: the env binding of a join row keeps the walk's lanes). -/
+theorem pure_def_lane {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {syms : List Nat}
+    {r : InstrSym} (rel : InstrSymR A f ins syms A' r) (hk : r.kind = .pure)
+    {vi : ssa.ValId} {i1 : Nat} (hd : r.defs = [(vi, i1)]) (hne : i1 ≠ NONE)
+    (hl : (symOperands ins).length = syms.length) (hin : ∀ a ∈ syms, a < A.length)
+    (lanes : ArgLanes f A (symOperands ins) syms) (dsafe : DstSafe f) (bd : A'.length ≤ NONE) :
+    i1 < A'.length ∧ (laneOf f A' i1).map valTypeCode = (valType f vi).map valTypeCode := by
+  have RR := rel.2.resolve_left (by rw [hk]; decide)
+  have ok := recipe_ok (f := f) hl hin
+  cases hrc : recipe f ins syms <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
+  case pure d t =>
+    obtain ⟨i, R, rfl⟩ := RR
+    simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd
+    obtain ⟨rfl, rfl⟩ := hd
+    have tt := ((recipe_typed lanes (dsafe ins syms d t (.inl hrc)) hl).1 d t hrc).2
+    refine ⟨(realized_lt_or_none R (ok.1 d t hrc)).resolve_right hne, ?_⟩
+    rw [realized_lane R bd]
+    exact tt
+  case fallible d t u e => obtain ⟨_, _, _, _, _, rfl⟩ := RR; simp at hk
+  case raising d t u => obtain ⟨_, _, _, _, _, rfl⟩ := RR; simp at hk
+  case effect ds => obtain ⟨_, rfl⟩ := RR; simp [InstrSym.other] at hk
+  case marker => obtain ⟨_, rfl⟩ := RR; simp [InstrSym.other] at hk
+  all_goals simp_all
+
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+
 /-- **One `Next` row** (not taken, no barrier pair): one resumed src step with an erased trace,
 `EnvDenote` one row on, the arena still well-formed. -/
 theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)

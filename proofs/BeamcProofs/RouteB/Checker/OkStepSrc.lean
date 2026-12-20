@@ -291,6 +291,80 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     exact ⟨Ok.lits rfl rfl okj, Ok.lits hl.1 hl.2 okj⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- The walk's lanes over the env of `ps` and arena `a`. -/
+def EnvLanes (f : BeamcCore.Opt.ssa.SsaFunction) (a : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps : certcheck_mach.path_check.P) : Prop :=
+  ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
+    i < (absArena a).length ∧ (laneOf f (absArena a) i).map valTypeCode = (valType f v).map valTypeCode
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+theorem EnvLanes.grow {f : BeamcCore.Opt.ssa.SsaFunction} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} (pre : absArena a <+: absArena a') (h : EnvLanes f a ps) :
+    EnvLanes f a' ps := by
+  intro v i hv ne
+  obtain ⟨lt, ln⟩ := h v i hv ne
+  exact ⟨Nat.lt_of_lt_of_le lt pre.length_le, by rw [laneOf_prefix pre lt]; exact ln⟩
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- **A BRANCH-JOIN row keeps `Ok`** (`join_row … = ok (true, …)`, a `Line` marker or a pure
+one-def row): the arena grows by source nodes as for a source row (`okStep_src`), the lanes of
+the env hold of its new binding, and the literals are untouched. -/
+theorem join_row_ok {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' q : certcheck_mach.path_check.P}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (h : certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved'))
+    (envT : EnvTyped f V) (dsafe : DstSafe f)
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (lanes : EnvLanes f ar ps) (ok : Ok f V ar q) :
+    Ok f V ar' q ∧ (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ EnvLanes f ar' ps' ∧
+      ps'.lits = ps.lits ∧ ps'.lit_at = ps.lit_at := by
+  obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, hq, -, tk⟩ := join_row_true h
+  have huses : uses.val = symOperands ins := cc_uses_eq hu
+  have rel := instr_sym_realizes hq nov bound
+  have bound1 : (absArena ar1).length < NONE := by have := rel.1.length_le; omega
+  have g01 : SGrow f ar ar1 := by
+    unfold certcheck_mach.path_check.syms at hs
+    exact syms_loop_grow ar _ _ _ _ _ (SGrow.refl f ar) hs
+  obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
+  obtain ⟨inS, slen, alanes⟩ := syms_lanes hs nov1 bound1 hn (fun v i hv ne => (lanes v i hv ne).1)
+    (fun v i hv ne => (lanes v i hv ne).2)
+    (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))
+  rw [BeamcProofs.Ssa.deref_val, huses] at alanes
+  rw [BeamcProofs.Ssa.deref_val] at rel
+  have hlen : (symOperands ins).length = (args.val.map (·.val)).length := by
+    rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
+  have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
+    fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
+  have hkind : (absInstrSym s3).kind ≠ .unsupported ∧ (absInstrSym s3).kind ≠ .raising := by
+    rcases tk with ⟨hk', -⟩ | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind.1 hkind.2 hlen inS' alanes dsafe bound
+  have gW : SrcGrowW ar ar' := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
+  have wf2 : (absArena ar').WF := (w12 (w01 wf).1).1
+  have ok2 : Ok f V ar' q := Ok.grow gW wf2 (by simp [absArena] at bound; omega) ok
+    (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
+  refine ⟨ok2, wf2, p01.trans p12, ?_⟩
+  rcases tk with ⟨-, rfl⟩ | ⟨hk, vi, i1, hv, hne, henv, hl1, hl2⟩
+  · exact ⟨EnvLanes.grow (p01.trans p12) lanes, rfl, rfl⟩
+  refine ⟨fun v i hv' ne => ?_, hl1, hl2⟩
+  rw [henv] at hv'
+  by_cases e : vi.val = v.val
+  · rw [← e] at hv'
+    have hi : i = i1.val := by
+      have h2 : ((envOf ps).set vi.val i1.val)[vi.val]? = some i := hv'
+      rw [List.getElem?_set_self'] at h2
+      cases hx : (envOf ps)[vi.val]? <;> simp_all
+    subst hi
+    have hd : (absInstrSym s3).defs = [(vi, i1.val)] := by simp [absInstrSym, hv]
+    have hk' : (absInstrSym s3).kind = .pure := by simp [absInstrSym, absKind, hk]
+    obtain ⟨lt, ln⟩ := pure_def_lane rel hk' hd hne hlen inS' alanes dsafe (Nat.le_of_lt bound)
+    have ev : v = vi := UScalar.eq_of_val_eq e.symm
+    subst ev
+    exact ⟨lt, ln⟩
+  · rw [List.getElem?_set_ne e] at hv'
+    obtain ⟨lt, ln⟩ := lanes v i hv' ne
+    exact ⟨Nat.lt_of_lt_of_le lt (p01.trans p12).length_le, by rw [laneOf_prefix (p01.trans p12) lt]; exact ln⟩
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a `Jump` / `Branch` terminator (`src_term = Edge`): forward, from the segment's
 `Ok ar ps` to the arena and walk state of the edge (before `bind_params`). -/
 theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
