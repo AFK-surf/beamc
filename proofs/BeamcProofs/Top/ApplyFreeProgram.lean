@@ -1,3 +1,4 @@
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.ApplyFreeStep
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 
@@ -14,6 +15,7 @@ layout's defaults are literals.
 
 namespace BeamcProofs.Top.ApplyFreeProgram
 
+open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Sim.ApplyFree

@@ -13,6 +13,7 @@ accepts is `ApplyFree` over the program's atom table: the pool holds no export f
 
 namespace BeamcProofs.Top.ApplyFreeLiterals
 
+open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcProofs.Spec
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Top.NarrowLiterals
