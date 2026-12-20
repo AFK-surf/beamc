@@ -2227,35 +2227,6 @@ theorem bitstringSizeArgs_af (proc : Process World) {args : List FullVal}
     · exact .matchCtx _
   · exact ha
 
-@[simp] private theorem af_leaf_int (n : Int) : FullVal.ApplyFree names (.int n) ↔ True := ⟨fun _ => trivial, fun _ => .int n⟩
-@[simp] private theorem af_leaf_float (b : UInt64) : FullVal.ApplyFree names (.floatBits b) ↔ True := ⟨fun _ => trivial, fun _ => .floatBits b⟩
-@[simp] private theorem af_leaf_atom (a : Nat) : FullVal.ApplyFree names (.atom a) ↔ True := ⟨fun _ => trivial, fun _ => .atom a⟩
-@[simp] private theorem af_leaf_nil : FullVal.ApplyFree names .nil ↔ True := ⟨fun _ => trivial, fun _ => .nil⟩
-@[simp] private theorem af_leaf_bits (b : BitSlice) : FullVal.ApplyFree names (.bitstring b) ↔ True := ⟨fun _ => trivial, fun _ => .bitstring b⟩
-@[simp] private theorem af_leaf_pid (e : EntityId) : FullVal.ApplyFree names (.pid e) ↔ True := ⟨fun _ => trivial, fun _ => .pid e⟩
-@[simp] private theorem af_leaf_port (e : EntityId) : FullVal.ApplyFree names (.port e) ↔ True := ⟨fun _ => trivial, fun _ => .port e⟩
-@[simp] private theorem af_leaf_ref (e : EntityId) : FullVal.ApplyFree names (.ref e) ↔ True := ⟨fun _ => trivial, fun _ => .ref e⟩
-@[simp] private theorem af_leaf_ctx (a : Nat) : FullVal.ApplyFree names (.matchCtx a) ↔ True := ⟨fun _ => trivial, fun _ => .matchCtx a⟩
-@[simp] private theorem af_leaf_i64 (v : Int64) : FullVal.ApplyFree names (.i64 v) ↔ True := ⟨fun _ => trivial, fun _ => .i64 v⟩
-@[simp] private theorem af_leaf_f64 (v : UInt64) : FullVal.ApplyFree names (.f64 v) ↔ True := ⟨fun _ => trivial, fun _ => .f64 v⟩
-@[simp] private theorem af_leaf_bool (v : Bool) : FullVal.ApplyFree names (.bool v) ↔ True := ⟨fun _ => trivial, fun _ => .bool v⟩
-@[simp] private theorem af_cons_iff (a b : FullVal) :
-    FullVal.ApplyFree names (.cons a b) ↔ a.ApplyFree names ∧ b.ApplyFree names :=
-  ⟨fun h => by cases h; constructor <;> assumption, fun ⟨h1, h2⟩ => .cons h1 h2⟩
-@[simp] private theorem af_tuple_iff (l : List FullVal) :
-    FullVal.ApplyFree names (.tuple l) ↔ ∀ x ∈ l, x.ApplyFree names :=
-  ⟨fun h => by cases h; assumption, fun h => .tuple h⟩
-@[simp] private theorem af_map_iff (l : List (FullVal × FullVal)) :
-    FullVal.ApplyFree names (.map l) ↔
-      (∀ e ∈ l, e.1.ApplyFree names) ∧ ∀ e ∈ l, e.2.ApplyFree names :=
-  ⟨fun h => by cases h; constructor <;> assumption, fun ⟨h1, h2⟩ => .map h1 h2⟩
-@[simp] private theorem af_record_iff (m n : Nat) (v : RecordVisibility) (l : List (Nat × FullVal)) :
-    FullVal.ApplyFree names (.record m n v l) ↔ ∀ f ∈ l, f.2.ApplyFree names :=
-  ⟨fun h => by cases h; assumption, fun h => .record h⟩
-@[simp] private theorem af_raw_iff (c : ExcClass) (t : FullVal) :
-    FullVal.ApplyFree names (.rawStacktrace c t) ↔ t.ApplyFree names :=
-  ⟨fun h => by cases h; assumption, fun h => .rawStacktrace h⟩
-
 private theorem af_ofBool (boxed b : Bool) : (FullVal.ofBool boxed b).ApplyFree names := by
   cases boxed <;> cases b <;> simp [FullVal.ofBool]
 

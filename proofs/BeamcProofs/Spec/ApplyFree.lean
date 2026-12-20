@@ -77,4 +77,108 @@ theorem FullVal.ApplyFree.not_legacy {names : Nat → String} {v : FullVal}
   rintro rfl
   cases h
 
+
+/-! ## The pure-BIF table keeps `ApplyFree`
+
+`Runtime.bifStep` evaluates a `pureBif` MFA as `inlineBifOutcome`, without the oracle and without
+an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
+float or an exception of an atom. -/
+
+section PureBif
+
+variable {names : Nat → String}
+
+theorem bifError_applyFree (a : Nat) : (bifError a).ApplyFree names := ⟨.atom a, .nil⟩
+
+theorem intOutcome_applyFree (n : Int) : (intOutcome n).ApplyFree names := by
+  unfold intOutcome; split
+  · exact .int n
+  · exact bifError_applyFree _
+
+theorem sizeOutcome_applyFree (n : Nat) : (sizeOutcome n).ApplyFree names := by
+  unfold sizeOutcome; split
+  · exact intOutcome_applyFree _
+  · exact bifError_applyFree _
+
+theorem shiftOutcome_applyFree (x k : Int) : (shiftOutcome x k).ApplyFree names := by
+  unfold shiftOutcome
+  repeat' split
+  all_goals first | exact .int _ | exact bifError_applyFree _ | exact intOutcome_applyFree _
+
+theorem intBinOutcome_applyFree {f : Int → Int → BifOutcome}
+    (hf : ∀ x y, (f x y).ApplyFree names) (args : List FullVal) :
+    (intBinOutcome f args).ApplyFree names := by
+  unfold intBinOutcome; split
+  · exact hf _ _
+  · exact bifError_applyFree _
+
+theorem inlineBifOutcome_applyFree (intrinsic : ssa.InlineBif) {args : List FullVal}
+    (h : ∀ a ∈ args, a.ApplyFree names) : (inlineBifOutcome intrinsic args).ApplyFree names := by
+  cases intrinsic <;> simp only [inlineBifOutcome]
+  all_goals first
+    | exact intBinOutcome_applyFree (fun x y => by
+        first
+          | exact intOutcome_applyFree _
+          | exact shiftOutcome_applyFree _ _
+          | (split <;> first | exact bifError_applyFree _ | exact intOutcome_applyFree _)) args
+    | skip
+  all_goals
+    first
+      | (unfold elementOutcome; repeat' split
+         all_goals first
+           | exact bifError_applyFree _
+           | (rename_i heq
+              have ht := h _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+              simp only [af_tuple_iff] at ht
+              exact ht _ (List.mem_of_getElem? heq)))
+      | (unfold tupleSizeOutcome; split
+         · exact sizeOutcome_applyFree _
+         · exact bifError_applyFree _)
+      | (unfold hdOutcome; split
+         · have hc := h _ (List.mem_singleton_self _)
+           simp only [af_cons_iff] at hc
+           exact hc.1
+         · exact bifError_applyFree _)
+      | (unfold tlOutcome; split
+         · have hc := h _ (List.mem_singleton_self _)
+           simp only [af_cons_iff] at hc
+           exact hc.2
+         · exact bifError_applyFree _)
+      | (unfold byteSizeOutcome; split
+         · exact sizeOutcome_applyFree _
+         · exact bifError_applyFree _)
+      | (unfold bitSizeOutcome; split
+         · exact sizeOutcome_applyFree _
+         · exact bifError_applyFree _)
+      | (unfold sqrtOutcome; repeat' split
+         all_goals first
+           | exact bifError_applyFree _
+           | (unfold sqrtOfDouble; split
+              · exact .floatBits _
+              · exact bifError_applyFree _))
+      | (unfold truncOutcome; repeat' split
+         all_goals first | exact bifError_applyFree _ | exact intOutcome_applyFree _)
+      | (unfold bnotOutcome; split
+         · exact intOutcome_applyFree _
+         · exact bifError_applyFree _)
+
+/-- **A builtin call keeps `ApplyFree`** when it is a pure-table MFA (no event) or the trusted
+clause covers it. The trace says which: an oracle call emits its `evBif` (`bifStep_trace_of`). -/
+theorem bifStep_applyFree {World : Type} {runtime : Runtime World}
+    (hbif : AdmittedBifsApplyFree runtime names) {world : World} {callerMod modAtom funAtom : Nat}
+    {args : List FullVal} (h : ∀ a ∈ args, a.ApplyFree names)
+    (admitted : (pureBif runtime.atomNames modAtom funAtom args.length).isNone →
+      (names modAtom, names funAtom, args.length) ∈ applyFreeBasis) :
+    (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names := by
+  unfold Runtime.bifStep
+  split
+  · exact inlineBifOutcome_applyFree _ h
+  · rename_i hn
+    have := hbif world callerMod modAtom funAtom args (admitted (by simp [hn])) h
+    unfold Runtime.bifStep at this
+    simp only [hn] at this
+    exact this
+
+end PureBif
+
 end BeamcProofs.Spec
