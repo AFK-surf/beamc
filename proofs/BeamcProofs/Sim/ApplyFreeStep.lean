@@ -327,6 +327,17 @@ theorem mailbox_enqueueAll :
 
 /-! ## Calls -/
 
+theorem af_list_cons {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names) :
+    (args.foldr FullVal.cons .nil).ApplyFree names := by
+  induction args with
+  | nil => exact .nil
+  | cons a rest ih =>
+    exact .cons (ha a (List.mem_cons_self ..)) (ih fun x hx => ha x (List.mem_cons_of_mem _ hx))
+
+theorem mailbox_af_reset' {mb : Mailbox} (h : mb.ApplyFree names) : mb.reset.ApplyFree names :=
+  ⟨h.1, fun _ hm => by cases hm⟩
+
+
 theorem properList_applyFree :
     ∀ (v : FullVal) {xs : List FullVal}, v.ApplyFree names → v.properList? = some xs →
       ∀ x ∈ xs, x.ApplyFree names
@@ -349,7 +360,8 @@ theorem properList_applyFree :
 /-- The values an unwrapped `erlang:apply/2,3` carries are `ApplyFree`. -/
 def Unwrapped.ApplyFree : Unwrapped → Prop
   | .call _ _ args _ _ => ∀ a ∈ args, a.ApplyFree names
-  | .localFun _ _ _ _ caps args _ _ => (∀ a ∈ caps, a.ApplyFree names) ∧ ∀ a ∈ args, a.ApplyFree names
+  | .localFun fv _ _ _ caps args _ _ => fv.ApplyFree names ∧ (∀ a ∈ caps, a.ApplyFree names) ∧
+      ∀ a ∈ args, a.ApplyFree names
   | .raise e _ _ => e.ApplyFree names
 
 theorem unwrapped_after {u : Unwrapped} (h : Unwrapped.ApplyFree (names := names) u) (evs : Trace)
@@ -401,7 +413,7 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
             · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
           · rename_i m index arity captures
             cases hfv with
-            | localFn hc => exact ⟨hc, hxs'⟩
+            | localFn hc => exact ⟨.localFn hc, hc, hxs'⟩
           · cases hfv
           · exact ⟨af_pair (.atom _) hfv, .nil⟩
         · split
@@ -441,5 +453,131 @@ theorem invokeResolved_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFre
     | returned v => exact returnCall_applyFree h' mode hb
     | raised e => exact raise_applyFree h' hb
   · exact stepOk_of (raise_applyFree h ⟨.atom _, .nil⟩)
+
+theorem enterLocalFun_applyFree (runtime : Runtime World) (funs : FunEntries) {s : State World}
+    (h : State.ApplyFree names s) {funVal : FullVal} (hfv : funVal.ApplyFree names)
+    (m index arity : Nat) {captures args : List FullVal}
+    (hc : ∀ a ∈ captures, a.ApplyFree names) (ha : ∀ a ∈ args, a.ApplyFree names) (mode : CallMode) :
+    StepApplyFree names (enterLocalFun runtime funs s funVal m index arity captures args mode) := by
+  have hunres : (unresolvedLocalExc runtime funVal m args captures).ApplyFree names := by
+    unfold unresolvedLocalExc
+    split
+    · exact ⟨.atom _, .nil⟩
+    · split
+      · exact ⟨af_pair (.atom _) hfv, .nil⟩
+      · exact ⟨.atom _, .nil⟩
+  unfold enterLocalFun
+  split
+  · exact raise_applyFree h ⟨af_pair (.atom _) (af_pair hfv (af_list_cons ha)), .nil⟩
+  · split
+    · split
+      · exact enterCall_applyFree h _ (fun a hm => by
+          rcases List.mem_append.mp hm with hm | hm
+          · exact ha a hm
+          · exact hc a hm) mode
+      · exact raise_applyFree h hunres
+    · exact raise_applyFree h hunres
+
+theorem invokeExport_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (exports : Exports) (funs : FunEntries) {s : State World} (h : State.ApplyFree names s)
+    (m f : Nat) {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names) (mode : CallMode) :
+    StepOk names (invokeExport runtime exports funs s m f args mode) := by
+  unfold invokeExport
+  split
+  · have hu := unwrapApply_applyFree (names := names) runtime m f args ha
+    split
+    · rename_i m' f' xs evs cost heq
+      rw [heq] at hu
+      exact stepOk_prepend (stepOk_prepend (invokeResolved_ok hbif exports
+        (state_charge h runtime cost) m' f' hu mode) _) _
+    · rename_i fv m' index arity caps xs evs cost heq
+      rw [heq] at hu
+      exact stepOk_of (step_prepend (step_prepend (enterLocalFun_applyFree runtime funs
+        (state_charge h runtime cost) hu.1 m' index arity hu.2.1 hu.2.2 mode) _) _)
+    · rename_i exc evs cost heq
+      rw [heq] at hu
+      exact stepOk_of (step_prepend (step_prepend (raise_applyFree (state_charge h runtime cost) hu) _) _)
+  · exact invokeResolved_ok hbif exports h m f ha mode
+
+theorem callExt_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (exports : Exports) (funs : FunEntries) {s : State World} (h : State.ApplyFree names s)
+    (m f : Nat) {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names) (mode : CallMode) :
+    StepOk names (callExt runtime exports funs s m f args mode) :=
+  stepOk_prepend (invokeExport_ok hbif exports funs (state_charge h runtime 1) m f ha mode) _
+
+theorem apply_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (exports : Exports) (funs : FunEntries) {s : State World} (h : State.ApplyFree names s)
+    (modVal funVal : FullVal) {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names)
+    (mode : CallMode) : StepOk names (apply runtime exports funs s modVal funVal args mode) := by
+  unfold apply
+  apply stepOk_prepend
+  split
+  · exact stepOk_prepend (invokeExport_ok hbif exports funs (state_charge h runtime 1) _ _ ha mode) _
+  · exact stepOk_of (raise_applyFree (state_charge h runtime 1) ⟨.atom _, .nil⟩)
+
+theorem callFun_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (exports : Exports) (funs : FunEntries) {s : State World} (h : State.ApplyFree names s)
+    {funVal : FullVal} (hfv : funVal.ApplyFree names) {args : List FullVal}
+    (ha : ∀ a ∈ args, a.ApplyFree names) (mode : CallMode) :
+    StepOk names (callFun runtime exports funs s funVal args mode) := by
+  have hc := state_charge h runtime 1
+  have hbad : (Exception.mk .error (.tuple [.atom atomBadarity,
+      .tuple [funVal, args.foldr FullVal.cons .nil]]) .nil).ApplyFree names :=
+    ⟨af_pair (.atom _) (af_pair hfv (af_list_cons ha)), .nil⟩
+  unfold callFun
+  apply stepOk_prepend
+  split
+  · rename_i target captures
+    apply stepOk_prepend
+    split
+    · rename_i m index arity
+      cases hfv with
+      | localFn hcap =>
+        split
+        · exact stepOk_of (raise_applyFree hc hbad)
+        · have hunres : ∀ x, (unresolvedLocalExc runtime (.fn (.local m index arity) captures)
+              m args x).ApplyFree names := by
+            intro x
+            unfold unresolvedLocalExc
+            split
+            · exact ⟨.atom _, .nil⟩
+            · split
+              · exact ⟨af_pair (.atom _) (.localFn hcap), .nil⟩
+              · exact ⟨.atom _, .nil⟩
+          split
+          · split
+            · exact stepOk_of (enterCall_applyFree hc _ (fun a hm => by
+                rcases List.mem_append.mp hm with hm | hm
+                · exact ha a hm
+                · exact hcap a hm) mode)
+            · exact stepOk_of (raise_applyFree hc (hunres _))
+          · exact stepOk_of (raise_applyFree hc (hunres _))
+    · split
+      · exact invokeExport_ok hbif exports funs hc _ _ ha mode
+      · exact stepOk_of (raise_applyFree hc hbad)
+    · cases hfv
+  · exact stepOk_of (raise_applyFree hc ⟨af_pair (.atom _) hfv, .nil⟩)
+
+theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFree names runtime)
+    {s : State World} (h : State.ApplyFree names s) (resume : Nat) {timeout : FullVal}
+    (ht : timeout.ApplyFree names) : StepApplyFree names (waitTimeout runtime s resume timeout) := by
+  unfold waitTimeout
+  split
+  · exact raise_applyFree h ⟨af_pair (.atom _) ht, .nil⟩
+  · split
+    · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
+    · generalize hw : runtime.wait s.process.world s.process.pid _ = r
+      obtain ⟨outcome, world⟩ := r
+      dsimp only
+      cases outcome with
+      | arrived msgs =>
+        apply step_prepend
+        apply jump_applyFree
+        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr _ _ _ _ _ hw)⟩
+      | timedOut =>
+        split
+        · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
+        · exact h
+      | blocked => exact h
 
 end BeamcProofs.Sim.ApplyFree
