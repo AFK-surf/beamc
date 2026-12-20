@@ -1937,7 +1937,10 @@ private theorem recordFieldError_af (tag m n f : Nat) :
 
 theorem unpackStacktrace_af {raw : FullVal} (h : raw.ApplyFree names) :
     (unpackStacktrace raw).2.ApplyFree names := by
-  cases raw <;> simp only [unpackStacktrace] <;> first | exact .nil | exact h | (cases h; assumption)
+  cases raw
+  case rawStacktrace cls t => cases h with | rawStacktrace ht => exact ht
+  case cons => exact h
+  all_goals exact .nil
 
 private theorem mapGet_af {entries : List (FullVal × FullVal)}
     (h : ∀ e ∈ entries, e.1.ApplyFree names ∧ e.2.ApplyFree names) {key v : FullVal}
@@ -1998,6 +2001,15 @@ private theorem mapPutMany_af (exactOnly : Bool) (proc : Process World)
         (fun x hx => ha x (by simp [hx]))
   termination_by _ args => args.length
 
+private theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ b ∈ l2, ∃ a ∈ l1, R a b
+  | _, _, .nil, _, hb => by cases hb
+  | _, _, .cons hr rest, b, hb => by
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact ⟨_, List.mem_cons_self .., hr⟩
+    · obtain ⟨a, ha, r⟩ := forall₂_mem_right rest b hb
+      exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
+
 private theorem mapGetMany_af (extract : Bool) (proc : Process World)
     (hmb : proc.mailbox.ApplyFree names) (args : List FullVal)
     (ha : ∀ a ∈ args, a.ApplyFree names) :
@@ -2014,7 +2026,7 @@ private theorem mapGetMany_af (extract : Bool) (proc : Process World)
       refine ⟨?_, hmb⟩
       split
       · intro v hv
-        obtain ⟨k, -, hk⟩ := List.mapM_eq_some_iff_forall₂.mp got |>.mem_iff_left_of hv
+        obtain ⟨k, -, hk⟩ := forall₂_mem_right (List.mapM_eq_some_iff_forall₂.mp got) v hv
         exact mapGet_af he hk
       · simp
     · exact ⟨badarg_af, hmb⟩
@@ -2028,44 +2040,63 @@ private theorem givenValue_af {keys : List Nat} {values : List FullVal}
   obtain ⟨⟨k, w⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp got
   exact h _ (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
 
-private theorem updateFields_af {badfield m n : Nat} {fields : List (Nat × FullVal)}
-    {keys : List Nat} {values : List FullVal}
-    (hf : ∀ f ∈ fields, f.2.ApplyFree names) (hv : ∀ v ∈ values, v.ApplyFree names) :
-    match updateFields badfield m n fields keys values with
-    | .ok updated => ∀ f ∈ updated, f.2.ApplyFree names
-    | .error e => e.ApplyFree names := by
-  unfold updateFields
-  split
-  · exact recordFieldError_af _ _ _ _
-  · intro f hm
+private theorem updateFields_ok_af {badfield m n : Nat} {fields : List (Nat × FullVal)}
+    {keys : List Nat} {values : List FullVal} {updated : List (Nat × FullVal)}
+    (hf : ∀ f ∈ fields, f.2.ApplyFree names) (hv : ∀ v ∈ values, v.ApplyFree names)
+    (h : updateFields badfield m n fields keys values = .ok updated) :
+    ∀ f ∈ updated, f.2.ApplyFree names := by
+  unfold updateFields at h
+  split at h
+  · cases h
+  · cases h
+    intro f hm
     simp only [List.mem_map] at hm
     obtain ⟨⟨k, old⟩, mem, rfl⟩ := hm
     cases hg : givenValue keys values k with
     | none => simpa [hg] using hf _ mem
     | some w => simpa [hg] using givenValue_af hv hg
 
-private theorem createFields_af {layout : RecordLayout} {badfield novalue : Nat}
-    {keys : List Nat} {values : List FullVal}
+private theorem updateFields_error_af {badfield m n : Nat} {fields : List (Nat × FullVal)}
+    {keys : List Nat} {values : List FullVal} {e : Exception}
+    (h : updateFields badfield m n fields keys values = .error e) : e.ApplyFree names := by
+  unfold updateFields at h
+  split at h
+  · cases h; exact recordFieldError_af _ _ _ _
+  · cases h
+
+private theorem createFields_ok_af {layout : RecordLayout} {badfield novalue : Nat}
+    {keys : List Nat} {values : List FullVal} {fields : List (Nat × FullVal)}
     (hd : ∀ d ∈ layout.defaults, ∀ v, d.2 = some v → v.ApplyFree names)
-    (hv : ∀ v ∈ values, v.ApplyFree names) :
-    match createFields layout badfield novalue keys values with
-    | .ok fields => ∀ f ∈ fields, f.2.ApplyFree names
-    | .error e => e.ApplyFree names := by
-  unfold createFields
-  split
-  · exact recordFieldError_af _ _ _ _
-  · dsimp only
-    split
-    · exact recordFieldError_af _ _ _ _
-    · intro f hm
+    (hv : ∀ v ∈ values, v.ApplyFree names)
+    (h : createFields layout badfield novalue keys values = .ok fields) :
+    ∀ f ∈ fields, f.2.ApplyFree names := by
+  unfold createFields at h
+  split at h
+  · cases h
+  · dsimp only at h
+    split at h
+    · cases h
+    · cases h
+      intro f hm
       simp only [List.mem_map] at hm
       obtain ⟨⟨k, d⟩, mem, rfl⟩ := hm
       cases hg : givenValue keys values k with
       | some w => simpa [hg] using givenValue_af hv hg
       | none =>
         cases hdv : d with
-        | none => simp [hg, hdv]; exact .nil
-        | some w => simpa [hg, hdv] using hd _ mem w hdv
+        | none => simp only [hg, hdv, Option.orElse, Option.getD]; exact .nil
+        | some w => simpa [hg, hdv, Option.orElse] using hd _ mem w hdv
+
+private theorem createFields_error_af {layout : RecordLayout} {badfield novalue : Nat}
+    {keys : List Nat} {values : List FullVal} {e : Exception}
+    (h : createFields layout badfield novalue keys values = .error e) : e.ApplyFree names := by
+  unfold createFields at h
+  split at h
+  · cases h; exact recordFieldError_af _ _ _ _
+  · dsimp only at h
+    split at h
+    · cases h; exact recordFieldError_af _ _ _ _
+    · cases h
 
 private theorem updateTuple_af :
     ∀ {fields : List FullVal} {indices : List Nat} {values updated : List FullVal},
@@ -2160,9 +2191,16 @@ private theorem mailbox_af_reset {mb : Mailbox} (h : mb.ApplyFree names) :
 private theorem mailbox_af_peek {mb : Mailbox} (h : mb.ApplyFree names) {m : Message}
     (hp : mb.peek = some m) : m.value.ApplyFree names := by
   unfold Mailbox.peek at hp
-  rcases Option.orElse_eq_some.mp hp with hp | ⟨-, hp⟩
-  · exact h.1 _ (List.mem_of_find?_eq_some hp)
-  · exact h.1 _ (List.mem_of_find?_eq_some hp)
+  cases h1 : mb.messages.find? (fun m => m.priority && m.id ≥ mb.priorityCursor) with
+  | some m' =>
+    rw [h1] at hp
+    simp only [Option.orElse, Option.some.injEq] at hp
+    subst hp
+    exact h.1 _ (List.mem_of_find?_eq_some h1)
+  | none =>
+    rw [h1] at hp
+    simp only [Option.orElse] at hp
+    exact h.1 _ (List.mem_of_find?_eq_some hp)
 
 private theorem mailbox_af_remove {mb : Mailbox} (h : mb.ApplyFree names) {v : FullVal}
     {mb' : Mailbox} (hr : mb.remove = some (v, mb')) : v.ApplyFree names ∧ mb'.ApplyFree names := by
@@ -2170,8 +2208,7 @@ private theorem mailbox_af_remove {mb : Mailbox} (h : mb.ApplyFree names) {v : F
   cases hp : mb.peeked with
   | none => simp [hp] at hr
   | some msg =>
-    simp only [hp, Option.bind_eq_bind, Option.some_bind, Option.pure_def, Option.some.injEq,
-      Prod.mk.injEq] at hr
+    simp [hp] at hr
     obtain ⟨rfl, rfl⟩ := hr
     refine ⟨h.2 _ hp, ?_, fun _ hm => by cases hm⟩
     intro m hm
