@@ -141,6 +141,7 @@ VERDICTS = {
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
     "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "untested:U-RT-INFLATE", ""),
     "TCB.N-CLOSED": ("in a process of a certified image", "untested:U-N-CLOSED", "no probe runs a certified hello88 (b1 no(binary))"),
+    "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "untested:LIT-AREA-LOADED-CERT", "twin.sh twinlit on a certified image closes it (lead 12-20: within 12 h after #2012 lands)"),
 }
 
 
