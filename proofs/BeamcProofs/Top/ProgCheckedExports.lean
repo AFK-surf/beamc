@@ -169,6 +169,21 @@ theorem f0ApplyFree_of_table {W : Type} {prog : Sim.MachEv.Prog} {table : List S
   apply hnapply
   simp only [List.getD_eq_getElem?_getD, ha, Option.getD_some]
 
+/-- **The runtime's `erlang:apply/2,3` names are a Mach program's** (`ApplyNamesAgree`) when
+the runtime reads the table the program's names are drawn from. -/
+theorem applyNamesAgree_of_table {W : Type} {prog : Sim.MachEv.Prog} {table : List String}
+    (atomName : ∀ n, prog.atomName n = table.getD n "") {runtime : Runtime W}
+    (names : runtime.atomNames = table) :
+    Sim.F0.ApplyNamesAgree runtime prog := by
+  intro m f n h
+  unfold Runtime.isApply at h
+  rw [names] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+  obtain ⟨⟨hm, hf⟩, hn⟩ := h
+  rw [atomName, atomName]
+  simp only [List.getD_eq_getElem?_getD, hm, hf, Option.getD_some]
+  exact ⟨trivial, trivial, hn⟩
+
 /-- `f0ApplyFree_of_table` at an instance of a certified run (`InstVals.atomName`). -/
 theorem f0ApplyFree_of_names {W : Type} {target : Target} {st : Stages} {i : MachEvInst}
     (inst : InstVals target st i) {runtime : Runtime W}
