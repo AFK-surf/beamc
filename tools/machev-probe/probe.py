@@ -121,7 +121,7 @@ def decode(w):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
     word = term_reader()
-    kinds, work, n, trunc = set(), [(w, False)], 0, False
+    kinds, work, n, trunc, exports = set(), [(w, False)], 0, False, set()
     while work:
         w, nested = work.pop()
         n += 1
@@ -182,6 +182,9 @@ def decode(w):
             ok = (hw >> 6 == 3 and m & 0x3F == 0x0B and f & 0x3F == 0x0B and aw & 0xF == 0xF
                   and aw >> 4 < 256)
             kinds.add(("export" if ok else "export?", nested))
+            if ok:
+                # the export's names (atom indices) and arity, for R-RT-BIF-APPLYFREE (check.py)
+                exports.add((m >> 6, f >> 6, aw >> 4))
         elif k == "subbin":
             offw, orig = rd64(p + 16), rd64(p + 24)
             rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
@@ -193,7 +196,8 @@ def decode(w):
             kinds.add(("subbin" if root in ("heapbin", "refcbin") and not offw >> 62 & 1 else "subbin?", nested))
         else:
             kinds.add((k, nested))
-    return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}
+    return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc,
+            "exports": sorted([list(x) for x in exports])}
 
 RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
 
