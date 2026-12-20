@@ -525,6 +525,20 @@ theorem Resolution.execute {runtime : Runtime World} {exports : Exports} {funs :
     rw [unwraps.invokeExport isApply]
 
 
+/-- **The `apply` callee's resolution is the key's `invokeExport`** (`APPLY-CALLEE-AGREE`): on the
+atoms `m`, `f`, an `apply` resolution is exactly what `invokeExport` of `m:f(values)` does from any
+state, so a `callExt m f` (which has no `evApply`) runs the same outcome. -/
+theorem Resolution.invokeExport_apply {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {values : List FullVal} {m f : Nat} {outcome : Outcome}
+    (resolves : Resolution runtime exports funs values (.apply (.atom m) (.atom f)) outcome)
+    (s : State World) (mode : CallMode) :
+    FullMachine.invokeExport runtime exports funs s m f values mode = outcome.exec runtime s mode := by
+  cases resolves with
+  | applyEntry notApply resolved | undefinedApply notApply resolved =>
+    simp [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, resolved]
+  | badApply invalid => exact (invalid _ _ rfl).elim
+  | appliedUnwrap isApply unwraps => exact unwraps.invokeExport isApply s mode
+
 theorem prepend_twice (left right : Trace) (result : TracedStep (State World)) :
     (result.prepend right).prepend left = result.prepend (left ++ right) := by
   cases result <;> simp [TracedStep.prepend, List.append_assoc]

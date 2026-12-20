@@ -366,7 +366,10 @@ theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) :
       unfold Frontend.moduleContext
       rw [ha]
       exact ⟨_, rfl, rfl⟩
-    rw [RealLift.canonical, LiftSourceNames.canonical_exports, ← mcAtom, rawExports, ← ctxAtom] at sourceExport
+    rw [RealLift.canonical, LiftSourceNames.canonical_exports, ← mcAtom, rawExports] at sourceExport
+    split at sourceExport
+    · split at sourceExport <;> cases sourceExport
+    rw [← ctxAtom] at sourceExport
     have pcAt := projectSource_export srcProjected ctxRun sourceExport eMem named aEq.symm
     obtain ⟨index, insT, atT, labT, offT⟩ := Frontend.resolved_pc_is_label pcAt
     rw [moduleContext_module ctxRun] at atT

@@ -374,6 +374,54 @@ pub fn holds_bitmap_base(ar: &Arena, x: u32) -> bool {
     found
 }
 
+/// BIFCMP-NOT-LIVE-AT-CUT (lead 12-18 07:30 via P1, scope narrowing): does `x` reach a term
+/// comparison result (a segment's `term_cmp_seg` or the walk's resolved `TermCmp`), itself or
+/// through any operand (`children`)? A value derived from the comparison counts too. A work list,
+/// at most `BITMAP_WALK_MAX` nodes; a longer walk answers `true` (fail closed).
+pub fn holds_term_cmp(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                let nd = ar.get(n);
+                if term_cmp_seg_of(nd).is_some() || term_cmp_of(nd).is_some() {
+                    found = true;
+                } else {
+                    let ks = children(nd);
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Does any of `xs` reach a term comparison result (`holds_term_cmp`)?
+fn any_holds_term_cmp(ar: &Arena, xs: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < xs.len() && !found {
+        found = holds_term_cmp(ar, xs[i]);
+        i += 1;
+    }
+    found
+}
+
 /// Does any of `xs` hold a bitmap base (`holds_bitmap_base`)?
 fn any_holds_bitmap_base(ar: &Arena, xs: &[u32]) -> bool {
     let mut found = false;
@@ -1590,7 +1638,10 @@ fn resolve_end(ar: &mut Arena, st: &mut MState, e: &SegEnd) -> Option<SegEnd> {
     match e {
         SegEnd::Edge { block, args } => {
             let a = resolve_all(ar, st, args);
-            if any_none(&a) {
+            // BIFCMP-NOT-LIVE-AT-CUT: an edge's words are the next cut's contract; a term
+            // comparison's result (or a word derived from it) is not carried there (fail closed;
+            // CMPMEM-COH keeps only the in-segment branch).
+            if any_none(&a) || any_holds_term_cmp(ar, &a) {
                 None
             } else {
                 Some(SegEnd::Edge { block: *block, args: a })
@@ -4097,6 +4148,11 @@ mod path_check {
 
     /// The value node of a contract expression over the src start values (`NONE`: kinds this
     /// side does not support yet, fail-closed).
+    ///
+    /// Kept in step with `mark_readable` (CUT-PAIR-STALE, Fable 12-18): every form that builds on
+    /// a value `Val(u)` here (today `Val` and `Const`) must mark `u` readable there, so that `u`
+    /// enters `paired_results`' seed (`start_named`); a new form (`UnboxI64`, `TupleField`, ...)
+    /// that names `u` without marking it would let a paired result share the start's node again.
     fn val_expr(ar: &mut Arena, f: &SsaFunction, e: &ValExpr) -> u32 {
         match e {
             ValExpr::Val(u) => ar.val(*u),
@@ -4146,6 +4202,9 @@ mod path_check {
         }
     }
 
+    /// The values the start contract names (every `Val(u)` / `Const(u)` meaning): readable by
+    /// `src_val`, and the seed of `paired_results` (CUT-PAIR-STALE). Must cover every form
+    /// `val_expr` builds on a value (see there).
     fn mark_readable(f: &SsaFunction, k: &ContractExt, readable: &mut Vec<bool>) {
         let mut i = 0;
         while i < k.mach_locs.len() {
@@ -4801,7 +4860,7 @@ mod path_check {
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
-        match paired_results(ar, f, pc, px) {
+        match paired_results(ar, f, pc, px, &ps.readable) {
             Some(r) => ps.bar_res = r,
             None => return CC_SYNC,
         }
@@ -5005,9 +5064,14 @@ mod path_check {
     /// result, an unpaired barrier) keep fresh results. Relies on each `dst` being defined once
     /// on the path (SSA, a cut path never re-enters a block): a `dst` named twice is refused
     /// (`None`, fail closed).
-    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt) -> Option<Vec<(u32, Vec<u32>)>> {
+    ///
+    /// CUT-PAIR-STALE: `seen` starts with the values the start contract names (`readable`). A
+    /// `dst` the start contract already binds is last round's value of a loop around the cut;
+    /// `Val(dst)` would be the same node for both and an unstored new result would pass as the
+    /// old one. Such a pairing is refused (fail closed).
+    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt, readable: &[bool]) -> Option<Vec<(u32, Vec<u32>)>> {
         let mut out: Vec<(u32, Vec<u32>)> = Vec::new();
-        let mut seen: Vec<u32> = Vec::new();
+        let mut seen: Vec<u32> = start_named(readable);
         let mut ok = true;
         let mut i = 0;
         while i < px.pairs.len() && ok {
@@ -5024,6 +5088,19 @@ mod path_check {
         } else {
             None
         }
+    }
+
+    /// The value ids the start contract names (`readable` set by `mark_readable`).
+    fn start_named(readable: &[bool]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut u = 0;
+        while u < readable.len() {
+            if readable[u] {
+                out.push(u as u32);
+            }
+            u += 1;
+        }
+        out
     }
 
     /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
@@ -5356,7 +5433,14 @@ mod path_check {
                 None => NONE,
             },
         };
-        if got != want {
+        end_word_code(ar, got, want)
+    }
+
+    /// A cut's contract location holding `got` where its meaning is `want`: equal, and (BIFCMP-
+    /// NOT-LIVE-AT-CUT) not a term comparison result or a word derived from one: a comparison is
+    /// decided in the segment that makes it, never carried into a cut's contract (fail closed).
+    fn end_word_code(ar: &Arena, got: u32, want: u32) -> u8 {
+        if got != want || holds_term_cmp(ar, got) {
             CC_END
         } else {
             VALID
@@ -5558,7 +5642,7 @@ mod path_check {
             return None;
         }
         let floor = gc_floor(&ps.gc_epochs, ep);
-        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -7987,6 +8071,104 @@ mod path_check {
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
+        }
+
+        /// BIFCMP-NOT-LIVE-AT-CUT: a word at the next cut's contract (`end_word_code`, and an
+        /// edge word at the segment end) that is a term comparison's result, or derived from one,
+        /// is refused; a plain register word passes.
+        #[test]
+        fn term_cmp_result_is_not_carried_to_a_cut() {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            let r1 = ar.intern(in_reg(1));
+            let r2 = ar.intern(in_reg(2));
+            let cmp = ar.intern(term_cmp_seg(0, r1, r2));
+            let one = ar.imm(1);
+            let derived = ar.intern(Node::Sub(cmp, one));
+            let edge = |a: u32| SegEnd::Edge { block: 1, args: alloc::vec![a] };
+            assert!(resolve_end(&mut ar, &mut st, &edge(cmp)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(derived)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(r1)).is_some());
+            // At the cut's contract (`end_loc`, every location of the next cut): a word equal to
+            // its meaning but reaching a comparison is refused; a plain equal word passes.
+            assert_eq!(end_word_code(&ar, cmp, cmp), CC_END);
+            assert_eq!(end_word_code(&ar, derived, derived), CC_END);
+            assert_eq!(end_word_code(&ar, r1, r1), VALID);
+            assert_eq!(end_word_code(&ar, r1, r2), CC_END);
+            // The resolved form (`TermCmp(exact, a, b, e, n)`) is refused too.
+            let resolved = ar.intern(Node::Opaque(OPQ_TERM_CMP, r1, r2));
+            assert!(holds_term_cmp(&ar, resolved));
+            assert!(!holds_term_cmp(&ar, r2));
+            // Not an edge: a return of the comparison is not this rule's.
+            assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
+        }
+
+        /// CUT-PAIR-STALE (lead 12-18 07:24, from Fable's read of #1792): a loop whose cut at
+        /// block 1 lies after the call `y = abs(x)` in block 2 and names `y` in `rbx`. Around the
+        /// loop the call runs again; its paired result is `Val(y)`, the same node as the start
+        /// contract's `rbx = Val(y)` (last round's `y`). A target that never stores the new result
+        /// into `rbx` must be refused: `rbx` still holds last round's word.
+        ///
+        /// `b0(x0): jump b2(x0)`; `b2(x): y = erlang:abs(x); jump b1`; `b1: jump b2(y)`.
+        #[test]
+        fn cut_pair_stale_result_is_refused() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(1)] } };
+            let b2 = SsaBlock {
+                id: BlockId(2),
+                params: alloc::vec![ValId(2)],
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(2)], exc: None }],
+                term: SsaTerm::Jump { target: BlockId(1), args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
+            let term = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            // `abs(arg_reg)` -> r0, then (when `store`) `rbx := r0`, then the edge to cut 1.
+            // `roots`: the barrier's GC roots (`rbx` when the loop keeps last round's `y` live
+            // across the call, as a frame-live callee-saved register is).
+            let seg = |ar: &mut Arena, arg_reg: u32, store: bool, roots: Vec<Loc>| {
+                let a = ar.intern(in_reg(arg_reg));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let bar = st(
+                    StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
+                    1,
+                );
+                let ws = if store { alloc::vec![Write { loc: Loc::Reg(3), val: r0 }] } else { Vec::new() };
+                Segment {
+                    steps: alloc::vec![bar, st(StepKind::Float, ws, 2), st(StepKind::End, Vec::new(), NONE)],
+                    ends: alloc::vec![(2, SegEnd::Edge { block: 1, args: Vec::new() })],
+                }
+            };
+            let run = |store_in_loop: bool, roots: Vec<Loc>| {
+                let mut ar = Arena::new();
+                let entry = seg(&mut ar, 0, true, Vec::new());
+                let body = seg(&mut ar, 3, store_in_loop, roots);
+                // The call is src step 1 on both paths (block 0 / 1's jump is step 0).
+                let mut p0 = px(Vec::new());
+                p0.pairs = alloc::vec![(0, 1)];
+                let mut p1 = px(Vec::new());
+                p1.pairs = alloc::vec![(0, 1)];
+                let into = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let round = PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (1, 1)], paths: alloc::vec![into, round], inv: alloc::vec![inv(), inv()], pure: Vec::new() },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0))]), contract(alloc::vec![(MachLoc::Reg(3), term(1))])],
+                    paths: alloc::vec![p0, p1],
+                    cut_rank: alloc::vec![0, 0],
+                };
+                check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &bif_abi())
+            };
+            // The target stores each round's result into `rbx`: the honest loop.
+            // Minimal fix (fail closed): a pairing whose `dst` the start contract names is
+            // refused, the honest loop too (CC_SYNC).
+            assert_eq!(run(true, Vec::new()), CC_SYNC);
+            assert_eq!(run(true, alloc::vec![Loc::Reg(3)]), CC_SYNC);
+            // The target keeps last round's `y` in `rbx` (a root across the call, so the stale
+            // word survives as `Val(y)`, or not a root): refused.
+            assert_eq!(run(false, Vec::new()), CC_SYNC);
+            assert_eq!(run(false, alloc::vec![Loc::Reg(3)]), CC_SYNC);
         }
 
         #[test]

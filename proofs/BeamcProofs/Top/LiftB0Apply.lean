@@ -10,7 +10,7 @@ export, the per-module build of `erl_signal_handler`'s cross-module calls) is lo
 the lifter materializes `m` and `f` (`const_atom_g`, two `ConstAtom` rows, linked as `move`s of the
 atoms) and calls through `CallApply` (non-tail `call_ext`, 7) or closes the row with `TailCallApply`
 (`call_ext_only` 78 / `call_ext_last` 8). This file proves, independent of where the external call
-goes (the named row `APPLY-CALLEE-AGREE`, `LiftMixed.ApplyCalleeAgree`):
+goes (the named row `APPLY-CALLEE-AGREE`, `LiftMixed.ApplyCallee`):
 
 * `apply_call_run`: the dispatch inversion of a non-tail `call_ext` to an `apply`;
 * `ApplyCallRun.effects`: the three appended rows, X cleared but x0 := d, Y and handlers kept.
@@ -326,7 +326,8 @@ theorem ApplyCallCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
       ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values ∧
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values ∧
       modOp.read ready.frame.regs = some (.atom cursor.m.val) ∧
-      funOp.read ready.frame.regs = some (.atom cursor.f.val) := by
+      funOp.read ready.frame.regs = some (.atom cursor.f.val) ∧
+      ready.currentModule = t.currentModule := by
   have retained := site.lifted.emitsIn_retained site.emission
   have rowsFit : site.state.blocks.val.length < 2 ^ 32 := by
     have bound : ssa.verify.NONE.val < 2 ^ 32 := by scalar_tac
@@ -429,7 +430,7 @@ theorem ApplyCallCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
     simp only [CoreToFullSsa.operand, FullSsa.Operand.read, u2regs id (argsBelow id idMem)]
   refine ⟨u2, CoreToFullSsa.operand entry run.mv, CoreToFullSsa.operand entry run.fv,
     run.args.val.map (CoreToFullSsa.operand entry), CoreToFullSsa.slot entry run.dst, values,
-    p1.append p2, ?_, sourceRead, by rw [readsReady, reads, sourceRead], ?_, ?_⟩
+    p1.append p2, ?_, sourceRead, by rw [readsReady, reads, sourceRead], ?_, ?_, rfl⟩
   · simpa [u2, u1, State.advance, State.atPc, State.withRegs] using f2
   · have h1 : ¬ fvSlot = CoreToFullSsa.slot entry run.mv := fun h => mvfv h.symm
     have h2 : mvSlot = CoreToFullSsa.slot entry run.mv := rfl
@@ -440,22 +441,27 @@ theorem ApplyCallCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
       RegFile.write, h3]
 
 /-- **A placed non-tail `apply` call is a local step site** (`LocalStepSite.applyCall`), given the
-paired states at the placement and the named link row `APPLY-CALLEE-AGREE` (where the call goes)
-at the target's `apply` state. -/
+paired states at the placement, where the call goes (`APPLY-CALLEE-AGREE`, `ApplyCallee`) and the
+saved frames of the kept call (`continuation`) at the target's `apply` state. -/
 theorem apply_call_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} {site : FramePlacement core s.frame t.frame}
     (cursor : ApplyCallCursor source program site)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s')
     (agreement : StatesAgree core program s t)
+    (continuation : ∀ ready dst modOp funOp operands, LiftBranchTrace.Prefix runtime program t ready [] →
+      program.fetch ready.frame.point =
+        some (.reference (.control (.callApply modOp funOp operands (.keep dst)))) →
+      ApplyContinuation core program s ready (.keep 0) (.keep dst))
     (callee : ∀ ready values, LiftBranchTrace.Prefix runtime program t ready [] →
+      ready.currentModule = t.currentModule →
       ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values →
-      ApplyCalleeAgree core runtime source program s ready cursor.m.val cursor.f.val values) :
+      ApplyCallee runtime core source program s ready cursor.m.val cursor.f.val values) :
     LocalStepSite runtime source program s t site := by
-  obtain ⟨ready, modOp, funOp, operands, dst, values, pre, targetAt, sourceRead, targetRead, mRead, fRead⟩ :=
-    cursor.placed ran
+  obtain ⟨ready, modOp, funOp, operands, dst, values, pre, targetAt, sourceRead, targetRead, mRead, fRead,
+    module⟩ := cursor.placed ran
   exact .applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agreement
-    (callee ready values pre sourceRead)
+    (continuation ready dst modOp funOp operands pre targetAt) (callee ready values pre module sourceRead)
 
 /-! ## The tail form (`call_ext_last` 8, `call_ext_only` 78) -/
 
@@ -584,7 +590,8 @@ theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
       ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values ∧
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values ∧
       modOp.read ready.frame.regs = some (.atom cursor.m.val) ∧
-      funOp.read ready.frame.regs = some (.atom cursor.f.val) := by
+      funOp.read ready.frame.regs = some (.atom cursor.f.val) ∧
+      ready.currentModule = t.currentModule := by
   have retained := site.lifted.emitsIn_retained site.emission
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := cursor.fits
@@ -717,7 +724,7 @@ theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
     simp only [CoreToFullSsa.operand, FullSsa.Operand.read, u2regs id (argsBelow id idMem)]
   refine ⟨u2, CoreToFullSsa.operand entry mv, CoreToFullSsa.operand entry fv,
     ids.val.map (CoreToFullSsa.operand entry), values, p1.append p2, ?_, sourceRead,
-    by rw [readsReady, reads, sourceRead], ?_, ?_⟩
+    by rw [readsReady, reads, sourceRead], ?_, ?_, rfl⟩
   · have point : u2.frame.point =
         ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base site.dense.val +
           site.row.instrs.val.length⟩ := by
@@ -740,12 +747,13 @@ theorem apply_tail_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (ran : LiftGuard.sourceStep runtime source s = .next trace s')
     (agreement : StatesAgree core program s t)
     (callee : ∀ ready values, LiftBranchTrace.Prefix runtime program t ready [] →
+      ready.currentModule = t.currentModule →
       ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values →
-      ApplyCalleeAgree core runtime source program s ready cursor.m.val cursor.f.val values) :
+      ApplyCallee runtime core source program s ready cursor.m.val cursor.f.val values) :
     LocalStepSite runtime source program s t site := by
-  obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead⟩ :=
+  obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead, module⟩ :=
     cursor.placed ran
-  exact .applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agreement
-    (callee ready values pre sourceRead)
+  exact .applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agreement .tail
+    (callee ready values pre module sourceRead)
 
 end BeamcProofs.Top.LiftB0Apply

@@ -6,9 +6,11 @@
 //! `CERTIFIED_BUILD` runs them) and attributes each to the module or function it fails in:
 //!   module level:   `check_fragment` (per module), the `-on_load` refusal, and `check_narrow`'s
 //!                   module checks (`ssa::narrow_report`: code length, `erlang` /
-//!                   override exports, repeated atoms, `tables_narrow`, code outside functions);
+//!                   override exports, repeated atoms, `tables_narrow`, code outside functions,
+//!                   the literal table's records and shapes);
 //!   function level: `check_narrow`'s function checks (narrow instructions, fallthrough,
-//!                   `range_ok`, refused calls / constants of the lifted function), the certified
+//!                   `range_ok`, registers, select keys / `is_tagged_tuple` arities / try labels,
+//!                   refused calls / constants of the lifted function), the certified
 //!                   `lower_rt` and its re-check, the certified selection gate
 //!                   (`linear_check_certified`: `linear_check` + `check_func_cert`), and the
 //!                   runtime symbols the function's own `.text` relocates against that are neither
@@ -30,8 +32,8 @@ use beamc_bench::headline::{selected_program, Verdict};
 use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, take_reflection_chunks, BeamArg, BeamProgram};
 use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::ssa::{
-    narrow_report, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS, NARROW_MOD_CODE,
-    NARROW_MOD_CODE_LEN, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
+    narrow_report, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_LITERAL, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS,
+    NARROW_MOD_CODE, NARROW_MOD_CODE_LEN, NARROW_MOD_LITERALS, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
 };
 use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -76,22 +78,24 @@ fn names_of(b: u8, names: &[(u8, &'static str)]) -> String {
     }
 }
 
-const MOD_NAMES: [(u8, &str); 6] = [
+const MOD_NAMES: [(u8, &str); 7] = [
     (NARROW_MOD_CODE_LEN, "narrow:code_too_long"),
     (NARROW_MOD_CODE, "narrow:code_outside_functions"),
-    (NARROW_MOD_NAME, "narrow:erlang_module_or_override_export"),
+    (NARROW_MOD_NAME, "narrow:override_export"),
     (NARROW_MOD_ATOMS, "narrow:repeated_atom"),
     (NARROW_MOD_TABLES, "narrow:tables"),
     (NARROW_MOD_SCAN, "narrow:function_scan"),
+    (NARROW_MOD_LITERALS, "narrow:literal_table"),
 ];
 /// Bit of the lifted function's refused call / constant (`NarrowReport::lifted`), above the
 /// `NARROW_FN_*` bits.
 const FN_REFUSED: u8 = 128;
-const FN_NAMES: [(u8, &str); 5] = [
+const FN_NAMES: [(u8, &str); 6] = [
     (NARROW_FN_INSTR, "narrow:instr"),
     (NARROW_FN_FALLTHROUGH, "narrow:fallthrough"),
     (NARROW_FN_RANGE, "narrow:range"),
     (NARROW_FN_REGS, "narrow:registers"),
+    (NARROW_FN_LITERAL, "narrow:literal_keys_or_try_labels"),
     (FN_REFUSED, "narrow:refused_call_or_constant"),
 ];
 

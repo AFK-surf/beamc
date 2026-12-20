@@ -46,9 +46,10 @@ structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxFie
 /-- A non-collecting OSBODY row of the concrete table: the row's semantics with world `w₁`, and
 the quiet facts with the world equal to `w₁`. -/
 theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
     (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
+    (hsem : sem.ownsMailbox = false)
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime signals (osBodyRow false false writes liveX sem) s tr s') :
     QuietRow arch abi prog writes s s' ∧
@@ -56,12 +57,12 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
         s'.proc.mailbox = s.proc.mailbox := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
-  obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
+  obtain ⟨msgs, exit, sig, args, len, pend, -⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
       List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
+    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take hsem, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
     ?_, ?_, csrs, repr.1, ⟨_, rfl⟩, ?_, sep, off, bins, align⟩, w₁, holds, hw, mail⟩
@@ -114,7 +115,7 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
 
 /-- A collecting OSBODY row of the concrete table. -/
 theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
     (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
     {s s' : MachEv.State W} {tr : Trace}
@@ -123,7 +124,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
-  obtain ⟨msgs, exit, sig, args, -, pend⟩ := signal
+  obtain ⟨msgs, exit, sig, args, -, pend, -⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
     ?_, ?_, relocated, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off, bins, align⟩, w₁, holds, hw⟩
@@ -184,13 +185,13 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     GrowRow arch abi prog s s' ∧ tr = [] := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
-  obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
+  obtain ⟨msgs, exit, sig, args, len, pend, -⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := sig
   obtain ⟨htr, hw₁, limit⟩ := holds
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
       List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
+    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take rfl, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
     ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, bins, align, limit⟩, htr⟩

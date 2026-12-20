@@ -696,7 +696,9 @@ theorem folded_exports_builtin {core : BeamcCore.Opt.ssa.SsaProgram} (real : Rea
       · have e := Option.some.inj prepared
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, -⟩ := e
-        exact LiftGuard.projectSource_exports_builtin sourceRun builtin
+        split
+        · simp [builtin]
+        · exact LiftGuard.projectSource_exports_builtin sourceRun builtin
       · cases prepared
   · cases projects
 
@@ -768,16 +770,14 @@ theorem importResolvesF0 : ImportResolvesF0 := by
     rw [arityEq] at selected
     obtain ⟨spc, tpc, resolves⟩ := importResolvesExport_real uniqueIds setting narrow.exportsNotBuiltin selected
     refine .inr (.inl ⟨fid, spc, tpc, imported, resolves, ?_⟩)
-    -- not `erlang:apply/2,3`: an export of the program, whose module is not named `erlang`
+    -- not `erlang:apply/2,3`: a function export of the source, whose tables resolve that name
+    -- BIF first (`BootEntryNarrow.source_export_not_apply`)
     obtain ⟨_, _, sourceExport, _⟩ := resolves
     rw [setting.fold] at sourceExport
     change real.raw.tables.exports _ _ _ = .function spc at sourceExport
-    obtain ⟨k, _, mc, _, mcAt, mcAtom, _⟩ := BootEntryNarrow.source_export_origin real.projects sourceExport
     apply Runtime.isApply_false_of_names (setting.atoms.names.trans real.linkNames)
-    rintro ⟨erl, -, -⟩
-    apply narrow.noErlang k mc mcAt
-    rw [BeamcProofs.Ssa.deref_val, mcAtom]
-    exact erl
+    rw [← real.linkNames]
+    exact BootEntryNarrow.source_export_not_apply real.projects sourceExport
   · -- `apply`: the lifter's atoms are the linked names of the entry
     have read := import_read imported
     rw [castEq] at read
@@ -842,7 +842,7 @@ theorem importResolvesF0 : ImportResolvesF0 := by
     refine ⟨moduleText, functionText, moduleName, functionName, ?_, ?_, modView, funView, ?_⟩
     · rw [names, e1]; exact modName
     · rw [names, e2]; exact funName
-    · rw [arity]; exact isBif
+    · rw [arity]; exact LiftExportShadowed.export_shadowed_of_resolves isBif
   -- not `erlang:apply/2,3`: the narrow build refuses that `TailCallBif`
   have idsWidth : ids.val.length = n.val := by
     rw [(LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args readArgs)).1,

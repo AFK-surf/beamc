@@ -52,7 +52,8 @@ def F0ApplyFree (runtime : Runtime W) (prog : Prog) : Prop :=
 
 /-- **No export of the source program is `erlang:apply/2,3` to the runtime**: a direct tail call
 to a program export enters it (the runtime unwraps `erlang:apply/2,3` before the export table).
-In the certified build no module is named `erlang` (`NO-ERLANG-MODULE`). -/
+In the certified build a program's `erlang:apply/2,3` export is shadowed (#1649:
+`source_export_not_apply`, `core_exports_not_shadowed`). -/
 def ExportsApplyFree (runtime : Runtime W) (code : Program) : Prop :=
   ∀ m f n pc, code.exports m f n = .function pc → runtime.isApply m f n = false
 

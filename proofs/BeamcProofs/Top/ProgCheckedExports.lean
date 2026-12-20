@@ -83,10 +83,12 @@ theorem shadowed_getModuleInfo {names : Slice String} {r : Row}
   rcases hn with h | h
   · have e : r.2.2.1 = 1#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+      (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
   · have e : r.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h]; rfl)
     rw [e]
-    exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)
+    exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+      (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
 
 /-- `getD` of a non-empty name gives the entry. -/
 private theorem getElem?_of_getD {xs : List String} {n : Nat} {s : String}
@@ -119,10 +121,11 @@ private theorem builtin_of_resolves {funIndex : Option BeamcProofs.Opt.Extracted
       refine ⟨_, _, _, _, ?_, ?_, deref_erlang, hs, ?_⟩
       · rw [h1]; exact nm
       · rw [h2]; exact nf
-      · rw [e]; exact hres)
+      · rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres)
   rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
   apply linkExternal_builtin
-  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩, hres⟩ ?_
+  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩,
+    BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves hres⟩ ?_
   rintro ⟨-, ha, -⟩
   rw [nf] at ha
   exact notApply (Option.some.inj ha)
@@ -210,9 +213,11 @@ theorem exportsApplyFree_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extra
         · rw [h2]; exact nf
         · rcases arity with two | three
           · have e : q.2.2.1 = 2#u32 := UScalar.eq_of_val_eq (by rw [h3, two]; rfl)
-            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+              (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
           · have e : q.2.2.1 = 3#u32 := UScalar.eq_of_val_eq (by rw [h3, three]; rfl)
-            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))
+            rw [e]; exact BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_of_resolves
+              (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel)))
     rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone] at exported
     unfold linkExternal at exported
     split at exported <;> cases exported

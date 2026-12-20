@@ -169,10 +169,13 @@ theorem resolveEnd_edge {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     peel_bind h as bb
     split at h
     · ok_inj h <;> simp_all
-    · ok_inj h
-      simp only [Option.some.injEq, opt_verify.seg.SegEnd.Edge.injEq] at h
-      obtain ⟨⟨rfl, -⟩, -⟩ := h
-      exact ⟨args, rfl⟩
+    · peel_bind h as bb1
+      split at h
+      · ok_inj h <;> simp_all
+      · ok_inj h
+        simp only [Option.some.injEq, opt_verify.seg.SegEnd.Edge.injEq] at h
+        obtain ⟨⟨rfl, -⟩, -⟩ := h
+        exact ⟨args, rfl⟩
   all_goals
     refine (avoid_elim (bad := fun y : Option opt_verify.seg.SegEnd × BeamcCore.Opt.ssa_sym.sym.Arena ×
         certcheck_mach.MState => isEdge y.1 = true) ?_ h rfl).elim

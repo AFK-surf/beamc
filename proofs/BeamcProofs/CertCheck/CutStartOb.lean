@@ -131,8 +131,10 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
 /-- **`paired_results` only grows the arena.** -/
 theorem paired_results_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt} {o}
-    (h : certcheck_mach.path_check.paired_results ar f pc px = ok (o, ar')) : Grows ar ar' := by
+    {rd : Slice Bool}
+    (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (o, ar')) : Grows ar ar' := by
   unfold certcheck_mach.path_check.paired_results at h
+  peel_bind h as seen0
   peel_bind h as ⟨ar1, out, ok1⟩ with hl
   have g : Grows ar ar1 := by
     unfold certcheck_mach.path_check.paired_results_loop at hl

@@ -11,7 +11,8 @@ open Spec FullMachine FullSsa Extracted Gvn
 
 /-- No linked callee of the program is `erlang:apply/2,3` to the runtime (which unwraps that
 name before the export table): a cross-module import of a program function is entered directly.
-In the certified build no module is named `erlang` (`NO-ERLANG-MODULE`). -/
+In the certified build a program's `erlang:apply/2,3` export is shadowed (#1649:
+`source_export_not_apply`, `core_exports_not_shadowed`). -/
 def CalleesNotApply (runtime : Runtime World) (core : ssa.SsaProgram) : Prop :=
   ∀ m n k id, (CoreToFullSsa.programLink (funIndex := none) core).exportId m n k = some id → runtime.isApply m n k = false
 

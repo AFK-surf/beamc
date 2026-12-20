@@ -353,7 +353,7 @@ theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World
       ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
         piece.site.fn.val_types.val[id.val]? = some ty)
     (sourceAt : ∀ flags sizeFlag : U32, FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       source.fetch s.frame.point = some (.reference (.exec (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
         ((flags ||| sizeFlag).val.testBit 2)) [.reg 2048, src] [d] none)) ∧
       Prim.eval runtime s.currentModule s.process (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))

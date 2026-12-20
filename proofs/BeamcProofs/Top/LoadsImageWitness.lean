@@ -142,8 +142,8 @@ def bootProc {World : Type} (ws : List (BitVec 64)) (world : World) : Proc World
   off := fun _ => none
   bins := fun _ => none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   pendingExit := none

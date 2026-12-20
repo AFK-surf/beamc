@@ -445,16 +445,28 @@ pub fn compile_program(
     compile_program_with(&SliceModules(raw_modules), target, program_witness, 0, &mut ends)
 }
 
+/// What the certified build returns: the image `compile_program_with` returned, and the literal
+/// snapshot of that image (`objlits::snapshot`, `LIT-SYMS-POST-GLUE`), taken here before any
+/// caller can change the image. The driver adds startup glue and prunes symbols after this and
+/// hands `literals` on unchanged to the check of the written object bytes
+/// (`objlits::verify_object_literals`). `LitSnapshot` has private fields and `snapshot` is
+/// crate-private, so this is the only snapshot a caller can hold.
+pub struct CertifiedProgram {
+    pub program: encode::CompiledProgram,
+    pub literals: encode::verify::objlits::LitSnapshot,
+}
+
 /// The certified build (the mode the top theorems are stated at, `certifiedMode` in
 /// `proofs/BeamcProofs/Top/Pipeline.lean`): `compile_program_with` with the production ends in
 /// mode `CERTIFIED_BUILD`: the one public entry of the certified build, which the driver's
 /// certified path (`--certified`) calls. The orchestration and its
-/// ends are crate-private, so no caller can substitute other ends.
+/// ends are crate-private, so no caller can substitute other ends. With the image it returns the
+/// image's literal snapshot (`CertifiedProgram`); a snapshot that cannot be taken fails the build.
 pub fn compile_program_certified(
     raw_modules: &[&[u8]],
     target: Target,
     program_witness: &witness::ProgramWitness,
-) -> Result<encode::CompiledProgram, CompileError> {
+) -> Result<CertifiedProgram, CompileError> {
     let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
     match compile_program_with(
         &SliceModules(raw_modules),
@@ -463,7 +475,10 @@ pub fn compile_program_certified(
         build_mode::CERTIFIED_BUILD,
         &mut ends,
     ) {
-        Ok(program) => Ok(program),
+        Ok(program) => {
+            let literals = encode::verify::objlits::snapshot(&program)?;
+            Ok(CertifiedProgram { program, literals })
+        }
         // The refusals of `CERTIFIED-NO-ON-LOAD` and of the instruction allowlist name their site.
         Err(error) => Err(certified_site::locate(raw_modules, error)),
     }
@@ -508,7 +523,8 @@ mod certified_build_tests {
     fn certified_runtime_relocs_are_modeled() {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let out = compile_program_certified(&[raw], Target::LinuxX86_64, &witness::ProgramWitness::default())
-            .expect("certified build");
+            .expect("certified build")
+            .program;
         assert!(encode::verify::runtime_relocs_modeled(&out));
         let extra = |symbol: &str| encode::Relocation {
             offset: 0,
@@ -681,6 +697,20 @@ mod certified_build_tests {
         let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
         assert_eq!(hit.len(), 1, "{:?}", r.functions);
         assert!(hit[0] & ssa::NARROW_FN_REGS != 0, "{:?}", r.functions);
+        // A `try_case` that opens no landing (`TRY-CASE-AT-LANDING`, one of
+        // `first_wide_literal_module`'s checks): `NARROW_FN_LITERAL`, on the function holding it.
+        let mut tc = prog.clone();
+        let code = &mut tc.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_MOVE && code[k - 1].opcode != beam::opcodes::OP_LABEL)
+            .expect("a move not after a label");
+        code[k] = beam::BeamInstr { opcode: beam::opcodes::OP_TRY_CASE, args: alloc::vec![beam::BeamArg::YReg(0)] };
+        assert!(ssa::program::check_narrow(&tc, &core_ssa, true).is_err());
+        let r = ssa::narrow_report(&tc, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] & ssa::NARROW_FN_LITERAL != 0, "{:?}", r.functions);
     }
 
     /// The certified build compiles a `test_heap`: `check_narrow` admits it (the lift hop covers
@@ -970,20 +1000,6 @@ mod certified_build_tests {
         let mut m = beam::decode_module(raw).expect("decodes");
         let (attributes, compile) = beam::take_reflection_chunks(&mut m);
         certified_reflection_etf(&attributes, &compile, build_mode::CERTIFIED_BUILD).expect("f0 passes");
-    }
-
-    /// The narrow certified build refuses, fail-closed, a module named `erlang`.
-    #[test]
-    fn certified_build_refuses_an_erlang_module() {
-        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
-        let mut m = beam::decode_module(raw).expect("decodes");
-        let _ = beam::take_reflection_chunks(&mut m);
-        let prog = beam::BeamProgram { modules: alloc::vec![m] };
-        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
-        let mut renamed = prog.clone();
-        renamed.modules[0].atoms[0] = alloc::string::String::from("erlang");
-        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
-        assert!(refused.message.contains("erlang module"), "{refused:?}");
     }
 
     /// The narrow certified build refuses, fail-closed, a module whose atom table names an atom

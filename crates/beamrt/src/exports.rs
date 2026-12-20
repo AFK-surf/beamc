@@ -3116,6 +3116,45 @@ pub static PLAIN_ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[cfg(test)]
 mod resolve_call_tests {
     use super::*;
+
+    /// `beamc_core::abi_names::OVERRIDE_SHADOWED`'s criterion, checked here so that a new entry (or a
+    /// new `Exc::fallback()`) fails: every entry is BIF first to the resolver (`bif_first`), has a
+    /// registered builtin, is not a boot export-first name, and no builtin outside
+    /// `net/prim_inet.rs` builds a fallback error (`run_bif_xregs`'s only path to the export).
+    #[test]
+    fn override_shadowed_never_fall_back() {
+        let a = crate::atom::atom;
+        for &(m, f, arity) in beamc_core::abi_names::OVERRIDE_SHADOWED.iter() {
+            assert!(beamc_core::ssa::bifs::bif_first(m, f, arity), "{m}:{f}/{arity}");
+            assert!(bif::lookup(a(m), a(f), arity as usize).is_some(), "{m}:{f}/{arity}");
+            assert!(!boot_export_first(a(m), a(f), u64::from(arity)), "{m}:{f}/{arity}");
+            assert!(m != "prim_inet", "{m}:{f}/{arity}");
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src.clone()];
+        let mut builders: Vec<String> = Vec::new();
+        // Built at run time so that this file's own needle is not a match.
+        let needle = ["Exc::", "fallback()"].concat();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let builds = text.lines().any(|line| {
+                        let code = line.trim_start();
+                        !code.starts_with("//") && code.contains(needle.as_str())
+                    });
+                    if builds {
+                        builders.push(path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        builders.sort();
+        assert_eq!(builders, vec!["net/prim_inet.rs".to_string()]);
+    }
     use crate::process::Entry;
 
     fn test_proc() -> Process {

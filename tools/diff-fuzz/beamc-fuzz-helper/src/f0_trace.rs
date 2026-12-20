@@ -47,7 +47,7 @@ pub fn f0_trace(path: &str) {
     // `compile_program_with` (no optimizer in the certified build) if that changes.
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     println!("EXTRA {}", join(extra.iter().map(|f| f.0)));
-    let out = beamc_core::compile_program_certified(&[&bytes], target, &witness).expect("compile");
+    let out = beamc_core::compile_program_certified(&[&bytes], target, &witness).expect("compile").program;
     println!("TEXT {}", join(out.text.iter()));
     for f in &out.funcs {
         println!(
