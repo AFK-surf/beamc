@@ -597,7 +597,6 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
     (codeFits : F0CodeFits real)
     (uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none)
-    (projectionExtended : piece.state.hstack.val ≠ [] → ∀ old, program ≠ .reference old)
     (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
     (processes : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     ∀ tr s', LiftGuard.sourceStep runtime folded s = .next tr s' →
@@ -781,7 +780,6 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
     by_cases empty : piece.state.hstack.val = []
     swap
     · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
-      have extended := projectionExtended empty
       have dstAt : piece.commands.val[piece.cursor.val + 3]? = some dst := by simpa using at_ 3
       obtain ⟨_, _, _, _, excRunT, primRunT, writeRunT, _⟩ := LiftLiteral.tail_parts tagAt named dstAt commandRun
       have landsTail : piece.EdgeLandsFrom piece.state handler :=
@@ -799,12 +797,12 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
         have notSnapshot : d ≠ 2048 := by
           have := operand_register_below (dstIs ▸ dstOk)
           omega
-        exact piece.tail_caught_step projected extended unique fits stopAt within empty tagAt named dstAt landsTail
+        exact piece.tail_caught_step projected unique fits stopAt within empty tagAt named dstAt landsTail
           sourceAt contextAt eval processes saved dstIs slotIs dstRange aliasFree notSnapshot
           (by rcases last with h | h
               · exact .inl h
               · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
-      · exact piece.tail_fail_caught projected extended unique fits stopAt within empty tagAt named dstAt sourceActive
+      · exact piece.tail_fail_caught projected unique fits stopAt within empty tagAt named dstAt sourceActive
           landsTail sourceAt contextAt eval processes saved tr s' step
     have dstAt : piece.commands.val[piece.cursor.val + 3]? = some dst := by simpa using at_ 3
     obtain ⟨values, read, outcome⟩ := exec_next_cases runtime folded s sourceAt step
@@ -1218,8 +1216,8 @@ theorem image_exec_not_head {core : ssa.SsaProgram} [ProgOf core] {real : RealLi
 open BeamcProofs.Top.LiftHopGeneric in
 /-- **Nothing is caught at a `bs_match` piece** of a state that keeps `CAUGHT-AT-HEAD`
 (`LiftCaughtAtHead.CaughtInv`): the folded source there is the image of a lowered command, a
-primitive (`LiftCaughtAtHead.uncaught_of_fetch`). Closes the `uncaught` premise of `command_step`
-(row `BSM-EDGE-LANDS` (2)). -/
+primitive (`LiftCaughtAtHead.uncaught_of_fetch`). Discharges the `uncaught` premise of `command_step`
+in `continuing`. -/
 theorem MatchPiecePlacement.uncaught_of_inv (piecesDecode : PlacementPieces)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
@@ -1312,9 +1310,9 @@ only, not `check_narrow` itself, whose opcode allow list refuses 182 today and w
 vacuous. A literal flag list is read through the program's literal link (`literal_flags`,
 `BSM-LITERAL-FLAGS`). The remaining premises are `M1-X-NARROW`, the state invariant
 `CAUGHT-AT-HEAD` (`caughtInv`, which every state of a source run keeps,
-`LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`), and the
-projection being the extended one under a nonempty handler stack (row `BSM-EDGE-LANDS`, F-B #1632
-`reference_no_handler`). -/
+`LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`). A caught
+`get_tail` needs no premise on the projection: its row has a handler edge, and a reference program
+has none (`LiftSsaExt.reference_no_handler`, F-B #1632), so the program is the extended one. -/
 theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
     (immediates : BeamcProofs.Top.LiftHopGeneric.PlacementImmediates)
@@ -1327,7 +1325,6 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     (xNarrow : piece.site.state.lay.nx.val ≤ 1024)
     (registersNarrow : ∀ ins ∈ piece.site.lifted.input.m.code.val, BeamcProofs.Top.NarrowRegisters.RegistersNarrow ins)
     (caughtInv : LiftCaughtAtHead.CaughtInv folded s)
-    (projectionExtended : piece.state.hstack.val ≠ [] → ∀ old, program ≠ .reference old)
     :
     ContinuingSite runtime folded program core s t none := by
   have uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none :=
@@ -1354,6 +1351,6 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
   exact .piece (.matchPiece piece) (piece.command_step piecesDecode setting (uniqueIds core real)
     (placementFits runtime core real program folded _ _ setting piece.site) stopAt within
     (piece.fail_lands setting codeFits enteredAll stopAt within) (piece.last_pc inBlock setting) linked
-    registersAll xNarrow dstPlain literalFlags codeFits uncaught projectionExtended agree.saved agree.process)
+    registersAll xNarrow dstPlain literalFlags codeFits uncaught agree.saved agree.process)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

@@ -19,7 +19,7 @@ every `try` / `catch` names a head (`PushesHeaded`) keeps it at every step (`ste
 initial state has it (`initial_inv`), so every state of a resumable run has it (`segment_inv`).
 
 This is the general statement behind the `uncaught` premises of `BsMatchDispatch`
-(`MatchPiecePlacement.command_step` / `continuing`, row `BSM-EDGE-LANDS` (2)), of
+(`MatchPiecePlacement.command_step` / `continuing`), of
 `LiftB0BifCaught.bif_caught_site` and of `RecordFacts` (`RECORD-UNCAUGHT`).
 -/
 

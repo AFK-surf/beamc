@@ -2,6 +2,7 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftHop.BsMatchSites
 import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Top.LiftTrampolineLanding
+import BeamcProofs.Sim.BeamToSsa.LiftReferenceNoHandler
 
 /-!
 G4-bsmatch, inside a handler: the lifter's `exc_edge` (a trampoline, or for a `catch` a fresh row
@@ -1301,11 +1302,12 @@ theorem MatchPiecePlacement.read_skip_fail_caught {World : Type} {runtime : Runt
   exact failed_caught_raise sourceAt sourceRead sourceEval setup fetched targetRead eval rfl processes
     sourceActive piece.handlers.2.1 kind saved
 
-/-- A `get_tail` row with a handler edge lowers to the caught `bsGetTail` in any projection that is
-not the reference one. -/
+/-- A `get_tail` row with a handler edge lowers to the caught `bsGetTail`. The program is the
+extended projection: a reference program has no handler (`LiftSsaExt.reference_no_handler`). -/
 theorem get_tail_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
-    (extended : ∀ old, program ≠ .reference old)
-    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
+    {external : Exports} (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    {f : ssa.SsaFunction} {base : Nat} (member : f ∈ core.functions.val)
+    (placed : CoreToFullSsa.ModuleFunctionAt core f base) {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
     {edge : ssa.BlockId} {handler : LiftSsaExt.ExceptionTarget} {body : LiftSsaExt.Block}
     (target : LiftSsaExt.exceptionTarget f base edge = some handler)
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts .BsGetTail args (some edge))
@@ -1313,7 +1315,7 @@ theorem get_tail_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program :
     body = .caughtPrimitive (.reference .bsGetTail) (args.val.map (CoreToFullSsa.operand entry))
       (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
   cases program with
-  | reference old => exact absurd rfl (extended old)
+  | reference old => exact (LiftSsaExt.reference_no_handler projected member placed target).elim
   | extended =>
     exact LiftSsaExt.bs_get_tail_caught (link := CoreToFullSsa.programLink (funIndex := funIndex) core) target lowered
 
@@ -1382,7 +1384,6 @@ theorem MatchPiecePlacement.tail_caught_step {World : Type} {runtime : Runtime W
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
-    (extended : ∀ old, program ≠ .reference old)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -1430,7 +1431,8 @@ theorem MatchPiecePlacement.tail_caught_step {World : Type} {runtime : Runtime W
     fetched⟩ := piece.tail_edge_row projected unique fits excRun primRun writeRun blocksFit valuesFit (fun reached => (landsOf reached).1)
       later
   obtain ⟨target, targetAt, _⟩ := (landsOf rawReached).2 dense rank
-  obtain rfl := get_tail_caught_lowered extended targetAt translated
+  obtain rfl := get_tail_caught_lowered projected piece.site.lifted.installed
+    (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) targetAt translated
   have oneVal : (LiftLiteral.oneValue piece.context).val = [piece.context] := by
     simp [LiftLiteral.oneValue, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
     rfl
@@ -1459,7 +1461,6 @@ theorem MatchPiecePlacement.tail_fail_caught {World : Type} {runtime : Runtime W
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
-    (extended : ∀ old, program ≠ .reference old)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -1502,7 +1503,8 @@ theorem MatchPiecePlacement.tail_fail_caught {World : Type} {runtime : Runtime W
   obtain ⟨_, dsts, dense, body, rawReached, _, _, _, _, _, _, dstsVal, rank, translated, fetched⟩ :=
     piece.tail_edge_row projected unique fits excRun primRun writeRun blocksFit valuesFit (fun reached => (landsOf reached).1) later
   obtain ⟨target, targetAt, kind⟩ := (landsOf rawReached).2 dense rank
-  obtain rfl := get_tail_caught_lowered extended targetAt translated
+  obtain rfl := get_tail_caught_lowered projected piece.site.lifted.installed
+    (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) targetAt translated
   have oneVal : (LiftLiteral.oneValue piece.context).val = [piece.context] := by
     simp [LiftLiteral.oneValue, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
     rfl
