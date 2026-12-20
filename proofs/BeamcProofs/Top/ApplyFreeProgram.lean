@@ -161,14 +161,15 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
   | IntDiv dst l r fail | IntRem dst l r fail =>
     simp only [instr, divide] at h
     split at h
-    all_goals first
-      | (cases hc : continuation f base (some fail) with
-         | none => simp [hc] at h
-         | some exit =>
-           simp only [hc, Option.bind_some, Option.bind, Option.some.injEq] at h
-           subst h
-           exact op_block _ _ _ (two_ops _ _ _) (by first | exact trivial | (split_ifs <;> exact trivial)))
-      | (simp at h; done)
+    rotate_left 2
+    · simp at h
+    all_goals
+      cases hc : continuation f base (some fail) with
+      | none => simp [hc] at h
+      | some exit =>
+        simp only [hc, Option.bind_some, Option.bind, Option.some.injEq] at h
+        subst h
+        exact op_block _ _ _ (two_ops _ _ _) (by first | exact trivial | (split_ifs <;> exact trivial))
   | CmpEq dst l r | CmpLt dst l r =>
     simp only [instr] at h
     split_ifs at h
