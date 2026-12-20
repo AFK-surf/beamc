@@ -772,13 +772,14 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
       | (refine ⟨?_, hmb⟩
          intro v hv; simp only [List.mem_singleton] at hv; subst hv
          exact .cons (ha _ (by simp)) (ha _ (by simp)))
-  | .bsSkipInteger u, args, _, ha, hmb, htr => by
-    unfold ExtPrim.eval at htr ⊢
-    split
-    all_goals first
-      | trivial
-      | exact ⟨⟨.atom _, .nil⟩, hmb⟩
-      | exact prim_ok hbif hsend caller (op := .bsSkip _) trivial ha hmb htr
+  | .bsSkipInteger u, [c, .int size], _, ha, hmb, htr =>
+    prim_ok hbif hsend caller (op := .bsSkip u) trivial ha hmb htr
+  | .bsSkipInteger u, [c, x], _, ha, hmb, htr => by
+    cases x
+    case int => exact prim_ok hbif hsend caller (op := .bsSkip u) trivial ha hmb htr
+    all_goals exact ⟨⟨.atom _, .nil⟩, hmb⟩
+  | .bsSkipInteger u, [], _, _, _, _ | .bsSkipInteger u, [_], _, _, _, _
+  | .bsSkipInteger u, _ :: _ :: _ :: _, _, _, _, _ => trivial
   | .bsTestTail w, args, _, ha, hmb, htr => by
     simp only [ExtPrim.eval] at htr ⊢
     exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
