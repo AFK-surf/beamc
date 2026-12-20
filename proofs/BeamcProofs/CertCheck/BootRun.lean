@@ -158,8 +158,8 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Op
     EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits ∧ TermsP f ps ar st ∧
       st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
   obtain ⟨hkc, hic, st0, st1, st2, arH, ar1, ar2, vub, homes, v11, v14, l0, bf, hnew, -, hhome,
-    hl0, hhr, hcl, rfl, hlits, -, -, -, -, hsf⟩ := h
-  have g0 := csr_home_nodes_grows hhome
+    ⟨alive0, arA, hal0, hl0⟩, hhr, hcl, rfl, hlits, -, -, -, -, hsf⟩ := h
+  have g0 := (csr_home_nodes_grows hhome).trans (start_alive_entry_grows (hk hkc) hal0)
   unfold certcheck_mach.MState.new at hnew
   have e0 := Result.ok_injective hnew
   subst e0
