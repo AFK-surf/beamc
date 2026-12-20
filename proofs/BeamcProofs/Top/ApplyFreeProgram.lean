@@ -53,34 +53,6 @@ theorem edge_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
 def LinkApplyFree (names : Nat → String) (link : Link) : Prop :=
   ∀ i v, link.literal i = some v → v.ApplyFree names
 
-theorem term_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {localEntry : ssa.FuncId → Option Nat} {t : ssa.SsaTerm} {link : Link} {out : Term}
-    (h : term f base entry localEntry t link = some out) : Term.ApplyFree names out := by
-  cases t with
-  | Return values => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact operands_applyFree _ _
-  | Jump dst args =>
-    simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-    obtain ⟨e, he, h⟩ := h
-    subst h
-    exact ⟨(by exact .bool _), edge_applyFree he, edge_applyFree he⟩
-  | Branch cond yes ys no ns =>
-    simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-    obtain ⟨y, hy, n, hn, h⟩ := h
-    subst h
-    exact ⟨trivial, edge_applyFree hy, edge_applyFree hn⟩
-  | TailCallDirect callee args =>
-    simp only [term] at h
-    split at h
-    · exact directCall_applyFree h
-    · obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-      subst h
-      exact operands_applyFree _ _
-  | TailCallBif => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact operands_applyFree _ _
-  | TailCallFun => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact ⟨trivial, operands_applyFree _ _⟩
-  | TailCallApply => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact ⟨trivial, trivial, operands_applyFree _ _⟩
-  | Unreachable => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact trivial
-  | _ => simp [term] at h
-
 theorem op_block (entry : List ssa.ValId) {op : Prim} (dst : ssa.ValId) {args : List Operand}
     (fail : Option Nat) (ha : Operands.ApplyFree names args) (hop : op.ApplyFreeOp names) :
     Block.ApplyFree names (operation entry op dst args fail) := ⟨ha, hop⟩
@@ -129,6 +101,34 @@ theorem directCall_applyFree {caller : Nat} {entry : List ssa.ValId} {link : Lin
     | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
        obtain ⟨_, -, h⟩ := h
        cases h; exact operands_applyFree _ _)
+
+theorem term_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {t : ssa.SsaTerm} {link : Link} {out : Term}
+    (h : term f base entry localEntry t link = some out) : Term.ApplyFree names out := by
+  cases t with
+  | Return values => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact operands_applyFree _ _
+  | Jump dst args =>
+    simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨e, he, h⟩ := h
+    subst h
+    exact ⟨(by exact .bool _), edge_applyFree he, edge_applyFree he⟩
+  | Branch cond yes ys no ns =>
+    simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨y, hy, n, hn, h⟩ := h
+    subst h
+    exact ⟨trivial, edge_applyFree hy, edge_applyFree hn⟩
+  | TailCallDirect callee args =>
+    simp only [term] at h
+    split at h
+    · exact directCall_applyFree h
+    · obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+      subst h
+      exact operands_applyFree _ _
+  | TailCallBif => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact operands_applyFree _ _
+  | TailCallFun => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact ⟨trivial, operands_applyFree _ _⟩
+  | TailCallApply => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact ⟨trivial, trivial, operands_applyFree _ _⟩
+  | Unreachable => simp only [term, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; subst h; exact trivial
+  | _ => simp [term] at h
 
 theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} (hlink : LinkApplyFree names link) {b : Block}
@@ -247,8 +247,8 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
 /-! ## The extended lowering -/
 
 /-- The record layouts a lowering context resolves have `ApplyFree` defaults. -/
-def CtxApplyFree (names : Nat → String) (ctx : ExtCtx) : Prop :=
-  ∀ i v, ctx.literals[i]?.join = some v → v.ApplyFree names
+abbrev CtxApplyFree (names : Nat → String) (ctx : ExtCtx) : Prop :=
+  ∀ (i : Nat) (v : FullVal), ctx.literals[i]?.join = some v → v.ApplyFree names
 
 theorem layout_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {m n : Nat}
     {layout : RecordLayout} (h : ctx.layout m n = some (some layout)) :
@@ -256,13 +256,13 @@ theorem layout_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {m n : N
   unfold ExtCtx.layout at h
   split at h
   · cases h
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-    split_ifs at h
+  · split_ifs at h
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨defaults, hdefs, h⟩ := h
     cases h
     intro d hd v hv
-    obtain ⟨⟨field, value⟩, -, hq⟩ := BeamcProofs.Sim.ApplyFree.forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hdefs) d hd
+    obtain ⟨⟨field, value⟩, -, hq⟩ :=
+      BeamcProofs.Sim.ApplyFree.forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hdefs) d hd
     dsimp only at hq
     split at hq
     · cases hq; cases hv
@@ -285,14 +285,13 @@ theorem putRecordExt_applyFreeOp {ctx : ExtCtx} (hctx : CtxApplyFree names ctx)
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨ol, hol, h⟩ := h
     cases h
-    intro d hd v hv
     cases ol with
-    | none => simp at hd
+    | none => exact trivial
     | some layout =>
-      simp only [Option.filter] at hd
-      split at hd
-      · exact layout_applyFree hctx hol d hd v hv
-      · simp at hd
+      simp only [Option.filter]
+      split
+      · exact layout_applyFree hctx hol
+      · exact trivial
   · cases h
 
 theorem primExt_applyFreeOp {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {op : ssa.PrimOp}
@@ -305,12 +304,12 @@ theorem primExt_applyFreeOp {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {op :
   · split at h
     all_goals first
       | (cases h; exact trivial)
-      | (cases h; exact trivial)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; obtain ⟨_, -, h⟩ := h; cases h; exact trivial)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h; obtain ⟨_, hp, h⟩ := h; cases h
-         exact putRecordExt_applyFreeOp hctx hp)
-      | (simp at h)
-      | exact trivial
+      | (simp at h; done)
+      | (obtain ⟨q, hq, h⟩ := Option.map_eq_some_iff.mp h
+         cases h
+         first | exact trivial | exact putRecordExt_applyFreeOp hctx hq)
+      | (simp only [getInteger] at h; split at h <;> (try (cases h; exact trivial)) <;> simp at h)
+      | (unfold getInteger at h; split at h <;> (try (cases h; exact trivial)) <;> simp at h)
 
 theorem boxResult_applyFreeOp (f : ssa.SsaFunction) (dsts : List ssa.ValId) {p : ExtPrim}
     (h : ExtPrim.ApplyFreeOp names p) : ExtPrim.ApplyFreeOp names (boxResult f dsts p) := by
@@ -329,9 +328,8 @@ theorem primitiveBlock_applyFree {f : ssa.SsaFunction} {base : Nat} {op : ExtPri
     split
     · exact ⟨ha, hop⟩
     · exact ⟨ha, trivial⟩
-    · exact ⟨ha _ (List.mem_singleton_self _), trivial⟩
+    · exact ⟨ha _ (List.mem_singleton_self _), .nil⟩
     · exact ⟨hop, ha⟩
-
 
 theorem createBinWithUtf_mem {α : Type} :
     ∀ {segs : List ssa.BsSegment} {args : List α} {out : List BinSegment × List α},
@@ -339,8 +337,11 @@ theorem createBinWithUtf_mem {α : Type} :
   | [], [], out, h => by simp [createBinWithUtf] at h; subst h; simp
   | [], _ :: _, _, h => by simp [createBinWithUtf] at h
   | seg :: tail, args, out, h => by
-    simp only [createBinWithUtf, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-    obtain ⟨⟨op, kept, remaining⟩, hk, ⟨suffix, ops⟩, hr, h⟩ := h
+    unfold createBinWithUtf at h
+    simp only [Option.bind_eq_bind] at h
+    obtain ⟨⟨op, kept, remaining⟩, hk, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨suffix, ops⟩, hr, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.pure_def, Option.some.injEq] at h
     subst h
     have hkept : (∀ o ∈ kept, o ∈ args) ∧ ∀ o ∈ remaining, o ∈ args := by
       revert hk
@@ -382,50 +383,52 @@ theorem instrExt_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {f : s
   unfold instrExt at h
   split at h
   · split at h
-    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-      obtain ⟨blk, hblk, h⟩ := h
+    · simp only [Option.bind_eq_bind] at h
+      obtain ⟨blk, hblk, h⟩ := Option.bind_eq_some_iff.mp h
       split at h
-      · cases h
-        exact instr_applyFree hlink hblk
+      · simp only [Option.pure_def, Option.some.injEq] at h
+        subst h
+        exact instr_applyFree (b := .control _) hlink hblk
       · cases h
     · unfold bifFailure at h
       split at h
       · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
         obtain ⟨_, -, h⟩ := h
-        cases h; exact ⟨operands_applyFree _ _, trivial⟩
+        subst h; exact ⟨operands_applyFree _ _, trivial⟩
       · split at h
         · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
           obtain ⟨_, -, h⟩ := h
-          cases h; exact ⟨operands_applyFree _ _, trivial⟩
+          subst h; exact ⟨operands_applyFree _ _, trivial⟩
         · cases h
       · cases h
   · split at h
-    · rename_i body hbody
-      cases h
-      have hb := instr_applyFree hlink hbody
+    · cases h
+      have hb := instr_applyFree hlink (by assumption)
       exact primitiveBlock_applyFree hb.2 hb.1
-    · rename_i other hother _
-      cases h
-      exact instr_applyFree hlink hother
+    · cases h
+      exact instr_applyFree hlink (by assumption)
     · split at h
-      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      · simp only [Option.bind_eq_bind] at h
         split at h
         all_goals first
-          | (cases h; exact trivial)
+          | (simp only [Option.pure_def, Option.some.injEq] at h; subst h; exact trivial)
           | (split at h
-             · cases h; exact ⟨const_ops .nil, trivial⟩
+             · simp only [Option.some.injEq] at h; subst h; exact ⟨const_ops .nil, trivial⟩
              · cases h)
-          | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-             obtain ⟨_, -, h⟩ := h
-             cases h
+          | (obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+             simp only [Option.pure_def, Option.some.injEq] at h
+             subst h
              exact ⟨trivial, trivial, trivial, operands_applyFree _ _⟩)
-          | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-             obtain ⟨_, -, _, -, _, -, h⟩ := h
-             cases h
+          | (obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+             obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+             obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+             simp only [Option.pure_def, Option.some.injEq] at h
+             subst h
              exact primitiveBlock_applyFree trivial (operands_applyFree _ _))
-          | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-             obtain ⟨⟨translated, operands⟩, ht, _, -, h⟩ := h
-             cases h
+          | (obtain ⟨⟨translated, operands⟩, ht, h⟩ := Option.bind_eq_some_iff.mp h
+             obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+             simp only [Option.pure_def, Option.some.injEq] at h
+             subst h
              unfold primitiveWithOperands at ht
              split at ht
              · rename_i tr htr
@@ -436,22 +439,23 @@ theorem instrExt_applyFree {ctx : ExtCtx} (hctx : CtxApplyFree names ctx) {f : s
                · cases ht
                  exact primitiveBlock_applyFree (boxResult_applyFreeOp _ _ trivial)
                    (fun _ h => by cases h)
-               · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ht
-                 obtain ⟨⟨segs, ops⟩, hseg, ht⟩ := ht
+               · simp only [Option.bind_eq_bind] at ht
+                 obtain ⟨⟨segs, ops⟩, hseg, ht⟩ := Option.bind_eq_some_iff.mp ht
+                 simp only [Option.pure_def, Option.some.injEq] at ht
                  cases ht
-                 refine primitiveBlock_applyFree (boxResult_applyFreeOp _ _ trivial) ?_
-                 exact createBinWithUtf_operands hseg
+                 exact primitiveBlock_applyFree (boxResult_applyFreeOp _ _ trivial)
+                   (createBinWithUtf_operands hseg)
                · cases ht)
-      · cases h; exact ⟨⟨trivial, two_ops _ _ _⟩, trivial⟩
+      · cases h; exact ⟨trivial, two_ops _ _ _⟩
       · split at h
         · cases h; exact trivial
         · cases h
       · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
         obtain ⟨expired, hexp, next, hnext, h⟩ := h
-        cases h
+        subst h
         exact ⟨trivial, hres _ hnext⟩
       · obtain ⟨next, hnext, h⟩ := Option.map_eq_some_iff.mp h
-        cases h
+        subst h
         exact hres _ hnext
       · cases h
 
@@ -466,6 +470,36 @@ theorem termExt_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.V
     exact ⟨trivial, .nil⟩
   · exact term_applyFree h
 
+theorem lowerSelect_applyFree {kind : SelectKind} {value : Operand} {cases : List (FullVal × Edge)}
+    {fallback : Edge} {pc : Nat} (hv : Operand.ApplyFree names value)
+    (hcases : ∀ c ∈ cases, Edge.ApplyFree names c.2) (hkeys : ∀ c ∈ cases, c.1.ApplyFree names)
+    (hfb : Edge.ApplyFree names fallback) :
+    Block.ApplyFree names (lowerSelect kind value cases fallback pc) := by
+  unfold lowerSelect
+  split
+  · rename_i v _ _
+    have he : Edge.ApplyFree names (selectDestination kind v cases fallback) := by
+      rcases BeamcProofs.Sim.ApplyFree.selectDestination_mem kind v cases fallback with he | ⟨c, hc, he⟩
+      · rw [he]; exact hfb
+      · rw [he]; exact hcases c hc
+    exact ⟨.bool _, he, he⟩
+  · rename_i op key yes _
+    have hk : key.ApplyFree names := hkeys (key, yes) (List.mem_singleton_self _)
+    have hops : Operands.ApplyFree names [op, .constant key] := by
+      intro o ho
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+      rcases ho with rfl | rfl
+      · exact hv
+      · exact hk
+    split
+    · split
+      · exact ⟨hops, trivial⟩
+      · split
+        · exact ⟨hops, trivial⟩
+        · exact ⟨hv, hfb, hcases⟩
+    · exact ⟨hv, hfb, hcases⟩
+  · exact ⟨hv, hfb, hcases⟩
+
 theorem termBlockExt_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {control : ssa.SsaTerm} {link : Link} {pc : Nat} {b : Block}
     (h : termBlockExt f base entry control link pc = some b) : Block.ApplyFree names b := by
@@ -474,15 +508,13 @@ theorem termBlockExt_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List 
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨lowered, hl, fb, hfb, h⟩ := h
     subst h
-    have hcases : ∀ c ∈ lowered, Edge.ApplyFree names c.2 := by
-      intro c hc
+    refine lowerSelect_applyFree trivial ?_ ?_ (edge_applyFree hfb)
+    · intro c hc
       obtain ⟨sc, -, hsc⟩ := BeamcProofs.Sim.ApplyFree.forall₂_mem_right'
         (List.mapM_eq_some_iff_forall₂.mp hl) c hc
       obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp hsc
       exact edge_applyFree he
-    have hfb' := edge_applyFree (names := names) hfb
-    have hkeys : ∀ c ∈ lowered, c.1.ApplyFree names := by
-      intro c hc
+    · intro c hc
       obtain ⟨sc, -, hsc⟩ := BeamcProofs.Sim.ApplyFree.forall₂_mem_right'
         (List.mapM_eq_some_iff_forall₂.mp hl) c hc
       obtain ⟨e, -, rfl⟩ := Option.map_eq_some_iff.mp hsc
@@ -490,26 +522,6 @@ theorem termBlockExt_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List 
       split
       · exact .int _
       · exact .atom _
-    have hsel : Block.ApplyFree names (.ext (.select (selectKind kind) (operand entry value) lowered fb)) :=
-      ⟨trivial, hfb', hcases⟩
-    simp only [lowerSelect, operand]
-    split
-    · rename_i key yes
-      have hk : key.ApplyFree names := hkeys (key, yes) (List.mem_singleton_self _)
-      have hops : Operands.ApplyFree names [.param (slot entry value + 1), .constant key] := by
-        intro o ho
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-        rcases ho with rfl | rfl
-        · exact trivial
-        · exact hk
-      split
-      · split
-        · exact ⟨hops, trivial⟩
-        · split
-          · exact ⟨hops, trivial⟩
-          · exact ⟨trivial, hfb', hcases⟩
-      · exact ⟨trivial, hfb', hcases⟩
-    · exact ⟨trivial, hfb', hcases⟩
   · obtain ⟨t, ht, h⟩ := Option.map_eq_some_iff.mp h
     subst h
     exact termExt_applyFree ht
