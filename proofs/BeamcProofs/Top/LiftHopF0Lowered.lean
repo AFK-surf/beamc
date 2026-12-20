@@ -26,7 +26,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals first
     | (have h169 : ins.opcode.val ∈ LiftAdmit.dataOpcodes := by simp [LiftAdmit.dataOpcodes, h]
        exact absurd h169 notData)
@@ -86,6 +86,19 @@ theorem lowered_move {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
       Frontend.register b = some dst ∧ is = [.exec .move [src] [dst]] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  generalize ins.args.val = args at ref ⊢
+  simp only [lowerSingle] at ref
+  split at ref
+  · rename_i a b
+    cases hs : ctx.src a <;> cases hr : Frontend.register b <;> simp_all
+  · simp at ref
+
+theorem lowered_getHd {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 162)
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
+      Frontend.register b = some dst ∧ is = [.exec .consHead [src] [dst]] := by
   simp only [Frontend.lowerInstruction, op] at ref
   generalize ins.args.val = args at ref ⊢
   simp only [lowerSingle] at ref
@@ -331,7 +344,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specGetHd] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by simp [LiftAdmit.dataOpcodes, op]) lowered))
 
@@ -515,11 +528,16 @@ theorem lowers_nifStart : LowersOk LiftAdmit.specNifStart := by
     exact ⟨_, rfl, .nifStart _ _ _⟩
 
 /-- **The `lowers` field of every entry.** -/
+theorem lowers_getHd : LowersOk LiftAdmit.specGetHd := by
+  lowers_start LiftAdmit.mem_getHd
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := lowered_getHd op ref
+  exact ⟨_, rfl, .exec _ _ _ _ .consHead .noFail⟩
+
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
     lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
-    lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap
+    lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap lowers_getHd
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

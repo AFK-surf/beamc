@@ -31,7 +31,7 @@ closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a ro
 needs nothing of closure creations takes `fun _ _ => True`. -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
-  | .HeapCheck _ => True
+  | .HeapCheck _ | .ConsHead _ _ => True
   | .Prim _ op _ none => F0Prim op
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length

@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftAdmitPlacedCall
 import BeamcProofs.Top.LiftAdmitPlacedClosureStop
 import BeamcProofs.Top.LiftAdmitPlacedFrame
 import BeamcProofs.Top.LiftM1Frames
+import BeamcProofs.Top.LiftB0Tuples
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -89,12 +90,81 @@ theorem placed_swap : PlacedOk LiftAdmit.specSwap := by
       simp only [LiftGuard.SourceData.step] at hstep
       split at hstep <;> cases hstep
 
+/-- `get_hd` (162) from an x register into an x register: the cons-head data site
+(`LiftB0Tuples.cons_element_site`, `LocalStepSite.data`), with the F0 placement facts. A `get_hd`
+of a non-cons does not step (`Prim.eval .consHead` is stuck there), which the safe source excludes. -/
+theorem placed_getHd : PlacedOk LiftAdmit.specGetHd := by
+  placed_start LiftAdmit.mem_getHd
+  obtain ⟨xa, xb, args⟩ := shape
+  obtain ⟨a, b, src, dst, argsEq, srcOk, dstOk, rfl⟩ := lowered_getHd op ref
+  rw [args] at argsEq
+  obtain ⟨rfl, rfl⟩ : a = .XReg xa ∧ b = .XReg xb := by
+    simp only [List.cons.injEq, and_true] at argsEq; exact ⟨argsEq.1.symm, argsEq.2.symm⟩
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isHd : instruction = .reference (.exec .consHead [src] [dst]) := by
+    rw [image]; simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.resolveRecords, LiftSourceNames.canonicalPrimitive]
+  subst isHd
+  have opcode16 : ins.opcode = 162#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨xaSmall, rfl⟩ : xa.val < 1024 ∧ src = .reg xa.val := by
+    by_cases small : xa.val < 1024
+    · simp [Frontend.Context.src, Frontend.source, Frontend.register, small] at srcOk
+      exact ⟨small, srcOk.symm⟩
+    · simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, small] at srcOk
+  obtain ⟨dstR, hopB, rfl, bSmall⟩ := LiftB0Frame.register_of_decoded dstOk (by intros; simp)
+  obtain ⟨i, rfl⟩ : ∃ i, dstR = .x i := by
+    cases dstR <;> simp [LiftFrame.Register.operand] at hopB ⊢
+  obtain rfl : xb = i := by simpa [LiftFrame.Register.operand] using hopB
+  refine ⟨fun events s' moves => ?_, fun noNext => ?_⟩
+  · obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode16]; with_unfolding_all decide)
+    have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    have srcRange : xa.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using regs (.XReg xa) (by simp [args])
+    have dstRange : (LiftFrame.Register.x xb).inRange site.state := by
+      have := regs (.XReg xb) (by simp [args])
+      simpa [LiftFrame.Register.inRange, RegisterBelow] using this
+    have unaliased : (LiftFrame.Register.x xb).unaliased site.state := by
+      simp only [LiftB0Frame.Small] at bSmall
+      simp only [LiftFrame.Register.unaliased]; omega
+    have valuesFit : site.state.val_types.val.length < 2 ^ 32 :=
+      site.lifted.values_fit (by rw [site.lifted.types]; exact (site.lifted.emitsIn_kept site.emission).1)
+    exact ⟨_, .placed site (LiftB0Tuples.cons_element_site (head := true) site setting.links
+      (pi.inputs.uniqueIds core real) (pi.inputs.fits runtime core real lifted folded _ _ setting site) found
+      (by simpa using opcode16) (by rw [args]; rfl) (by simpa using fetched) moves srcRange dstRange unaliased
+      stopAt within offset valuesFit)⟩
+  · -- a `get_hd` continues or is stuck
+    exfalso
+    have stops : ∀ e fin, LiftGuard.sourceStep runtime folded s ≠ .done e fin := by
+      intro e fin hstep
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases r : FullBeam.Src.read s.frame.regs (.reg xa.val) with
+      | none => simp [FullBeam.exec, r] at hstep
+      | some v =>
+        cases v <;> (try simp [FullBeam.exec, r, Prim.eval] at hstep)
+        all_goals first | done | (split at hstep <;> simp_all)
+    have blocks : ∀ e s', LiftGuard.sourceStep runtime folded s ≠ .blocked e s' := by
+      intro e s' hstep
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases r : FullBeam.Src.read s.frame.regs (.reg xa.val) with
+      | none => simp [FullBeam.exec, r] at hstep
+      | some v =>
+        cases v <;> simp [FullBeam.exec, r, Prim.eval] at hstep
+        split at hstep <;> cases hstep
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin => exact stops e fin hstep
+    | blocked e s' => exact blocks e s' hstep
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
-    placed_deallocate placed_initYregs placed_swap
+    placed_deallocate placed_initYregs placed_swap placed_getHd
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

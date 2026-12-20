@@ -1848,7 +1848,8 @@ local macro "proj_start" : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart] at op shape
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart,
+      LiftAdmit.specGetHd] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -2193,6 +2194,18 @@ theorem proj_nifStart : ProjRefOk LiftAdmit.specNifStart := by
   rw [e]
   simp [lowerNifStart, hidx, hmod, hfi, fiArgs, hlink, hfa, arguments, small]
 
+open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions in
+theorem proj_getHd : ProjRefOk LiftAdmit.specGetHd := by
+  proj_start
+  obtain ⟨a, b, args⟩ : ∃ a b : U32, ins.args.val = [.XReg a, .XReg b] := shape
+  have op162 : ins.opcode.val = 162 := op
+  have ra : a.val < 1024 := rng (.XReg a) (by simp [args])
+  have rb : b.val < 1024 := rng (.XReg b) (by simp [args])
+  simp only [lowerInstruction, op162, args, lowerSingle]
+  unfold Context.src
+  rw [hlink, hm, hlit]
+  simp [source, register, ra, rb]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec (projOk_of_ref proj_label) (projOk_of_ref proj_funcInfo)
@@ -2202,6 +2215,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_callFun) (projOk_of_ref proj_makeFun) (projOk_of_ref proj_callFun2)
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
+    (projOk_of_ref proj_getHd)
 
 /-- Every admitted instruction of a decoded module lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
