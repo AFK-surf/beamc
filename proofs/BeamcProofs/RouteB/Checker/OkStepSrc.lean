@@ -313,9 +313,10 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
   obtain ⟨pre1, wfup⟩ : absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) := by
-    rcases hcase with ⟨-, rfl, -, -⟩ | ⟨-, -, d, ps1, -, hjs, nov', -⟩
+    rcases hcase with ⟨-, rfl, -, -⟩ | ⟨-, -, d, ps1, -, hjs, nov', -⟩ | ⟨-, -, d, ps1, ar2, w1, -, hjs, nov2, hbj, nov'⟩
     · exact ⟨List.prefix_refl _, id⟩
     · exact jframe _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
+    · sorry -- B3 WIP: BRANCH-JOIN
   have bound1 : (absArena ar1).length < NONE := by have := pre1.length_le; omega
   have g01 : SGrow f ar ar1 := by
     unfold certcheck_mach.path_check.syms at hs
@@ -323,11 +324,12 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
   have ok1 : Ok f V ar1 ps := Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1
     (by simp [absArena] at bound1; omega) ok (w01 wf).2 envT
-  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩
+  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩ | ⟨-, -, d, ps1, ar2, w1, hnd, hjs, nov2, hbj, nov'⟩
   · exact ⟨ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
     have okj := justOk _ _ _ _ _ _ _ _ _ hjs nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1)
     exact ⟨Ok.lits rfl rfl okj, wfup (w01 wf).1⟩
+  · sorry -- B3 WIP: BRANCH-JOIN
 
 set_option maxHeartbeats 1000000 in
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
