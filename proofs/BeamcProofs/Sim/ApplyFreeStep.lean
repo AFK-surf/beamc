@@ -274,12 +274,16 @@ because no process of a certified image can build such a value: no literal is on
 build refuses an export-fun literal `fun erlang:apply/2,3`, `pool_no_apply_of_narrow`, step 1, and
 builds no `.legacy` fun), no admitted builtin returns one (`erlang:make_fun/3`, `binary_to_term`
 and every other builtin that decodes external terms are outside `ADMITTED`, R-RT-BIF-GATE; the
-admitted ones are R-RT-BIF-APPLYFREE, #2022), and every step keeps it (`step_ok`, step 3). When the runtime
-also delivers by `fetch` (#1947: fetched messages and a foreign exit signal's reason), this premise
-covers those values too (Fable P2-2 on #2035). -/
+admitted ones are R-RT-BIF-APPLYFREE, #2022), and every step keeps it (`step_ok`, step 3). It
+covers every value another process hands this one: the messages a `wait` delivers, and those of a
+signal drain (`Runtime.fetch`, R-RT-FETCH: its messages and the exit reason it sets) and an exit
+that has reached the process (`Runtime.pendingExit`) (Fable P2-2 on #2035). -/
 def ArrivalsApplyFree (runtime : Runtime World) : Prop :=
-  ∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
-    ∀ m ∈ msgs, m.2.ApplyFree names
+  (∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
+    ∀ m ∈ msgs, m.2.ApplyFree names) ∧
+  (∀ world pid, (∀ m ∈ (runtime.fetch world pid).1.messages, m.2.ApplyFree names) ∧
+    ∀ e, (runtime.fetch world pid).1.exit = some e → e.ApplyFree names) ∧
+  ∀ world e, runtime.pendingExit world = some e → e.ApplyFree names
 
 theorem stepOk_of {x : TracedStep (State World)} (h : StepApplyFree names x) : StepOk names x :=
   fun _ => h
@@ -602,7 +606,7 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
       split
       · rename_i msgs heq
         refine step_prepend (jump_applyFree ?_ runtime resume) _
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr _ _ _ msgs _ (Prod.ext heq rfl))⟩
+        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr.1 _ _ _ msgs _ (Prod.ext heq rfl))⟩
       · split
         · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
         · exact h
