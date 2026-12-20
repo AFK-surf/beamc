@@ -158,6 +158,50 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
     show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
     rw [heap]; exact sepOld.1
 
+/-- **The heap register after a local step** (`CUT-HEAP-BUMP`): kept, or at most the `ctx` heap
+limit. A strict program keeps it (`PINNED-SAFE`); a CUT program may bump it after an inline
+allocation, within the room the heap check gave (`certcheck_mach::heap_bump_ok`), which keeps it
+below the young generation's top. -/
+def HeapStep (mabi : Abi) (ms : State W) (m' : MState) : Prop :=
+  m'.regs 13 = ms.m.regs 13 ∨ (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
+
+/-- `HeapStep` at every local step from `ms`. -/
+def HeapRegOk (mabi : Abi) (prog : Prog) (ms : State W) : Prop :=
+  ∀ ops m', prog.funcs[ms.func]? = some ops → MachStep ops ms.m m' → HeapStep mabi ms m'
+
+/-- `moveSp` with the heap register bounded instead of kept (`HeapStep`). -/
+theorem IsaMachEvRelX86.moveSpH {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x)
+    (matched : X86Match (opAddrOf prog ms.func) m' x')
+    (ctx : m'.regs 15 = ms.m.regs 15) (heap : HeapStep mabi ms m')
+    (lo : ms.stackLo.toNat ≤ (m'.regs 4).toNat) (hi : (m'.regs 4).toNat ≤ ms.stackTop.toNat)
+    (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
+  obtain ⟨_, hctx, -, -, sepOld⟩ := rel
+  refine ⟨matched, ?_, lo, hi, ?_⟩
+  · show m'.regs 15 = _; rw [ctx]; exact hctx
+  · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
+    unfold Separated at sepOld ⊢
+    rw [hw]
+    refine ⟨?_, sepOld.2.1, sepOld.2.2⟩
+    show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
+    rcases heap with h | h
+    · rw [h]; exact sepOld.1
+    · exact h
+
+/-- `keep` with the heap register bounded instead of kept (`HeapStep`). -/
+theorem IsaMachEvRelX86.keepH {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x)
+    (matched : X86Match (opAddrOf prog ms.func) m' x')
+    (keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r) (heap : HeapStep mabi ms m')
+    (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
+  have sp : m'.regs 4 = ms.m.regs 4 := keep 4 (Or.inl rfl)
+  exact rel.moveSpH matched (keep 15 (Or.inr rfl)) heap (by rw [sp]; exact rel.stackLo)
+    (by rw [sp]; exact rel.stackTop) heapLimit
+
 /-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
 same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
 ghost frame. -/
@@ -595,7 +639,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
-    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r) (heap : HeapStep mabi ms m')
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
     (∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
@@ -604,7 +648,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
   have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start', hw⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel.keepH matched keep heap heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact Or.inr matched
   · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)

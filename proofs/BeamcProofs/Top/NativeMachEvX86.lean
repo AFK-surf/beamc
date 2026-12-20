@@ -75,7 +75,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       obj.text.length)
     -- the engine's inputs on the instance
     {qtext : List Std.U8} (hq : CodeQuietX86 qtext model.abi) (hcode : code.length ≤ qtext.length)
-    (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86 i.prog)
+    (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86Cut i.prog)
     (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
       (i.tbl World).thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs dataAddr model.abi model.runtime (x86RedsBackend code)
@@ -84,7 +84,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 i.abi i.prog ms t.cpu →
       TopRet i.abi dep i.prog ms → TopFacts dep i.prog ms → Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
-      i.prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      HeapRegOk i.abi i.prog ms → i.prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
       ∃ n u, Lane (X86Edge code relocs dataAddr model.abi model.runtime (x86RedsBackend code)
           obj.redsSites) (EventFinal model.abi) n t u ∧
         X86Exit code relocs dataAddr model.abi model.runtime (x86RedsBackend code) obj.redsSites
@@ -114,7 +114,14 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       MachBoot i st call process s0 →
-      X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
+      X86Ahead i.abi i.prog (i.tbl World) model.runtime s0)
+    (heapAhead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) (some st.funIndex) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot i st call process s0 →
+      X86HeapAhead i.abi i.prog (i.tbl World) model.runtime s0) :
     PrefixX86.NativeMachEvConclX86In code relocs dataAddr qtext.length model .LinuxX86_64
       st img obj bootRet literals := by
   have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
@@ -142,8 +149,9 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land
-        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
-      exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
+        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_ ?_
+      · exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
+      · exact heapAhead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _

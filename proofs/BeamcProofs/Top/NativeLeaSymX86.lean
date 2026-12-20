@@ -98,7 +98,7 @@ theorem leaSymX_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (fn : prog.funcs[ms.func]? = some ops)
     (envL : X86EnvLayout ops code relocs (opAddrOf prog ms.func) envOk symName xsym)
     (hsyms : (prog.consts ms.func).syms x = BitVec.ofNat 64 (xsym x))
-    (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
+    (P : PinnedSafe pinnedX86Cut prog) (hb : HeapRegOk mabi prog ms) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some (.LeaSym d x)) (hx : ∀ n, x ≠ .Literal n) (hd : d.val < 16)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
@@ -106,9 +106,10 @@ theorem leaSymX_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x0, world⟩ := t
-  have keepAll : ∀ r ∈ pinnedX86, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
-  have keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r := by
-    rintro r (rfl | rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86])
+  have keepAll : ∀ r ∈ pinnedX86Cut, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
+  have keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r := by
+    rintro r (rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86Cut])
+  have heap : HeapStep mabi ms m' := hb ops m' fn mstep
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
@@ -120,6 +121,6 @@ theorem leaSymX_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     omega
   exact local_plan_run (tbl := tbl) quiet pcOf running pending hw rel fn
     (x86_leaX_step envL hop hx hd hsym rel.match_ mstep) mstep top' facts' (allStart _ _) zone
-    keep (heapLimit_of_guard guard fn hop (fun l h => by cases h) mstep) moves
+    keep heap (heapLimit_of_guard guard fn hop (fun l h => by cases h) mstep) moves
 
 end BeamcProofs.Top
