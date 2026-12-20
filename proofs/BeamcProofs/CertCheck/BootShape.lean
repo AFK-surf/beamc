@@ -79,6 +79,9 @@ theorem fullRepr_shape {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRep
   | .cons _ _ _ _ hr tr => .cons (fullRepr_shape hr) (fullRepr_shape tr)
   | .tuple _ _ _ _ el => .tuple (fullReprElems_shape el)
   | .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el => .fn (fullReprElems_shape el)
+  | .exportFun .. => .fn (fun _ hx => by simp at hx)
+  | .ref .. => .ref _
+  | .port _ => .port _
   | .flatMap _ _ _ _ _ _ _ ek ev _ =>
     .map (fun p hp => fullReprElems_shape ek _ (List.of_mem_zip (mem_canonPairs hp)).1)
       (fun p hp => fullReprElems_shape ev _ (List.of_mem_zip (mem_canonPairs hp)).2)
