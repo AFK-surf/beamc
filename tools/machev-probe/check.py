@@ -983,6 +983,11 @@ def main():
             ok = "ref" in frc
         elif kind == "port":
             ok = "port" in frc
+        elif kind in ("flatmap", "hamtmap"):
+            # FullRepr.flatMap / .hamtMap (keys and values walked as their own nodes); inside a cell
+            # only when cells are FullRepr's own constructors, as a binary
+            return ({"flatmap": "flatMap", "hamtmap": "hamtMap"}[kind] in frc
+                    and (not nested or ("cons" in frc and "tuple" in frc)))
         else:
             return legacy_leaf
         if not ok:
@@ -1247,6 +1252,10 @@ def main():
                              (which, b[ret] if which == "rax" else cw(cb, which),
                               ", ".join("%s%s" % (k[0], " (inside a cell)" if k[1] else "") for k in bad),
                               ",".join(fr["fullRepr"])))
+                    # FULLREPR maps: results holding a flat / HAMT map FullRepr accepted
+                    for kind in ("flatmap", "hamtmap"):
+                        if not bad and any(k[0] == kind for k in d["kinds"]):
+                            stats[(e["callee"], "c9-" + kind)] += 1
         # C11 (rt-row family §6) on a result row's builtin branch (bifDirect; applyMfa returned
         # through xret or raised): the oracle rows do not suspend (`suspends: false` for
         # CallBifDirect / ApplyMfaPacked): the process's context-switch count is the same at the
@@ -1405,6 +1414,12 @@ def main():
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     else:
+        # maps: sfrows must decode and accept a flat and a HAMT map result (`map_rows/0`; run.sh
+        # stops on "not observed", a probe error); another corpus only reports the counts
+        n_map = {k: sum(v for kk, v in stats.items() if kk[1] == "c9-" + k) for k in ("flatmap", "hamtmap")}
+        print("- C9 map results decoded and accepted: flatmap %d, hamtmap %d" % (n_map["flatmap"], n_map["hamtmap"]))
+        if any(c in fr["fullRepr"] and not n_map[k] for k, c in (("flatmap", "flatMap"), ("hamtmap", "hamtMap"))):
+            print("C9 map not observed")
         # U-RT-REF-PORT: the run must decode at least one reference and one port result against
         # their constructors; none decoded is a probe failure (run.sh), never an empty green
         n_ref = sum(v for k, v in stats.items() if k[1] == "c9-ref")

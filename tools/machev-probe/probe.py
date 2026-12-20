@@ -195,6 +195,80 @@ def decode(w):
             # a match context (MATCH_CTX_FLAG, bit 62 of the offset word) or a non-binary root is
             # not a sub-binary FullRepr's subBinary covers
             kinds.add(("subbin" if root in ("heapbin", "refcbin") and not offw >> 62 & 1 else "subbin?", nested))
+        elif k == "map":
+            # FullRepr.flatMap / .hamtMap (`map.rs` layouts, `meta` the small `x << 2 | kind`): flat
+            # `[hdr(1 + 2n)][meta n<<2|0][k0..][v0..]`; HAMT root `[hdr(2 + c)][meta bitmap<<2|2]
+            # [size][c children]`, a child `q + 1` a `[K|V]` leaf or `q + 2` an inner node
+            # `[hdr(1 + c)][meta bitmap<<2|1][children]` or a collision node `[hdr(1 + 2n)]
+            # [meta n<<2|3][k0 v0 ..]`; keys and values are walked as nested nodes. Any other shape,
+            # a root `size` other than its leaves' count, or two equal immediate keys (`ks.Nodup`;
+            # boxed keys are not compared) is "map?"
+            m = word(p + 8)
+            if m is None:
+                trunc = True; continue
+            ar, mv = hw >> 6, m >> 4
+            kv, ok, mk = [], m & 0xF == 0xF, "map?"
+            if ok and mv & 3 == 0:
+                nn = mv >> 2
+                ok = ar == 1 + 2 * nn
+                if ok:
+                    ws = [word(p + 16 + 8 * i) for i in range(2 * nn)]
+                    if any(x is None for x in ws):
+                        trunc = True; continue
+                    kv = list(zip(ws[:nn], ws[nn:])); mk = "flatmap"
+            elif ok and mv & 3 == 2 and ar >= 2:
+                size = word(p + 16)
+                if size is None:
+                    trunc = True; continue
+                nodes, bad = [(p + 24, ar - 2)], False   # (first child address, child count)
+                while nodes and not bad:
+                    a, c = nodes.pop()
+                    n += 1
+                    if n + c > DEC_LIMIT:
+                        trunc = True; break
+                    for i in range(c):
+                        ch = word(a + 8 * i)
+                        if ch is None:
+                            trunc = True; break
+                        q = ch - (ch & 3)
+                        if ch & 3 == 1:
+                            kw, vw = word(q), word(q + 8)
+                            if kw is None or vw is None:
+                                trunc = True; break
+                            kv.append((kw, vw))
+                        elif ch & 3 == 2:
+                            qh, qm = word(q), word(q + 8)
+                            if qh is None or qm is None:
+                                trunc = True; break
+                            qa, qv = qh >> 6, qm >> 4
+                            if qh & 0x3F != 0x2C or qm & 0xF != 0xF:
+                                bad = True; break
+                            if qv & 3 == 1:
+                                nodes.append((q + 16, qa - 1))
+                            elif qv & 3 == 3 and qa == 1 + 2 * (qv >> 2):
+                                ws = [word(q + 16 + 8 * j) for j in range(2 * (qv >> 2))]
+                                if any(x is None for x in ws):
+                                    trunc = True; break
+                                kv += list(zip(ws[0::2], ws[1::2]))
+                            else:
+                                bad = True; break
+                        else:
+                            bad = True; break
+                    if trunc:
+                        break
+                if trunc:
+                    break
+                ok = not bad and size & 0xF == 0xF and size >> 4 == len(kv)
+                mk = "hamtmap"
+            else:
+                ok = False
+            imm = [kw for kw, _ in kv if kw & 3 == 3]
+            ok = ok and len(imm) == len(set(imm))
+            kinds.add((mk if ok else "map?", nested))
+            if n + len(work) + 2 * len(kv) > DEC_LIMIT:
+                trunc = True; break
+            for kw, vw in kv:
+                work += [(kw, True), (vw, True)]
         else:
             kinds.add((k, nested))
     return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}

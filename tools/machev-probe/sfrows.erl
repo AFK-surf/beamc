@@ -24,6 +24,7 @@ main() ->
     MI = length(?MODULE:module_info()),
     MD = byte_size(erlang:get_module_info(?MODULE, md5)),
     MA = length(erlang:apply(erlang, get_module_info, [?MODULE])),
+    map_rows(),
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
@@ -43,6 +44,16 @@ main() ->
     %% (try without the stacktrace: a catch would build one, whose error_info map has no FullRepr)
     erlang:display({halt_badarg, try erlang:halt(id(not_a_status), []) catch error:R -> R end}),
     erlang:halt(id(0), []).
+%% C9 maps (FullRepr.flatMap / .hamtMap): maps:from_list/1 returns a flat map of 3 keys (a binary
+%% and a list among the values) and a HAMT map of 40 keys (more than 32), list_to_tuple/1 (bifDirect)
+%% holds both inside a cell; run.sh stops with a probe error unless both kinds were accepted
+map_rows() ->
+    F = maps:from_list(id([{a, 1}, {b, <<"bin">>}, {c, [x]}])),
+    H = maps:from_list(id([{K, {K}} || K <- seq(40)])),
+    T = list_to_tuple(id([F, H])),
+    erlang:display({map_rows, map_size(F), map_size(H), tuple_size(T)}).
+seq(0) -> [];
+seq(N) -> [N | seq(N - 1)].
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

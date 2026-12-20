@@ -95,6 +95,11 @@ if grep -q "C18 compared no call" "$out/check.txt"; then
   # not decided, not a finding: the probe did not run this clause (red, as funidx-undecided)
   exit 2
 fi
+# C9 must have decoded and accepted a flat and a HAMT map result (sfrows' map_rows): none is a probe failure
+if grep -q "C9 map not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C9 accepted no flat or no HAMT map result (probe error)"
+  exit 2
+fi
 # C9 must have decoded a reference and a port result (U-RT-REF-PORT): none is a probe failure
 if grep -q "C9 ref/port not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 decoded no reference or no port result (probe error)"
