@@ -25,6 +25,13 @@ SYMS = {
     # C16 / C17 (U-RT-FUN-ROWS): RowSem.makeFun / applyFun (#1631)
     "beamrt_make_fun_thunk": "rt.MakeFun",
     "beamrt_apply_fun_thunk": "rt.ApplyFun",
+    # C26 (U-RT-APPLYMFA-TERMS (2)): CallRt ApplyMfa, the dynamic M:F(Args) of CallApply /
+    # TailCallApply (`beamrt_apply_mfa_thunk(ctx, M, F, Arity)`). ApplyMfaPacked and an ApplyFun of
+    # an export fun tail-jump into it: `Entry._stop` drops that second entry of the same call (the
+    # check before `pending.setdefault`, "same call reached a second entry symbol": a pending call
+    # of the same ctx whose return slot is this one, any row), so an rt.ApplyMfa event is a
+    # compiled call of the thunk.
+    "beamrt_apply_mfa_thunk": "rt.ApplyMfa",
 }
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
@@ -194,7 +201,7 @@ RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
 # the final return, as full values (not kinds): check.py's C15 renders them as sfterm lines and
 # compares with `Prim.eval` (proofs/SpecFuzz/Main.lean), never with a Python rewrite of the rule.
 SPEC_ROWS = {"rt.BifAdd": "add", "rt.BifSub": "sub", "rt.BifMul": "mul"}
-FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
+FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 
 def value(w):
     """The value of term `w` as a JSON tree: ["int", n] (small or bignum), ["float", bits],
@@ -867,7 +874,9 @@ class Entry(gdb.Breakpoint):
         # The Spec rows' helpers are `os_thunk!`s, which start with `push rbp; mov rbp, rsp`: a
         # breakpoint by name lands after that prologue (gdb's prologue skip on a symbol without
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS else name, internal=True)
+        # rt.ApplyMfa is entered by a tail jump too (ApplyMfaPacked, an export ApplyFun): at its first
+        # instruction [rsp] is the compiled call site's return address either way.
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] == "rt.ApplyMfa" else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -926,7 +935,9 @@ class Entry(gdb.Breakpoint):
                     s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"])
         if self.callee in FUN_ROWS and s["ctx"]:
             a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
-            n = a3 if self.callee == "rt.MakeFun" else a2
+            # MakeFun(ctx, xentry, arity, nfree): nfree captures; ApplyFun(ctx, Fun, Arity);
+            # ApplyMfa(ctx, M, F, Arity): x0..x(Arity-1)
+            n = a3 if self.callee in ("rt.MakeFun", "rt.ApplyMfa") else a2
             s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS), s["regs"]["r15"]),
                            # the heap top is the heap register (r13, `arch.heapReg`) at the call and at
                            # the return, as the row reads it: ctx.heapTop is only what the last runtime
@@ -937,6 +948,8 @@ class Entry(gdb.Breakpoint):
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
+            if self.callee == "rt.ApplyMfa":
+                s["fun_in"]["m_value"], s["fun_in"]["f_value"] = value(a1), value(a2)
         purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:

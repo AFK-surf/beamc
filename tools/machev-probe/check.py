@@ -437,6 +437,67 @@ def suspend_keys():
         sys.exit(2)
     return {k for k, body in rows if re.search(r"suspends: true", body)}
 
+_RT_BIFS = None
+
+def runtime_bifs():
+    """The builtins `resolve_call` answers before the export table: beamrt's BIF index
+    (crates/beamrt/src/bif.rs, `"m":"f"/a => handler` rows), the closed-world overrides
+    (crates/beamc-core/src/abi_names.rs `closed_world_overrides!`, the same row form), the optional
+    families' rows (abi_names/bif_family.rs, the same row form) and the direct
+    BIFs (`direct_bifs`). `exportOf = none` is decided only for an MFA outside them (a builtin
+    outside ADMITTED is not the row's: R-RT-BIF-GATE)."""
+    global _RT_BIFS
+    if _RT_BIFS is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        _RT_BIFS = set()
+        for rel, least in (("../../crates/beamrt/src/bif.rs", 100), ("../../crates/beamc-core/src/abi_names.rs", 10),
+                           # the optional families' own rows (e.g. the dist family's erlang:nodes/0,1,2)
+                           ("../../crates/beamc-core/src/abi_names/bif_family.rs", 10)):
+            p = os.path.join(here, rel)
+            src = open(p).read() if os.path.exists(p) else ""
+            rows = {"%s:%s/%s" % m for m in re.findall(r'"([^"]+)":"([^"]+)"/(\d+)\s*=>', src)}
+            # fail closed: an index not read would turn its builtins into missing exports
+            if len(rows) < least:
+                print("check.py: read %d builtin rows from %s" % (len(rows), p))
+                sys.exit(2)
+            _RT_BIFS |= rows
+        _RT_BIFS |= set(direct_bifs().values())
+        # The module families and built-in NIF modules beamrt registers outside those rows, each
+        # kept whole as `module:*` (an over-approximation: a missing function of such a module is
+        # counted, not decided): the optional families (beamc-core abi_names/bif_family.rs
+        # `FAMILIES`; `re` lists its entries by hand), a `bif_family!(.., "module", Some(entry))`,
+        # `builtin_nif!("module", ..)` and the built-in NIF entries `entry!(c"module", ..)` under
+        # crates/beamrt/src. A `bif_family!(.., "module", None; rows)` adds its rows only.
+        mods = set(re.findall(r'module:\s*"([^"]+)"', open(os.path.join(here, "../../crates/beamc-core/src/abi_names/bif_family.rs")).read()))
+        for root, _, files in os.walk(os.path.join(here, "../../crates/beamrt/src")):
+            for fn in files:
+                if fn.endswith(".rs"):
+                    src = open(os.path.join(root, fn)).read()
+                    for m in re.finditer(r'^bif_family!\(\s*"[^"]*",\s*\w+,\s*"([^"]+)",\s*(None|Some)', src, re.M):
+                        if m.group(2) == "Some":
+                            # a module entry: it answers every function of the module
+                            mods.add(m.group(1))
+                        else:
+                            # its rows only (`"f"/a => ..`, up to the closing `);`)
+                            end = src.find(");", m.end())
+                            _RT_BIFS.update("%s:%s/%s" % (m.group(1), f, ar) for f, ar in
+                                            re.findall(r'"([^"]+)"/(\d+)\s*=>', src[m.end():end]))
+                    mods |= set(re.findall(r'^builtin_nif!\(\s*"([^"]+)"', src, re.M))
+                    mods |= set(re.findall(r'\bentry!\(\s*c"([^"]+)"', src))
+        mods.discard("beamrt_test_export_publication")
+        # fail closed: the families this reads today (re, ets, prim_file, prim_socket, prim_tty, ...)
+        if not {"re", "ets", "prim_file", "prim_socket", "prim_tty"} <= mods:
+            print("check.py: builtin families / NIF modules read: %s" % sorted(mods))
+            sys.exit(2)
+        _RT_BIFS |= {"%s:*" % m for m in mods}
+    return _RT_BIFS
+
+
+def is_runtime_bif(mfa):
+    """`m:f/a` is a builtin `resolve_call` answers first (`runtime_bifs`, a module family included)."""
+    b = runtime_bifs()
+    return mfa in b or "%s:*" % mfa.split(":", 1)[0] in b
+
 def direct_bifs():
     """`call_bif_direct`'s BIF ids (crates/beamc-core/src/abi_names/direct_bif.rs)."""
     import os, re
@@ -457,7 +518,7 @@ RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_
            "pending_exit_set", "signals(calls/hits)", "self_changed", "world_changed", "ctx_fields_written",
            "c9_args_not_fullrepr"]
 
-FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
+FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -489,21 +550,27 @@ def index_check(c, fe, stats, fail, funtab, clause):
 
 _ADMITTED = None
 
-def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error):
+def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag="c17", label="C17 applyFun", exports=None):
     """C17's export arm (`RowSem.applyFun` on `FullRepr.exportFun`): a wrong arity is `badarity`; the
     right one is `resolveMfa` of the cell's `M:F/A` (MachEv.lean): no NIF, not `erlang:apply/2,3`,
     an admitted builtin returns through `beamc_xret` (or `0` with its exception), any other MFA
     returns its export's x-entry with `x0..x(A-1)` unchanged, else `0` with `error:undef`.
-    Not decidable here (the image's export table is not read): whether an `undef` names a missing
-    export (an exported MFA answered `undef` counts as `c17-export-undef` too), and the arity of a
-    dotted x-entry alias (`beamx.<mod>.<fun>`); an installed NIF (ROW-APPLY-NIF) is not told apart."""
+    `exportOf = none` is decided with the image's export table (`exports`, globals.py: the
+    `{module atom, function atom, arity}` rows of `beamc_export_table`): an MFA that is neither an
+    admitted builtin nor `erlang:apply/2,3` nor a row must return `0` with `error:undef`
+    (`<tag>-none-undef`); returning a compiled entry there is red. A builtin outside ADMITTED is
+    still counted, not decided (its answer comes before the table). Without the table the arm is
+    counted `<tag>-none-undecided`. Not decidable here: an MFA with a row answered `undef` (an
+    `-on_load` module not loaded yet without an error handler, outside the certified scope;
+    counted `<tag>-export-listed-undef`), and the arity of a dotted x-entry alias
+    (`beamx.<mod>.<fun>`); an installed NIF (ROW-APPLY-NIF) is not told apart."""
     def atom_id(w):
         return w >> 6 if w is not None and w & 0x3F == 0x0B else None
     m, f, aw = atom_id(fun.get("m")), atom_id(fun.get("f")), fun.get("arity_word")
     if (fun.get("header_arity") != 3 or m is None or f is None or aw is None or aw & 0xF != 0xF
             or (aw >> 4) >= 256):
         # no FullRepr.exportFun for this cell: the row has no behaviour
-        stats[(c, "c17-export-no-repr-row-not-covered")] += 1
+        stats[(c, tag + "-export-no-repr-row-not-covered")] += 1
         return
     a = aw >> 4
     if atoms is None or m >= len(atoms) or f >= len(atoms):
@@ -513,10 +580,10 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error):
     raised = exc_error is not None and fo["excClass"] == exc_error
     if arity > 256:
         # past CTX_X_MAX_ARGS: the row has no behaviour (no compiled call has that many arguments)
-        stats[(c, "c17-beyond-max-args")] += 1
+        stats[(c, tag + "-beyond-max-args")] += 1
         return
     if a != arity:
-        stats[(c, "c17-export-badarity")] += 1
+        stats[(c, tag + "-export-badarity")] += 1
         r = fo["excReason"]
         ok = (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badarity")
               and r[1][1][0] == "tuple" and len(r[1][1][1]) == 2)
@@ -528,64 +595,164 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error):
             ok = (lst == ["nil"] and (None in fi["x"][:arity] or args == fi["x"][:arity])
                   and rf.get("kind") == "export" and (rf.get("m"), rf.get("f"), rf.get("arity_word")) == (fun["m"], fun["f"], aw))
         if not ok:
-            fail("C17 applyFun export badarity", "rax %#x, reason %r" % (fo["rax"], r))
+            fail(label + " export badarity", "rax %#x, reason %r" % (fo["rax"], r))
         if not raised:
-            fail("C17 applyFun export badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+            fail(label + " export badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
         return
     if mn == "erlang" and fn == "apply" and a in (2, 3):
         # the resolver unwraps it (`is_apply`); no machine behaviour (APPLY-VIA-CALLFUN-MACH)
-        stats[(c, "c17-export-apply-row-not-covered")] += 1
+        stats[(c, tag + "-export-apply-row-not-covered")] += 1
         return
     if arity > 16:
         # arguments past x15 are in `x_extra`; a collection in the MFA loop roots them (the row's
         # `liveX` is the arity, `Relocated`): modelled, compared like the rest
-        stats[(c, "c17-export-xextra")] += 1
+        stats[(c, tag + "-export-xextra")] += 1
     rs = (fo.get("rax_sym") or "").split(" in section")[0]
     global _ADMITTED
     if _ADMITTED is None:
         _ADMITTED = admitted_builtins()
     builtin = "%s:%s/%d" % (mn, fn, a) in _ADMITTED
+    # `exportOf = none`: no row of the image's export table (None: the table was not read)
+    none = None if exports is None else (not builtin and (m, f, a) not in exports
+                                         and not is_runtime_bif("%s:%s/%d" % (mn, fn, a)))
     if fo["rax"] == 0:
         r = fo["excReason"]
         if builtin:
             # `ExcOf` of the builtin's exception, any class
-            stats[(c, "c17-export-builtin-raised")] += 1
+            stats[(c, tag + "-export-builtin-raised")] += 1
         elif atom_is(r, "undef"):
-            stats[(c, "c17-export-undef")] += 1
+            stats[(c, tag + "-export-undef")] += 1
+            stats[(c, tag + ("-none-undecided" if none is None else "-none-undef" if none else "-export-listed-undef"))] += 1
             if not raised:
-                fail("C17 applyFun export raise class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+                fail(label + " export raise class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+        elif none:
+            fail(label + " exportOf none", "%s:%s/%d has no export row and is no builtin, raised %r (not error:undef)" % (mn, fn, a, r))
         else:
             # a builtin outside the admitted list raising, or an `undef` mismatch: only the former is
             # out of the row (R-RT-BIF-GATE fail-stops it in a certified image); not told apart here
-            stats[(c, "c17-export-nonadmitted-builtin-row-not-covered")] += 1
+            stats[(c, tag + "-export-nonadmitted-builtin-row-not-covered")] += 1
         return
     if rs == "beamc_xret":
         if builtin:
-            stats[(c, "c17-export-builtin")] += 1
+            stats[(c, tag + "-export-builtin")] += 1
+        elif none:
+            fail(label + " exportOf none", "%s:%s/%d has no export row and is no builtin, returned through beamc_xret" % (mn, fn, a))
         else:
             # a builtin outside the admitted list: the row's export / undef arms do not cover it
-            stats[(c, "c17-export-nonadmitted-builtin-row-not-covered")] += 1
+            stats[(c, tag + "-export-nonadmitted-builtin-row-not-covered")] += 1
         return
     if builtin:
-        fail("C17 applyFun export order", "%s:%s/%d is an admitted builtin, returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
+        fail(label + " export order", "%s:%s/%d is an admitted builtin, returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
         return
-    stats[(c, "c17-export-entry")] += 1
+    if none:
+        fail(label + " exportOf none", "%s:%s/%d has no export row, returned %s (not 0 with error:undef)" % (mn, fn, a, rs or hex(fo["rax"])))
+        return
+    stats[(c, tag + "-export-entry")] += 1
     # the export's x-entry (`encode/mod.rs` `xentry_symbol`, `beamx__<mod>__<fun>__<arity>`, names
     # `mangle_into`-escaped) or, for a function gdb names by its dotted alias, `beamx.<mod>.<fun>`
-    dotted = "beamx.%s.%s" % (mn, fn)
-    if not (rs == dotted or (sym_module(rs) == mn and
+    # (gdb shows the dotted alias with each name `mangle_into`-escaped, `beamx.init.get_5fargument`)
+    dotted = ("beamx.%s.%s" % (mn, fn), "beamx.%s.%s" % (mangle(mn), mangle(fn)))
+    if not (rs in dotted or (sym_module(rs) == mn and
             re.fullmatch(r"beamx__.*?__%s__%d" % (re.escape(mangle(fn)), a), rs, re.I))):
-        fail("C17 applyFun export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
+        fail(label + " export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
     if any(v is None for v in fi["x"][:a] + fo["x"][:a]):
         stats[(c, "fun-undecided")] += 1
     elif fo["x"][:a] != fi["x"][:a]:
-        fail("C17 applyFun export x registers", "after %r, arguments %r" % (fo["x"][:a], fi["x"][:a]))
+        fail(label + " export x registers", "after %r, arguments %r" % (fo["x"][:a], fi["x"][:a]))
 
 def mangle(name):
     """`encode/mod.rs` `mangle_into`: alphanumerics kept, every other byte `_%02x`."""
     return "".join(ch if ch.isascii() and ch.isalnum() else "".join("_%02x" % b for b in ch.encode()) for ch in name)
 
-def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
+def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports=None):
+    """C26 (U-RT-APPLYMFA-TERMS (2)): `RowSem.applyMfa .terms` on a call of
+    `beamrt_apply_mfa_thunk(ctx, M, F, Arity)` (CallRt ApplyMfa, the dynamic M:F(Args)), in the
+    runtime's order (`resolve_call`, exports.rs): a non-atom `M` or `F` is `error:badarg` (`bad_apply`,
+    before the arity), then an arity at or past CTX_X_MAX_ARGS = 256 is `error:undef`, then
+    `resolveMfa` of the atom pair, C17's export arm read on `{M, F, Arity}` (an admitted builtin
+    through `beamc_xret`, an export's x-entry with x0..x(Arity-1) unchanged, else `0` with
+    `error:undef`). A raise returns `0` (retReg) with `excClass = EXC_ERROR`."""
+    m, f, arity = fi["a1"], fi["a2"], fi["a3"]
+    stats[(c, "c26-checked")] += 1
+    def is_atom(w):
+        return w & 0x3F == 0x0B
+    def raised_with(name):
+        return (fo["rax"] == 0 and exc_error is not None and fo["excClass"] == exc_error
+                and atom_is(fo["excReason"], name))
+    if not (is_atom(m) and is_atom(f)):
+        stats[(c, "c26-badarg")] += 1
+        if not raised_with("badarg"):
+            fail("C26 applyMfa terms badarg", "M %r, F %r: returned %#x, class %r, reason %r"
+                 % (fi.get("m_value"), fi.get("f_value"), fo["rax"], fo["excClass"], fo["excReason"]))
+        return
+    if arity >= 256:
+        stats[(c, "c26-undef-xmax")] += 1
+        if not raised_with("undef"):
+            fail("C26 applyMfa terms undef past xMax", "arity %d: returned %#x, class %r, reason %r"
+                 % (arity, fo["rax"], fo["excClass"], fo["excReason"]))
+        return
+    fun = {"header_arity": 3, "m": m, "f": f, "arity_word": (arity << 4) | 0xF}
+    export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error,
+                 tag="c26", label="C26 applyMfa terms", exports=exports)
+
+def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, exports=None):
+    """C26 (U-RT-APPLYMFA-TERMS (1)): the undef arms of `RowSem.applyMfa .packed`, word by word at the
+    return of `beamrt_apply_mfa_packed_thunk` (retReg = 0, excClass = EXC_ERROR, excReason =
+    atom(undef): MachEv.lean `ExcOf ... error undef`). (a) A packed arity at or past
+    CTX_X_MAX_ARGS = 256 is `undef` (`resolve_call`, exports.rs; the row's `else`). (b) Below it,
+    `resolveMfa`'s `exportOf = none`: the packed `{M, F, A}` is neither an admitted builtin nor
+    `erlang:apply/2,3` nor a row of the image's export table (`exports`, globals.py), so the call
+    must return `0` with `error:undef`; a compiled entry there is red, and a builtin outside ADMITTED
+    (`beamc_xret`, or `0` with another reason) is counted, not decided. Without the table, a raise
+    whose reason is `undef` has only its class checked (`c26-packed-none-undecided`)."""
+    c = e["callee"]
+    m, f, n = key & 0xFFFF, (key >> 16) & 0xFFFF, (key >> 32) & 0xFFFF
+    if atoms is None or "undef" not in atoms or exc_error is None:
+        stats[(c, "c26-undecided")] += 1
+        return
+    undef = (atoms.index("undef") << 6) | 0x0B
+    is_undef = rax == 0 and cls == exc_error and reason == undef
+    if n >= 256:
+        stats[(c, "c26-packed-undef-xmax")] += 1
+        if not is_undef:
+            fail("C26 applyMfaPacked undef past xMax", "arity %d: returned %#x, class %#x, reason %#x" % (n, rax, cls, reason))
+        return
+    if m >= len(atoms) or f >= len(atoms):
+        stats[(c, "c26-undecided")] += 1
+        return
+    mfa = "%s:%s/%d" % (atoms[m], atoms[f], n)
+    global _ADMITTED
+    if _ADMITTED is None:
+        _ADMITTED = admitted_builtins()
+    if mfa in _ADMITTED or mfa in ("erlang:apply/2", "erlang:apply/3"):
+        return
+    if is_runtime_bif(mfa):
+        # a builtin outside ADMITTED, any answer (e.g. erlang:call_on_load_function/1 returning
+        # the -on_load function's entry): not the row's (R-RT-BIF-GATE), counted
+        stats[(c, "c26-packed-nonadmitted-builtin-row-not-covered")] += 1
+        return
+    rs = ((e.get("post") or {}).get("rax_sym") or "").split(" in section")[0]
+    if exports is None:
+        if rax == 0 and reason == undef:
+            stats[(c, "c26-packed-none-undecided")] += 1
+            if cls != exc_error:
+                fail("C26 applyMfaPacked undef class", "class %#x, error is %#x" % (cls, exc_error))
+        return
+    if (m, f, n) in exports:
+        if rax == 0 and reason == undef:
+            # a row answered undef: an -on_load module not loaded yet (outside the certified scope)
+            stats[(c, "c26-packed-listed-undef")] += 1
+        return
+    if is_undef:
+        stats[(c, "c26-packed-none-undef")] += 1
+    elif rax == 0 and reason == undef:
+        fail("C26 applyMfaPacked undef class", "%s: class %#x, error is %#x" % (mfa, cls, exc_error))
+    else:
+        # neither a builtin (every index above) nor an export: only error:undef is the runtime's answer
+        fail("C26 applyMfaPacked exportOf none", "%s has no export row and is no builtin, returned %s, reason %#x (not 0 with error:undef)"
+             % (mfa, rs or hex(rax), reason))
+
+def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, exports=None):
     """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
     probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
     c = e["callee"]
@@ -600,6 +767,9 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
         return all(a + n <= lo or hi <= a for (lo, hi) in regs.values())
     if "stack" not in fo["regions"] or "young" not in fo["regions"]:
         stats[(c, "fun-regions-incomplete")] += 1
+    if c == "rt.ApplyMfa":
+        applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports)
+        return
     if c == "rt.MakeFun":
         xentry, arity, nfree = fi["a1"], fi["a2"], fi["a3"]
         f = fo.get("fun") or {}
@@ -643,7 +813,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
     stats[(c, "c17-checked")] += 1
     k = fun.get("kind")
     if k == "export":
-        export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error)
+        export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, exports=exports)
         return
     if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
         # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
@@ -828,6 +998,12 @@ def main():
         rt_rows = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     ap = sys.argv[sys.argv.index("--atoms") + 1] if "--atoms" in sys.argv else None
     atoms = atom_names(ap) if ap and os.path.exists(ap) else None
+    # C17 / C26 `exportOf = none`: the image's export rows (globals.py), {(module, function, arity)}
+    exports = None
+    if "--globals" in sys.argv:
+        gj = json.load(open(sys.argv[sys.argv.index("--globals") + 1]))
+        if gj.get("exports") is not None:
+            exports = {tuple(x) for x in gj["exports"]}
     # C16 / C17 index clause: the image's local fun table (funtab-extract.py), keyed by offsets
     # from `beamc_code_start`; the run-time code start is the probe's meta
     funtab = None
@@ -904,7 +1080,15 @@ def main():
             c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             pid_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
-            xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            # rt.ApplyMfa roots x_extra[0..Arity-16) (liveX = Arity, `rowOf`), like applyMfaPacked; an
+            # erlang:apply/2,3 it unwraps writes the target's arguments (C22's apply_unwrap)
+            fi22 = e["pre"].get("fun_in") or {}
+            roots22 = max(0, min(fi22.get("a3", 0), 256) - 16) if e["callee"] == "rt.ApplyMfa" else 0
+            unwrap22 = e["callee"] == "rt.ApplyMfa" and atoms is not None and all(
+                w & 0x3F == 0x0B and (w >> 6) < len(atoms) for w in (fi22.get("a1", 0), fi22.get("a2", 0))) and (
+                atoms[fi22["a1"] >> 6], atoms[fi22["a2"] >> 6], fi22.get("a3")) in (("erlang", "apply", 2), ("erlang", "apply", 3))
+            xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
+                         buf_roots=roots22, apply_unwrap=unwrap22)
             gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             ga, gb = e["pre"]["regs"], e["post"]["regs"]
@@ -912,7 +1096,7 @@ def main():
                       lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
-                          atoms, fun_ids, funtab=funtab)
+                          atoms, fun_ids, exc_err, funtab, exports)
             continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
@@ -932,6 +1116,8 @@ def main():
         unwrap22 = row["sem"] == "applyMfa" and mfa_of(e, row, a)[0] in ("erlang:apply/2", "erlang:apply/3")
         xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
         xx_check(e, stats, fail)
+        if row["sem"] == "applyMfa":
+            c26_packed_check(e, a[args[1]], b[ret], cw(cb, "excClass"), cw(cb, "excReason"), stats, fail, atoms, exc_err, exports)
         gcroom_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
@@ -1118,7 +1304,7 @@ def main():
         # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
         # checked their facts above
         if e["callee"] in FUN_ROWS:
-            fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab)
+            fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab, exports)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
@@ -1162,6 +1348,18 @@ def main():
     print("- C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls %d (undecided %d; arity 17 %d, arity 20 %d), export arm %d (args equal %d, undecided %d), entered error_handler:undefined_function (module not loaded yet, outside the certified scope) %d, other arm %d; rooted buffer words kept %d, moved by a collection %d, undecided %d" %
           (cs("c25"), cs("c25-undecided"), cs("c25-arity-17"), cs("c25-arity-20"), cs("c25-export"), cs("c25-x-equal"), cs("c25-x-undecided"),
            cs("c25-undefined-function"), cs("c25-not-export"), cs("c25-root-kept"), cs("c25-root-moved"), cs("c25-root-undecided")))
+    print("- C26 applyMfa undef / terms (U-RT-APPLYMFA-TERMS)%s: packed exportOf = none answered undef %d (no export table: undef class only %d; "
+          "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
+          "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
+          "(undecided %d, listed export undef %d), erlang:apply unwrapped (not covered) %d, builtin outside ADMITTED (not covered) %d, "
+          "past max args %d, undecided %d" %
+          ("" if exports is not None else " [no export table: exportOf = none undecided]",
+           cs("c26-packed-none-undef"), cs("c26-packed-none-undecided"), cs("c26-packed-listed-undef"),
+           cs("c26-packed-nonadmitted-builtin-row-not-covered"), cs("c26-packed-undef-xmax"), cs("c26-undecided"),
+           cs("c26-checked"), cs("c26-badarg"), cs("c26-undef-xmax"), cs("c26-export-builtin"), cs("c26-export-builtin-raised"),
+           cs("c26-export-entry"), cs("c26-none-undef"), cs("c26-none-undecided"), cs("c26-export-listed-undef"),
+           cs("c26-export-apply-row-not-covered"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
+           cs("c26-beyond-max-args"), stats[("rt.ApplyMfa", "fun-undecided")]))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))

@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, ref_port_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, ref_port_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -30,8 +30,9 @@ main() ->
     RF = relocfn_rows(),
     EX = exit_rows(),
     RP = ref_port_rows(),
+    MR = mfa_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, MR}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -173,6 +174,21 @@ fun_rows() ->
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX,
      length(EB), element(1, element(2, EA)), element(1, element(2, EU)), XF}.
+%% C26 (U-RT-APPLYMFA-TERMS): CallRt ApplyMfa, the dynamic M:F(Args) (`id/1` hides the module
+%% and the function from erlc): an export of this module, an admitted builtin, a missing export
+%% (undef), a non-atom module and a non-atom function (badarg, before the arity), and a call to a
+%% module outside the image and an erlang:* function that does not exist (undef through the resolver). `try` without the stacktrace, as halt_badarg.
+mfa_rows() ->
+    X = (id(?MODULE)):id(id(5)),
+    B = length((id(erlang)):get_module_info(id(?MODULE))),
+    U = try (id(?MODULE)):nothing_here(id(1)) catch error:R1 -> R1 end,
+    A = try (id(42)):id(1) catch error:R2 -> R2 end,
+    F = try ?MODULE:(id(7))(1) catch error:R3 -> R3 end,
+    P = try sfrows_missing:nothing() catch error:R4 -> R4 end,
+    %% an erlang:* function that is neither a builtin nor an export: beamc emits the dynamic
+    %% thunk here too (`pack_apply_mfa` packs only immediate M / F / Arity operands), error:undef
+    N = try erlang:sfrows_no_such_function(id(1)) catch error:R5 -> R5 end,
+    {X, B, U, A, F, P, N}.
 xextra_rows() ->
     V1 = id(1), V2 = id(2), V3 = id(3), V4 = id(4), V5 = id(5), V6 = id(6), V7 = id(7), V8 = id(8), V9 = id(9), V10 = id(10), V11 = id(11), V12 = id(12), V13 = id(13), V14 = id(14), V15 = id(15), V16 = id(16), V17 = id(17), V18 = id(18), V19 = id(19), V20 = id(20),
     F20 = fun() -> {V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20} end,

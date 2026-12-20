@@ -31,6 +31,7 @@ python3 "$here/test_fun_check.py"
 python3 "$here/test_c18_check.py"
 python3 "$here/test_c5_check.py"
 python3 "$here/test_c24_check.py"
+python3 "$here/test_c26_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
@@ -72,8 +73,12 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
+  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
 cat "$out/check.txt"
+# C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
+if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C26 read no export table (globals.py, beamc_export_table)"; exit 2
+fi
 # the image index clause decided on every closure: sfrows' executable has a local fun table
 if grep -q "funidx-undecided" "$out/check.txt"; then
   echo "::error title=MachEv row check::C16 / C17 funidx-undecided: the image's local fun table was not read (funtab.json)"
@@ -91,13 +96,18 @@ if grep -q "C9 ref/port not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 decoded no reference or no port result (probe error)"
   exit 2
 fi
+# C26 must have checked dynamic MFA calls (sfrows' mfa_rows): none is a probe failure
+if grep -q "rt.ApplyMfa calls 0:" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C26 saw no rt.ApplyMfa call (probe error)"
+  exit 2
+fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run
 # SpecFuzz/Main.lean` run under proofs/); without it the cases are written and C15 is not decided.
 python3 "$here/c15.py" cases "$out/events.jsonl" "$out/atoms.bin" "$out/c15"
 grep -E '"(rt\.Bif|c15dbg)' "$out/events.jsonl" > "$out/c15-events.jsonl" || true
-grep -E '"rt\.(MakeFun|ApplyFun)"' "$out/events.jsonl" > "$out/fun-events.jsonl" || true
+grep -E '"rt\.(MakeFun|ApplyFun|ApplyMfa)"' "$out/events.jsonl" > "$out/fun-events.jsonl" || true
 if [ -n "${MACHEV_PROBE_SPEC:-}" ]; then
   $MACHEV_PROBE_SPEC "$out/c15-cases.txt" > "$out/c15-spec.txt"
   c15=0
