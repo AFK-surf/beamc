@@ -299,7 +299,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
   have addrStable : ∀ e ∈ carry.val, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) e.1.val := by
     intro e he
     rcases hcar e he with ⟨ha, -⟩ | ⟨-, -, r, hr, hne, -⟩
-    · exact ha
+    · exact ha.1
     · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
       exact homes r' e.1 hm
   have carryLive : ∀ e ∈ carry.val, ((wArena ar1)[e.2.2.val]?.any isValueNode) = true →

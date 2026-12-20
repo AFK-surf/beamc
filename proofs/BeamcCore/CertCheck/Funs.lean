@@ -32959,6 +32959,113 @@ def certcheck_mach.reg_keeps
         ok (b2, ar)
       else ok (false, ar)
 
+/-- [beamc_core::certcheck_mach::addr_tree_node]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.addr_tree_node
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (work : alloc.vec.Vec Std.U32) :
+  Result (Bool × (alloc.vec.Vec Std.U32))
+  := do
+  if n = ssa_sym.sym.NONE
+  then ok (false, work)
+  else
+    let i ← lift (UScalar.cast .Usize n)
+    let i1 := alloc.vec.Vec.len ar.nodes
+    if i >= i1
+    then ok (false, work)
+    else
+      let n1 ← ssa_sym.sym.Arena.get ar n
+      match n1 with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (true, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (true, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add a b =>
+        let work1 ← certcheck_mach.gc_list work a
+        let work2 ← certcheck_mach.gc_list work1 b
+        ok (true, work2)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub a b =>
+        let work1 ← certcheck_mach.gc_list work a
+        let work2 ← certcheck_mach.gc_list work1 b
+        ok (true, work2)
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (false, work)
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (false, work)
+
+/-- [beamc_core::certcheck_mach::addr_tree]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.addr_tree_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len work
+  if i < i1
+  then
+    if ok1
+    then
+      let i2 := alloc.vec.Vec.len work
+      let (work1, ok2) ←
+        if i2 > certcheck_mach.GC_STABLE_MAX
+        then ok (work, false)
+        else
+          do
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              work i
+          let (ok3, work2) ← certcheck_mach.addr_tree_node ar i3 work
+          ok (work2, ok3)
+      let i3 ← i + 1#usize
+      ok (cont (work1, ok2, i3))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::addr_tree]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.addr_tree_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (work1, ok2, i1) => certcheck_mach.addr_tree_loop.body ar work1 ok2
+      i1)
+    (work, ok1, i)
+
+/-- [beamc_core::certcheck_mach::addr_tree]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.addr_tree
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Result Bool := do
+  let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) x
+  certcheck_mach.addr_tree_loop ar work true 0#usize
+
 /-- [beamc_core::certcheck_mach::gc_boundary]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -32992,19 +33099,23 @@ def certcheck_mach.gc_boundary_loop0.body
             if b
             then
               do
-              let (v1, ar3) ← certcheck_mach.mem_read ar1 st1 a w
-              let (b2, v2) ←
-                if v1 = ssa_sym.sym.NONE
-                then ok (false, carry)
-                else
-                  do
-                  let b3 ← certcheck_mach.slot_carries ar3 st1 v1
-                  let v3 ←
-                    if b3
-                    then alloc.vec.Vec.push carry (a, w, v1)
-                    else ok carry
-                  ok (ok1, v3)
-              ok (ar3, b2, v2)
+              let b2 ← certcheck_mach.addr_tree ar1 a
+              if b2
+              then
+                let (v1, ar3) ← certcheck_mach.mem_read ar1 st1 a w
+                let (b3, v2) ←
+                  if v1 = ssa_sym.sym.NONE
+                  then ok (false, carry)
+                  else
+                    do
+                    let b4 ← certcheck_mach.slot_carries ar3 st1 v1
+                    let v3 ←
+                      if b4
+                      then alloc.vec.Vec.push carry (a, w, v1)
+                      else ok carry
+                    ok (ok1, v3)
+                ok (ar3, b3, v2)
+              else ok (ar1, false, carry)
             else ok (ar1, false, carry)
           ok (a1, st1, b1, v)
       let i2 ← i + 1#usize

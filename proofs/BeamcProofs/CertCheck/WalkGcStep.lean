@@ -303,7 +303,7 @@ theorem cls_carry {R : Reads} {st1 : MState} {en : Bool} {roots : Slice Loc} {e 
     Cls ar1 ar2 st1.epoch.val (ubS st1) e.1.val ∧ Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.2.val := by
   have preW := wArena_prefix pre
   rcases h with ⟨ha, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hr, hne, hn⟩
-  · exact ⟨.inl ha, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
+  · exact ⟨.inl ha.1, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
   · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne
     exact ⟨.inl (homes r' e.1 hm), .inr ⟨_, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW (hn no1),
       .inr (.inr ⟨_, rfl⟩)⟩⟩
@@ -638,7 +638,7 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       simp only [wArena, List.length_map] at this
       omega
     rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩
-    · have a1 := inA ha
+    · have a1 := inA ha.1
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW hw⟩
     · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne

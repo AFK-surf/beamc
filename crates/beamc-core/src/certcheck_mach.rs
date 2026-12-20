@@ -1523,6 +1523,9 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
             ok = false;
         } else if !gc_stable(ar, a, epoch, &st.unboxed) {
             ok = false;
+        } else if !addr_tree(ar, a) {
+            // SLOT-ADDR-NOVAL: a root slot's address is a stack address, nothing else.
+            ok = false;
         } else {
             let v = mem_read(ar, st, a, w);
             if v == NONE {
@@ -1651,6 +1654,43 @@ fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, unboxed: &[bool], work: &mut V
             true
         }
         Node::SetCC(_, a, b) => {
+            gc_list(work, a);
+            gc_list(work, b);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// SLOT-ADDR-NOVAL (fail-closed): is `x` a stack-address tree, every node it reaches `SpEntry`,
+/// `Imm`, `Add` or `Sub` (what `segprod`'s `sp_node` and `csr_home_nodes` build)? A general
+/// invariant of a frame slot's address: it never depends on a value node, so the collection
+/// cannot move it and no value node becomes live through it. Bounded like `gc_stable`.
+pub fn addr_tree(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut ok = true;
+    let mut i = 0;
+    while i < work.len() && ok {
+        if work.len() > GC_STABLE_MAX {
+            ok = false;
+        } else {
+            ok = addr_tree_node(ar, work[i], &mut work);
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// One node of `addr_tree`: false if it is not a stack-address node; its operands (not yet
+/// listed) are appended to `work`.
+fn addr_tree_node(ar: &Arena, n: u32, work: &mut Vec<u32>) -> bool {
+    if n == NONE || (n as usize) >= ar.nodes.len() {
+        return false;
+    }
+    match ar.get(n) {
+        Node::Imm(_) | Node::SpEntry => true,
+        Node::Add(a, b) | Node::Sub(a, b) => {
             gc_list(work, a);
             gc_list(work, b);
             true
@@ -3033,6 +3073,23 @@ mod tests {
         // From 16, a 4-byte step to 20 is refused too (the step, not the offset, is checked).
         let mut st3 = st1.clone();
         assert!(!apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Reg(13), val: b20 }]));
+    }
+
+    /// SLOT-ADDR-NOVAL: a stack address (`SpEntry + Imm`) is an address tree; an address
+    /// through a value node is not.
+    #[test]
+    fn root_slot_address_is_a_stack_address_tree() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm(16);
+        let a = ar.add(sp, k, false);
+        assert!(addr_tree(&ar, sp));
+        assert!(addr_tree(&ar, a));
+        let v = ar.intern(Node::Val(0));
+        let b = ar.add(v, k, false);
+        assert!(!addr_tree(&ar, v));
+        assert!(!addr_tree(&ar, b));
+        assert!(!addr_tree(&ar, NONE));
     }
 
     /// CUT-HEAP-BUMP: a heap register below `heap0` (negative offset) is never bumped, even

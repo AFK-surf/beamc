@@ -718,11 +718,14 @@ theorem ks_gcLoop0 (P : Nat → Prop) (R : Reads) {ep : U32} {rs : alloc.vec.Vec
           okc hb
           refine ks_trans k1 (ks_same ?_ rfl rfl)
           split at hab
-          · obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (bind_eq_ok _ _ _).mp hab
-            obtain ⟨⟨b2, v2⟩, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
-            okc hab
-            have g := BeamcProofs.CertCheck.ApplyGcMem.mem_read_grows hr
-            exact ⟨g.1, g.2⟩
+          · try obtain ⟨_, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
+            split at hab
+            · obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (bind_eq_ok _ _ _).mp hab
+              obtain ⟨⟨b2, v2⟩, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
+              okc hab
+              have g := BeamcProofs.CertCheck.ApplyGcMem.mem_read_grows hr
+              exact ⟨g.1, g.2⟩
+            · okc hab; exact ⟨List.prefix_refl _, id⟩
           · okc hab; exact ⟨List.prefix_refl _, id⟩
       · okc step
     · okc step

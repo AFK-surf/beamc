@@ -422,7 +422,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   have addrStable : ∀ e ∈ c.val, Stable (wArena arB) stB.epoch.val (ApplyGc.ubS stB) e.1.val := by
     intro e he
     rcases hcar e he with ⟨ha, -⟩ | ⟨-, -, r, hr, hne, -⟩
-    · exact ha
+    · exact ha.1
     · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
       exact homes r' e.1 hm
   have carryLive : ∀ e ∈ c.val, ((wArena arB)[e.2.2.val]?.any isValueNode) = true →

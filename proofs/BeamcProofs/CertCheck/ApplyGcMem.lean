@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.ApplyGc
 import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.MemLeaf
+import BeamcProofs.CertCheck.AddrTree
 
 /-!
 # `gc_boundary`'s memory: root slots (loop 0) and CSR home slots (loop 1)
@@ -284,7 +285,7 @@ address (every coherent valuation); a root slot `Loc.Mem ad` of that width whose
 `ad` the carried address is (`Good`), holding a value node, the value of a write of the epoch. -/
 def RootCarry (R : Reads) (ar : Arena) (st : MState) (ep : Nat) (ub : Nat → Bool)
     (roots : Slice Loc) (e : U32 × U8 × U32) : Prop :=
-  Stable (wArena ar) ep ub e.1.val ∧
+  (Stable (wArena ar) ep ub e.1.val ∧ BeamcProofs.CertCheck.HomesSp.SpTerm (wArena ar) e.1.val) ∧
     (e.2.1 = 8#u8 → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
     (ar.overflow = false → ∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∧
     ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ Good R ar st ad e.1 ∧
@@ -295,7 +296,7 @@ theorem RootCarry.mono {R : Reads} {ar ar' : Arena} {st st' : MState} {ep : Nat}
     (h : RootCarry R ar st ep ub roots e) : RootCarry R ar' st' ep ub roots e := by
   have preW := wArena_prefix hs.1.1
   obtain ⟨ha, hm8, hwr, ad, hm, hg, w, hw, hv⟩ := h
-  refine ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc), fun ho => ?_,
+  refine ⟨⟨Stable.up preW ha.1, BeamcProofs.CertCheck.HomesSp.SpTerm.up preW ha.2⟩, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc), fun ho => ?_,
     ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, w,
     BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩
   have ho' : ar.overflow = false := by
@@ -364,6 +365,14 @@ theorem loop0_step (R : Reads) {roots : Slice Loc} {ep : U32} {rs : alloc.vec.Ve
     obtain ⟨rfl, rfl, rfl⟩ := e
     exact ⟨ch1, fun h => by cases h⟩
   rw [if_pos rfl] at hab
+  obtain ⟨b2, hat, hab⟩ := (bind_eq_ok (α := Bool) _ _ _).mp hab
+  cases b2
+  · rw [if_neg (by simp)] at hab
+    have e := Result.ok_injective hab
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨ch1, fun h => by cases h⟩
+  rw [if_pos rfl] at hab
   obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (bind_eq_ok (α := U32 × Arena) _ _ _).mp hab
   try simp only [bind_ok] at hab
   obtain ⟨⟨b2, v2⟩, hbv, hab⟩ := (bind_eq_ok (α := Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hab
@@ -401,7 +410,9 @@ theorem loop0_step (R : Reads) {roots : Slice Loc} {ep : U32} {rs : alloc.vec.Ve
           (BeamcProofs.CertCheck.MemLeaf.memLeafOK R) hs).2 hane)
       subst hb3t
       have hval := slotCarries_value hb3
-      refine ⟨Stable.up (wArena_prefix g3.1) hst, fun h8 => mem_read_word R hr hv0 h8,
+      refine ⟨⟨Stable.up (wArena_prefix g3.1) hst, BeamcProofs.CertCheck.HomesSp.SpTerm.up
+        (wArena_prefix g3.1) (BeamcProofs.CertCheck.AddrTree.addr_tree_sound hat)⟩,
+        fun h8 => mem_read_word R hr hv0 h8,
         fun hno => ?_, addr, hmem, hg, hval⟩
       rcases mem_read_origin hr hv0 hno with h1 | ⟨w', hw', hnv⟩
       · exact h1
