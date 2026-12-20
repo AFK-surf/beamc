@@ -2313,13 +2313,14 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
          | trivial
          | (refine ⟨?_, hmb⟩
             first
-              | (intro v hv; cases hv)
+              | (intro v hv; cases hv; done)
               | exact .int _ | exact .floatBits _ | exact .f64 _ | exact .i64 _ | exact .bool _
               | exact .atom _ | exact .nil | exact .bitstring _ | exact .matchCtx _
               | exact af_ofBool _ _ | assumption | exact hargs.1 | exact hargs.2
               | exact unpackStacktrace_af hargs
               | (rename_i heq; exact hargs _ (List.mem_of_getElem? heq))
-              | (simp; done))
+              | (simp; done)
+            done)
          | exact ⟨⟨.atom _, .nil⟩, hmb⟩
          | (simp_all [af_ofBool, unpackStacktrace_af]; done)
          | exact ⟨trivial, mailbox_af_useMarker hmb _⟩
