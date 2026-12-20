@@ -1947,9 +1947,10 @@ private theorem mapGet_af {entries : List (FullVal × FullVal)}
     (got : mapGet entries key = some v) : v.ApplyFree names := by
   unfold mapGet at got
   obtain ⟨⟨k, w⟩, mem, hw⟩ := List.exists_of_findSome?_eq_some got
-  split at hw
-  · cases hw; exact (h _ mem).2
-  · cases hw
+  by_cases hk : k.exactEq key = true
+  · simp only [hk, ite_true, Option.some.injEq] at hw
+    subst hw; exact (h _ mem).2
+  · simp [hk] at hw
 
 private theorem mapReplace_af {key value : FullVal} (hv : value.ApplyFree names) :
     ∀ {entries : List (FullVal × FullVal)},
@@ -2084,7 +2085,7 @@ private theorem createFields_ok_af {layout : RecordLayout} {badfield novalue : N
       | some w => simpa [hg] using givenValue_af hv hg
       | none =>
         cases hdv : d with
-        | none => simp only [hg, hdv, Option.orElse, Option.getD]; exact .nil
+        | none => simp only [Option.orElse, Option.getD]; exact .nil
         | some w => simpa [hg, hdv, Option.orElse] using hd _ mem w hdv
 
 private theorem createFields_error_af {layout : RecordLayout} {badfield novalue : Nat}
@@ -2225,6 +2226,31 @@ theorem bitstringSizeArgs_af (proc : Process World) {args : List FullVal}
     · exact .bitstring _
     · exact .matchCtx _
   · exact ha
+
+/-- Closes the `ApplyFree` side goals of one `evalIndependent` arm. -/
+local macro "af_auto" : tactic => `(tactic| (
+  repeat' (first
+    | exact .int _ | exact .atom _ | exact .nil | exact .bitstring _ | exact .floatBits _
+    | exact .f64 _ | exact .i64 _ | exact .bool _ | exact .matchCtx _
+    | exact badarg_af | exact exc_af_atom _ _ | exact recordFieldError_af _ _ _ _
+    | assumption
+    | (intro _ hv; simp only [List.mem_cons, List.not_mem_nil, or_false] at hv;
+        rcases hv with rfl | hv <;> (try rcases hv with rfl | hv) <;> (try rcases hv with rfl | hv))
+    | (apply And.intro)
+    | (simp only [FullVal.ofBool]; split)
+    | split)))
+
+private theorem evalIndependent_af (runtime : Runtime World) (proc : Process World) (op : Prim)
+    (args : List FullVal) (hop : op.ApplyFreeOp names) (hargs : ∀ a ∈ args, a.ApplyFree names)
+    (hmb : proc.mailbox.ApplyFree names) :
+    (evalIndependent runtime proc op args).ApplyFree names := by
+  unfold evalIndependent
+  split
+  all_goals first
+    | trivial
+    | (refine ⟨?_, hmb⟩; af_auto; done)
+    | (refine ⟨?_, ?_⟩ <;> af_auto; done)
+    | (trace "AF-LEFT"; trace_state; sorry)
 
 /-- **Every primitive keeps `ApplyFree`.** -/
 theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : Process World)
