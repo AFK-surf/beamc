@@ -2227,7 +2227,6 @@ theorem bitstringSizeArgs_af (proc : Process World) {args : List FullVal}
     · exact .matchCtx _
   · exact ha
 
-omit [Inhabited World] in
 @[simp] private theorem af_leaf_int (n : Int) : FullVal.ApplyFree names (.int n) ↔ True := ⟨fun _ => trivial, fun _ => .int n⟩
 @[simp] private theorem af_leaf_float (b : UInt64) : FullVal.ApplyFree names (.floatBits b) ↔ True := ⟨fun _ => trivial, fun _ => .floatBits b⟩
 @[simp] private theorem af_leaf_atom (a : Nat) : FullVal.ApplyFree names (.atom a) ↔ True := ⟨fun _ => trivial, fun _ => .atom a⟩
