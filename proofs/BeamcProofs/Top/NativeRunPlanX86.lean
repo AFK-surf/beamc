@@ -3,6 +3,7 @@ import BeamcProofs.Sim.F0.FinishMach
 import BeamcProofs.Top.NativeFrameDepth
 import BeamcProofs.Sim.MachToIsa.X86FrameIn
 import BeamcProofs.Top.NativeXEntryX86
+import BeamcProofs.Sim.MachEvXShiftReal
 
 /-!
 # The running blocks of any program on x86-64 (`nativeMachEv`, milestone 1)
@@ -882,9 +883,11 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1))
     (next : opAddrOf prog ms.func (ms.m.pc + 1) = t.cpu.pc + bs.length)
     (stub : XEntryStub code relocs costs mabi prog (ms.m.regs r.val).toNat f)
-    (small : prog.nparams f ≤ 6 ∨ NoIndirect prog ms) :
+    (real : mabi = Sim.F0.AbiWitness.abiReal) (xs : XExtraSep mabi prog ms)
+    (hn : prog.nparams f ≤ mabi.xMax) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  subst real
   obtain ⟨b0, lo, hi, ch, roomT, hsp⟩ := top
   have roomE := roomT up
   rw [up] at hsp
@@ -911,24 +914,47 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     refine ⟨by simp [m₁, callMState, Arch.x86], by simp [m₁, callMState, Arch.x86], fun r _ h4 _ => ?_,
       rfl, rfl, rfl, rfl, rfl⟩
     simp [m₁, callMState, Function.update_of_ne (show r ≠ 4 from h4)]
-  -- past six parameters the x-entry's post-state moves memory; the narrow build has no `CallInd`
-  have hn6 : prog.nparams f ≤ 6 := small.elim id fun h => absurd hop ((h running).1 r n)
-  have hxr : prog.nparams f ≤ mabi.xRegs := by have := stub.1; omega
-  let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
-  let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
-  have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
-      (prog.nparams f) m₁ m' :=
-    MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
-      (by simp [Arch.x86]; exact hn6) hxr m₁
-  have room' : ms.stackLo.toNat + Arch.x86.raPush ≤ (ms.m.regs Arch.x86.spReg).toNat := room
-  have edge := MachEvStep.callInd (arch := Arch.x86) (abi := mabi) (tbl := tbl) (runtime := runtime)
-    running hop hfun inb room' post xpost
+  -- the x-entry's whole stub (`xentryOutX86`): loads, then the shift past six parameters into the
+  -- x registers (`XExtraSep` places the buffer apart from the stack and every `ctx` word)
   have sp8 : (ms.m.regs 4 - 8).toNat = (ms.m.regs 4).toNat - 8 := by
     rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; show 8 ≤ _; omega)]; rfl
-  have keepM : ∀ q, q ∉ Arch.x86.cArgs → m'.regs q = m₁.regs q := fun q hq => by
-    simp only [m', MachEv.xentryState]; rw [if_neg (fun h => hq (List.mem_of_mem_take h))]
+  have stTop := rel.stackTop
+  change (ms.m.regs 4).toNat ≤ ms.stackTop.toNat at stTop
+  have topLt := ms.stackTop.isLt
+  have pl := xs.placed
+  have hn256 : prog.nparams f ≤ 256 := hn
+  let xW : Nat → BitVec 64 := fun i => MachEv.xWord Sim.F0.AbiWitness.abiReal ms i
+  have apartRA : ∀ i < 256, Sim.F0.Apart8
+      (MachEv.xAddr Sim.F0.AbiWitness.abiReal ms.proc.ctxAddr
+        (ctxWord Sim.F0.AbiWitness.abiReal ms .xExtra) i) (ms.m.regs 4 - 8) := fun i hi =>
+    MachEv.apart8_of_num
+      (MachEv.stack_xAddr_num rel.sep pl (a := (ms.m.regs 4 - 8).toNat) (by rw [sp8]; omega)
+        (by rw [sp8]; omega) hi).symm
+      (MachEv.xAddr_nw rel.sep pl hi) (by rw [sp8]; omega)
+  have r15 : m₁.regs 15 = ms.proc.ctxAddr := by
+    simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
+  have hP : m₁.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 232) =
+      ctxWord Sim.F0.AbiWitness.abiReal ms .xExtra := by
+    have hfarX : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff .xExtra))
+        (ms.m.regs 4 - 8) :=
+      Far.symm (apart_ctx rel.sep trivial (by rw [sp8]; omega) (by rw [sp8]; omega))
+    simp only [m₁, callMState]; exact read64_write64_far _ _ _ _ hfarX
+  have hW : ∀ i < prog.nparams f, m₁.mem.read64 (MachEv.xAddr Sim.F0.AbiWitness.abiReal
+      ms.proc.ctxAddr (ctxWord Sim.F0.AbiWitness.abiReal ms .xExtra) i) = xW i := by
+    intro i hi
+    simp only [m₁, callMState, xW]
+    rw [Sim.F0.read64_write64_apart _ _ _ _ (apartRA i (by omega)), MachEv.xWord_xAddr]
+  let m' := MachEv.xentryOutX86 xW (prog.nparams f) m₁
+  have xpost : MachEv.XEntryPost Arch.x86 Sim.F0.AbiWitness.abiReal ms.proc.ctxAddr
+      (ctxWord Sim.F0.AbiWitness.abiReal ms .xExtra) xW (prog.nparams f) m₁ m' :=
+    MachEv.xentryOutX86_post rel.sep pl hn256 m₁ r15 hP hW
+  have room' : ms.stackLo.toNat + Arch.x86.raPush ≤ (ms.m.regs Arch.x86.spReg).toNat := room
+  have edge := MachEvStep.callInd (arch := Arch.x86) (abi := Sim.F0.AbiWitness.abiReal) (tbl := tbl)
+    (runtime := runtime) running hop hfun inb room' post xpost
+  have keepM : ∀ q, q ∉ Arch.x86.cArgs → q ≠ 10 → q ≠ 11 → m'.regs q = m₁.regs q :=
+    fun q hq h10 h11 => MachEv.xentryOutX86_regs hq h10 h11
   have sp' : m'.regs 4 = ms.m.regs 4 - 8 := by
-    rw [keepM 4 (by simp [Arch.x86])]; simp [m₁, callMState]
+    rw [keepM 4 (by simp [Arch.x86]) (by decide) (by decide)]; simp [m₁, callMState]
   have regs1 : RegsRelX86 m₁ x₁ := by
     refine ⟨fun q hq => ?_, fun a b h => by simp [m₁, callMState] at h, ?_,
       fun ov h => by simp [m₁, callMState] at h, fun src h => by simp [m₁, callMState] at h⟩
@@ -937,57 +963,64 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       · subst h; simp [x4]
       · simp [Function.update_of_ne h, regs.tracked q hq]
     · simp only [x₁, X86St.call, X86St.write, m₁, callMState]; rw [regs.mem, x4, ra]
-  have stTop := rel.stackTop
-  change (ms.m.regs 4).toNat ≤ ms.stackTop.toNat at stTop
-  have hfar : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) (ms.m.regs 4 - 8) :=
+  have hfar : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff .heapLimit))
+      (ms.m.regs 4 - 8) :=
     Far.symm (apart_ctx rel.sep trivial (by rw [sp8]; omega) (by rw [sp8]; omega))
-  have hl : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
-      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) := by
-    show m₁.mem.read64 _ = _
-    simp only [m₁, callMState]; exact read64_write64_far _ _ _ _ hfar
-  have xw : ∀ i < prog.nparams f, m₁.mem.read64 (ms.proc.ctxAddr +
-      BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i := by
+  have h6 : Arch.x86.cArgs.length = 6 := rfl
+  have hl : m'.mem.read64 (ms.proc.ctxAddr +
+      BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr +
+        BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff .heapLimit)) := by
+    rw [xpost.2.2.2.2.1, MachEv.xentryMem_eq_shiftMem]
+    refine (MachEv.shiftMem_read _ _ _ _ _ _ fun j hj => ?_).trans ?_
+    · exact MachEv.apart8_of_num
+        (MachEv.ctx_xAddr_num rel.sep pl (f := .heapLimit) trivial (by decide) (by omega)
+          (fun _ => Or.inl (show 8 + 8 ≤ 104 + 8 * j by omega)))
+        (rel.sep.2.2.1 .heapLimit trivial).1 (MachEv.xAddr_nw rel.sep pl (by omega))
+    · simp only [m₁, callMState]; exact read64_write64_far _ _ _ _ hfar
+  have xw : ∀ i < min (prog.nparams f) 6, m₁.mem.read64 (ms.proc.ctxAddr +
+      BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff (.xReg i))) = xW i := by
     intro i hi
-    have hfar' : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) (ms.m.regs 4 - 8) :=
-      Far.symm (apart_ctx rel.sep (show i < mabi.xRegs by omega)
-        (by rw [sp8]; omega) (by rw [sp8]; omega))
+    have hi16 : i < Sim.F0.AbiWitness.abiReal.xRegs := show i < 16 by omega
+    have hfar' : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (Sim.F0.AbiWitness.abiReal.ctxOff (.xReg i)))
+        (ms.m.regs 4 - 8) :=
+      Far.symm (apart_ctx rel.sep hi16 (by rw [sp8]; omega) (by rw [sp8]; omega))
     simp only [m₁, callMState, xW]
-    rw [MachEv.xWord_lt (show i < mabi.xRegs by omega)]
+    rw [MachEv.xWord_lt hi16]
     exact read64_write64_far _ _ _ _ hfar'
-  have r15 : m₁.regs 15 = ms.proc.ctxAddr := by
-    simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
-    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15 (fun i hi => xw i (by omega))
-  rw [MachEv.xentryOutX86_le hn6] at regs2
+    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15 xw
+  have pc0 : m'.pc = 0 := xpost.2.2.2.1
+  have env0 : m'.env = prog.consts f := xpost.2.2.2.2.2.1
   let ms2 : State W := { ms with m := m', func := f, entered := false, frames := ⟨ms.func, ms.m.pc + 1, m'.regs Arch.x86.spReg⟩ :: ms.frames }
-  have rel2 : IsaMachEvRelX86 mabi prog ms2 y := by
-    refine ⟨⟨ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
+  have rel2 : IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal prog ms2 y := by
+    refine ⟨⟨by show y.pc = opAddrOf prog f m'.pc; rw [pc0]; exact ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
     · show m'.regs 15 = ms.proc.ctxAddr
-      rw [keepM 15 (by simp [Arch.x86])]
+      rw [keepM 15 (by simp [Arch.x86]) (by decide) (by decide)]
       simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
     · show ms.stackLo.toNat ≤ (m'.regs 4).toNat
       rw [sp', sp8]; omega
     · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
       rw [sp', sp8]; omega
     · have h := rel.sep
-      have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
+      have hwc : ctxWord Sim.F0.AbiWitness.abiReal ms2 .heapLimit = ctxWord Sim.F0.AbiWitness.abiReal ms .heapLimit := hl
       unfold Separated at h ⊢
       rw [hwc]
       refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
       · show (m'.regs 13).toNat ≤ _
-        rw [keepM 13 (by simp [Arch.x86])]
+        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
         simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
-        rw [keepM 13 (by simp [Arch.x86])]
+        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
         simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2
   have hv : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
     Nat.mod_eq_of_lt (by have := e.isLt; omega)
   have spNat : (ms.m.regs 4).toNat = e.toNat - prog.frameSize ms.func := by
     rw [hsp, BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; omega), hv]
   have al := facts.2.2
-  have top2 : TopRet mabi dep prog ms2 := by
+  have top2 : TopRet Sim.F0.AbiWitness.abiReal dep prog ms2 := by
     refine ⟨b0, lo, hi, ⟨?_, upNext, ?_, ?_, ch⟩, fun h => absurd h (by
-      show ¬ dep f 0 = true; rw [entry0]; decide), ?_⟩
+      show ¬ dep f m'.pc = true; rw [pc0, entry0]; decide), ?_⟩
     · show (m'.regs Arch.x86.spReg).toNat + 8 + prog.frameSize ms.func = (actSp b0 ms.frames).toNat
       show (m'.regs 4).toNat + 8 + _ = _
       rw [sp', sp8, he]; omega
@@ -995,25 +1028,25 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       rw [sp', sp8]; omega
     · show (m'.regs 4).toNat % 8 = 0
       rw [sp', sp8]; omega
-    · show m'.regs 4 = if dep f 0 then _ else m'.regs Arch.x86.spReg
-      rw [entry0]; rfl
+    · show m'.regs 4 = if dep f m'.pc then _ else m'.regs Arch.x86.spReg
+      rw [pc0, entry0]; rfl
   have facts2 : TopFacts dep prog ms2 := by
-    refine ⟨rfl, fun h => absurd h (by show ¬ dep f 0 = true; rw [entry0]; decide), ?_⟩
+    refine ⟨env0, fun h => absurd h (by show ¬ dep f m'.pc = true; rw [pc0, entry0]; decide), ?_⟩
     show (m'.regs 4).toNat % 8 = 0
     rw [sp', sp8]; omega
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · refine ⟨0, ⟨x, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := X86Stuck code costs)
-      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code relocs costs mabi prog ret dep start)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 Sim.F0.AbiWitness.abiReal prog tbl))
+      (Block := X86Block code relocs costs Sim.F0.AbiWitness.abiReal prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := X86Stuck code costs)
-      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code relocs costs mabi prog ret dep start)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 Sim.F0.AbiWitness.abiReal prog tbl))
+      (Block := X86Block code relocs costs Sim.F0.AbiWitness.abiReal prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
@@ -1027,14 +1060,15 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
     (hlt : f < prog.funcs.length)
     (stub : XEntryStub code relocs costs mabi prog (ms.m.regs r.val).toNat f)
-    (small : prog.nparams f ≤ 6 ∨
-      (NoIndirect prog ms ∧ X86BytesAt code prog.xret.toNat xretLoadBytes))
+    (real : mabi = Sim.F0.AbiWitness.abiReal) (xs : XExtraSep mabi prog ms)
+    (hn : prog.nparams f ≤ mabi.xMax)
     (flat : dep ms.func ms.m.pc = false) (flat0 : dep f 0 = false) (start0 : start f 0 = true)
     (facts : TopFacts dep prog ms) (hb : X86BytesAt code t.cpu.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
     (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1)) :
     ∃ k u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  subst real
   obtain ⟨b0, lo, hi, ch, -, hsp⟩ := top
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
@@ -1055,66 +1089,77 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have qp₀ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
     (Nat.lt_succ_self _) hb hd (notNan rfl)
   let m₁ := x86TailState ms.m (prog.consts f)
-  -- the narrow build's `TailJmpInd` holds `beamc_xret`, whose bytes are no x-entry stub
-  have hn6 : prog.nparams f ≤ 6 := small.elim id fun ⟨h, hx⟩ => by
-    rw [(h running).2.1 r hop] at stub
-    exact (xentryStub_not_xret stub hx).elim
-  have hxr : prog.nparams f ≤ mabi.xRegs := by have := stub.1; omega
-  let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
-  let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
-  have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+  -- the x-entry's whole stub (`xentryOutX86`), its shift into the x registers past six parameters
+  have pl := xs.placed
+  have hn256 : prog.nparams f ≤ 256 := hn
+  have h6 : Arch.x86.cArgs.length = 6 := rfl
+  let xW : Nat → BitVec 64 := fun i => MachEv.xWord Sim.F0.AbiWitness.abiReal ms i
+  have r15 : m₁.regs 15 = ms.proc.ctxAddr := rel.ctx
+  let m' := MachEv.xentryOutX86 xW (prog.nparams f) m₁
+  have xpost : MachEv.XEntryPost Arch.x86 Sim.F0.AbiWitness.abiReal ms.proc.ctxAddr (ctxWord Sim.F0.AbiWitness.abiReal ms .xExtra) xW
       (prog.nparams f) m₁ m' :=
-    MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
-      (by simp [Arch.x86]; exact hn6) hxr m₁
-  have keepM : ∀ q, q ∉ Arch.x86.cArgs → m'.regs q = ms.m.regs q := fun q hq => by
-    simp only [m', MachEv.xentryState]; rw [if_neg (fun h => hq (List.mem_of_mem_take h))]; rfl
-  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
+    MachEv.xentryOutX86_post rel.sep pl hn256 m₁ r15 rfl
+      (fun i _ => (MachEv.xWord_xAddr Sim.F0.AbiWitness.abiReal ms i).symm)
+  have keepM : ∀ q, q ∉ Arch.x86.cArgs → q ≠ 10 → q ≠ 11 → m'.regs q = ms.m.regs q :=
+    fun q hq h10 h11 => MachEv.xentryOutX86_regs hq h10 h11
+  have edge : MachEvStep Arch.x86 Sim.F0.AbiWitness.abiReal prog tbl runtime ms []
       { ms with m := m', func := f, entered := false } :=
     MachEvStep.tailInd running hop hfun hlt (x86TailState_post ms.m (prog.consts f)) xpost
   have regs1 : RegsRelX86 m₁ x₁ := x86TailState_rel (s := x) regs _ _
-  have r15 : m₁.regs 15 = ms.proc.ctxAddr := rel.ctx
+  have hl : ctxWord Sim.F0.AbiWitness.abiReal { ms with m := m', func := f, entered := false } .heapLimit =
+      ctxWord Sim.F0.AbiWitness.abiReal ms .heapLimit := by
+    show m'.mem.read64 _ = ms.m.mem.read64 _
+    rw [xpost.2.2.2.2.1, MachEv.xentryMem_eq_shiftMem]
+    refine (MachEv.shiftMem_read _ _ _ _ _ _ fun j hj => ?_).trans rfl
+    exact MachEv.apart8_of_num
+      (MachEv.ctx_xAddr_num rel.sep pl (f := .heapLimit) trivial (by decide) (by omega)
+        (fun _ => Or.inl (show 8 + 8 ≤ 104 + 8 * j by omega)))
+      (rel.sep.2.2.1 .heapLimit trivial).1 (MachEv.xAddr_nw rel.sep pl (by omega))
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
     (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15
-    (fun i hi => (MachEv.xWord_lt (show i < mabi.xRegs by omega)).symm)
-  rw [MachEv.xentryOutX86_le hn6] at regs2
-  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false } y := by
-    refine ⟨⟨ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
-    · show m'.regs 15 = _; rw [keepM 15 (by simp [Arch.x86])]; exact rel.ctx
-    · show _ ≤ (m'.regs 4).toNat; rw [keepM 4 (by simp [Arch.x86])]; exact rel.stackLo
-    · show (m'.regs 4).toNat ≤ _; rw [keepM 4 (by simp [Arch.x86])]; exact rel.stackTop
+    (fun i hi => (MachEv.xWord_lt (show i < Sim.F0.AbiWitness.abiReal.xRegs from show i < 16 by omega)).symm)
+  have pc0 : m'.pc = 0 := xpost.2.2.2.1
+  have env0 : m'.env = prog.consts f := xpost.2.2.2.2.2.1
+  have start0' : start f m'.pc = true := by rw [pc0]; exact start0
+  have rel' : IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal prog { ms with m := m', func := f, entered := false } y := by
+    refine ⟨⟨by show y.pc = opAddrOf prog f m'.pc; rw [pc0]; exact ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
+    · show m'.regs 15 = _; rw [keepM 15 (by simp [Arch.x86]) (by decide) (by decide)]; exact rel.ctx
+    · show _ ≤ (m'.regs 4).toNat; rw [keepM 4 (by simp [Arch.x86]) (by decide) (by decide)]; exact rel.stackLo
+    · show (m'.regs 4).toNat ≤ _; rw [keepM 4 (by simp [Arch.x86]) (by decide) (by decide)]; exact rel.stackTop
     · have h := rel.sep
       unfold Separated at h ⊢
+      rw [hl]
       refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
       · show (m'.regs 13).toNat ≤ _
-        rw [keepM 13 (by simp [Arch.x86])]; exact h.1
+        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
-        rw [keepM 13 (by simp [Arch.x86])]; exact h.2.2.2
-  have top' : TopRet mabi dep prog { ms with m := m', func := f, entered := false } :=
-    ⟨b0, lo, hi, ch, fun h => absurd h (by show ¬ dep f 0 = true; rw [flat0]; decide), by
-      show m'.regs 4 = if dep f 0 then actSp b0 ms.frames -
+        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.2.2.2
+  have top' : TopRet Sim.F0.AbiWitness.abiReal dep prog { ms with m := m', func := f, entered := false } :=
+    ⟨b0, lo, hi, ch, fun h => absurd h (by show ¬ dep f m'.pc = true; rw [pc0, flat0]; decide), by
+      show m'.regs 4 = if dep f m'.pc then actSp b0 ms.frames -
         BitVec.ofNat 64 (prog.frameSize f) else actSp b0 ms.frames
-      rw [flat0, keepM 4 (by simp [Arch.x86])]; exact hsp⟩
+      rw [pc0, flat0, keepM 4 (by simp [Arch.x86]) (by decide) (by decide)]; exact hsp⟩
   have facts' : TopFacts dep prog { ms with m := m', func := f, entered := false } := by
-    refine ⟨rfl, fun h => ?_, ?_⟩
-    · change dep f 0 = true at h
-      rw [flat0] at h; cases h
+    refine ⟨env0, fun h => ?_, ?_⟩
+    · change dep f m'.pc = true at h
+      rw [pc0, flat0] at h; cases h
     · show (m'.regs 4).toNat % 8 = 0
-      rw [keepM 4 (by simp [Arch.x86])]; exact facts.2.2
+      rw [keepM 4 (by simp [Arch.x86]) (by decide) (by decide)]; exact facts.2.2
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · refine ⟨0, ⟨x, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := X86Stuck code costs)
-      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code relocs costs mabi prog ret dep start)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 Sim.F0.AbiWitness.abiReal prog tbl))
+      (Block := X86Block code relocs costs Sim.F0.AbiWitness.abiReal prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
-      ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0, hw⟩⟩
+      ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0', hw⟩⟩
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := X86Stuck code costs)
-      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code relocs costs mabi prog ret dep start)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 Sim.F0.AbiWitness.abiReal prog tbl))
+      (Block := X86Block code relocs costs Sim.F0.AbiWitness.abiReal prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
-      ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0, hw⟩⟩
+      ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0', hw⟩⟩
 
 
 end BeamcProofs.Top

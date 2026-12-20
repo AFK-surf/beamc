@@ -161,6 +161,9 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
     X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
     mabi.ctxOff (.xReg 0) = 104
+  /-- The `ProcessCtx` layout is the real one (`abiReal`): the x-entry stub's shift addresses
+  `ctx.x_regs` at `104 + 8 i` and `ctx.x_extra` at `232` (`x86ShiftCfg`, `xentryOutX86_post`). -/
+  real : mabi = Sim.F0.AbiWitness.abiReal
   /-- `GrowStack fr` (E4 `X86GrowCallAt`, `x86_grow_stack`): `mov r10, fr` then `call rel32`
   relocated to the grow thunk, the next op after them. -/
   growAt : ∀ f k fr, prog.opAt f k = some (.GrowStack fr) → ∃ (bs : List Std.U8) (d : BitVec 32)
@@ -397,23 +400,23 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       (by simpa [Arch.x86] using room) (D.callFunc _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callFunc _ _ _ _ hop)
       (D.entry _) hb tgt zone next
-  | callInd _ hop hfun inb room _ _ =>
+  | callInd _ hop hfun inb room _ hx =>
     obtain ⟨hr16, bs, hb, hd, zone, next⟩ := F.callIndAt _ _ _ _ hop
     rw [← rel.match_.1] at hb zone next
     exact callIndGen_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hfun inb
       (by simpa [Arch.x86] using room) (D.callInd _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
-      (D.entry _) hb hd zone next (F.funcEntry _ _ hfun) (Or.inr guard.2.2.2.2)
+      (D.entry _) hb hd zone next (F.funcEntry _ _ hfun) F.real inm.2.2 hx.1
   | tailFunc _ hop hth inb _ =>
     obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone
     exact tailFuncGen_plan quiet pcOf running pending hw rel top facts allStart hop hth inb
       (D.tailFunc _ _ _ hop) (D.entry _) hb tgt zone
-  | tailInd _ hop hfun inb _ _ =>
+  | tailInd _ hop hfun inb _ hx =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
     rw [← rel.match_.1] at hb zone
     exact tailIndGen_plan quiet pcOf running pending hw rel top hop hr16 hfun inb (F.funcEntry _ _ hfun)
-      (Or.inr ⟨guard.2.2.2.2, F.xretStub.1⟩) (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts
+      F.real inm.2.2 hx.1 (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts
       hb hd zone
   | xretTop _ hop hx frames ra =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop

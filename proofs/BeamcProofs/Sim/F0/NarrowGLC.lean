@@ -8,7 +8,7 @@ import BeamcProofs.Sim.F0.Chain
 from boot) whose related states satisfy K2's `GuardLC` over the object's stack-map rows `rows`:
 
 * `GuardL`: the call-site guard and `LandingVal` (`flight_landing`);
-* `InMem`: `OffInMem ∧ OffSeparated ∧ BinsInMem ∧ BinsSeparated` (`reach_mem`, #1429);
+* `InMem`: `OffInMem ∧ OffSeparated ∧ BinsInMem ∧ BinsSeparated ∧ XExtraSep` (`reach_inMem`);
 * `ChainHere` (`chainHere_of_chainHereF`): the collector's walk at a collecting runtime call ahead,
   from the in-flight `ChainHereF` (the frame link word `E`, in the stack), the object's rows agreeing
   with the program (`RowsAgree`), the boot landing having no row (`entryNoRow`), and
@@ -184,9 +184,9 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
   obtain ⟨hop, start, rel, dead⟩ := machSim_narrow_live_lcl (runtime := runtime) archOk abiOk
     (.inl rfl) xretNotEntry chk xretNe linked applyFree exportsFree traces init hfc boot safe
   refine ⟨hop, start, fun {m s owed} related => ?_, dead⟩
-  obtain ⟨g, -, hereF, -, om, bm, lv⟩ := rel related
+  obtain ⟨g, -, hereF, -, om, bm, xs, lv⟩ := rel related
   refine ⟨⟨g, lv⟩, ?_, fun running ops hops c hc =>
-    preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, om, bm⟩
+    preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, om, bm, xs⟩
   refine chainHere_of_chainHereF agree entryNoRow rfl noCmp
     (collectsAt_of_related hop (fun r => (rel r).1) safepointOf related)
     (hereF rfl) (fun q rs hq off hoff => ?_)

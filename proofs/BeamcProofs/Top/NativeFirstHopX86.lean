@@ -113,7 +113,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
   x86FirstHop (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite
+    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1.1⟩) pcOf noSite F.trapNoSite
 
 /-- A quiet run, then one more quiet step, in front of a lane. -/
 theorem lane_append_quiet {n : Nat} {u y : X86St} {v : EventState X86St W} {w : W}
@@ -171,7 +171,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite
+    quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1.1⟩) pcOf noSite F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
   · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
@@ -225,7 +225,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
   rcases (x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
       (fun ha e => X86Inv.step ha e)
       (x86RunningPlan quiet pcOf hreds D P F hthunk noExit (x86Restart D) leaSym)
-      quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
+      quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1.1⟩) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck.1 (noFault k pre m' path)
 

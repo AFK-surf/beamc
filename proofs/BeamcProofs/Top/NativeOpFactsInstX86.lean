@@ -248,14 +248,15 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
       X86PlainZone out.text.val out.relocs.val costs
         (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat
         ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat + 5) ∧
-      mabi.ctxOff (.xReg 0) = 104) :
+      mabi.ctxOff (.xReg 0) = 104)
+    (real : mabi = Sim.F0.AbiWitness.abiReal) :
     X86OpFacts out.text.val out.relocs.val costs mabi
       (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog bootRet.toNat
       (fun f => (fnMask st.mach f).val) reservedThunk
       x86CalleeSym (X86EnvOk st.mach out w) (x86SymLitName st.mach) (x86XSymAddr out) := by
   refine x86OpFacts_of_certified ht h rfl ?haddr ?hconsts ?hmaskP rfl ?hthNone ?hthSome
     hreg hfreg hpreg hmask hfr plain redsAt sitePlain costsRt costsThunk growZone trapNoSite
-    movesEnc movesJump frame regLt funcEntry xretStub
+    movesEnc movesJump frame regLt funcEntry xretStub real
   case haddr =>
     intro g k
     show (BitVec.ofNat 64 (encAddr out addrs g k)).toNat = encAddr out addrs g k

@@ -326,7 +326,8 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (xretStub : X86BytesAt code prog.xret.toNat xretLoadBytes ∧
       X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
       X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
-      mabi.ctxOff (.xReg 0) = 104) :
+      mabi.ctxOff (.xReg 0) = 104)
+    (real : mabi = Sim.F0.AbiWitness.abiReal) :
     X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName xsym := by
   have siteAt : ∀ f k op, prog.opAt f k = some op → SiteOp op →
       X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f) := fun f k op h hn => by
@@ -346,7 +347,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       enter := ?_, exit := ?_, retAt := ?_, trapAt := ?_, trapNoSite := trapNoSite,
       landing := landing, callAt := ?_, tailAt := ?_, funcEntry := funcEntry, callIndAt := ?_,
       rtCallAt := rtCallAt, thunkCallAt := thunkCallAt, growAt := growAt, xretStub := xretStub,
-      tailIndAt := ?_ }
+      tailIndAt := ?_, real := real }
   · intro f k fr h
     have hn := nonLocal_frameEnter fr
     have fok := frame f k fr (.inl h)

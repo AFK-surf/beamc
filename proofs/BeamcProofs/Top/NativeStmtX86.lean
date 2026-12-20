@@ -161,7 +161,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
     (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
     (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
-    (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
+    (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv) rfl
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by
     have ag := agrees

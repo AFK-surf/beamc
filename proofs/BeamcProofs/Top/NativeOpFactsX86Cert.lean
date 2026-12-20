@@ -335,7 +335,8 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     (xretStub : X86BytesAt out.text.val P.xret.toNat xretLoadBytes ∧
       X86BytesAt out.text.val (P.xret.toNat + 4) retBytes ∧
       X86PlainZone out.text.val out.relocs.val costs P.xret.toNat (P.xret.toNat + 5) ∧
-      mabi.ctxOff (.xReg 0) = 104) :
+      mabi.ctxOff (.xReg 0) = 104)
+    (real : mabi = Sim.F0.AbiWitness.abiReal) :
     X86OpFacts out.text.val out.relocs.val costs mabi P ret (fun f => (fnMask mp f).val) thunkOf
       x86CalleeSym (X86EnvOk mp out w) (x86SymLitName mp) (x86XSymAddr out) := by
   have E := EncInX86.encodedInX86_of_certified ht h hreg hfreg hpreg hmask hfr
@@ -350,7 +351,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     | some fn => simpa using hmask f fn hf
   refine x86OpFacts_of_encIn mp (x86FuncAddr out) (fnMask mp) ?lay ?site ?next ?envL hconsts
     (fun _ => rfl) hmaskLt ?funcAddr hthNone plain redsAt sitePlain movesEnc movesJump ?saved frame
-    trapNoSite hland funcEntry regLt ?rtCallAt ?thunkCallAt ?growAt xretStub
+    trapNoSite hland funcEntry regLt ?rtCallAt ?thunkCallAt ?growAt xretStub real
   case lay =>
     intro f ops hf
     obtain ⟨hlt, rfl⟩ := funcs_mach hfuncs hf

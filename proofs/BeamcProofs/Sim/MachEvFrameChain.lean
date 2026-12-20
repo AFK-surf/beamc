@@ -100,9 +100,12 @@ generation, the stack and `ctx` (`OffInMem`, `OffSeparated`, `BinsInMem`, `BinsS
 return landing reads (`ReturnLandingX86.repr` / `exitSound`), and where a runtime row may lay out
 its result at the heap top without moving an old-generation or binary word (`R-RT-SEPARATED`; V5
 12-14). `Init` has all four and every `MachEv` edge keeps them (`relSeg_mem`); the second hop gives
-them on its related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. -/
+them on its related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. The overflow x registers
+(`XExtraSep`, also `Init`'s and kept by every edge, `machEvStep_xsep`) ride along: an x-entry stub
+past six parameters shifts arguments into them (`XENTRY-SHIFT`, `xentryOutX86_post`). -/
 def InMem (abi : Abi) (prog : Prog) (s : State W) : Prop :=
-  (OffInMem prog s ∧ OffSeparated abi prog s) ∧ (BinsInMem s ∧ BinsSeparated abi s)
+  (OffInMem prog s ∧ OffSeparated abi prog s) ∧ (BinsInMem s ∧ BinsSeparated abi s) ∧
+    XExtraSep abi prog s
 
 /-- **The first hop's guard**: the second hop's `GuardL`, the collector's walk at collecting
 runtime calls, the called row's domain at runtime calls (`PreHere`, `THUNK-RETURN-ROWPRE`), and the

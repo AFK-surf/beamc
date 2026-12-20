@@ -11,6 +11,7 @@ from boot (`MachEv.reach_mem`, V2) when each state writes only writable bytes (`
 -/
 import BeamcProofs.Sim.F0.NarrowWK
 import BeamcProofs.Sim.BinsKeep
+import BeamcProofs.Sim.MachEvFrameChain
 import BeamcProofs.Refine.ReachFrom
 
 open Aeneas Aeneas.Std
@@ -22,6 +23,38 @@ open BeamcCore.Opt
 open MachEv MachRel BeamcProofs.Sim.F0
 
 variable {W : Type}
+
+/-- **Along a run, the heap outside the young generation, the binaries and the overflow x
+registers stay in memory and separated** (`relSeg_mem` with `XExtraSep` carried out): a joint
+induction, each step taking the separations of the state it leaves (`machEvStep_off` / `_bins` /
+`_xsep`). -/
+theorem relSeg_inMem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {a c : MachEv.State W} {n : Nat} {tr}
+    (seg : BeamcProofs.Top.RelSeg (MachEvStep arch abi prog tbl runtime) a n tr c)
+    (w : ∀ u k tr', BeamcProofs.Top.RelSeg (MachEvStep arch abi prog tbl runtime) a k tr' u →
+      OffSeparated abi prog u → BinsSeparated abi u → XExtraSep abi prog u →
+        StepWritesKeep arch abi prog u)
+    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a)
+    (hx : XExtraSep abi prog a) : InMem abi prog c := by
+  induction seg with
+  | nil => exact ⟨ho, hb, hx⟩
+  | cons e rest ih =>
+    have k0 := w _ 0 [] (.nil _) ho.2 hb.2 hx
+    exact ih (fun u k tr' r => w u (k + 1) _ (.cons e r))
+      (machEvStep_off e k0 ho hx) (machEvStep_bins e k0 hb hx) (machEvStep_xsep e k0 hb.2 hx)
+
+/-- **From boot**, `InMem` holds at every state of a run whose states write only writable bytes
+given their separations (`w`). -/
+theorem reach_inMem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {f : Nat} {s0 c : MachEv.State W} {n : Nat} {tr}
+    (init : Init arch abi prog f s0)
+    (seg : BeamcProofs.Top.RelSeg (MachEvStep arch abi prog tbl runtime) s0 n tr c)
+    (w : ∀ u k tr', BeamcProofs.Top.RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
+      OffSeparated abi prog u → BinsSeparated abi u → XExtraSep abi prog u →
+        StepWritesKeep arch abi prog u) :
+    InMem abi prog c := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, hx⟩ := init
+  exact relSeg_inMem seg w ⟨om, os⟩ ⟨bm, bsp⟩ hx
 
 /-- **`machSim`, narrow, on the states reachable from boot**: a ranked simulation of `MachEv` into
 the resumed lowered program, related at the boot state and the initial source state with nothing
@@ -52,16 +85,17 @@ theorem machSim_narrow_lc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
-          (OffInMem prog m ∧ OffSeparated abi prog m) ∧ (BinsInMem m ∧ BinsSeparated abi m) := by
+          (OffInMem prog m ∧ OffSeparated abi prog m) ∧ (BinsInMem m ∧ BinsSeparated abi m) ∧
+            XExtraSep abi prog m := by
   obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
     xretNotEntry chk xretNe linked applyFree exportsFree init hfc boot safe
   refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_⟩
   obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)
   obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
-  obtain ⟨om, bm⟩ := MachEv.reach_mem init path
-    (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
-      linked applyFree exportsFree init hfc boot safe)
-  exact ⟨g, w, c, om, bm⟩
+  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs _ =>
+    narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
+      linked applyFree exportsFree init hfc boot safe u k tr' r os bs
+  exact ⟨g, w, c, om, bm, xs⟩
 
 /-- **`machSim`, narrow, live, on the states reachable from boot**: the live hop (`f0_hop_liveT`,
 `TraceReprTotal`) restricted to the states reachable from the boot state. Its related states
@@ -97,7 +131,7 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           (OffInMem prog m ∧ OffSeparated abi prog m) ∧ (BinsInMem m ∧ BinsSeparated abi m) ∧
-          ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
+          XExtraSep abi prog m ∧ ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
             code (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) r m s owed) ∧
       ∀ {m s owed}, hop.related m s owed →
         (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
@@ -115,9 +149,9 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
     fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
   obtain ⟨g, w, c, pa⟩ := wk (RankedSimulationRel.reachFrom_related related)
   obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
-  obtain ⟨om, bm⟩ := MachEv.reach_mem init path
-    (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
-      linked applyFree exportsFree init hfc boot safe)
-  exact ⟨g, w, c, pa, om, bm, inFlight (RankedSimulationRel.reachFrom_related related)⟩
+  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs _ =>
+    narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
+      linked applyFree exportsFree init hfc boot safe u k tr' r os bs
+  exact ⟨g, w, c, pa, om, bm, xs, inFlight (RankedSimulationRel.reachFrom_related related)⟩
 
 end BeamcProofs.Sim.F0.Narrow
