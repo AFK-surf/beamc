@@ -206,12 +206,6 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   entry before any `loop_rec`). Trusted: `META-LOAD`. -/
   entered_fresh : ∀ {entry args process s}, entered entry args process s →
     process.mailbox.peeked = none
-  /-- No foreign fun (no export fun, no legacy fun) in the boot arguments or the mailbox: the root
-  process of a certified image boots with argv (binaries, atoms, lists of them) and a new
-  mailbox (APPLY-VIA-CALLFUN-MACH basis (3), the start of the `ApplyFree` invariant). Trusted:
-  `META-LOAD`. -/
-  entered_noForeignFun : ∀ {entry args process s}, entered entry args process s →
-    (∀ value ∈ args, value.NoForeignFun) ∧ ∀ m ∈ process.mailbox.messages, m.value.NoForeignFun
   /-- The runtime can start a process at an entry for every call the boot promise covers
   (`BootArgs`: arguments a heap lays out, empty mailbox). -/
   nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s

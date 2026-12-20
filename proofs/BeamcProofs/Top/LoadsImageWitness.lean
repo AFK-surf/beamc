@@ -662,8 +662,7 @@ def noFuns : FunSignatures := fun _ _ => none
 def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
     BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs ∧
-    process.mailbox.peeked = none ∧
-    ((∀ v ∈ args, v.NoForeignFun) ∧ ∀ m ∈ process.mailbox.messages, m.value.NoForeignFun)
+    process.mailbox.peeked = none
 
 open BootArgsHeap in
 def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
@@ -674,10 +673,8 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
   entered_valid h := h.2.2.1
   entered_isa h := h.2.2.2.1
   entered_args h := h.2.2.2.2.1
-  entered_fresh h := h.2.2.2.2.2.1
-  entered_noForeignFun h := h.2.2.2.2.2.2
+  entered_fresh h := h.2.2.2.2.2
   nonempty entry args process covered := by
-    have noForeign := covered.noForeignFun
     obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, unpeeked⟩ := covered
     obtain ⟨specs, lays, sz⟩ := specs_of_fits fits
     have hl := encArgs_length specs youngBase
@@ -687,7 +684,7 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     let e := encArgs specs youngBase
     refine ⟨bootState entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
         (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootState_ret _ _ _, valid, ?_, len,
-        unpeeked, noForeign⟩
+        unpeeked⟩
     refine bootEntered args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
       (fun h words i hi => ?_) process empty entry
     have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)

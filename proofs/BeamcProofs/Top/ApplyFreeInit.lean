@@ -87,15 +87,24 @@ theorem initial_applyFree {World : Type} (point : Point) {process : Process Worl
   intro m hp
   simp [State.initial, unpeeked] at hp
 
-/-- **A booted process starts `ApplyFree`** (META-LOAD `entered_fresh`, `entered_noForeignFun`):
-the source start `SourceBoot` reaches from a boot of `ExportBoot`. -/
+/-- **A booted process starts `ApplyFree`** (META-LOAD `entered_fresh`) when its arguments and
+mailbox are: the closed-world multi-process premise for a spawned start, proved for a `BootArgs`
+call (`bootArgs_start_applyFree`). -/
 theorem boot_applyFree {St World : Type} {pc : St → Nat} {ret : St → BitVec 64}
     {funs : FunSignatures} {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
     (b : ExportBoot St World pc ret funs bootRet isa) {entry : Nat} {args : List FullVal}
-    {process : Process World} {s : St} (hent : b.entered entry args process s) (point : Point) :
+    {process : Process World} {s : St} (hent : b.entered entry args process s) (point : Point)
+    (ha : ∀ a ∈ args, a.ApplyFree names) (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree names) :
+    State.ApplyFree names (State.initial point process args) :=
+  initial_applyFree point ha hm (b.entered_fresh hent)
+
+/-- **A `BootArgs` call starts `ApplyFree`** (no premise left: argv terms hold no fun, the mailbox
+is empty and unpeeked). -/
+theorem bootArgs_start_applyFree {World : Type} {funs : FunSignatures} {args : List FullVal}
+    {process : Process World} (h : BootArgs funs args process) (point : Point) :
     State.ApplyFree names (State.initial point process args) := by
-  obtain ⟨ha, hm⟩ := b.entered_noForeignFun hent
-  exact initial_applyFree point (fun a h => (ha a h).applyFree) (fun m h => (hm m h).applyFree)
-    (b.entered_fresh hent)
+  obtain ⟨ha, hm⟩ := h.noForeignFun
+  exact initial_applyFree point (fun a h' => (ha a h').applyFree) (fun m h' => (hm m h').applyFree)
+    h.2.2.2.2
 
 end BeamcProofs.Top.ApplyFreeInit
