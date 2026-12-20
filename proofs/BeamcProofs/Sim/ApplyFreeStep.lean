@@ -779,7 +779,7 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     case int => exact prim_ok hbif hsend caller (op := .bsSkip u) trivial ha hmb htr
     all_goals exact ⟨⟨.atom _, .nil⟩, hmb⟩
   | .bsSkipInteger u, [], _, _, _, _ | .bsSkipInteger u, [_], _, _, _, _
-  | .bsSkipInteger u, _ :: _ :: _ :: _, _, _, _, _ => trivial
+  | .bsSkipInteger u, _ :: _ :: _ :: _, _, _, _, _ => by simp [ExtPrim.eval, PrimOutcome.ApplyFree]
   | .bsTestTail w, args, _, ha, hmb, htr => by
     simp only [ExtPrim.eval] at htr ⊢
     exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
@@ -797,5 +797,377 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     all_goals first
       | trivial
       | exact ⟨⟨ha _ (by simp), .nil⟩, hmb⟩
+
+/-! ## Rows -/
+
+theorem regs_writeAll :
+    ∀ (l : List (Nat × FullVal)) {r : RegFile}, RegFile.ApplyFree names r →
+      (∀ p ∈ l, p.2.ApplyFree names) →
+      RegFile.ApplyFree names (l.foldl (fun regs (dst, value) => regs.write dst value) r)
+  | [], _, hr, _ => hr
+  | p :: rest, r, hr, hp => by
+    simp only [List.foldl_cons]
+    exact regs_writeAll rest (regs_write hr (hp p (List.mem_cons_self ..)))
+      (fun q hq => hp q (List.mem_cons_of_mem _ hq))
+
+theorem execEdge_applyFree (runtime : Runtime World) {s : State World} (h : State.ApplyFree names s)
+    {edge : Edge} (he : Edge.ApplyFree names edge) : StepApplyFree names (execEdge runtime s edge) := by
+  unfold execEdge
+  split
+  · trivial
+  · rename_i args hargs
+    have hp : ∀ p ∈ args, p.2.ApplyFree names := by
+      intro p hp
+      obtain ⟨⟨dst, o⟩, mem, ho⟩ := forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hargs) p hp
+      obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ho
+      exact read_applyFree h.1.1 (he _ mem) hv
+    exact jump_applyFree (state_withRegs h (regs_writeAll args h.1.1 hp)) runtime edge.target
+
+theorem execPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) {s : State World} (h : State.ApplyFree names s)
+    {block : PrimBlock} (hb : Operands.ApplyFree names block.args ∧ block.op.ApplyFreeOp names) :
+    StepOk names (execPrim runtime s block) := by
+  unfold execPrim
+  split
+  · exact stepOk_of trivial
+  · rename_i args hargs
+    have ha := reads_applyFree h.1.1 hb.1 hargs
+    have hp := prim_ok hbif hsend s.currentModule (process := s.process) hb.2 ha h.2.2
+    revert hp
+    cases block.op.eval runtime s.currentModule s.process args with
+    | malformed => intro _; exact stepOk_of trivial
+    | values defs process tr =>
+      intro hp
+      dsimp only
+      split
+      · rename_i params hparams
+        intro ht
+        have hp' := hp ht
+        exact state_withRegs (s := { s with process }.advance) ⟨h.1, h.2.1, hp'.2⟩
+          (bindResults_applyFree h.1.1 hp'.1 hparams)
+      · exact stepOk_of trivial
+    | failed exc process tr =>
+      intro hp
+      dsimp only
+      apply stepOk_prepend_of
+      intro ht
+      have hp' := hp ht
+      have hn : State.ApplyFree names { s with process } := ⟨h.1, h.2.1, hp'.2⟩
+      split
+      · exact jump_applyFree hn runtime _
+      · exact raise_applyFree hn hp'.1
+
+theorem execTerm_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (harr : ArrivalsApplyFree names runtime) (p : Program) {s : State World}
+    (h : State.ApplyFree names s) {term : Term} (ht : Term.ApplyFree names term) :
+    StepOk names (execTerm runtime p s term) := by
+  cases term with
+  | branch target => exact stepOk_of (jump_applyFree h runtime target)
+  | condBr c yes no =>
+    simp only [execTerm]
+    split
+    · rename_i value _
+      cases value
+      · exact stepOk_of (execEdge_applyFree runtime h ht.2.2)
+      · exact stepOk_of (execEdge_applyFree runtime h ht.2.1)
+    · exact stepOk_of trivial
+  | installHandler slot target kind => exact stepOk_of (pushHandler_applyFree h slot target kind)
+  | removeTry slot => exact stepOk_of (popHandler_applyFree h slot .tryHandler)
+  | landingPad slot => exact stepOk_of (tryCase_applyFree h slot)
+  | raiseTryClause o =>
+    simp only [execTerm]
+    split
+    · rename_i v hv
+      exact stepOk_of (raise_applyFree h ⟨af_pair (.atom _) (read_applyFree h.1.1 ht hv), .nil⟩)
+    · exact stepOk_of trivial
+  | finishCatch slot => exact stepOk_of (catchEnd_applyFree h runtime slot)
+  | throwException cls r t =>
+    simp only [execTerm]
+    split
+    · rename_i rv tv hr htv
+      exact stepOk_of (raise_applyFree h ⟨read_applyFree h.1.1 ht.1 hr, read_applyFree h.1.1 ht.2 htv⟩)
+    · exact stepOk_of trivial
+  | callDirect target args mode =>
+    simp only [execTerm]
+    split
+    · rename_i vs hvs
+      exact stepOk_of (step_prepend (enterCall_applyFree (state_charge h runtime 1) _
+        (reads_applyFree h.1.1 ht hvs) mode) _)
+    · exact stepOk_of trivial
+  | reenterLocal target args =>
+    simp only [execTerm]
+    split
+    · exact stepOk_of trivial
+    · rename_i vs hvs
+      exact stepOk_of ⟨⟨regs_ofList (reads_applyFree h.1.1 ht hvs), fun _ _ hc => by cases hc⟩,
+        h.2.1, h.2.2⟩
+  | callWorker target params args mode =>
+    simp only [execTerm]
+    split
+    · rename_i vs hvs
+      split
+      · exact stepOk_of (step_prepend (enterCall_applyFree (state_charge h runtime 1) _
+          (reads_applyFree h.1.1 ht hvs) mode) _)
+      · exact stepOk_of trivial
+    · exact stepOk_of trivial
+  | callImport m f args mode =>
+    simp only [execTerm]
+    split
+    · rename_i vs hvs
+      exact callExt_ok hbif p.exports p.funs h m f (reads_applyFree h.1.1 ht hvs) mode
+    · exact stepOk_of trivial
+  | callClosure fo args mode =>
+    simp only [execTerm]
+    split
+    · rename_i fv vs hfv hvs
+      exact callFun_ok hbif p.exports p.funs h (read_applyFree h.1.1 ht.1 hfv)
+        (reads_applyFree h.1.1 ht.2 hvs) mode
+    · exact stepOk_of trivial
+  | callApply mo fo args mode =>
+    simp only [execTerm]
+    split
+    · rename_i mv fv vs hm hf hvs
+      exact apply_ok hbif p.exports p.funs h mv fv (reads_applyFree h.1.1 ht.2.2 hvs) mode
+    · exact stepOk_of trivial
+  | recvWait resume t =>
+    simp only [execTerm]
+    split
+    · rename_i v hv
+      exact stepOk_of (waitTimeout_applyFree harr h resume (read_applyFree h.1.1 ht hv))
+    · exact stepOk_of trivial
+  | recvWaitForever resume => exact stepOk_of (waitTimeout_applyFree harr h resume (.atom _))
+  | checkReductions cost => exact stepOk_of (state_advance (state_charge h runtime cost))
+  | ret o =>
+    simp only [execTerm]
+    split
+    · rename_i v hv
+      exact stepOk_of (returnValue_applyFree h (read_applyFree h.1.1 ht hv))
+    · exact stepOk_of trivial
+  | retMany os =>
+    simp only [execTerm]
+    split
+    · rename_i vs hvs
+      exact stepOk_of (returnValues_applyFree h (reads_applyFree h.1.1 ht hvs))
+    · exact stepOk_of trivial
+
+theorem peek_applyFree {mb : Mailbox} (h : mb.ApplyFree names) {m : Message}
+    (hp : mb.peek = some m) : m.value.ApplyFree names := by
+  unfold Mailbox.peek at hp
+  cases h1 : mb.messages.find? (fun m => m.priority && m.id ≥ mb.priorityCursor) with
+  | some m' =>
+    rw [h1] at hp
+    simp only [Option.orElse, Option.some.injEq] at hp
+    subst hp
+    exact h.1 _ (List.mem_of_find?_eq_some h1)
+  | none =>
+    rw [h1] at hp
+    simp only [Option.orElse] at hp
+    exact h.1 _ (List.mem_of_find?_eq_some hp)
+
+theorem execExtPrimitive_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) {s : State World} (h : State.ApplyFree names s)
+    {op : ExtPrim} {args : List Operand} (hop : ExtPrim.ApplyFreeOp names op)
+    (ha : Operands.ApplyFree names args) (writes : List Nat)
+    {fail : State World → Exception → TracedStep (State World)}
+    (hfail : ∀ next exc, State.ApplyFree names next → exc.ApplyFree names →
+      StepApplyFree names (fail next exc)) :
+    StepOk names (execExtPrimitive runtime s op args writes fail) := by
+  unfold execExtPrimitive
+  split
+  · exact stepOk_of trivial
+  · rename_i vs hvs
+    have hv := reads_applyFree h.1.1 ha hvs
+    have hp := extPrim_ok hbif hsend s.currentModule (process := s.process) hop hv h.2.2
+    revert hp
+    cases op.eval runtime s.currentModule s.process vs with
+    | malformed => intro _; exact stepOk_of trivial
+    | values defs process ev =>
+      intro hp
+      dsimp only
+      split
+      · exact stepOk_of trivial
+      · rename_i regs hregs
+        intro ht
+        have hp' := hp ht
+        exact ⟨⟨bindResults_applyFree h.1.1 hp'.1 hregs, h.1.2⟩, h.2.1, hp'.2⟩
+    | failed exc process ev =>
+      intro hp
+      dsimp only
+      apply stepOk_prepend_of
+      intro ht
+      have hp' := hp ht
+      exact hfail _ exc ⟨h.1, h.2.1, hp'.2⟩ hp'.1
+
+theorem landingValues_applyFree (runtime : Runtime World) (kind : HandlerKind) {exc : Exception}
+    (he : exc.ApplyFree names) : ∀ v ∈ landingValues runtime kind exc, v.ApplyFree names := by
+  intro v hv
+  cases kind with
+  | tryHandler =>
+    simp only [landingValues, List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl | rfl
+    · exact .atom _
+    · exact he.1
+    · exact .rawStacktrace he.2
+  | catchHandler =>
+    simp only [landingValues, List.mem_singleton] at hv
+    subst hv
+    split
+    · exact he.1
+    · exact af_pair (.atom _) he.1
+    · exact af_pair (.atom _) (af_pair he.1 he.2)
+
+
+theorem nifCall_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    {s : State World} (h : State.ApplyFree names s) (m f : Nat) {vals : List FullVal}
+    (ha : ∀ a ∈ vals, a.ApplyFree names) : StepOk names (nifCall runtime s m f vals) :=
+  apply_ok hbif nifExports nifFuns h (.atom m) (.atom f) ha .tail
+
+theorem execWait_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFree names runtime)
+    {s : State World} (h : State.ApplyFree names s) {value : FullVal} (hv : value.ApplyFree names)
+    (timedOut : Option Nat) {resume : Edge} (he : Edge.ApplyFree names resume) :
+    StepApplyFree names (execWait runtime s value timedOut resume) := by
+  unfold execWait
+  have hw := waitTimeout_applyFree harr h s.advance.frame.point.pc hv
+  revert hw
+  cases waitTimeout runtime s s.advance.frame.point.pc value with
+  | next tr next =>
+    intro hw
+    dsimp only
+    split
+    · exact hw
+    · split
+      · exact state_atPc hw _
+      · exact step_prepend (execEdge_applyFree runtime hw he) _
+  | done tr fin => intro hw; exact hw
+  | blocked tr sus => intro hw; exact hw
+  | stuck => intro hw; exact hw
+
+theorem execExt_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) (harr : ArrivalsApplyFree names runtime) (p : Program)
+    {s : State World} (h : State.ApplyFree names s) {block : ExtBlock}
+    (hb : ExtBlock.ApplyFree names block) : StepOk names (execExt runtime p s block) := by
+  cases block with
+  | primitive op args writes failure =>
+    refine execExtPrimitive_ok hbif hsend h hb.1 hb.2 writes ?_
+    intro next exc hn he
+    split
+    · exact jump_applyFree hn runtime _
+    · exact raise_applyFree hn he
+  | caughtPrimitive op args writes handler =>
+    refine execExtPrimitive_ok hbif hsend h hb.1 hb.2 writes ?_
+    intro next exc hn he
+    refine ⟨⟨hn.1.1, ?_⟩, hn.2.1, hn.2.2⟩
+    intro h' e' hc
+    simp only [Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact he
+  | caughtCall call handler =>
+    simp only [execExt]
+    split
+    · exact stepOk_of trivial
+    · have hin : State.ApplyFree names
+          { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } :=
+        ⟨⟨h.1.1, h.1.2⟩, fun c hc => by cases hc, h.2.2⟩
+      have hx := execTerm_ok hbif harr p hin hb
+      revert hx
+      cases execTerm runtime p
+          { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call with
+      | next ev next =>
+        intro hx ht
+        have hn := hx ht
+        refine ⟨⟨hn.1.1, hn.1.2⟩, ?_, hn.2.2⟩
+        intro c hc
+        rcases List.mem_append.mp hc with hc | hc
+        · obtain ⟨c', hc', rfl⟩ := List.mem_map.mp hc
+          exact hn.2.1 c' hc'
+        · exact h.2.1 c hc
+      | done ev fin => intro hx ht; exact hx ht
+      | blocked ev sus =>
+        intro hx ht
+        have hn := hx ht
+        refine ⟨hn.1, ?_, hn.2.2⟩
+        intro c hc
+        rcases List.mem_append.mp hc with hc | hc
+        · exact hn.2.1 c hc
+        · exact h.2.1 c hc
+      | stuck => intro _; exact stepOk_of trivial
+  | select kind v cases fallback =>
+    simp only [execExt]
+    split
+    · exact stepOk_of trivial
+    · apply stepOk_of
+      apply execEdge_applyFree runtime h
+      unfold selectDestination
+      cases hf : cases.find? (fun (key, _) => kind.matches _ key) with
+      | none => exact hb.2.1
+      | some c => exact hb.2.2 c (List.mem_of_find?_eq_some hf)
+  | recvPeek message flag =>
+    apply stepOk_of
+    refine ⟨⟨regs_write ?_ (.bool _), h.1.2⟩, h.2.1, h.2.2.1, ?_⟩
+    · intro q w hq
+      simp only at hq
+      split at hq
+      · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.mp hq
+        exact peek_applyFree h.2.2 hm
+      · exact h.1.1 q w hq
+    · intro m hm
+      exact peek_applyFree h.2.2 hm
+  | recvWait d timedOut resume =>
+    simp only [execExt]
+    split
+    · rename_i v hv
+      exact stepOk_of (execWait_applyFree harr h (read_applyFree h.1.1 hb.1 hv) _ hb.2)
+    · exact stepOk_of trivial
+  | recvWaitForever resume =>
+    exact stepOk_of (execWait_applyFree harr h (.atom _) _ hb)
+  | nifStart m f a args writes boxed =>
+    simp only [execExt]
+    unfold execNifStart
+    split
+    · split
+      · split
+        · split
+          · rename_i ma fa vs _ hvs
+            exact nifCall_ok hbif h ma fa (reads_applyFree h.1.1 hb.2.2.2 hvs)
+          · exact stepOk_of trivial
+        · exact stepOk_of trivial
+      · split
+        · rename_i regs hregs
+          refine stepOk_of (state_withRegs h (bindResults_applyFree h.1.1 ?_ hregs))
+          intro v hv
+          obtain ⟨_, -, rfl⟩ := List.mem_map.mp hv
+          unfold nifFalse; split <;> simp
+        · exact stepOk_of trivial
+    · exact stepOk_of trivial
+  | landing kind writes =>
+    simp only [execExt]
+    split
+    · rename_i handler exc hc
+      split
+      · split
+        · rename_i regs hregs
+          exact stepOk_of ⟨⟨bindResults_applyFree h.1.1
+            (landingValues_applyFree runtime kind (h.1.2 handler exc hc)) hregs,
+            fun _ _ hc' => by cases hc'⟩, h.2.1, h.2.2⟩
+        · exact stepOk_of trivial
+      · exact stepOk_of trivial
+    · exact stepOk_of trivial
+
+/-- **Every FullSsa step keeps `ApplyFree`** (APPLY-VIA-CALLFUN-MACH step 3): when the step's
+builtin events are admitted (`TraceOk`), the state it reaches (or the value it ends with) is
+`ApplyFree`. -/
+theorem step_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) (harr : ArrivalsApplyFree names runtime) {p : Program}
+    (hp : Program.ApplyFree names p) {s : State World} (h : State.ApplyFree names s) :
+    StepOk names (FullSsa.step runtime p s) := by
+  unfold FullSsa.step
+  split
+  · exact stepOk_of trivial
+  · rename_i block hblock
+    have hb := hp _ _ _ hblock
+    cases block with
+    | prim b => exact execPrim_ok hbif hsend h hb
+    | control t => exact execTerm_ok hbif harr p h hb
+    | ext e => exact execExt_ok hbif hsend harr p h hb
 
 end BeamcProofs.Sim.ApplyFree
