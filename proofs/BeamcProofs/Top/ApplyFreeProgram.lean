@@ -157,7 +157,7 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     obtain ⟨_, -, h⟩ := h
     subst h
     refine op_block _ _ _ (two_ops _ _ _) ?_
-    split_ifs <;> (try split) <;> exact trivial
+    first | exact trivial | (split_ifs <;> (try split) <;> exact trivial)
   | IntDiv dst l r fail | IntRem dst l r fail =>
     simp only [instr, divide] at h
     split at h
@@ -169,7 +169,7 @@ theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
            intro h
            simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
            subst h
-           exact op_block _ _ _ (two_ops _ _ _) (by split_ifs <;> exact trivial))
+           exact op_block _ _ _ (two_ops _ _ _) (by first | exact trivial | (split_ifs <;> exact trivial)))
       | (simp at h; done)
   | CmpEq dst l r | CmpLt dst l r =>
     simp only [instr] at h
