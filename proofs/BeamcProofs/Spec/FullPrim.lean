@@ -2261,7 +2261,8 @@ private theorem af_ofBool (boxed b : Bool) : (FullVal.ofBool boxed b).ApplyFree 
 
 private theorem evalIndependent_af (runtime : Runtime World) (proc : Process World) (op : Prim)
     (args : List FullVal) (hop : op.ApplyFreeOp names) (hargs : ∀ a ∈ args, a.ApplyFree names)
-    (hmb : proc.mailbox.ApplyFree names) :
+    (hmb : proc.mailbox.ApplyFree names)
+    (hsend : ∀ d m e w, runtime.send proc.world proc.pid d m = (.raised e, w) → e.ApplyFree names) :
     (evalIndependent runtime proc op args).ApplyFree names := by
   unfold evalIndependent
   split
@@ -2304,6 +2305,7 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
     | (simp only [List.mem_cons, forall_eq_or_imp, af_map_iff] at hargs
        exact mapPutMany_af _ proc hmb _ _ (fun e he => ⟨hargs.1.1 e he, hargs.1.2 e he⟩) hargs.2)
     | (repeat' split
+       all_goals (try simp only [apply_ite (PrimOutcome.ApplyFree names)])
        all_goals (try split_ifs)
        all_goals simp only [PrimOutcome.ApplyFree, Exception.ApplyFree, taggedError, badarg,
           recordFieldError, bsCreateBinFailure, List.mem_cons, List.not_mem_nil, or_false,
@@ -2323,14 +2325,27 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
             done)
          | exact ⟨⟨.atom _, .nil⟩, hmb⟩
          | (simp_all [af_ofBool, unpackStacktrace_af]; done)
+         | exact ⟨fun _ h => h.elim, mailbox_af_useMarker hmb _⟩
+         | exact ⟨fun _ h => h.elim, mailbox_af_clearMarker hmb _⟩
+         | exact ⟨fun _ h => h.elim, mailbox_af_bind hmb _ _⟩
+         | exact ⟨fun _ h => h.elim, mailbox_af_advance hmb⟩
+         | exact ⟨fun _ h => h.elim, mailbox_af_reset hmb⟩
          | exact ⟨trivial, mailbox_af_useMarker hmb _⟩
          | exact ⟨trivial, mailbox_af_clearMarker hmb _⟩
          | exact ⟨trivial, mailbox_af_bind hmb _ _⟩
          | exact ⟨trivial, mailbox_af_advance hmb⟩
          | exact ⟨trivial, mailbox_af_reset hmb⟩
+         | (rename_i heq; exact ⟨fun _ h => h.elim, (mailbox_af_remove hmb heq).2⟩)
          | (rename_i heq; exact ⟨trivial, (mailbox_af_remove hmb heq).2⟩)
          | (rename_i heq; have := mailbox_af_reserve hmb runtime.markerSlots; rw [heq] at this
-            exact ⟨trivial, this⟩)
+            exact ⟨.int _, this⟩)
+         | exact ⟨⟨.atom _, .nil⟩, hmb.1, fun m hm => by cases hm⟩
+         | exact ⟨⟨⟨.atom _, hargs.1⟩, .nil⟩, hmb⟩
+         | exact ⟨⟨⟨.atom _, hargs⟩, .nil⟩, hmb⟩
+         | (split <;> exact ⟨⟨.atom _, .nil⟩, hmb⟩)
+         | (rename_i heq; exact ⟨hsend _ _ _ _ heq, hmb⟩)
+         | (rename_i heq; have := congrArg Prod.snd heq; simp only at this
+            exact ⟨⟨hargs.2, this ▸ unpackStacktrace_af hargs.1⟩, hmb⟩)
          | (rename_i heq; exact ⟨mailbox_af_peek hmb heq, hmb.1,
               fun m hm => by cases hm; exact mailbox_af_peek hmb heq⟩)
          | exact ⟨trivial, hmb.1, fun m hm => by cases hm⟩
@@ -2363,9 +2378,69 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     (hargs : ∀ a ∈ args, a.ApplyFree names) (hmb : process.mailbox.ApplyFree names)
     (hbif : ∀ m f, (op = .callBif m f ∨ op = .callBitstringSize m f) →
       ∀ args', (∀ a ∈ args', a.ApplyFree names) →
-        (runtime.bifStep process.world caller m f args').1.ApplyFree names) :
+        (runtime.bifStep process.world caller m f args').1.ApplyFree names)
+    (hsend : ∀ d m e w, runtime.send process.world process.pid d m = (.raised e, w) →
+      e.ApplyFree names) :
     (Prim.eval runtime caller process op args).ApplyFree names := by
-  sorry
+  unfold Prim.eval
+  split
+  · -- `putRecord`
+    split
+    · split
+      · trivial
+      · split
+        · split
+          · rename_i heq; exact ⟨fun v hv => by
+              simp only [List.mem_singleton] at hv; subst hv
+              exact .record (createFields_ok_af hop hargs heq), hmb⟩
+          · rename_i heq; exact ⟨createFields_error_af heq, hmb⟩
+        · trivial
+    · have hr := hargs _ (List.mem_cons_self ..)
+      have hv : ∀ v ∈ _, FullVal.ApplyFree names v := fun v hv => hargs v (List.mem_cons_of_mem _ hv)
+      simp only [af_record_iff] at hr
+      split
+      · trivial
+      · split
+        · rename_i heq; exact ⟨fun v hm => by
+            simp only [List.mem_singleton] at hm; subst hm
+            exact .record (updateFields_ok_af hr hv heq), hmb⟩
+        · rename_i heq; exact ⟨updateFields_error_af heq, hmb⟩
+    · exact ⟨taggedError_af (hargs _ (List.mem_cons_self ..)), hmb⟩
+    · trivial
+  · -- `getRecordElements`
+    split
+    · have hr := hargs _ (List.mem_singleton_self _)
+      simp only [af_record_iff] at hr
+      split
+      · rename_i vals got
+        refine ⟨fun v hv => ?_, hmb⟩
+        obtain ⟨k, -, hk⟩ := forall₂_mem_right (List.mapM_eq_some_iff_forall₂.mp got) v hv
+        obtain ⟨⟨k', w⟩, mem, hw⟩ := List.exists_of_findSome?_eq_some hk
+        by_cases hkk : k' = k
+        · simp only [hkk, ite_true, Option.some.injEq] at hw; subst hw; exact hr _ mem
+        · simp [hkk] at hw
+      · exact ⟨badarg_af, hmb⟩
+    · exact ⟨badarg_af, hmb⟩
+    · trivial
+  · -- `callBif`
+    have hb := hbif _ _ (.inl rfl) args hargs
+    simp only [Runtime.callBif_bifStep]
+    generalize runtime.bifStep process.world caller _ _ args = r at hb ⊢
+    obtain ⟨o, w, t⟩ := r
+    dsimp only
+    cases o with
+    | returned v => exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
+    | raised e => exact ⟨hb, hmb⟩
+  · -- `callBitstringSize`
+    have hb := hbif _ _ (.inr rfl) _ (bitstringSizeArgs_af process hargs)
+    simp only [Runtime.callBif_bifStep]
+    generalize runtime.bifStep process.world caller _ _ _ = r at hb ⊢
+    obtain ⟨o, w, t⟩ := r
+    dsimp only
+    cases o with
+    | returned v => exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
+    | raised e => exact ⟨hb, hmb⟩
+  · exact evalIndependent_af runtime process op args hop hargs hmb hsend
 
 end ApplyFree
 
