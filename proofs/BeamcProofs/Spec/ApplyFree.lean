@@ -86,6 +86,8 @@ float or an exception of an atom. -/
 
 section PureBif
 
+open BeamcCore.Opt
+
 variable {names : Nat → String}
 
 theorem bifError_applyFree (a : Nat) : (bifError a).ApplyFree names := ⟨.atom a, .nil⟩

@@ -2122,7 +2122,7 @@ private theorem arithOutcome_af (proc : Process World) (hmb : proc.mailbox.Apply
   unfold arithOutcome
   split
   · split
-    · exact ⟨by simp; exact .int _, hmb⟩
+    · exact ⟨by simp, hmb⟩
     · exact ⟨exc_af_atom _ _, hmb⟩
   · rename_i v _
     exact ⟨by simpa using hr v rfl, hmb⟩
