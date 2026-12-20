@@ -8,35 +8,52 @@ Certificate row `tail_fun_row` (`crates/beamc-core/src/mach_verify/cert.rs`, `Ta
 
 `CallRt ApplyFun` is the collecting OSBODY row `osBodyRow true true excFields Arity
 (.applyFun exportOf) xWritesX0` writing the overflow buffer (`entryOf (.rt .ApplyFun)`,
-R-RT-ApplyFun, #1949; the row's step is taken under `XExtraSep` at the call): a local closure of the call's arity returns
-its x-entry (the lambda with the closure's module and FunT index) with the arguments and then the
-captures in x registers `0..` (`x_regs`, from `xRegs` on the overflow buffer); a wrong arity is `badarity`, a non-closure `badfun` (return `0`, exception
-pending); no event (the source's `evFunCall` is internal).
+R-RT-ApplyFun, #1949; the row's step is taken under `XExtraSep` at the call): a local closure of
+the call's arity returns its x-entry (the lambda with the closure's module and FunT index) with
+the arguments and then the captures in x registers `0..` (`x_regs`, from `xRegs` on the overflow
+buffer); an export fun of the call's arity goes through the MFA loop (`resolveMfa`, #1829): an
+admitted builtin runs there (its trace, then `beamc_xret` or `0` with the exception), else the
+export's x-entry is returned with the arguments kept, else `undef`; a wrong arity is `badarity`, a
+non-closure `badfun` (return `0`, exception pending).
 
 **Lemma** (`tail_fun_top`, at the top level like `tail_mfa_top`): the source calls the closure
 (`callFun`). The Mach run reaches the `ApplyFun` call with `CallSiteOk` and the row's `pre`; for
-every step the row allows, the call emits no event and
-* a local closure of the call's arity: the run leaves the frame and stands at `TailJmpInd CRET`
-  with the boot return address and the entry SP, `CRET` the x-entry of a function with the
-  closure's module and FunT index, and the arguments then the captures represented in the x
-  registers (`xWord`: `x_regs`, then the overflow buffer; what the closure's x-entry reads, `XEntryPost`; the source enters the closure's function on the
-  same values, `enterCall`);
-* a wrong arity or a non-closure: the run ends through `cold_propagate` with the source's
-  exception (`[.evExit e]` / `.exited e`).
+every step the row allows:
+* a local closure of the call's arity: no event; the run leaves the frame and stands at
+  `TailJmpInd CRET` with the boot return address and the entry SP, `CRET` the x-entry of a
+  function with the closure's module and FunT index, and the arguments then the captures
+  represented in the x registers (`TailFunAt`; `xWord`: `x_regs`, then the overflow buffer; what
+  the closure's x-entry reads, `XEntryPost`; the source enters the closure's function on the same
+  values, `enterCall`);
+* an export fun `m:f/n` of the call's arity, by the resolver's arm:
+  - an admitted builtin (`F0Builtin`): the call emits the builtin's trace (the source's, on the
+    same request and world) and the run ends with its result, `[.evReturn v]` through
+    `beamc_xret` or `[.evExit e]` through `cold_propagate`; the source, at a builtin export, ends
+    the same way (`tail_mfa_top`'s shape);
+  - an export's x-entry: no event; the run stands at `TailJmpInd CRET` with `CRET` that x-entry
+    and the arguments kept in the x registers (`TailExportAt`); the source, at a function export
+    `pc`, enters `m` at `pc` on the same values. That the image's entry is the source's function
+    is APPLY-CALLEE-AGREE's (`Top/ExportsAgree.lean`), consumed by the x-entry hop that follows,
+    as `FUNINDEX-OF-IMAGE` is for a local closure;
+  - neither: no event; the run ends with `undef`, as the source does at an undefined name;
+* a wrong arity or a non-closure: no event; the run ends through `cold_propagate` with the
+  source's exception (`[.evExit e]` / `.exited e`).
 
 **Named premises**: `funcAtZero` (`0` is no x-entry: the layout of `FUNINDEX-OF-IMAGE`'s image,
-as `xretNotEntry` for `beamc_xret`), `notLegacy` (the source fun is no `.legacy` one: a legacy fun
-only comes from ETF decoding, and a certified program's closures are built only by its own
-`MakeFun`, META-LOAD `ValidEntryValue.localFun`; `RowSem.applyFun` has no step for a non-local
-fun either), `notExport` (the source fun is no export fun: `RowSem.applyFun`'s export arm goes
-through the MFA loop `resolveMfa` (#1829), which is `tail_mfa`'s route, not this template's; it is
-no fact of the runtime: an export fun reaches a `TailCallFun` through `erlang:make_fun/3` or a
-message, so wiring this row into the dispatch gives the export case a hop of its own instead of
-proving `notExport`; B on #1829), `capsFit` (a local closure of the call's arity has at most
-`CTX_X_MAX_ARGS` arguments and captures: no `system_limit`, which the source has no step for),
-`xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the closure's function being the
-source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that follows). `ApplyFun`'s admission
-(`CERTIFIED_RT_THUNKS`) stays closed (`U-LOAD-CLOSURE-KEY`, `U-RT-FUN-ROWS`).
+as `xretNotEntry` for `beamc_xret`), `exportEntry` (an export's entry is a function's x-entry,
+`MachEvInst.exportEntry`), `xretNe` and `modAgree` (as for `tail_mfa_top`), `notLegacy` (the
+source fun is no `.legacy` one: a legacy fun only comes from ETF decoding, and a certified
+program's closures are built only by its own `MakeFun`, META-LOAD `ValidEntryValue.localFun`;
+`RowSem.applyFun` has no step for a non-local fun either), `notApplyFun` (an export fun of the
+call's arity is no `erlang:apply/2,3`: `resolveMfa` has no successor for those names, which
+beamrt unwraps before any lookup; this is APPLY-VIA-CALLFUN-MACH's (a), owner L1, whose
+derivation closes it), `ApplyNamesAgree` (the runtime's `erlang:apply/2,3` names are the
+program's: `General.applyNamesAgree_of_table`), `capsFit` (a local closure of the call's arity has
+at most `CTX_X_MAX_ARGS` arguments and captures: no `system_limit`, which the source has no step
+for), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the
+closure's function being the source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that
+follows). `ApplyFun`'s admission (`CERTIFIED_RT_THUNKS`) stays closed (`U-LOAD-CLOSURE-KEY`,
+`U-RT-FUN-ROWS`).
 -/
 import BeamcProofs.Sim.F0.TailMfa
 import BeamcProofs.Sim.F0.MakeFun
@@ -71,13 +88,16 @@ theorem callFun_raise_top (runtime : Runtime W) (code : Program) (t : FullMachin
     {fv : FullVal} {vals : List FullVal} {e : Exception}
     (raises : (∀ target caps, fv ≠ .fn target caps) ∧
         e = ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩ ∨
-      ∃ m index arity caps, fv = .fn (.local m index arity) caps ∧ vals.length ≠ arity ∧
+      (∃ m index arity caps, fv = .fn (.local m index arity) caps ∧ vals.length ≠ arity ∧
+        e = ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩) ∨
+      ∃ m f arity caps, fv = .fn (.exported m f arity) caps ∧ vals.length ≠ arity ∧
         e = ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseInternalEvents trc = [] ∧
       callFun runtime code.exports code.funs t fv vals .tail = .done (trc ++ [.evExit e]) (.exited e) := by
   obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds t.process.reds 1
-  rcases raises with ⟨notFn, rfl⟩ | ⟨m, index, arity, caps, rfl, ne, rfl⟩
+  rcases raises with ⟨notFn, rfl⟩ | ⟨m, index, arity, caps, rfl, ne, rfl⟩ |
+      ⟨m, f, arity, caps, rfl, ne, rfl⟩
   · refine ⟨tr, htr, ?_⟩
     cases fv with
     | fn target caps => exact absurd rfl (notFn target caps)
@@ -90,6 +110,63 @@ theorem callFun_raise_top (runtime : Runtime W) (code : Program) (t : FullMachin
     · simp [callFun, State.charge, hc, ne, State.raise, TracedStep.prepend, List.append_assoc]
       rw [unwind.eq_def]
       simp [handlers, stack]
+  · refine ⟨tr ++ [.evFunCall (.exported m f arity) vals], ?_, ?_⟩
+    · simp [eraseInternalEvents] at htr ⊢; exact htr
+    · simp [callFun, State.charge, hc, ne, State.raise, TracedStep.prepend, List.append_assoc]
+      rw [unwind.eq_def]
+      simp [handlers, stack]
+
+/-- **An export-fun call of the right arity at the top level** (`callFun`'s export arm with
+`isApply = false`): the charge and `evFunCall`, then the source export table at `m:f/n`
+(`invokeResolved`): a builtin ends the instance with its result, an undefined name with `undef`,
+and a function is entered with the arguments. -/
+theorem callFun_export_top (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
+    {m f : Nat} {caps vals : List FullVal}
+    (notApply : runtime.isApply m f vals.length = false)
+    (handlers : t.frame.handlers = []) (stack : t.stack = []) :
+    ∃ trc, eraseInternalEvents trc = [] ∧
+      (code.exports m f vals.length = .builtin →
+        let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+        callFun runtime code.exports code.funs t (.fn (.exported m f vals.length) caps) vals .tail =
+          match result.1 with
+          | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
+          | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
+      (code.exports m f vals.length = .undefined →
+        callFun runtime code.exports code.funs t (.fn (.exported m f vals.length) caps) vals .tail =
+          .done (trc ++ [.evExit ⟨.error, .atom atomUndef, .nil⟩])
+            (.exited ⟨.error, .atom atomUndef, .nil⟩)) ∧
+      (∀ pc, code.exports m f vals.length = .function pc →
+        callFun runtime code.exports code.funs t (.fn (.exported m f vals.length) caps) vals .tail =
+          (enterCall (t.charge runtime 1).2 ⟨m, pc⟩ vals .tail).prepend trc) := by
+  obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds t.process.reds 1
+  refine ⟨tr ++ [.evFunCall (.exported m f vals.length) vals], ?_, ?_, ?_, ?_⟩
+  · simp [eraseInternalEvents] at htr ⊢; exact htr
+  · intro builtin result
+    simp only [callFun, State.charge, hc, if_pos rfl,
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin, State.currentModule,
+      Runtime.callBif_bifStep]
+    cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
+    | mk outcome rest =>
+      obtain ⟨w, bt⟩ := rest
+      have hres : result = (outcome, w, bt) := hb
+      rw [hres]
+      cases outcome with
+      | returned v =>
+        simp [returnCall, returnValue, returnValues, stack, TracedStep.prepend, List.append_assoc]
+      | raised e =>
+        simp [State.raise, TracedStep.prepend, List.append_assoc]
+        rw [unwind.eq_def]
+        simp [handlers, stack]
+  · intro undefined
+    simp only [callFun, State.charge, hc, if_pos rfl,
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, undefined]
+    simp [State.raise, TracedStep.prepend, List.append_assoc]
+    rw [unwind.eq_def]
+    simp [handlers, stack]
+  · intro pc function
+    simp only [callFun, State.charge, hc, if_pos rfl,
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, function]
+    simp [enterCall, TracedStep.prepend, List.append_assoc]
 
 /-- A closure `FullRepr` represents is local, a `.legacy` one (an embedded core `Val`) or an
 export fun (`HDR_EXPORT`, `FullRepr.exportFun`). -/
@@ -157,13 +234,25 @@ def TailFunAt (arch : Arch) (abi : Abi) (prog : Prog) (bootSp : BitVec 64) (s0 s
         ((List.range (vals.length + caps.length)).map (fun i => xWord abi se i))
         (vals ++ caps)
 
+/-- **Where a resolved export-fun tail call stands**: at `TailJmpInd CRET` with the frame left (the
+boot return address, the entry SP), `CRET` the export's x-entry `entry` (`exportOf`), and the
+arguments in the x registers (`xWord`), as the MFA loop kept them. -/
+def TailExportAt (arch : Arch) (abi : Abi) (prog : Prog) (bootSp : BitVec 64)
+    (s0 se : MachEv.State W) (entry : BitVec 64) (vals : List FullVal) : Prop :=
+  ∃ cret : Std.U8, cret.val = arch.retReg ∧
+    prog.opAt se.func se.m.pc = some (.TailJmpInd cret) ∧ se.frames = [] ∧
+    raOf arch se.m = prog.entryRet ∧ se.m.regs arch.spReg = entrySpAt s0 bootSp 0 ∧
+    se.m.regs arch.retReg = entry ∧
+    ArgsRepr (heapView arch prog se) ((List.range vals.length).map (fun i => xWord abi se i)) vals
+
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 
 /-- **`tail_fun`, top level.** The source calls the closure (`callFun`). The Mach state runs the
 moves to the `ApplyFun` call, where `CallSiteOk` and the row's `pre` hold; for every step the row
-allows, the call emits no event and the run reaches `TailFunAt` (a local closure of the call's
-arity) or ends with the source's exception (`badarity`, `badfun`). -/
+allows, the run reaches `TailFunAt` (a local closure of the call's arity), follows the MFA loop's
+arm for an export fun of the call's arity (a builtin's result, `TailExportAt`, or `undef`), or ends
+with the source's exception (`badarity`, `badfun`). -/
 theorem tail_fun_top (runtime : Runtime W) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
@@ -173,9 +262,11 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (funcAtZero : prog.funcAt 0 = none)
+    (modAgree : prog.modAtom s.func = fc.modAtom) (xretNe : prog.xret ≠ 0)
+    (exportEntry : ∀ m f a w, exportOf m f a = some w → ∃ g, prog.funcAt w = some g)
+    (applyNames : ApplyNamesAgree runtime prog)
     {fn : ssa.ValId} {args : List ssa.ValId} {fv : FullVal}
     (notLegacy : ∀ e caps, fv ≠ .fn (.legacy e) caps)
-    (notExport : ∀ m f arity caps, fv ≠ .fn (.exported m f arity) caps)
     (ok : TailFunRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc fn args)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
@@ -184,7 +275,10 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
     {vals : List FullVal}
     (reads : (args.map (operand fc.entry)).mapM (Operand.read t.frame.regs) = some vals)
     (capsFit : ∀ m index arity caps, fv = .fn (.local m index arity) caps → arity = vals.length →
-      vals.length + caps.length ≤ abi.xMax) :
+      vals.length + caps.length ≤ abi.xMax)
+    (notApplyFun : ∀ m f caps, fv = .fn (.exported m f vals.length) caps →
+      ¬ (prog.atomName m = "erlang" ∧ prog.atomName f = "apply" ∧
+        (vals.length = 2 ∨ vals.length = 3))) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
     FullSsa.step runtime code t = callFun runtime code.exports code.funs t fv vals .tail ∧
     ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
@@ -194,9 +288,10 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
       (tbl.row (.rt .ApplyFun)).sem.pre arch abi prog sc ∧
       ∀ tr sr, XExtraSep abi prog sc →
         RowSat arch abi prog runtime tbl.signals (tbl.row (.rt .ApplyFun)) sc tr sr →
-        tr = [] ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
+        ∃ se, Run arch abi prog tbl runtime sr [] se ∧
           match (generalizing := false) fv with
           | .fn (.local m index arity) caps =>
+            tr = [] ∧
             if arity = vals.length then TailFunAt arch abi prog bootSp s se m index vals caps
             else
               let e : Exception := ⟨.error, .tuple [.atom atomBadarity,
@@ -204,10 +299,45 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
               (∃ trc, eraseInternalEvents trc = [] ∧
                 FullSsa.step runtime code t = .done (trc ++ [.evExit e]) (.exited e)) ∧
               MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e)
+          | .fn (.exported m f arity) _ =>
+            if arity = vals.length then
+              -- an admitted builtin: the resolver runs it (its trace at the call), then the end
+              (F0Builtin (prog.atomName m) (prog.atomName f) arity →
+                let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+                tr = result.2.2 ∧
+                (code.exports m f vals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
+                  FullSsa.step runtime code t =
+                    match result.1 with
+                    | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
+                    | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
+                match result.1 with
+                | .returned v => MachEv.Ends arch abi prog tbl se [.evReturn v] (.returned v)
+                | .raised e => MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e)) ∧
+              (¬ F0Builtin (prog.atomName m) (prog.atomName f) arity → tr = [] ∧
+                match exportOf m f arity with
+                -- the export's x-entry, the arguments kept (APPLY-CALLEE-AGREE ties it to the
+                -- source's export, consumed by the x-entry hop that follows)
+                | some entry => TailExportAt arch abi prog bootSp s se entry vals ∧
+                  ∀ pc, code.exports m f vals.length = .function pc →
+                    ∃ trc, eraseInternalEvents trc = [] ∧
+                      FullSsa.step runtime code t =
+                        (enterCall (t.charge runtime 1).2 ⟨m, pc⟩ vals .tail).prepend trc
+                | none =>
+                  let e : Exception := ⟨.error, .atom atomUndef, .nil⟩
+                  (code.exports m f vals.length = .undefined → ∃ trc,
+                    eraseInternalEvents trc = [] ∧
+                    FullSsa.step runtime code t = .done (trc ++ [.evExit e]) (.exited e)) ∧
+                  MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e))
+            else
+              let e : Exception := ⟨.error, .tuple [.atom atomBadarity,
+                .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
+              tr = [] ∧ (∃ trc, eraseInternalEvents trc = [] ∧
+                FullSsa.step runtime code t = .done (trc ++ [.evExit e]) (.exited e)) ∧
+              MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e)
           | .fn _ _ => False
           | _ =>
             let e : Exception := ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
-            (∃ trc, eraseInternalEvents trc = [] ∧
+            tr = [] ∧ (∃ trc, eraseInternalEvents trc = [] ∧
               FullSsa.step runtime code t = .done (trc ++ [.evExit e]) (.exited e)) ∧
             MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e) := by
   intro tbl
@@ -294,8 +424,11 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
     show RowSem.pre arch abi prog (.applyFun exportOf) sc
     refine ⟨fv, vals, fnRep, arg2, Nat.le_trans (by rw [lenVals]; exact ok.argsLe) abi.xRegs_le,
       argsRep, ?_, notLegacy⟩
-    -- no export fun (`notExport`)
-    exact fun m f arity caps hfv _ => absurd hfv (notExport m f arity caps)
+    -- an export fun of the call's arity: no `erlang:apply/2,3` (`notApplyFun`), and the
+    -- arguments are values
+    intro m f arity caps hfv har
+    subst har
+    exact ⟨notApplyFun m f caps hfv, fun _ => ⟨vals, argsRep⟩⟩
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr xsep sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
@@ -465,6 +598,48 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
       simpa only [List.nil_append] using run
     · exact .uncaught (by show MachEv.Outcome.returned (m7.regs arch.retReg) = _; rw [ret7])
         (by show sr.proc.pendingExit = none; rw [cr.pending]; exact rel.noExit) classNe excE
+  -- A resolver returning a non-zero code address: past `Jcc`, out of the frame, at `TailJmpInd`.
+  have jumpEnd : sr.m.regs arch.retReg ≠ 0 → ∃ m6 : MState,
+      Run arch abi prog tbl runtime sr [] { s with m := m6, proc := sr.proc } ∧
+      m6.pc = kTail ∧ raOf arch m6 = prog.entryRet ∧ m6.regs arch.spReg = entrySpAt s bootSp 0 ∧
+      m6.regs arch.retReg = sr.m.regs arch.retReg ∧
+      m6.regs arch.heapReg = sr.m.regs arch.heapReg ∧ m6.mem = sr.m.mem := by
+    intro hnz
+    have cond : m4.condition .Eq = some false := by
+      rw [cond4, decide_eq_false hnz]
+    let m5 := m4.adv
+    have eJcc : MachEvStep arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
+      .localOp cr.running (by rw [funcR]; exact hops)
+        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond) (.of_mem rfl)
+    have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
+      step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
+        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
+        (wkAt_ops (s := { sr with m := m4 }) (by rw [funcR]; exact hops)
+          (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) (by simp [Quiet]))
+    have pc5 : m5.pc = s.m.pc + moves.length + 3 := by
+      show sr.m.pc + 1 + 1 = _; rw [pcR]
+    have exitOps5 := exitOps
+    rw [← pc5] at exitOps5
+    obtain ⟨m6, run6, pc6, ra6, mem6, -, sp6, regs6⟩ :=
+      exit_frame (tbl := tbl) (runtime := runtime) (m1 := m5) archOk fits rel top sr.proc
+        (by show sr.m.regs arch.spReg = _; exact spR)
+        (fun r hr hf => absurd hf (ok.raFrame r hr)) parity raWord hops exitOps5
+    refine ⟨m6, ?_, pc6, ra6, sp6,
+      regs6 _ archOk.ret_sp archOk.ret_csr (notLr_of archOk retNotRa),
+      regs6 _ archOk.heap_sp archOk.heap_csr (notLr_of archOk heapNotRa),
+      by rw [mem6]; rfl⟩
+    have run := (Run.single eCmp deCmp).trans ((Run.single eJcc deJcc).trans
+      (by rw [eta]; exact run6 : Run arch abi prog tbl runtime { sr with m := m5 } []
+        { s with m := m6, proc := sr.proc }))
+    simpa only [List.nil_append] using run
+  -- The x registers, `ctx.x_regs` and the overflow buffer, are memory words.
+  have xEq : ∀ (u : MachEv.State W), u.m.mem = sr.m.mem → u.proc = sr.proc →
+      ∀ i, xWord abi u i = xWord abi sr i := by
+    intro u hm hp i
+    show (if i < abi.xRegs then u.m.mem.read64 _ else
+        u.m.mem.read64 (u.m.mem.read64 _ + _)) = _
+    rw [hm, hp]
+    rfl
   have handlers : t.frame.handlers = [] := rel.plain.1
   -- The resolver's branches.
   cases hfv : fv with
@@ -478,66 +653,144 @@ theorem tail_fun_top (runtime : Runtime W) (code : Program)
         have hfit := capsFit m index arity caps hfv har
         rw [if_neg (Nat.not_lt.mpr hfit)] at branch
         obtain ⟨htr, -, f, hmf, hidx, hentry, xs⟩ := branch
-        refine ⟨htr, ?_⟩
-        simp only [if_pos har]
         have hnz : sr.m.regs arch.retReg ≠ 0 := by
           intro h0; rw [h0, funcAtZero] at hentry; cases hentry
-        have cond : m4.condition .Eq = some false := by
-          rw [cond4, decide_eq_false hnz]
-        let m5 := m4.adv
-        have eJcc : MachEvStep arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
-          .localOp cr.running (by rw [funcR]; exact hops)
-            (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond) (.of_mem rfl)
-        have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
-          step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
-            (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
-            (wkAt_ops (s := { sr with m := m4 }) (by rw [funcR]; exact hops)
-              (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) (by simp [Quiet]))
-        have pc5 : m5.pc = s.m.pc + moves.length + 3 := by
-          show sr.m.pc + 1 + 1 = _; rw [pcR]
-        rw [← pc5] at exitOps
-        obtain ⟨m6, run6, pc6, ra6, mem6, -, sp6, regs6⟩ :=
-          exit_frame (tbl := tbl) (runtime := runtime) (m1 := m5) archOk fits rel top sr.proc
-            (by show sr.m.regs arch.spReg = _; exact spR)
-            (fun r hr hf => absurd hf (ok.raFrame r hr)) parity raWord hops exitOps
-        have ret6 : m6.regs arch.retReg = sr.m.regs arch.retReg :=
-          regs6 _ archOk.ret_sp archOk.ret_csr (notLr_of archOk retNotRa)
-        have heap6 : m6.regs arch.heapReg = sr.m.regs arch.heapReg :=
-          regs6 _ archOk.heap_sp archOk.heap_csr (notLr_of archOk heapNotRa)
+        obtain ⟨m6, run6, pc6, ra6, sp6, ret6, heap6, mem6⟩ := jumpEnd hnz
         let u6 : MachEv.State W := { s with m := m6, proc := sr.proc }
         have viewE : heapView arch prog u6 = heapView arch prog sr := heapView_eq rfl heap6 mem6
-        have hm : u6.m.mem = sr.m.mem := by show m6.mem = _; rw [mem6]; rfl
-        -- the x registers, `ctx.x_regs` and the overflow buffer, are memory words
-        have xE : ∀ i, xWord abi u6 i = xWord abi sr i := by
-          intro i
-          show (if i < abi.xRegs then u6.m.mem.read64 _ else
-              u6.m.mem.read64 (u6.m.mem.read64 _ + _)) = _
-          rw [hm]; rfl
-        refine ⟨u6, ?_, ?_⟩
-        · have run := (Run.single eCmp deCmp).trans ((Run.single eJcc deJcc).trans
-            (by rw [eta]; exact run6 : Run arch abi prog tbl runtime { sr with m := m5 } [] u6))
-          simpa only [List.nil_append] using run
-        · refine ⟨cret, hcret, opAt_of hops (by show ops[m6.pc]? = _; rw [pc6]; exact htail), top,
-            ra6, sp6, f, hmf, hidx, by show prog.funcAt (m6.regs arch.retReg) = _; rw [ret6]; exact hentry, ?_⟩
-          rw [viewE]
-          simp only [xE]
-          exact xs
+        refine ⟨u6, run6, htr, ?_⟩
+        simp only [if_pos har]
+        refine ⟨cret, hcret, opAt_of hops (by show ops[m6.pc]? = _; rw [pc6]; exact htail), top,
+          ra6, sp6, f, hmf, hidx, by show prog.funcAt (m6.regs arch.retReg) = _; rw [ret6]; exact hentry, ?_⟩
+        rw [viewE]
+        simp only [xEq u6 mem6 rfl]
+        exact xs
       · rw [if_neg har] at branch
         obtain ⟨htr, -, hzero, hexc⟩ := branch
         obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
-        refine ⟨htr, se, runE, ?_⟩
+        refine ⟨se, runE, htr, ?_⟩
         simp only [if_neg har]
         refine ⟨?_, ends⟩
         rw [srcStep, hfv]
         exact callFun_raise_top runtime code t
-          (.inr ⟨m, index, arity, caps, rfl, Ne.symm har, rfl⟩) handlers stack
-    | exported m f arity => exact absurd hfv (notExport m f arity caps)
+          (.inr (.inl ⟨m, index, arity, caps, rfl, Ne.symm har, rfl⟩)) handlers stack
+    | exported m f arity =>
+      simp only at branch
+      by_cases har : arity = vals.length
+      · rw [if_pos har] at branch
+        subst har
+        obtain ⟨-, -, br⟩ := branch
+        have notApply : runtime.isApply m f vals.length = false := by
+          cases h : runtime.isApply m f vals.length with
+          | false => rfl
+          | true => exact absurd (applyNames _ _ _ h) (notApplyFun m f caps hfv)
+        obtain ⟨trc, htrc, srcBif, srcUndef, srcFun⟩ :=
+          callFun_export_top (caps := caps) runtime code t notApply handlers stack
+        by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) vals.length
+        · rw [if_pos hb] at br
+          obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := br
+          obtain rfl : mvals = vals := (argsRepr_functional functional argsRep argsRepr).symm
+          have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
+            show prog.modAtom s.func = t.frame.point.modAtom
+            rw [modAgree, hmod]
+          have sameWorld : sc.proc.world = t.process.world := rel.world
+          rw [sameCaller, sameWorld] at hinv
+          let result := runtime.bifStep t.process.world t.frame.point.modAtom m f mvals
+          have hout : mout = result.1 := by rw [show result = _ from hinv]
+          have htr : tr = result.2.2 := by rw [show result = _ from hinv]
+          have src : code.exports m f mvals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
+              FullSsa.step runtime code t =
+                match result.1 with
+                | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
+                | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e) :=
+            fun builtin => ⟨trc, htrc, by rw [srcStep, hfv]; exact srcBif builtin⟩
+          cases hcase : mout with
+          | returned v =>
+            rw [hcase] at hres
+            obtain ⟨hxret, hrepr⟩ := hres
+            obtain ⟨m6, run6, pc6, ra6, sp6, ret6, heap6, mem6⟩ :=
+              jumpEnd (by rw [hxret]; exact xretNe)
+            let u6 : MachEv.State W := { s with m := m6, proc := sr.proc }
+            have retC : m6.regs cret.val = prog.xret := by rw [hcret, ret6]; exact hxret
+            have tailAt : prog.opAt u6.func m6.pc = some (.TailJmpInd cret) :=
+              opAt_of hops (by show ops[m6.pc]? = _; rw [pc6]; exact htail)
+            have eX : MachEvStep arch abi prog tbl runtime u6 []
+                { u6 with outcome := .returned (ctxWord abi u6 (.xReg 0)) } :=
+              .xretTop rel.running tailAt retC top ra6
+            have viewE : heapView arch prog
+                { u6 with outcome := .returned (ctxWord abi u6 (.xReg 0)) } =
+                heapView arch prog sr :=
+              heapView_eq rfl heap6 mem6
+            have x0 : ctxWord abi u6 (.xReg 0) = ctxWord abi sr (.xReg 0) := by
+              show m6.mem.read64 _ = sr.m.mem.read64 _; rw [mem6]
+            refine ⟨{ u6 with outcome := .returned (ctxWord abi u6 (.xReg 0)) }, ?_, ?_⟩
+            · have run := run6.trans
+                (Run.single eX (step_xretTop pok rel.running tailAt retC top))
+              simpa only [List.nil_append] using run
+            · simp only [if_pos rfl]
+              refine ⟨fun _ => ⟨htr, src, ?_⟩, fun nb => absurd hb nb⟩
+              rw [← hout, hcase]
+              exact .returned rfl (by show sr.proc.pendingExit = none; rw [cr.pending]; exact rel.noExit)
+                (by rw [viewE, x0]; exact hrepr)
+          | raised e =>
+            rw [hcase] at hres
+            obtain ⟨hzero, hexc⟩ := hres
+            obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
+            refine ⟨se, runE, ?_⟩
+            simp only [if_pos rfl]
+            refine ⟨fun _ => ⟨htr, src, ?_⟩, fun nb => absurd hb nb⟩
+            rw [← hout, hcase]
+            exact ends
+        · rw [if_neg hb] at br
+          cases hx : exportOf m f vals.length with
+          | some entry =>
+            rw [hx] at br
+            obtain ⟨htr, -, hret, keep⟩ := br
+            obtain ⟨g, hg⟩ := exportEntry _ _ _ _ hx
+            have hnz : sr.m.regs arch.retReg ≠ 0 := by
+              intro h0; rw [hret] at h0; rw [h0, funcAtZero] at hg; cases hg
+            obtain ⟨m6, run6, pc6, ra6, sp6, ret6, heap6, mem6⟩ := jumpEnd hnz
+            let u6 : MachEv.State W := { s with m := m6, proc := sr.proc }
+            have viewE : heapView arch prog u6 = heapView arch prog sr := heapView_eq rfl heap6 mem6
+            refine ⟨u6, run6, ?_⟩
+            simp only [if_pos rfl]
+            refine ⟨fun hb' => absurd hb' hb, fun _ => ⟨htr, ?_⟩⟩
+            simp only [hx]
+            refine ⟨⟨cret, hcret, opAt_of hops (by show ops[m6.pc]? = _; rw [pc6]; exact htail), top,
+              ra6, sp6, by show m6.regs arch.retReg = _; rw [ret6]; exact hret, ?_⟩,
+              fun pc function => ⟨trc, htrc, by rw [srcStep, hfv]; exact srcFun pc function⟩⟩
+            rw [viewE]
+            simp only [xEq u6 mem6 rfl]
+            refine List.forall₂_iff_get.mpr ⟨by simp, fun i h1 h2 => ?_⟩
+            simp only [List.length_map, List.length_range] at h1
+            simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range]
+            have before := (List.forall₂_iff_get.mp argsRep).2 i (by simp; omega) h2
+            simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at before
+            exact keep i h1 _ before
+          | none =>
+            rw [hx] at br
+            obtain ⟨htr, -, hzero, hexc⟩ := br
+            obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
+            refine ⟨se, runE, ?_⟩
+            simp only [if_pos rfl]
+            refine ⟨fun hb' => absurd hb' hb, fun _ => ⟨htr, ?_⟩⟩
+            simp only [hx]
+            exact ⟨fun undefined => ⟨trc, htrc, by rw [srcStep, hfv]; exact srcUndef undefined⟩, ends⟩
+      · rw [if_neg har] at branch
+        obtain ⟨htr, -, hzero, hexc⟩ := branch
+        obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
+        refine ⟨se, runE, ?_⟩
+        simp only [if_neg har]
+        refine ⟨htr, ?_, ends⟩
+        rw [srcStep, hfv]
+        exact callFun_raise_top runtime code t
+          (.inr (.inr ⟨m, f, arity, caps, rfl, Ne.symm har, rfl⟩)) handlers stack
     | legacy e => exact absurd hfv (notLegacy e caps)
   | _ =>
     rw [hfv] at branch
     obtain ⟨htr, -, hzero, hexc⟩ := branch
     obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
-    refine ⟨htr, se, runE, ?_, ends⟩
+    refine ⟨se, runE, htr, ?_, ends⟩
     rw [srcStep, hfv]
     exact callFun_raise_top runtime code t (.inl ⟨(fun _ _ h => by cases h), rfl⟩) handlers stack
 
