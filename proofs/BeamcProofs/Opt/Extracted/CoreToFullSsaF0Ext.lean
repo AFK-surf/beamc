@@ -58,9 +58,16 @@ def NifStartQuery (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .Prim dsts .NifStart args none => (∃ m fn a, args.val = [m, fn, a]) ∧ (boolRep f dsts.val).isSome
   | _ => False
 
-/-- A row `programExt` accepts on F0 functions with NifStart stubs. -/
+/-- A term comparison with no exception edge into an unboxed destination (`is_eq_exact` and its
+family): `instrExt` translates it to its extended `comparison` primitive, which the lift's
+`.primitive` lowers to (`LiftF0ExtLink.cmp_pair`). -/
+def CmpRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .Prim dsts (.Cmp _) _ none => boxedFor f dsts.val = false
+  | _ => False
+
+/-- A row `programExt` accepts on F0 functions with NifStart stubs and comparison rows. -/
 def RefInstrNif (link : Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
-  RefInstr link f i ∨ NifStartQuery f i
+  RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i
 
 /-- A function of F0 rows and NifStart queries `programExt` accepts. -/
 def RefFunctionNif (link : Link) (f : ssa.SsaFunction) : Prop :=
@@ -75,11 +82,14 @@ theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
     (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc, ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
     RefFunctionExt link f := by
   refine ⟨ok.1, fun b member => ⟨fun ins inside => ?_, (ok.2 b member).2⟩⟩
-  rcases (ok.2 b member).1 ins inside with ref | query
+  rcases (ok.2 b member).1 ins inside with ref | query | cmp
   · exact ref
   · cases ins with
     | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
     | _ => simp [NifStartQuery] at query
+  · cases ins with
+    | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
+    | _ => simp [CmpRow] at cmp
 
 theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
   simp [exceptionClass, beamc_core.abi.EXC_ERROR]
@@ -112,12 +122,14 @@ theorem noHandler_of_nif_rows {link : Link} {f : ssa.SsaFunction}
     exfalso
     obtain ⟨row, rowMem, d, a, landing⟩ := handlerAt_landing hk
     rcases landing with member | member
-    · rcases rows row rowMem _ member with ref | query
+    · rcases rows row rowMem _ member with ref | query | cmp
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
-    · rcases rows row rowMem _ member with ref | query
+      · simp [CmpRow] at cmp
+    · rcases rows row rowMem _ member with ref | query | cmp
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
+      · simp [CmpRow] at cmp
 
 theorem blockExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : Link} {b : ssa.SsaBlock} {index : Nat} (noHandler : ∀ e, handlerAt f e = none)

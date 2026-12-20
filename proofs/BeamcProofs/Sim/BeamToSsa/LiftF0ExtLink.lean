@@ -19,7 +19,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
-  RefFunctionNif NifStartQuery)
+  RefFunctionNif NifStartQuery CmpRow)
 open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
@@ -60,28 +60,84 @@ theorem query_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
     exact ⟨_, CoreToFullSsa.instrExt_nifStart_query isArgs rep, LiftSsaExt.instr_nifStart_query isArgs rep⟩
   | _ => simp only [NifStartQuery] at query
 
-/-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and the lift's `.reference` of them. -/
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- **A comparison row** (`Prim [cond] (Cmp k) args none`, `is_eq_exact` and its family): `instrExt`'s
+extended primitive and the lift's `.primitive` lower to the same `FullSsa` row at every program point
+(`LiftVertical.lowerBlock`, `CoreToFullSsa.lowerPrimitive`). -/
+theorem cmp_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    {dsts args : alloc.vec.Vec ssa.ValId} {k : ssa.CmpOp}
+    (unboxed : CoreToFullSsa.boxedFor f dsts.val = false) :
+    ∃ r l, CoreToFullSsa.instrExt names f base entry (.Prim dsts (.Cmp k) args none) link resume = some r ∧
+      LiftSsaExt.instr names f base entry (.Prim dsts (.Cmp k) args none) link = some l ∧
+      ∀ pc, LiftVertical.lowerBlock l pc = some r := by
+  simp only [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
+    CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, CoreToFullSsa.primitiveBlock,
+    LiftSsaExt.instr, LiftSsaExt.callEdge, LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim,
+    Option.bind_eq_bind, Option.bind_some, exists_and_left, unboxed]
+  cases hc : continuation f base none with
+  | none => simp [continuation] at hc
+  | some a =>
+    simp [unboxed, primitiveBlock, LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive,
+      CoreToFullSsa.toExt]
+
+/-- A lift row and the `FullSsa` row it lowers to at every program point (`LiftVertical.lowerBlock`). -/
+def Lo (l : LiftSsaExt.Block) (r : FullSsa.Block) : Prop := ∀ pc, LiftVertical.lowerBlock l pc = some r
+
+theorem lo_reference (r : FullSsa.Block) : Lo (R r) r := fun _ => rfl
+
+theorem forall₂_append {α β : Type} {P : α → β → Prop} :
+    ∀ {a : List α} {b : List β} {c : List α} {d : List β},
+      List.Forall₂ P a b → List.Forall₂ P c d → List.Forall₂ P (a ++ c) (b ++ d)
+  | _, _, _, _, .nil, h => h
+  | _, _, _, _, .cons x y, h => .cons x (forall₂_append y h)
+
+theorem forall₂_flatten {α β : Type} {P : α → β → Prop} :
+    ∀ {xs : List (List α)} {ys : List (List β)},
+      List.Forall₂ (List.Forall₂ P) xs ys → List.Forall₂ P xs.flatten ys.flatten
+  | _, _, .nil => .nil
+  | _, _, .cons x y => forall₂_append x (forall₂_flatten y)
+
+theorem forall₂_getElem {α β : Type} {P : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ P xs ys →
+      ∀ (i : Nat) (h1 : i < xs.length) (h2 : i < ys.length), P xs[i] ys[i]
+  | _, _, .cons x _, 0, _, _ => x
+  | _, _, .cons _ y, i + 1, h1, h2 => forall₂_getElem y i (by simpa using h1) (by simpa using h2)
+
+/-- One row `RefInstrNif` accepts: `instrExt`'s row and the lift's row lowering to it. -/
+theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge)
+    (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) {i : ssa.SsaInstr} (ok : RefInstrNif link f i) :
+    ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
+  rcases ok with ref | query | cmp
+  · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
+      (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
+    exact ⟨r, R r, CoreToFullSsa.instrExt_of_instr noHandler run,
+      LiftSsaExt.instr_reference run (instr_edge_of_ref ref), lo_reference r⟩
+  · obtain ⟨r, hr, gr⟩ := query_pair (names := names) (base := base) (entry := entry) (resume := resume) query
+    exact ⟨r, R r, hr, gr, lo_reference r⟩
+  · cases i with
+    | Prim dsts op args fail =>
+      cases op <;> cases fail <;> simp only [CmpRow] at cmp
+      exact cmp_pair cmp
+    | _ => simp only [CmpRow] at cmp
+
+/-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and lift rows lowering to them. -/
 theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) (resume : Option FullSsa.Edge) :
     ∀ (is : List ssa.SsaInstr), (∀ i ∈ is, RefInstrNif link f i) →
-      ∃ rows, CoreToFullSsa.bodyExt names f base entry link resume is = some rows ∧
-        is.mapM (fun i => LiftSsaExt.instr names f base entry i link) = some (rows.map R)
-  | [], _ => ⟨[], by simp [CoreToFullSsa.bodyExt], rfl⟩
+      ∃ rows ls, CoreToFullSsa.bodyExt names f base entry link resume is = some rows ∧
+        is.mapM (fun i => LiftSsaExt.instr names f base entry i link) = some ls ∧ List.Forall₂ Lo ls rows
+  | [], _ => ⟨[], [], by simp [CoreToFullSsa.bodyExt], rfl, .nil⟩
   | i :: rest, ok => by
-    obtain ⟨rows, hrows, grows⟩ := body_pair (names := names) (base := base) (entry := entry) noHandler
+    obtain ⟨rows, ls, hrows, grows, lo⟩ := body_pair (names := names) (base := base) (entry := entry) noHandler
       resume rest (fun j hj => ok j (List.mem_cons_of_mem _ hj))
-    have each : ∃ r, CoreToFullSsa.instrExt names f base entry i link
-        (if rest.isEmpty then resume else none) = some r ∧
-        LiftSsaExt.instr names f base entry i link = some (R r) := by
-      rcases ok i List.mem_cons_self with ref | query
-      · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
-          (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
-        exact ⟨r, CoreToFullSsa.instrExt_of_instr noHandler run,
-          LiftSsaExt.instr_reference run (instr_edge_of_ref ref)⟩
-      · exact query_pair query
-    obtain ⟨r, hr, gr⟩ := each
-    refine ⟨r :: rows, ?_, by simp [List.mapM_cons, gr, grows]⟩
+    obtain ⟨r, l, hr, gr, lr⟩ := instr_pair (names := names) (base := base) (entry := entry)
+      (if rest.isEmpty then resume else none) noHandler (ok i List.mem_cons_self)
+    refine ⟨r :: rows, l :: ls, ?_, by simp [List.mapM_cons, gr, grows], .cons lr lo⟩
     unfold CoreToFullSsa.bodyExt
     rw [hr, hrows]
     rfl
@@ -101,18 +157,18 @@ theorem termBlock_pair {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
     simp [LiftSsaExt.termBlock, CoreToFullSsa.liftTerm_eq, CoreToFullSsa.termExt,
       CoreToFullSsa.exceptionClass_error]
 
-/-- A block: `blockExt`'s rows, and the lift's `.reference` of them. -/
+/-- A block: `blockExt`'s rows, and lift rows lowering to them. -/
 theorem block_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} (index : Nat)
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none)
     (instrs : ∀ ins ∈ b.instrs.val, RefInstrNif link f ins) (last : RefTermExt link f b.term) :
-    ∃ rows, CoreToFullSsa.blockExt names f base entry link b index = some rows ∧
-      block names f base entry link b = some (rows.map R) := by
-  obtain ⟨body, bodyExtRun, liftRun⟩ := body_pair (names := names) (base := base) (entry := entry)
-    (link := link) noHandler (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
+    ∃ rows ls, CoreToFullSsa.blockExt names f base entry link b index = some rows ∧
+      block names f base entry link b = some ls ∧ List.Forall₂ Lo ls rows := by
+  obtain ⟨body, lbody, bodyExtRun, liftRun, lo⟩ := body_pair (names := names) (base := base)
+    (entry := entry) (link := link) noHandler (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
   obtain ⟨tail, tailExt, tailLift⟩ := termBlock_pair (base := base) (entry := entry)
     (CoreToFullSsa.blockPc f base index + b.instrs.val.length) last
-  refine ⟨body ++ [tail], ?_, ?_⟩
+  refine ⟨body ++ [tail], lbody ++ [R tail], ?_, ?_, forall₂_append lo (.cons (lo_reference tail) .nil)⟩
   · simp [CoreToFullSsa.blockExt, bodyExtRun, tailExt]
   · simp [block, liftRun, tailLift]
 
@@ -121,31 +177,31 @@ theorem zipIdx_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) :
     ∀ (xs : List ssa.SsaBlock) (n : Nat),
       (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermExt link f b.term) →
-      ∃ rs, (xs.zipIdx n).mapM (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2) = some rs ∧
-        xs.mapM (block names f base entry link) = some (rs.map (List.map R))
-  | [], _, _ => ⟨[], rfl, rfl⟩
+      ∃ rs ls, (xs.zipIdx n).mapM (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2) = some rs ∧
+        xs.mapM (block names f base entry link) = some ls ∧ List.Forall₂ (List.Forall₂ Lo) ls rs
+  | [], _, _ => ⟨[], [], rfl, rfl, .nil⟩
   | x :: xs, n, rows => by
-    obtain ⟨r, hr, gr⟩ := block_pair (names := names) (base := base) (entry := entry) n noHandler
+    obtain ⟨r, l, hr, gr, lr⟩ := block_pair (names := names) (base := base) (entry := entry) n noHandler
       (rows x List.mem_cons_self).1 (rows x List.mem_cons_self).2
-    obtain ⟨rs, hrs, grs⟩ := zipIdx_pair (names := names) (base := base) (entry := entry) noHandler xs (n + 1)
-      (fun b hb => rows b (List.mem_cons_of_mem _ hb))
-    exact ⟨r :: rs, by simp [List.zipIdx_cons, List.mapM_cons, hr, hrs],
-      by simp [List.mapM_cons, gr, grs]⟩
+    obtain ⟨rs, ls, hrs, grs, lo⟩ := zipIdx_pair (names := names) (base := base) (entry := entry) noHandler
+      xs (n + 1) (fun b hb => rows b (List.mem_cons_of_mem _ hb))
+    exact ⟨r :: rs, l :: ls, by simp [List.zipIdx_cons, List.mapM_cons, hr, hrs],
+      by simp [List.mapM_cons, gr, grs], .cons lr lo⟩
 
-/-- A function: `functionExt`'s code, and the lift's `.reference` of it. -/
+/-- A function: `functionExt`'s code, and lift code lowering to it row by row. -/
 theorem function_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : CoreToFullSsa.Link} (ok : RefFunctionNif link f) :
-    ∃ code, CoreToFullSsa.functionExt names f base link = some code ∧
-      LiftSsaExt.function names f base link = some (code.map R) := by
+    ∃ code lcode, CoreToFullSsa.functionExt names f base link = some code ∧
+      LiftSsaExt.function names f base link = some lcode ∧ List.Forall₂ Lo lcode.toList code.toList := by
   obtain ⟨nonempty, rows⟩ := ok
   have noHandler := CoreToFullSsa.noHandler_of_nif_rows (fun b member => (rows b member).1)
   cases hentry : f.blocks.val with
   | nil => exact absurd hentry nonempty
   | cons entry rest =>
-    obtain ⟨rs, hrs, grs⟩ := zipIdx_pair (names := names) (base := base) (entry := entry.params.val)
+    obtain ⟨rs, ls, hrs, grs, lo⟩ := zipIdx_pair (names := names) (base := base) (entry := entry.params.val)
       (link := link) noHandler f.blocks.val 0 rows
     rw [hentry] at hrs grs
-    refine ⟨rs.flatten.toArray, ?_, ?_⟩
+    refine ⟨rs.flatten.toArray, ls.flatten.toArray, ?_, ?_, by simpa using forall₂_flatten lo⟩
     · unfold CoreToFullSsa.functionExt
       rw [hentry]
       simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]
@@ -155,63 +211,82 @@ theorem function_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base
       rw [hentry]
       simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]
       rw [grs]
-      simp [List.map_flatten]
+      rfl
 
-theorem foldl_append_map {α β : Type} (F : α → β) :
+theorem foldl_append_toList {α : Type} :
     ∀ (ms : List (Array α)) (acc : Array α),
-      (ms.map (·.map F)).foldl (· ++ ·) (acc.map F) = (ms.foldl (· ++ ·) acc).map F
-  | [], _ => rfl
+      (ms.foldl (· ++ ·) acc).toList = acc.toList ++ (ms.map Array.toList).flatten
+  | [], acc => by simp
   | m :: ms, acc => by
-    simp only [List.map_cons, List.foldl_cons]
-    rw [← Array.map_append]
-    exact foldl_append_map F ms (acc ++ m)
+    simp only [List.foldl_cons, List.map_cons, List.flatten_cons]
+    rw [foldl_append_toList ms (acc ++ m)]
+    simp
 
-/-- A module: `moduleCodeExt`'s rows, and the lift's `.reference` of them. -/
+/-- A module: `moduleCodeExt`'s rows, and lift rows lowering to them. -/
 theorem module_pair {core : ssa.SsaProgram} {m : Nat}
     (ok : ∀ f ∈ core.functions.val, RefFunctionNif (CoreToFullSsa.programLink core funIndex) f) :
-    ∃ code, CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex) m = some (m, code) ∧
-      moduleCode core m funIndex = some (m, code.map R) := by
-  have each : ∀ fb ∈ moduleLayout core m, ∃ c,
+    ∃ code lcode, CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex) m = some (m, code) ∧
+      moduleCode core m funIndex = some (m, lcode) ∧ List.Forall₂ Lo lcode.toList code.toList := by
+  have each : ∀ fb ∈ moduleLayout core m, ∃ c lc,
       CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some c ∧
-      LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some (c.map R) := by
+      LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some lc ∧
+      List.Forall₂ Lo lc.toList c.toList := by
     intro fb member
     obtain ⟨g, b⟩ := fb
     have inFiltered := CoreToFullSsa.placeFunctions_mem (fs := core.functions.val.filter
       (fun f => f.mod_atom.val == m)) (pc := 0) member
     exact function_pair (ok g (List.mem_filter.mp inFiltered).1)
-  have pairs : ∀ (fbs : List (ssa.SsaFunction × Nat)), (∀ fb ∈ fbs, ∃ c,
+  have pairs : ∀ (fbs : List (ssa.SsaFunction × Nat)), (∀ fb ∈ fbs, ∃ c lc,
       CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some c ∧
-      LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some (c.map R)) →
-      ∃ cs, fbs.mapM (fun fb => CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2
+      LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core funIndex) = some lc ∧
+      List.Forall₂ Lo lc.toList c.toList) →
+      ∃ cs lcs, fbs.mapM (fun fb => CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2
           (CoreToFullSsa.programLink core funIndex)) = some cs ∧
         fbs.mapM (fun fb => LiftSsaExt.function (.ofProgram core) fb.1 fb.2
-          (CoreToFullSsa.programLink core funIndex)) = some (cs.map (·.map R)) := by
+          (CoreToFullSsa.programLink core funIndex)) = some lcs ∧
+        List.Forall₂ (fun (l : Array LiftSsaExt.Block) (c : Array FullSsa.Block) =>
+          List.Forall₂ Lo l.toList c.toList) lcs cs := by
     intro fbs
     induction fbs with
-    | nil => intro _; exact ⟨[], rfl, rfl⟩
+    | nil => intro _; exact ⟨[], [], rfl, rfl, .nil⟩
     | cons fb fbs ih =>
       intro all
-      obtain ⟨c, hc, gc⟩ := all fb List.mem_cons_self
-      obtain ⟨cs, hcs, gcs⟩ := ih (fun z hz => all z (List.mem_cons_of_mem _ hz))
-      exact ⟨c :: cs, by simp [List.mapM_cons, hc, hcs], by simp [List.mapM_cons, gc, gcs]⟩
-  obtain ⟨cs, hcs, gcs⟩ := pairs _ each
-  refine ⟨cs.foldl (· ++ ·) #[], ?_, ?_⟩
+      obtain ⟨c, lc, hc, gc, lo⟩ := all fb List.mem_cons_self
+      obtain ⟨cs, lcs, hcs, gcs, los⟩ := ih (fun z hz => all z (List.mem_cons_of_mem _ hz))
+      exact ⟨c :: cs, lc :: lcs, by simp [List.mapM_cons, hc, hcs], by simp [List.mapM_cons, gc, gcs],
+        .cons lo los⟩
+  obtain ⟨cs, lcs, hcs, gcs, los⟩ := pairs _ each
+  have flat : List.Forall₂ (List.Forall₂ Lo) (lcs.map Array.toList) (cs.map Array.toList) := by
+    clear hcs gcs
+    induction los with
+    | nil => exact .nil
+    | cons x _ ih => exact .cons x ih
+  refine ⟨cs.foldl (· ++ ·) #[], lcs.foldl (· ++ ·) #[], ?_, ?_, ?_⟩
   · simp [CoreToFullSsa.moduleCodeExt, hcs]
   · unfold moduleCode
     simp only [Option.bind_eq_bind]
     rw [show (fun (x : ssa.SsaFunction × Nat) => LiftSsaExt.function (.ofProgram core) x.1 x.2
         (CoreToFullSsa.programLink core funIndex)) = (fun fb => LiftSsaExt.function (.ofProgram core) fb.1 fb.2
         (CoreToFullSsa.programLink core funIndex)) from rfl]
-    simp [gcs, ← foldl_append_map R cs #[]]
+    simp [gcs]
+  · rw [foldl_append_toList, foldl_append_toList]
+    simpa using forall₂_flatten flat
 
-theorem lookup_map {α : Type} (F : α → LiftSsaExt.Block) :
-    ∀ (rows : List (Nat × Array α)) (m : Nat),
-      ((rows.map fun r => (r.1, r.2.map F)).lookup m).getD #[] = ((rows.lookup m).getD #[]).map F
-  | [], _ => by simp [List.lookup]
-  | r :: rows, m => by
+/-- Module rows paired by key: the lift rows of a module lower to its `FullSsa` rows. -/
+def ModLo (l : Nat × Array LiftSsaExt.Block) (r : Nat × Array FullSsa.Block) : Prop :=
+  l.1 = r.1 ∧ List.Forall₂ Lo l.2.toList r.2.toList
+
+theorem lookup_lo :
+    ∀ {lrows : List (Nat × Array LiftSsaExt.Block)} {rows : List (Nat × Array FullSsa.Block)},
+      List.Forall₂ ModLo lrows rows → ∀ m,
+        List.Forall₂ Lo ((lrows.lookup m).getD #[]).toList ((rows.lookup m).getD #[]).toList
+  | _, _, .nil, _ => by simp [List.lookup]
+  | l :: _, r :: _, .cons ⟨key, lo⟩ rest, m => by
     by_cases same : m = r.1
-    · simp [List.lookup, same]
-    · simp [List.lookup, beq_eq_false_iff_ne.mpr same, lookup_map F rows m]
+    · subst same
+      simpa [List.lookup, key] using lo
+    · have other : ¬ m = l.1 := key ▸ same
+      simp [List.lookup, beq_eq_false_iff_ne.mpr same, beq_eq_false_iff_ne.mpr other, lookup_lo rest m]
 
 /-- **`REFERENCE-F0-RAISE`, the link.** For F0 rows `programExt` accepts: the lifter's linked
 program exists, is representable, and projects to `programExt`'s program (`LIFT-LINK`, G1,
@@ -227,18 +302,18 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
     exact ⟨std, lifted, CoreToFullSsa.programExt_of_program_with accepted, linked, covered, projected⟩
   | none =>
     let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-    have pairs : ∀ (ms : List Nat), ∃ rows,
+    have pairs : ∀ (ms : List Nat), ∃ rows lrows,
         ms.mapM (CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex)) = some rows ∧
-        ms.mapM (fun m => moduleCode core m funIndex) = some (rows.map fun r => (r.1, r.2.map R)) := by
+        ms.mapM (fun m => moduleCode core m funIndex) = some lrows ∧ List.Forall₂ ModLo lrows rows := by
       intro ms
       induction ms with
-      | nil => exact ⟨[], rfl, rfl⟩
+      | nil => exact ⟨[], [], rfl, rfl, .nil⟩
       | cons m ms ih =>
-        obtain ⟨code, hc, gc⟩ := module_pair (m := m) ok
-        obtain ⟨rows, hrows, grows⟩ := ih
-        exact ⟨(m, code) :: rows, by simp [List.mapM_cons, hc, hrows],
-          by simp [List.mapM_cons, gc, grows]⟩
-    obtain ⟨rows, hrows, grows⟩ := pairs modules
+        obtain ⟨code, lcode, hc, gc, lo⟩ := module_pair (m := m) ok
+        obtain ⟨rows, lrows, hrows, grows, los⟩ := ih
+        exact ⟨(m, code) :: rows, (m, lcode) :: lrows, by simp [List.mapM_cons, hc, hrows],
+          by simp [List.mapM_cons, gc, grows], .cons ⟨rfl, lo⟩ los⟩
+    obtain ⟨rows, lrows, hrows, grows, los⟩ := pairs modules
     let link := CoreToFullSsa.programLink core funIndex
     let input : FullSsa.Program := {
       blocks := fun m => (rows.lookup m).getD #[]
@@ -250,17 +325,23 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
             Export.function).getD .undefined
         | none => external m n a }
     let tables : FullSsa.Program := { input with blocks := fun _ => #[] }
-    let liftRows : Nat → Array LiftSsaExt.Block :=
-      fun m => ((rows.map fun r => (r.1, r.2.map R)).lookup m).getD #[]
+    let liftRows : Nat → Array LiftSsaExt.Block := fun m => (lrows.lookup m).getD #[]
     have hb : (fun m => (liftRows m).mapIdx fun pc b =>
         (LiftVertical.lowerBlock b pc).getD (.control (.ret (.param 0)))) = input.blocks := by
       funext m
-      change (((rows.map fun r => (r.1, r.2.map R)).lookup m).getD #[]).mapIdx _ = (rows.lookup m).getD #[]
-      rw [lookup_map R rows m]
+      have lo := lookup_lo los m
+      change ((lrows.lookup m).getD #[]).mapIdx _ = (rows.lookup m).getD #[]
+      have size := lo.length_eq
+      simp only [Array.length_toList] at size
       apply Array.ext
-      · simp
+      · simpa using size
       · intro i h1 h2
-        simp [LiftVertical.lowerBlock]
+        simp only [Array.getElem_mapIdx]
+        have each := forall₂_getElem lo i (by simpa using (by simpa using h1 : i < _))
+          (by simpa using h2)
+        simp only [Array.getElem_toList] at each
+        rw [each i]
+        rfl
     refine ⟨input, .extended tables liftRows, ?_, ?_, ?_, ?_⟩
     · simp only [CoreToFullSsa.programExt, Option.bind_eq_bind]
       rw [hrows]
@@ -272,11 +353,14 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
       rw [grows]
       rfl
     · intro point row fetched
-      change (liftRows point.modAtom)[point.pc]? = some row at fetched
-      change (((rows.map fun r => (r.1, r.2.map R)).lookup point.modAtom).getD #[])[point.pc]? = some row
-        at fetched
-      rw [lookup_map R rows point.modAtom, Array.getElem?_map] at fetched
-      obtain ⟨b, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
+      change ((lrows.lookup point.modAtom).getD #[])[point.pc]? = some row at fetched
+      have lo := lookup_lo los point.modAtom
+      obtain ⟨inside, eq⟩ := Array.getElem?_eq_some_iff.mp fetched
+      have size := lo.length_eq
+      simp only [Array.length_toList] at size
+      have each := forall₂_getElem lo point.pc (by simpa using inside) (by simp only [Array.length_toList]; omega)
+      simp only [Array.getElem_toList, eq] at each
+      rw [each point.pc]
       rfl
     · show ({ tables with blocks := fun m => (liftRows m).mapIdx fun pc b =>
           (LiftVertical.lowerBlock b pc).getD (.control (.ret (.param 0))) } : FullSsa.Program) = input

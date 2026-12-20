@@ -1,4 +1,6 @@
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtLift
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 
@@ -19,22 +21,10 @@ A production conditional branch retains both of its parameterized edges. -/
 def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
   match block with
   | .reference block => some block
-  | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
-  | .primitive (.bsTestTail width) args writes failure =>
-    some (.prim ⟨.bsTestTail width, args, writes, failure⟩)
-  | .primitive (.raise kind) [arg] _ none =>
-    some (.control (.throwException kind arg (.constant .nil)))
-  | .select kind (.constant value) cases fallback =>
-    let edge := selectDestination kind value cases fallback
-    some (.control (.condBr (.constant (.bool true)) edge edge))
-  | .select .Exact operand [(key, yes)] no =>
-    if yes.arguments = [] ∧ no.arguments = [] then
-      if yes.target = pc + 1 then
-        some (.prim ⟨.requireExact, [operand, .constant key], [], some no.target⟩)
-      else if no.target = pc + 1 then
-        some (.prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩)
-      else none
-    else none
+  | .primitive op args writes failure =>
+    some (CoreToFullSsa.lowerPrimitive (CoreToFullSsa.toExt op) args writes failure)
+  | .select kind operand cases fallback =>
+    some (CoreToFullSsa.lowerSelect (CoreToFullSsa.selectKind kind) operand cases fallback pc)
   | _ => none
 
 /-- Keep every program counter and all linkage tables. A placeholder at an
@@ -160,6 +150,93 @@ private theorem exec_exact_default_fallthrough {World : Type} (runtime : Runtime
         Spec.Comparison.test, successArgs, FullMachine.State.withRegs]
       cases FullMachine.jump runtime s yes.target <;> rfl
 
+open private execPrimitive from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+
+/-- The lift primitive and its `FullSsa` extended form (`CoreToFullSsa.toExt`) evaluate alike. -/
+theorem eval_toExt {World : Type} (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    ∀ (op : LiftSsaExt.Primitive) (values : List FullVal),
+      (CoreToFullSsa.toExt op).eval runtime caller process values = op.eval runtime caller process values := by
+  intro op
+  induction op with
+  | boxBool inner ih =>
+    intro values
+    simp only [CoreToFullSsa.toExt, FullSsa.ExtPrim.eval, Primitive.eval, ih]
+    split <;> simp_all
+  | comparison names k =>
+    intro values
+    rcases values with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;>
+      cases k <;> simp [CoreToFullSsa.toExt, FullSsa.ExtPrim.eval, Primitive.eval, CoreToFullSsa.extCmp,
+        LiftCompare.comparisonResult, FullSsa.ExtCmp.result]
+    all_goals (split <;> simp_all)
+  | _ =>
+    intro values
+    rcases values with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;>
+      simp [CoreToFullSsa.toExt, FullSsa.ExtPrim.eval, Primitive.eval]
+    all_goals first
+      | (split <;> simp_all)
+      | (cases a <;> (try cases b) <;>
+          simp_all [CoreToFullSsa.toExt, FullSsa.ExtPrim.eval, Primitive.eval])
+
+/-- **An uncaught lift primitive executes as its `CoreToFullSsa.lowerPrimitive` row.** -/
+theorem exec_lowerPrimitive {World : Type} (runtime : Runtime World) (p : LiftSsaExt.Program)
+    (code : FullSsa.Program) (s : State World) (op : LiftSsaExt.Primitive)
+    (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+    LiftSsaExt.exec runtime p s (.primitive op args writes failure) =
+      FullSsa.exec runtime code s (CoreToFullSsa.lowerPrimitive (CoreToFullSsa.toExt op) args writes failure) := by
+  have generic : ∀ (e : FullSsa.ExtPrim), e = CoreToFullSsa.toExt op →
+      LiftSsaExt.exec runtime p s (.primitive op args writes failure) =
+        FullSsa.exec runtime code s (.ext (.primitive e args writes failure)) := by
+    rintro e rfl
+    simp only [LiftSsaExt.exec, execPrimitive, FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive,
+      eval_toExt]
+    rfl
+  cases op with
+  | reference old => exact LiftSsaExt.exec_reference_primitive runtime p code s old args writes failure
+  | bsTestTail width => exact LiftSsaExt.exec_test_tail_primitive runtime p code s width args writes failure
+  | raise kind =>
+    rcases args with _ | ⟨arg, _ | ⟨b, rest⟩⟩
+    · exact generic _ rfl
+    · cases failure with
+      | none => exact LiftSsaExt.exec_raise_primitive runtime p code s kind arg writes
+      | some _ => exact generic _ rfl
+    · exact generic _ rfl
+  | _ => exact generic _ rfl
+
+/-- **A lift select executes as its `CoreToFullSsa.lowerSelect` row.** -/
+theorem exec_lowerSelect {World : Type} (runtime : Runtime World) (p : LiftSsaExt.Program)
+    (code : FullSsa.Program) (s : State World) (kind : ssa.SwitchKind) (operand : FullSsa.Operand)
+    (cases : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge) :
+    LiftSsaExt.exec runtime p s (.select kind operand cases fallback) =
+      FullSsa.exec runtime code s
+        (CoreToFullSsa.lowerSelect (CoreToFullSsa.selectKind kind) operand cases fallback s.frame.point.pc) := by
+  have generic : LiftSsaExt.exec runtime p s (.select kind operand cases fallback) =
+      FullSsa.exec runtime code s (.ext (.select (CoreToFullSsa.selectKind kind) operand cases fallback)) := by
+    simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execExt, CoreToFullSsa.liftSelectDestination_eq]
+    rfl
+  cases operand with
+  | constant v =>
+    simp only [CoreToFullSsa.lowerSelect]
+    rw [← CoreToFullSsa.liftSelectDestination_eq]
+    rfl
+  | param slot =>
+    cases kind with
+    | TupleArity => exact generic
+    | Exact =>
+      rcases cases with _ | ⟨⟨key, yes⟩, _ | ⟨c2, rest⟩⟩
+      · exact generic
+      · simp only [CoreToFullSsa.selectKind, CoreToFullSsa.lowerSelect]
+        split
+        · rename_i arguments
+          split
+          · rename_i next
+            exact exec_exact_fallthrough runtime _ _ s _ key yes fallback next arguments.1 arguments.2
+          · split
+            · rename_i next
+              exact exec_exact_default_fallthrough runtime _ _ s _ key yes fallback next arguments.1 arguments.2
+            · exact generic
+        · exact generic
+      · exact generic
+
 theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Representable program)
     (runtime : Runtime World) (s : State World) :
     LiftSsaExt.step runtime program s = FullSsa.step runtime (project program) s := by
@@ -195,53 +272,11 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
                 return_input coverage]
             | _ => rfl
         | primitive op args writes failure =>
-          cases op <;> try (solve | cases lowered)
-          case reference =>
-            cases lowered
-            apply LiftSsaExt.exec_reference_primitive
-          case bsTestTail =>
-            cases lowered
-            apply LiftSsaExt.exec_test_tail_primitive
-          case raise =>
-            cases args with
-            | nil => cases lowered
-            | cons arg tail =>
-              cases tail with
-              | cons => cases lowered
-              | nil =>
-                cases failure <;> cases lowered
-                apply LiftSsaExt.exec_raise_primitive
+          cases lowered
+          exact exec_lowerPrimitive runtime _ _ s op args writes failure
         | select kind operand cases fallback =>
-          cases operand with
-          | constant =>
-            cases lowered
-            rfl
-          | param slot =>
-            cases kind with
-            | TupleArity => cases lowered
-            | Exact =>
-              cases cases with
-              | nil => cases lowered
-              | cons first rest =>
-                cases rest with
-                | cons => cases lowered
-                | nil =>
-                  obtain ⟨key, yes⟩ := first
-                  simp only [lowerBlock] at lowered
-                  split at lowered
-                  · rename_i arguments
-                    split at lowered
-                    · rename_i next
-                      cases lowered
-                      exact exec_exact_fallthrough runtime _ _ s _ key yes fallback
-                        next arguments.1 arguments.2
-                    · split at lowered
-                      · rename_i next
-                        cases lowered
-                        exact exec_exact_default_fallthrough runtime _ _ s _ key yes fallback
-                          next arguments.1 arguments.2
-                      · cases lowered
-                  · cases lowered
+          cases lowered
+          exact exec_lowerSelect runtime _ _ s kind operand cases fallback
         | _ => cases lowered
 
 /-- Reference lowering of an extracted SSA branch preserves the two actual

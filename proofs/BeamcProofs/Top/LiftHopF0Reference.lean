@@ -135,7 +135,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
   · intro ins inside
     have emit := (rows b member).1 ins inside
     cases ins
-    case Prim d op args exc => exact .inr (queries b member d op args exc inside)
+    case Prim d op args exc => exact .inr (.inl (queries b member d op args exc inside))
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
