@@ -227,6 +227,7 @@ theorem progCheckedF0 :
       loweredLive stF0.mach.atom_table.val (fnsOf stF0) iF0.thunkOf iF0.unpack :=
   progChecked_of_run instanceOf_f0.vals mirrorF0 idsF0 sameLenF0 selHeaderF0 tailTargetsF0
     fnsSmallF0 hexpF0
+    (BeamcProofs.Sim.MachEv.Prog.denseAt_none_of fun _ _ => rfl)
 
 theorem checkedF0 (W : Type) :
     Checked W iF0.arch iF0.abi iF0.prog (certOf mirrorF0 (lowOf stF0)) (lowOf stF0) none loweredLive
