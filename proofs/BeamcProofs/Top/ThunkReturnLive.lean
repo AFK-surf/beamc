@@ -2035,7 +2035,7 @@ theorem loadsImage_live :
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
-    arrivals := ⟨fetchLocal_live⟩
+    arrivals := ⟨fetchLocal_live, fun w pid _ h => (runtimeLive_reached_by_fetch w pid).symm.trans h⟩
     linkData := NativeModel.LinkData.of_eq fun _ => rfl
     litLoaded := fun _ h => by cases h }
 

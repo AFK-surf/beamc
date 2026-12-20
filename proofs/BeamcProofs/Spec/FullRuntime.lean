@@ -187,14 +187,15 @@ structure Runtime (World : Type) where
   this request, with the world (other processes, links, monitors, timers) moving on. The default
   (nothing ever arrives) is the runtime of a run with one process (`Runtime.OneProcess`). -/
   fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
-  /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4: an exit signal OTP kills on that has **reached** the
-  process whose world `w` is: either already pending (`Process.pending_exit`) or delivered by a
-  fetch the call makes from `w` (`Runtime.fetch`: queued at the call's entry, or arriving while
-  the process is suspended in the call, the world moving on meanwhile). Fable 12-18 P1-A on #1947:
-  a certified call ends the process on an exit fetched *during* the call, so at the call's entry
-  `pending_exit` is still unset, and the runtime's reason to end the process there is that fetch.
-  Nothing in Lean links this oracle to `Runtime.fetch` yet; the joint witness of `NO-EXIT-SIGNAL`
-  states the link. "Kills on": the process does not trap exits and the reason is not `normal`, or
+  /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4 with `ENV-END-FETCH-LAW` (lead 12-20 02:13, (B)): an exit
+  signal OTP kills on that has reached the process whose world `w` is and that this process has
+  **not fetched yet**: queued on its inbound signal queue at `w`, or arriving while the process is
+  suspended in a call from `w`. What the process has fetched is `MachEv`'s ghost
+  `proc.pendingExit` (beamrt's `Process.pending_exit`); the two are complementary, and together
+  they are "an exit has reached the process". Fable 12-18 P1-A on #1947: a certified call ends the
+  process on an exit fetched *during* the call, so at the call's entry `pending_exit` is still
+  unset, and the runtime's reason to end the process there is that fetch. The link to
+  `Runtime.fetch` is the law `ArrivalsOk.exitFetched`: the next fetch from `w` delivers it. "Kills on": the process does not trap exits and the reason is not `normal`, or
   the reason is `kill` (a normal-reason signal to a non-trapping process is dropped; a trapped one
   becomes an `{'EXIT', From, Reason}` message on the message channel). Besides a signal, beamrt
   sets `pending_exit` itself on stack exhaustion (`exports.rs:976-984`, the `stackExhausted` end,
@@ -206,8 +207,8 @@ structure Runtime (World : Type) where
   through no admitted builtin; Fable 12-18). The world is the runtime as that process
   sees it (`Spec/WorldParts.lean`), so no pid is needed to say whose it is (this replaces
   `EventABI.self`, E 12-16 P2-1). It differs from `MachEv`'s ghost `proc.pendingExit` by design:
-  the ghost is what has been fetched, this is what has arrived. `EnvEndScope` reads it for the
-  `killed` end. Default: none. -/
+  the ghost is what has been fetched, this is what has arrived and is not fetched yet.
+  `EnvEndScope` reads it for the `killed` end. Default: none. -/
   pendingExit : World → Option FullVal := fun _ => none
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
@@ -334,10 +335,18 @@ early fetches (`FETCH-LOCAL`). Exit signals may arrive: it no longer holds `NO-E
 certified runtime calls end the process on a fetched exit, `RowSat`'s per-row exit clause). -/
 structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop where
   fetchLocal : runtime.FetchLocal admitted
+  /-- **`ENV-END-FETCH-LAW`** (R-RT-FETCH, `TCB-ORACLE`; lead 12-20 02:13): an exit that has reached
+  the process and is not fetched yet (`pendingExit w`) is what the next fetch from `w` delivers
+  (beamrt `scheduler::fetch_signals` → `handle_signal` sets `pending_exit` from the queued exit
+  signal). With the per-row exit clause (a certified call returns with nothing fetched pending),
+  the ghost is `none` at every certified call, so the oracle at a call is exactly "an exit has
+  reached the process", and the call's fetch brings it (`EnvEndScope.killed_fetched`). -/
+  exitFetched : ∀ w pid e, runtime.pendingExit w = some e → (runtime.fetch w pid).1.exit = some e
 
 /-- The one-process runtime (nothing ever arrives) gives both, for any admission set. -/
 theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)
     {admitted : Nat → Nat → Nat → Prop} : runtime.ArrivalsOk admitted where
+  exitFetched w _ _ h := by rw [one.2 w] at h; cases h
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ h
     obtain ⟨-, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
@@ -360,6 +369,7 @@ def Runtime.arrivalWitness : Runtime Bool where
 /-- `ArrivalsOk` holds of a runtime that delivers messages, for every admission set. -/
 theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     Runtime.arrivalWitness.ArrivalsOk admitted where
+  exitFetched _ _ _ h := by cases h
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
@@ -385,8 +395,9 @@ def Runtime.exitWitness : Runtime Nat where
   send w _ _ _ := (.returned .nil, w)
   wait w _ _ := (.blocked, w)
   fetch w _ := if w = 0 then ({ exit := some .nil }, 1) else ({}, w)
-  -- the kill has reached the process in world 0 (queued) and stays there once fetched (pending)
-  pendingExit _ := some .nil
+  -- the kill is queued in world 0; once fetched (world 1) it is the process's own (the ghost), not
+  -- the oracle's
+  pendingExit w := if w = 0 then some .nil else none
 
 /-- `ArrivalsOk` holds of a runtime whose fetch delivers an exit, which `NO-EXIT-SIGNAL` (no longer
 one of its conjuncts) excludes. Only the premise: no joint witness (a model instance whose run
@@ -394,6 +405,11 @@ has a certified call end the process) exists in Lean yet; the in-call kills are 
 samples (#1944). -/
 theorem Runtime.exitWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     Runtime.exitWitness.ArrivalsOk admitted where
+  exitFetched w _ _ h := by
+    simp only [Runtime.exitWitness] at h ⊢
+    split at h
+    · subst_vars; simp_all
+    · cases h
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep

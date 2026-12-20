@@ -186,6 +186,7 @@ theorem bootG : BeamcProofs.Sim.F0.BootOk iF0.arch iF0.abi iF0.prog runtimeLive 
 /-- `runtimeLive`'s world is `Unit`, so a BIF answers the same before and after any fetch
 (`FETCH-LOCAL`, hence `ArrivalsOk` on the F0 admission set). -/
 theorem arrivalsOk_live : runtimeLive.ArrivalsOk iF0.prog.f0Adm where
+  exitFetched w pid _ h := (runtimeLive_reached_by_fetch w pid).symm.trans h
   fetchLocal := by
     intro _ w w' _ _ _ _ _ _ _
     cases w; cases w'; rfl
