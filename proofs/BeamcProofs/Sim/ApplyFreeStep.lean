@@ -578,8 +578,8 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
     · rw [if_neg h0]
       split
       · rename_i msgs heq
-        exact step_prepend (jump_applyFree ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2
-          (harr _ _ _ msgs _ (Prod.ext heq rfl))⟩ runtime resume) _
+        refine step_prepend (jump_applyFree ?_ runtime resume) _
+        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr _ _ _ msgs _ (Prod.ext heq rfl))⟩
       · split
         · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
         · exact h
