@@ -140,6 +140,10 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
     show objF0.atoms.length = _
     rw [atoms_eq]
   stackRoots g k := (stackRoots_eq g k).symm
+  denseTables g d := by
+    have none : ∀ g (hg : g < stF0.mach.functions.val.length),
+        (stF0.mach.functions.val[g]).jump_tables.val.isEmpty = true := by decide
+    exact (machDenseTables_none (fun g hg => List.isEmpty_iff.mp (none g hg)) g d).symm
   consts _ := ⟨rfl, rfl, rfl, rfl⟩
   xretNotEntry := by decide
   xretNe := by decide

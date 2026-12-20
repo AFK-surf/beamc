@@ -321,7 +321,7 @@ theorem make_fun_hop (runtime : Runtime W)
       room := by rw [spY, cr.stackTop, funcY]; exact envS.room
       heap := sepY.1
       stackYoung := sepY.2.1
-      ctxw := sepY.2.2
+      ctxw := sepY.2.2.1
       ent := by rw [cr.entered, funcY]; exact rel.entered }
   have hrsC : prog.stackRoots sc.func (sc.m.pc + 1) = some rs := by
     show prog.stackRoots s.func (m2'.pc + 1) = _; rw [pcC]; exact hrs
