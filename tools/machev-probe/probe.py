@@ -296,7 +296,7 @@ def term_reader():
 
 def fingerprint(w):
     word = term_reader()
-    h, work, n, opaque = hashlib.sha256(), [w], 0, [False]
+    h, work, n, opaque, ref = hashlib.sha256(), [w], 0, [False], [False]
     while work:
         w = work.pop()
         n += 1
@@ -341,17 +341,25 @@ def fingerprint(w):
             if orig is None:
                 return None
             h.update(b"S%d:%d" % (sz or 0, off or 0)); work.append(orig)
+        elif sub == 0x10 and ar == 2:
+            # a local reference in the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
+            # (`heap.rs` `make_ref`): raw words, no pointers (U-RT-REF-PORT, the collection half);
+            # marked `r` so check.py can count the refs a collection moved and compared strongly
+            ws = rd(p, 24)
+            if ws is None:
+                return None
+            h.update(b"F" + ws); ref[0] = True
         elif sub in (0x18, 0x08, 0x0C):  # float, bignum: raw words, no pointers
             ws = rd(p, 8 * (1 + min(ar, 64)))
             if ws is None:
                 return None
             h.update(b"X" + ws)
         else:
-            # maps, funs, exports, refs, resources, records, external ids: their payload holds
+            # maps, funs, exports, other refs, resources, records, external ids: their payload holds
             # pointers whose layout this decoder does not know, so only the kind and size are
             # compared (marked: such a term is checked weakly)
             h.update(b"O%x:%d" % (sub, ar)); opaque[0] = True
-    return h.hexdigest()[:16] + ("~" if opaque[0] else "")
+    return h.hexdigest()[:16] + ("r" if ref[0] else "") + ("~" if opaque[0] else "")
 
 # The StackMap (sm.json from sm-dump, PROBE_SM) and the CSR save layout (rows.json `arch.csrs`;
 # the save slot of CSR index k in a frame of size F saving n CSRs is body SP + F - 8 * (n - i),

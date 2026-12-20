@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, ref_port_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -29,8 +29,9 @@ main() ->
     FR = fun_rows(),
     RF = relocfn_rows(),
     EX = exit_rows(),
+    RP = ref_port_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -76,7 +77,7 @@ relocfn_inner(T, U) ->
 %% The per-row exit clause (R-RT-FETCH, A1): an exit signal reaches a process that is not
 %% trapping exits while it loops through ApplyMfaPacked (erlang:apply/3 of a BIF) and, as its
 %% reductions run out, Yield; the call that fetches the exit ends the process inside it. The
-%% parent traps exits over a link (no monitor: a reference is not FullRepr, C9) and no receive in
+%% parent traps exits over a link (no monitor: its message would add a receive) and no receive in
 %% the loop (RecvPeek's fast path returns with an exit pending, A2, observed elsewhere).
 exit_rows() ->
     Old = process_flag(trap_exit, true),
@@ -107,6 +108,25 @@ nif_error_rows() ->
 shape(W) when is_list(W) -> {list, length(W)};
 shape({F, P}) when is_function(F), is_pid(P) -> fun_pid;
 shape(W) -> W.
+%% U-RT-REF-PORT (C9): a two-word local reference (`heap::make_ref`, `FullRepr.ref`) and a local
+%% port immediate (`Eterm::from_port`, `FullRepr.port`) as results of both dispatch thunks, and
+%% inside a cell. The thunk is the builtin's: `make_ref/0` and `list_to_tuple/1` are `direct_bif`
+%% (bifDirect), `list_to_ref/1` and `list_to_port/1` are not (applyMfaPacked); a call through a
+%% real `apply/3` is not used, its result is apply's own dispatch and C9 does not see it. The
+%% collection half (C21): a reference in a tuple live in a frame slot across
+%% `erlang:garbage_collect/0`, so the collection moves it and C21 compares the reference's words.
+ref_port_rows() ->
+    R1 = make_ref(),
+    R3 = list_to_ref(id("#Ref<0.0.7>")),
+    P1 = list_to_port(id("#Port<0.1>")),
+    P2 = list_to_port(id("#Port<0.2>")),
+    P3 = list_to_tuple(id([P1, R1])),
+    {T, R} = ?MODULE:ref_gc(R3),
+    {is_reference(R1), T =:= {R3, P1}, R =:= R3, is_port(P2), tuple_size(P3)}.
+ref_gc(R) ->
+    T = {R, list_to_port(id("#Port<0.1>"))},
+    erlang:garbage_collect(),
+    {T, R}.
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
 

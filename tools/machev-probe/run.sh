@@ -86,6 +86,11 @@ if grep -q "C18 compared no call" "$out/check.txt"; then
   # not decided, not a finding: the probe did not run this clause (red, as funidx-undecided)
   exit 2
 fi
+# C9 must have decoded a reference and a port result (U-RT-REF-PORT): none is a probe failure
+if grep -q "C9 ref/port not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C9 decoded no reference or no port result (probe error)"
+  exit 2
+fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run

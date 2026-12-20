@@ -127,6 +127,9 @@ def c21_check(e, stats, add_fail, ctx_roots=()):
             continue
         if w0 != w1:
             stats[(c, "c21-moved")] += 1
+            if "r" in cp["fp"][16:]:
+                # a two-word reference inside a moved root, compared on its raw words (U-RT-REF-PORT)
+                stats[(c, "c21-ref-moved")] += 1
             continue
         if collected and w0 & 3 in (1, 2):
             if not hb:
@@ -1048,6 +1051,11 @@ def main():
                     stats[(e["callee"], "c9-undecided")] += 1
                 else:
                     bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
+                    # U-RT-REF-PORT: results holding a two-word reference / a local port that
+                    # FullRepr.ref / FullRepr.port accepted (a `ref?` of another size is `bad`)
+                    for kind in ("ref", "port"):
+                        if not bad and any(k[0] == kind for k in d["kinds"]):
+                            stats[(e["callee"], "c9-" + kind)] += 1
                     if bad:
                         fail("C9 result FullRepr", "%s %#x: %s not representable (FullRepr ctors %s)" %
                              (which, b[ret] if which == "rax" else cw(cb, which),
@@ -1198,6 +1206,17 @@ def main():
         for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
+    else:
+        # U-RT-REF-PORT: the run must decode at least one reference and one port result against
+        # their constructors; none decoded is a probe failure (run.sh), never an empty green
+        n_ref = sum(v for k, v in stats.items() if k[1] == "c9-ref")
+        n_port = sum(v for k, v in stats.items() if k[1] == "c9-port")
+        print("- C9 ref / port results decoded and accepted: ref %d, port %d" % (n_ref, n_port))
+        # the collection half: a reference a collection moved, its words compared (C21)
+        n_ref_gc = sum(v for k, v in stats.items() if k[1] == "c21-ref-moved")
+        print("- C21 roots holding a two-word reference moved by a collection, compared on its words: %d" % n_ref_gc)
+        if ("ref" in fr["fullRepr"] and not (n_ref and n_ref_gc)) or ("port" in fr["fullRepr"] and not n_port):
+            print("C9 ref/port not observed: probe error")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:
