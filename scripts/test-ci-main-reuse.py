@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import importlib.util
+import inspect
 import io
 import os
 import re
@@ -434,6 +436,34 @@ class TestLandedPR(unittest.TestCase):
 
 
 class TestCiMainReuse(unittest.TestCase):
+    def test_outside_wasm_is_a_subset_of_wasm_paths_skips(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        step = ci.split("id: wasm-paths\n", 1)[1].split("\n      - ", 1)[0]
+        case = step.split('case "$path" in', 1)[1].split("esac", 1)[0]
+        # Bash takes the first match. A broad run arm can shadow a later skip.
+        arms = []
+        for line in case.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            patterns, action = line.split(") ", 1)
+            self.assertIn(action, (";;", "exit 0 ;;"))
+            arms.extend((pat, action == ";;") for pat in patterns.split("|"))
+        self.assertEqual(arms[-1], ("*", False))
+
+        # Exercise the planner's own literals and shared prefixes, without
+        # keeping a third allowlist. Include nested names for directory globs.
+        body = ast.parse(inspect.getsource(mod.outside_wasm)).body[0].body[-1]
+        self.assertIsInstance(body, ast.Return)
+        paths = set(mod.WASM_IGNORED_PREFIXES)
+        paths.update(n.value for n in ast.walk(body)
+                     if isinstance(n, ast.Constant) and isinstance(n.value, str))
+        for path in sorted(paths):
+            for suffix in (("file", "sub/file.rs", "sub/file.md") if path.endswith("/") else ("",)):
+                sample = path + suffix
+                self.assertTrue(mod.outside_wasm(sample), sample)
+                self.assertTrue(next(skip for pat, skip in arms if fnmatch.fnmatchcase(sample, pat)), sample)
+
     def test_wasm_paths_skip_needs_exact_green_job_and_unchanged_inputs(self) -> None:
         spec = mod.CI_JOB_SPECS["skip_wasm"]
         steps = dict.fromkeys(spec["required_steps"], "skipped")

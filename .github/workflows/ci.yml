@@ -245,6 +245,9 @@ jobs:
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
         run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py
+      # The driver runs inside the corpus tests and as the CLI they invoke.
+      # Optimize both, retaining dev assertions. Keep the same package overrides
+      # on all workspace commands to reuse their Cargo units.
       - name: Install cargo-nextest
         if: steps.check-paths.outputs.skip != 'true'
         uses: taiki-e/install-action@nextest
@@ -254,14 +257,14 @@ jobs:
       - name: Test and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
+          cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
           # Pre-build the standalone F0 trace helper while doctests and clippy run (separate target/).
           cargo build -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml > "$RUNNER_TEMP/f0-build.log" 2>&1 &
           f0_build=$!
           status=0
-          cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' || status=$?
+          cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
           if [[ $status -eq 0 ]]; then
-            cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- -D warnings || status=$?
+            cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || status=$?
           fi
           f0_status=0
           wait "$f0_build" || f0_status=$?
@@ -283,7 +286,7 @@ jobs:
           # Match nextest's workspace test graph (the driver's dev-dependency enables
           # beamc-core/test-snapshot). Building the bench package alone recompiles core
           # and its dependents without that feature. Only the standalone binary is new.
-          cargo build -q --workspace --tests --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
+          cargo build -q --workspace --tests --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
           pids=()
           for t in linux-x86_64 linux-aarch64 macos-aarch64; do
             target/debug/beamc-verify-check --target "$t" tests/fixtures > "$RUNNER_TEMP/verify-$t.log" 2>&1 &
@@ -436,7 +439,7 @@ jobs:
             > "$RUNNER_TEMP/apt.log" 2>&1 &
           apt=$!
           clippy=0
-          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- -D warnings || clippy=$?
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || clippy=$?
           binutils=0
           wait "$apt" || binutils=$?
           echo "x86-64 binutils (exit $binutils):"
@@ -446,8 +449,8 @@ jobs:
         if: steps.check-paths.outputs.skip != 'true'
         run: |
           status=0
-          cargo nextest run --workspace --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' || status=$?
-          cargo test --workspace --doc --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' || status=$?
+          cargo nextest run --workspace --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
+          cargo test --workspace --doc --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
           exit "$status"
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
