@@ -383,58 +383,58 @@ private theorem unwrapApply_applyFree_aux (runtime : Runtime World) :
       Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args)
   | 0, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, modAtom, funAtom, args, hn, ha => by
-  rw [unwrapApply.eq_def]
-  split
-  · split
-    · rename_i modVal funVal argsVal _
-      have hav : argsVal.ApplyFree names := ha _ (by simp)
-      split
-      · rename_i xs hxs
-        have hxs' := properList_applyFree argsVal hav hxs
+    rw [unwrapApply.eq_def]
+    split
+    · split
+      · rename_i modVal funVal argsVal _
+        have hav : argsVal.ApplyFree names := ha _ (by simp)
         split
-        · split
-          · exact unwrapped_after (unwrapApply_applyFree_aux runtime n _ _ xs (by
-              have := FullVal.properList?_sizeOf _ _ hxs
-              simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
-              omega) hxs') _ _
-          · split
-            · exact ⟨.atom _, .nil⟩
-            · exact ⟨.atom _, .nil⟩
-        · exact ⟨.atom _, .nil⟩
-      · split
-        · split
-          · exact ⟨.atom _, .nil⟩
-          · exact ⟨.atom _, .nil⟩
-        · exact ⟨.atom _, .nil⟩
-    · rename_i funVal argsVal _
-      have hfv : funVal.ApplyFree names := ha _ (by simp)
-      have hav : argsVal.ApplyFree names := ha _ (by simp)
-      split
-      · rename_i xs hxs
-        have hxs' := properList_applyFree argsVal hav hxs
-        split
-        · split
+        · rename_i xs hxs
+          have hxs' := properList_applyFree argsVal hav hxs
+          split
           · split
             · exact unwrapped_after (unwrapApply_applyFree_aux runtime n _ _ xs (by
-              have := FullVal.properList?_sizeOf _ _ hxs
-              simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
-              omega) hxs') _ _
-            · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
-          · rename_i m index arity captures
-            cases hfv with
-            | localFn hc => exact ⟨.localFn hc, hc, hxs'⟩
-          · cases hfv
-          · exact ⟨af_pair (.atom _) hfv, .nil⟩
+                have := FullVal.properList?_sizeOf _ _ hxs
+                simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
+                omega) hxs') _ _
+            · split
+              · exact ⟨.atom _, .nil⟩
+              · exact ⟨.atom _, .nil⟩
+          · exact ⟨.atom _, .nil⟩
         · split
           · split
-            · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
-            · exact ⟨af_pair (.atom _) hfv, .nil⟩
+            · exact ⟨.atom _, .nil⟩
+            · exact ⟨.atom _, .nil⟩
           · exact ⟨.atom _, .nil⟩
-      · split
-        · exact ⟨.atom _, .nil⟩
-        · exact ⟨.atom _, .nil⟩
+      · rename_i funVal argsVal _
+        have hfv : funVal.ApplyFree names := ha _ (by simp)
+        have hav : argsVal.ApplyFree names := ha _ (by simp)
+        split
+        · rename_i xs hxs
+          have hxs' := properList_applyFree argsVal hav hxs
+          split
+          · split
+            · split
+              · exact unwrapped_after (unwrapApply_applyFree_aux runtime n _ _ xs (by
+                have := FullVal.properList?_sizeOf _ _ hxs
+                simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec] at hn
+                omega) hxs') _ _
+              · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
+            · rename_i m index arity captures
+              cases hfv with
+              | localFn hc => exact ⟨.localFn hc, hc, hxs'⟩
+            · cases hfv
+            · exact ⟨af_pair (.atom _) hfv, .nil⟩
+          · split
+            · split
+              · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
+              · exact ⟨af_pair (.atom _) hfv, .nil⟩
+            · exact ⟨.atom _, .nil⟩
+        · split
+          · exact ⟨.atom _, .nil⟩
+          · exact ⟨.atom _, .nil⟩
+      · exact ha
     · exact ha
-  · exact ha
 theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
     (args : List FullVal) (ha : ∀ a ∈ args, a.ApplyFree names) :
     Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args) :=
@@ -572,13 +572,13 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
   cases hto : timeoutValue runtime timeout with
   | none => exact raise_applyFree h ⟨af_pair (.atom _) ht, .nil⟩
   | some duration =>
-    dsimp only
+    try dsimp only
     by_cases h0 : duration = some 0
     · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
     · rw [if_neg h0]
       cases hw : runtime.wait s.process.world s.process.pid duration with
       | mk outcome world =>
-        dsimp only
+        try dsimp only
         cases outcome with
         | arrived msgs =>
           exact step_prepend (jump_applyFree ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2
