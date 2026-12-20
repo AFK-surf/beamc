@@ -1609,6 +1609,153 @@ theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exact ⟨uses, args, ar1, s3, hu, hs, hov1, by rw [hb1, hb1f], hq, hov, .inl ⟨hk, rfl⟩⟩
   all_goals exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
+/-! ## BRANCH-JOIN: `join_cond` (#1820) -/
+
+/-- `join_cond`'s second loop (unbinding the join rows' values) leaves the literals. -/
+theorem join_loop1_lits {saved : alloc.vec.Vec (Usize × U32)} :
+    ∀ {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}, BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps' →
+      ps'.lits = ps.lits ∧ ps'.lit_at = ps.lit_at := by
+  intro ps ps' j h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.1.lits = ps.lits ∧ st.1.lit_at = ps.lit_at)
+    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.lits = ps.lits ∧ r.lit_at = ps.lit_at) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
+  · rintro ⟨p1, j1⟩ x' inv step
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at step
+    dsimp only at step
+    split at step
+    · bindv step as ⟨i1, z⟩ with hi1
+      bindv step as ⟨z1, back⟩ with hm
+      bindv step as j2 with hj2
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at st
+      subst st
+      exact inv
+    · simp at step
+  · rintro ⟨p1, j1⟩ r inv step
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at step
+    dsimp only at step
+    split at step
+    · bindv step as ⟨i1, z⟩ with hi1
+      bindv step as ⟨z1, back⟩ with hm
+      bindv step as j2 with hj2
+      simp at step
+    · have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      subst st
+      exact inv
+
+/-- One step of `join_cond`'s first loop: a join row, run only while every earlier row was
+accepted. -/
+theorem join_loop0_body {f : ssa.SsaFunction} {t : Usize} {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {saved : alloc.vec.Vec (Usize × U32)} {ok1 : Bool} {k : Usize}
+    {x : ControlFlow (ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (Usize × U32) × Bool × Usize)
+      (ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (Usize × U32) × Bool)}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop0.body f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
+      f.blocks f.val_types t ar ps saved ok1 k = ok x) :
+    (∃ ar2 ps2 saved2 ok2 k2, x = .cont (ar2, ps2, saved2, ok2, k2) ∧ ok1 = true ∧
+      ∃ si, BeamcCore.CertCheck.certcheck_mach.path_check.join_row ar f ps si saved = ok (ok2, ar2, ps2, saved2)) ∨
+    x = .done (ar, ps, saved, ok1) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop0.body at h
+  bindv h as sb with hsb
+  dsimp only at h
+  split at h
+  · cases hok : ok1
+    · rw [hok] at h; exact .inr (by simp at h; rw [← h])
+    · rw [hok] at h
+      simp only [↓reduceIte] at h
+      bindv h as si with hsi
+      bindv h as ⟨ok2, ar2, ps2, saved2⟩ with hj
+      bindv h as k1 with hk1
+      exact .inl ⟨ar2, ps2, saved2, ok2, k1, (Result.ok_injective h).symm, rfl, si, hj⟩
+  · exact .inr (Result.ok_injective h).symm
+
+/-- **`join_cond` returned a condition** (`c2 ≠ NONE`): every row of the true successor was a
+join row (`join_cond_loop0 … = (ar1, ps1, saved, true)`), its terminator's operands were interned
+(`syms`), and the second loop unbound the rows' values. -/
+theorem join_cond_some {ar arJ : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ps psJ : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize}
+    {edges : Slice (ssa.BlockId × alloc.vec.Vec U32)} {c2 : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond ar f ps b edges = ok (c2, arJ, psJ)) (hc : c2 ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE) :
+    ∃ t ar1 ps1 saved uses ops,
+      BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
+        f.blocks f.val_types ps t (alloc.vec.Vec.new (Usize × U32)) true 0#usize = ok (ar1, ps1, saved, true) ∧
+      ar1.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar1 f ps1 uses = ok (ops, arJ) ∧ arJ.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps1 saved 0#usize = ok psJ := by
+  have bad : ∀ (z : ssa_sym.sym.Arena) (q : BeamcCore.CertCheck.certcheck_mach.path_check.P),
+      (ok (BeamcCore.CertCheck.ssa_sym.sym.NONE, z, q) : Result (U32 × ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P)) =
+        ok (c2, arJ, psJ) → False := by
+    intro z q e
+    simp only [Result.ok.injEq, Prod.mk.injEq] at e
+    exact hc e.1.symm
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond at h
+  bindv h as ⟨bi, v⟩ with h0
+  bindv h as t with ht
+  by_cases c1 : t >= alloc.vec.Vec.len f.blocks
+  · exact (bad _ _ (iteP_t c1 h)).elim
+  replace h := iteP_f c1 h
+  by_cases c2' : t = b
+  · exact (bad _ _ (iteP_t c2' h)).elim
+  replace h := iteP_f c2' h
+  bindv h as ⟨bi1, z⟩ with h1
+  bindv h as i1 with hi1
+  by_cases c3 : t = i1
+  · exact (bad _ _ (iteP_t c3 h)).elim
+  replace h := iteP_f c3 h
+  bindv h as b1 with hb1
+  cases hb1v : b1
+  · exact (bad _ _ (iteB_f hb1v h)).elim
+  replace h := iteB_t hb1v h
+  bindv h as sb with hsb
+  bindv h as b2 with hb2
+  cases hb2v : b2
+  · exact (bad _ _ (iteB_f hb2v h)).elim
+  replace h := iteB_t hb2v h
+  bindv h as b3 with hb3
+  cases hb3v : b3
+  · exact (bad _ _ (iteB_f hb3v h)).elim
+  replace h := iteB_t hb3v h
+  bindv h as b4 with hb4
+  cases hb4v : b4
+  swap; · exact (bad _ _ (iteB_t hb4v h)).elim
+  replace h := iteB_f hb4v h
+  bindv h as ⟨ar1, ps1, saved, ok1⟩ with hl0
+  bindv h as ⟨ar2, c⟩ with hc2
+  bindv h as ps2 with hl1
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨ec, ea, ep⟩ := e
+  subst ea ep
+  cases hok : ok1
+  · have e2 := Result.ok_injective (iteB_f hok hc2)
+    simp only [Prod.mk.injEq] at e2
+    exact absurd (ec.symm.trans e2.2.symm) hc
+  replace hc2 := iteB_t hok hc2
+  rw [hok] at hl0
+  bindv hc2 as ⟨n1, n2, n3, n4, i3⟩ with hin
+  have e2 := Result.ok_injective hc2
+  simp only [Prod.mk.injEq] at e2
+  obtain ⟨ea2, ec2⟩ := e2
+  cases hov1 : ar1.overflow
+  · replace hin := iteB_f hov1 hin
+    bindv hin as sb1 with hsb1
+    bindv hin as uses with hu
+    bindv hin as ⟨ops, ar3⟩ with hs
+    bindv hin as i4 with hi4
+    have e3 := Result.ok_injective hin
+    simp only [Prod.mk.injEq] at e3
+    obtain ⟨r1, r2, r3, r4, r5⟩ := e3
+    subst r1 r2 r3 r4 r5
+    cases hov3 : ar3.overflow
+    · refine ⟨t, ar1, ps1, saved, uses.deref, ops, hl0, hov1, ?_, ?_, hl1⟩
+      · rw [← ea2]; exact hs
+      · rw [← ea2]; exact hov3
+    · have := Result.ok_injective (iteB_t hov3 hi4)
+      exact absurd (ec.symm.trans (ec2.symm.trans this.symm)) hc
+  · have e3 := Result.ok_injective (iteB_t hov1 hin)
+    simp only [Prod.mk.injEq] at e3
+    exact absurd (ec.symm.trans (ec2.symm.trans e3.2.2.2.2.symm)) hc
+
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
