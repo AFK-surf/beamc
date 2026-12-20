@@ -68,7 +68,8 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   (`program.rs:414-415`), so every word either view holds is the word memory holds there.
 * `offSep` (`MachEv.OffSeparated` at the entry, README `R-RT-SEPARATED`): each word `[a, a + 8)`
   of `proc.off` (else the constant area) lies apart from the young words `[youngLo, heap_limit)`,
-  the stack `[stackLo, stackTop)` and every `ctx` word, and does not wrap. The old generation,
+  the stack `[stackLo, stackTop)` and every `ctx` word, and does not wrap; and each word of
+  `proc.off` lies apart from each word of the constant area. The old generation,
   `ProcHeap.overflow` and the message fragments are `Block`s of their own (`heap.rs:484`,
   `process.rs:303`, `mailbox.rs:680`), the constant area is the image's rodata and the literal
   storage registered at load (`program.rs:414-415`), and the young block, the stack slab and the
@@ -199,9 +200,10 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
     (a + 8 ≤ proc.youngLo.toNat ∨
       (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat ≤ a) ∧
     (a + 8 ≤ stackLo.toNat ∨ stackTop.toNat ≤ a) ∧
-    ∀ f, CtxReal abi f →
+    (∀ f, CtxReal abi f →
       a + 8 ≤ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
-        (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+        (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a) ∧
+    ((proc.off a).isSome → ∀ b, (literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a)
   binsMem : ∀ rc bs, proc.bins rc = some bs → ∃ d, Memory.words mem (rc + 32) = some d ∧
     ∀ i (h : i < bs.length), mem (BitVec.ofNat 64 (d.toNat + i)) = bs[i].toBitVec
   binsSep : ∀ rc bs, proc.bins rc = some bs →

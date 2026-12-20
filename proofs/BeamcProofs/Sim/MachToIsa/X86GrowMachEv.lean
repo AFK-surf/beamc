@@ -246,7 +246,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rintro ⟨hin, hos⟩
     refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
     · have hsome : ((ms.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [hx]; rfl
-      obtain ⟨a1, _, a3, a4⟩ := hos a hsome
+      obtain ⟨a1, _, a3, a4, -⟩ := hos a hsome
       rw [← hin a x hx]
       show Memory.words t'.mem a = Memory.words ms.m.mem a
       unfold Memory.words

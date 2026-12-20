@@ -78,7 +78,7 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
     rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
     · have := (sep.2.2 f rf).2.1
       unfold Region.Sep; unfold ctxA at l1 u1; omega
-    · have := (osep a0 ha0).2.2.2 f rf
+    · have := (osep a0 ha0).2.2.2.1 f rf
       unfold Region.Sep; unfold ctxA at l1 u1; omega
   stack_alloc := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, l2, u2⟩

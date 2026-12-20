@@ -1316,7 +1316,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         rw [cwH]; exact a2
     · rintro ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
-      · obtain ⟨w1, -, w3, w4⟩ := hsep a (by rw [hx]; rfl)
+      · obtain ⟨w1, -, w3, w4, -⟩ := hsep a (by rw [hx]; rfl)
         change Memory.words (popRet t (gmiOut v0)).mem a = some x
         rw [memPop, ctxFold_words w1 _ _ (fun p hp => ⟨wBound p hp, by
             rcases w4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩),

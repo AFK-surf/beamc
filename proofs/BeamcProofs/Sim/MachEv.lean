@@ -616,17 +616,34 @@ def OffInMem (prog : Prog) (s : State W) : Prop :=
 
 /-- **The heap outside the young generation is separated** from the young generation
 `[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word, and does
-not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). Taken at boot by `Init`
-and kept by every runtime row through `RowSat` (README `R-RT-SEPARATED`): a collection moves and
-grows `off`, so only the runtime contract gives it. -/
+not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). A word of `proc.off`
+also lies apart from every word of the constant area (`prog.literals`): the loader's literal
+areas and the runtime's heap blocks are different allocations, so a word the runtime moves or
+grows `off` into never shadows a literal word (`OffSeparated.offLitsApart`; B3's
+`LIT-AREA-VISIBLE` reads it). Taken at boot by `Init` and kept by every runtime row through
+`RowSat` (README `R-RT-SEPARATED`): a collection moves and grows `off`, so only the runtime
+contract gives it. -/
 def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   ∀ a, ((s.proc.off a).orElse fun _ => prog.literals a).isSome →
     a + 8 ≤ 2 ^ 64 ∧
     (a + 8 ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
     (a + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
-    ∀ f, CtxReal abi f →
+    (∀ f, CtxReal abi f →
       a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
-        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a) ∧
+    ((s.proc.off a).isSome → ∀ b, (prog.literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a)
+
+/-- **`proc.off` lies apart from the constant area** (README `R-RT-SEPARATED`): every word of
+`proc.off` and every word of `prog.literals` are disjoint. -/
+theorem OffSeparated.offLitsApart {abi : Abi} {prog : Prog} {s : State W}
+    (h : OffSeparated abi prog s) :
+    ∀ a, (s.proc.off a).isSome → ∀ b, (prog.literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a := by
+  intro a ha
+  have hs : ((s.proc.off a).orElse fun _ => prog.literals a).isSome := by
+    cases e : s.proc.off a with
+    | none => rw [e] at ha; exact absurd ha (by simp)
+    | some x => simp
+  exact (h a hs).2.2.2.2 ha
 
 /-- A byte range `[a, a + len)` does not wrap and lies apart from the young generation
 `[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word. -/

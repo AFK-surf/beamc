@@ -457,7 +457,7 @@ theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
   have ep := add_toNat (b := s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) nwf hj
   refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_, ?_⟩
   · rintro ⟨a, ha, i, hi8, he⟩
-    obtain ⟨nw, -, -, hc⟩ := os a ha
+    obtain ⟨nw, -, -, hc, -⟩ := os a ha
     have := hc f hf
     have e2 := congrArg BitVec.toNat he
     rw [ep, ofNat_add_toNat nw hi8] at e2
