@@ -28,15 +28,11 @@ for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
   --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
   "${ins[@]}"
 (cd "$out/xwd" && timeout 120 ../otpboot.exe)
-# Process field offsets (pending_exit, stack_lo, stack_hi) from the same program linked against the
-# runtime built with debug info (run.sh's machev-dw build; type layout does not depend on it), so
-# xprobe.py checks noExit and the exact stackLo / stackTop of G1
-"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
-  --runtime "$target/machev-dw/runtime/libbeamrt.a" -o "$out/otpboot-dw.exe" \
-  --keep-boot "$otp/bin/start.boot" --keep-module xhello \
-  --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
-  "${ins[@]}" > /dev/null
-LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/otpboot-dw.exe" > "$out/xlayout.log" 2>&1 || { cat "$out/xlayout.log"; exit 2; }
+# layout.py reads only beamrt types and beamrt::atom::TABLE. Link the debug runtime
+# with xhello alone for the offsets, and probe the full production boot below.
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xhello:main/0 \
+  --runtime "$target/machev-dw/runtime/libbeamrt.a" -o "$out/xhello-dw.exe" "$out/xwd/xhello.beam" > /dev/null
+LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-dw.exe" > "$out/xlayout.log" 2>&1 || { cat "$out/xlayout.log"; exit 2; }
 (cd "$out/xwd" && XPROBE_OUT="$out/xentry.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 1200 \
   gdb -q -batch -x "$here/xprobe.py" --args "$out/otpboot.exe" > "$out/xgdb.log" 2>&1)
 # the image's local fun table (entered_valid on argument closures), read from the executable's bytes

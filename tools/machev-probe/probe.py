@@ -316,6 +316,10 @@ def fingerprint(w):
             return None
         sub, ar = hw & 0x3F, hw >> 6
         if sub == 0x00:
+            # Every queued term and each tuple element costs at least one node.
+            # Beyond the limit the traversal can only return None.
+            if n + len(work) + ar > DEC_LIMIT:
+                return None
             h.update(b"T%d" % ar)
             es = [word(p + 8 + 8 * i) for i in range(ar)]
             if any(e is None for e in es):

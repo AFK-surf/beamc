@@ -18,20 +18,20 @@ if [ "${1:-}" != "--no-build" ]; then
   "$here/run.sh" --build-only
 fi
 otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().' 2>/dev/null | tail -1)
-erlc -o "$out" "$here/sfxx.erl" "$here/sfxx_t.erl"
+erlc -o "$out" "$here/sfxx.erl" "$here/sfxx_t.erl" "$here/xhello.erl"
 ins=("$out/sfxx.beam" "$out/sfxx_t.beam")
 for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
-build() {  # runtime archive, output
-  "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
-    --runtime "$1" -o "$2" --keep-boot "$otp/bin/start.boot" --keep-module sfxx --keep-module sfxx_t \
-    --boot-arg -noshell --boot-arg -s --boot-arg sfxx --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
-    "${ins[@]}" > /dev/null
-}
-build "$rt_target/runtime/libbeamrt.a" "$out/sfxx.exe"
-build "$target/machev-dw/runtime/libbeamrt.a" "$out/sfxx-dw.exe"
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/sfxx.exe" --keep-boot "$otp/bin/start.boot" --keep-module sfxx --keep-module sfxx_t \
+  --boot-arg -noshell --boot-arg -s --boot-arg sfxx --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
+  "${ins[@]}" > /dev/null
+# As in xrun.sh, only the debug runtime contributes to layout.py. Keep the link
+# local to this probe so it can run independently or alongside xrun.sh.
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xhello:main/0 \
+  --runtime "$target/machev-dw/runtime/libbeamrt.a" -o "$out/xhello-dw.exe" "$out/xhello.beam" > /dev/null
 (cd "$out" && timeout 300 ./sfxx.exe) | tee "$out/sfxx.out"
 grep -q '^{sfxx,40,' "$out/sfxx.out" || { echo "xxrun.sh: sfxx did not finish its 40 rounds"; exit 2; }
-LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/sfxx-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
+LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
 python3 "$here/globals.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin"
 python3 "$here/sm-extract.py" "$out/sfxx.exe" "$out/sm.bin" > /dev/null
 python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"

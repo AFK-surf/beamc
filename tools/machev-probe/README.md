@@ -116,13 +116,13 @@ error fails it outright (exit 1), not as a clause:
 | `args`, `entered_valid`, `fresh`, `offMem`, `literalsMem`, `offSep`, `binsMem`, `binsSep` | the term graph of `x0..x(n-1)` walked from memory (`heap_walk`: an object is `[header][arity words]`, its term children the payload words `boxed_child_words` names, `heap.rs:2458-2470`; a cons is two words; at most `XPROBE_WALK_LIMIT` objects, else undecided). The ghost heaps are instantiated by memory: an object inside `[young start, heap_limit)` is young and must end at or below `heap_top` (`fresh`); every other object is `proc.off` or, in a file-backed mapping of the executable, the constant area, read from memory (`offMem` / `literalsMem`) and apart from the young words, the stack and `ProcessCtx` (`offSep`); a refc binary's `RcBinary` (40 bytes, `data` at +32) and its payload are readable and apart (`binsMem` / `binsSep`); a header word as a term (`args`), a match context or a closure whose descriptor is not a linked lambda of its capture count (`entered_valid`, `ValidEntryValue`) fails. A closure among the arguments must carry the image's local fun row for its (x-entry, `num_free`) (`funtab-extract.py` on `otpboot.exe`, as C16's index clause); on an image whose export table Lean's `localFunRows` does not read (packed or compact reflection) the closures are counted, not decided. The entry's arity is the one in its raw symbol `beamx__<mod>__<fun>__<N>` (nm) |
 | `world`, `mailbox` | the `Process` id at the entry equals the one at `beamrt_call_xentry` (the process entered is the one booted); `Process.mbox` is empty, so `mailbox` is `ArgsRepr [] []` (a non-empty mailbox is reported undecided, not checked) |
 
-The `Process` fields come from `layout.py` on the same program linked against the runtime built
-with debug info (`otpboot-dw.exe`, `xlayout.json`); `xcheck.py --expect-layout` fails the probe
+The `Process` fields come from `layout.py` on `xhello` alone linked against the same runtime built
+with debug info (`xhello-dw.exe`, `xlayout.json`); `xcheck.py --expect-layout` fails the probe
 if any entry was checked without them. The clauses it cannot decide are rows of
 `proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
-spawn. CI runs it after `run.sh`, in the same report mode.
+spawn. CI runs it alongside `run.sh`, in the same report mode.
 Then it builds `xuser.erl` without OTP's boot (entry `xuser:main/0`): its group leader is beamrt's
 native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request makes the server enter
 `xuser:chars/1` through `beamrt_call_xentry` from `stdio::user_entry`; `xcheck.py --expect user_entry`
