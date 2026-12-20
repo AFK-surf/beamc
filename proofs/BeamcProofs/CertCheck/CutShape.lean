@@ -10,9 +10,10 @@ prefix-determined obligation (rule 3) on that reading.
 * the src progresses at a paired barrier step (`evBif` / `evSend` are visible, P1 12-14 18:05) and
   at the last step when the path moves the src (`f_blocks ≠ []` or an exit):
   `src j := barrierAt (tr[j].1) ∨ (j + 1 = len ∧ moves)`. Every `Barrier` step of an accepted
-  path is paired: the tgt walk records one `Bar` per barrier event and `path` rejects with
-  `CC_SYNC` unless the src walk consumed them all (`ps.next_bar = ps.bars.len`), so `barrierAt`
-  counts exactly the paired barriers.
+  path but a `B_BIFCMP` one is paired: the tgt walk records one `Bar` per paired barrier event and
+  `path` rejects with `CC_SYNC` unless the src walk consumed them all
+  (`ps.next_bar = ps.bars.len`); a `B_BIFCMP` barrier is a target-only epoch boundary with no
+  source event, so `barrierAt` excludes it and counts exactly the paired barriers.
 * `choiceAt tr j` is `0` both for a step that consumes no arm and past the trace's end; the
   lemmas use it only at positions inside both traces.
 
@@ -31,11 +32,12 @@ open BeamcProofs.CertCheck.ArmsReach
 /-- The choice a trace records at position `j` (`0` past its end). -/
 def choiceAt (tr : List (Nat × Nat)) (j : Nat) : Nat := ((tr[j]?).map (·.2)).getD 0
 
-/-- Step `st` of `s` is a barrier (a runtime call the src pairs). -/
+/-- Step `st` of `s` is a barrier the src pairs: any `Barrier` but the target-only `B_BIFCMP`
+(an epoch boundary paired with no source event, `segprod.rs` `B_BIFCMP`). -/
 def barrierAt (s : opt_verify.seg.Segment) (st : Nat) : Bool :=
   match s.steps.val[st]? with
   | some stp => match stp.kind with
-    | .Barrier .. => true
+    | .Barrier op _ _ _ => op != mach_verify.segprod.B_BIFCMP
     | _ => false
   | none => false
 
