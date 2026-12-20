@@ -38,11 +38,11 @@ open BeamcProofs.CertCheck.TgtCover (PathOfCut CutGood)
 variable {World : Type}
 
 /-- The path moves the src: it walks a src block, or it does not end at a block edge. -/
-def movesOf (pc : opt_verify.cut.PathCert) : Bool := !pc.f_blocks.val.isEmpty
+def movesOf (pc : BeamcCore.Opt.opt_verify.cut.PathCert) : Bool := !pc.f_blocks.val.isEmpty
 
 /-- The cut a path ends at: the checker's own end cut, `find_cut` of the tgt end label at the
 trace's last step (`CutEndLabel.endCutOfTrace`; `0` for a path that does not end at an edge). -/
-noncomputable abbrev endCutOf (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+noncomputable abbrev endCutOf (cut : BeamcCore.Opt.opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
     (tr : List (Nat × Nat)) : Nat :=
   BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace cut s tr
 
@@ -51,8 +51,8 @@ def cutRankOf (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut_rank.val[c]?).m
 
 /-- The `CPath` of certificate path `pc`, started at cut `ci`, read off its arm trace `tr` in
 segment `s`. -/
-noncomputable def cpathOf (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
-    (pc : opt_verify.cut.PathCert) (ci : Nat) (tr : List (Nat × Nat)) : CPath where
+noncomputable def cpathOf (cut : BeamcCore.Opt.opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+    (pc : BeamcCore.Opt.opt_verify.cut.PathCert) (ci : Nat) (tr : List (Nat × Nat)) : CPath where
   shape := { len := tr.length, src := srcAt s tr (movesOf pc), startCut := ci,
              endCut := endCutOf cut s tr }
   choice := choiceAt tr
@@ -111,7 +111,7 @@ theorem valid_ne_size : opt_verify.VALID ≠ opt_verify.REJECT_SIZE := by
 /-- **A path with no src block** (`f_blocks = []`): the src walk stutters to the start block's edge
 and the path's end is that block, or it rejects. -/
 theorem src_walk_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps : certcheck_mach.path_check.P} {w : Std.U64}
     {fo : certcheck_mach.path_check.SrcOut} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps' : certcheck_mach.path_check.P} {w' : Std.U64}

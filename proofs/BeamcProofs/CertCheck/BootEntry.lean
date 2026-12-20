@@ -35,16 +35,16 @@ open BeamcProofs.CertCheck.RegFile (Sorted reg_set_spec)
 
 /-! ## `entry_ok` -/
 
-theorem machLoc_eq_true {a b : certfmt.MachLoc}
-    (h : certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq a b = ok true) : a = b := by
-  unfold certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq at h
+theorem machLoc_eq_true {a b : BeamcCore.Opt.certfmt.MachLoc}
+    (h : BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq a b = ok true) : a = b := by
+  unfold BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq at h
   cases a <;> cases b <;>
-    simp_all [read_discriminant, certfmt.MachLoc.read_discriminant, core.cmp.impls.PartialEqU32.eq, core.cmp.impls.PartialEqI32.eq,
+    simp_all [read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant, core.cmp.impls.PartialEqU32.eq, core.cmp.impls.PartialEqI32.eq,
       lift]
 
 /-- The parameter search: a `true` result names a parameter `u` whose argument location is `l`. -/
-theorem entry_inner {v : alloc.vec.Vec certfmt.MachLoc} {ps : alloc.vec.Vec U32}
-    {l : certfmt.MachLoc} {u : U32} {j : Usize} {r : Bool}
+theorem entry_inner {v : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc} {ps : alloc.vec.Vec U32}
+    {l : BeamcCore.Opt.certfmt.MachLoc} {u : U32} {j : Usize} {r : Bool}
     (h : certcheck_mach.path_check.entry_ok_loop0_loop0 v ps l u false j = ok r) :
     r = true → ∃ j' : Nat, ps.val[j']? = some u ∧ v.val[j']? = some l := by
   unfold certcheck_mach.path_check.entry_ok_loop0_loop0 at h
@@ -89,13 +89,13 @@ theorem entry_inner {v : alloc.vec.Vec certfmt.MachLoc} {ps : alloc.vec.Vec U32}
 
 /-- What `entry_ok` accepts at one entry location: `Val(u)` of a parameter `u` whose argument
 location is this one, or an `EntryWord reg` in `Reg reg`, a register below 256 (R3 `a717dbdc`). -/
-def EntryLoc (ps : List U32) (al : List certfmt.MachLoc)
-    (e : certfmt.MachLoc × certfmt.LocMeaning) : Prop :=
+def EntryLoc (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc)
+    (e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) : Prop :=
   (∃ lane u, e.2 = .Val lane (.Val u) ∧ ∃ j : Nat, ps[j]? = some u ∧ al[j]? = some e.1) ∨
     ∃ reg : U32, e.2 = .EntryWord reg ∧ e.1 = .Reg reg ∧ reg.val < 256
 
 /-- **`entry_ok`**: every entry location is an `EntryLoc`. -/
-theorem entry_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt}
+theorem entry_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt}
     {abi : certcheck_mach.path_check.Abi} {b0 : BeamcCore.Opt.ssa.SsaBlock}
     (hb0 : f.blocks.val[0]? = some b0)
     (h : certcheck_mach.path_check.entry_ok f k abi = ok true) :
@@ -242,8 +242,8 @@ theorem wexpand_val {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : certcheck
 
 /-- An entry location with its premises: `Val(param j)` in the register `abi.arg_locs[j]`
 (`ArgsInRegs`), or `EntryWord reg` in `Reg reg`, a register below 256 (`entry_ok`). -/
-def EntryLocR (ps : List U32) (al : List certfmt.MachLoc)
-    (e : certfmt.MachLoc × certfmt.LocMeaning) : Prop :=
+def EntryLocR (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc)
+    (e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) : Prop :=
   (∃ lane u, e.2 = .Val lane (.Val u) ∧ ∃ (j : Nat) (r : U32), ps[j]? = some u ∧ al[j]? = some (.Reg r) ∧
     e.1 = .Reg r) ∨
   (∃ reg : U32, e.2 = .EntryWord reg ∧ e.1 = .Reg reg ∧ reg.val < 256) ∨
@@ -256,8 +256,8 @@ def ArgsInRegs (abi : certcheck_mach.path_check.Abi) : Prop :=
   ∀ l ∈ abi.arg_locs.val, ∃ r, l = .Reg r
 
 theorem entryLocR_of {ps : List U32} {abi : certcheck_mach.path_check.Abi}
-    {k : certfmt.ContractExt} (ar : ArgsInRegs abi)
-    {e : certfmt.MachLoc × certfmt.LocMeaning} (_he : e ∈ k.mach_locs.val)
+    {k : BeamcCore.Opt.certfmt.ContractExt} (ar : ArgsInRegs abi)
+    {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} (_he : e ∈ k.mach_locs.val)
     (h : EntryLoc ps abi.arg_locs.val e) : EntryLocR ps abi.arg_locs.val e := by
   obtain ⟨l, mng⟩ := e
   rcases h with ⟨lane, u, h2, j, hj, hal⟩ | ⟨reg, h2⟩
@@ -271,8 +271,8 @@ def ArgsInRegsCtx (abi : certcheck_mach.path_check.Abi) : Prop :=
   ∀ l ∈ abi.arg_locs.val, (∃ r, l = .Reg r) ∨ ∃ off, l = .CtxWord off
 
 theorem entryLocR_of_regsCtx {ps : List U32} {abi : certcheck_mach.path_check.Abi}
-    {k : certfmt.ContractExt} (ar : ArgsInRegsCtx abi)
-    {e : certfmt.MachLoc × certfmt.LocMeaning} (_he : e ∈ k.mach_locs.val)
+    {k : BeamcCore.Opt.certfmt.ContractExt} (ar : ArgsInRegsCtx abi)
+    {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} (_he : e ∈ k.mach_locs.val)
     (h : EntryLoc ps abi.arg_locs.val e) : EntryLocR ps abi.arg_locs.val e := by
   obtain ⟨l, mng⟩ := e
   rcases h with ⟨lane, u, h2, j, hj, hal⟩ | ⟨reg, h2⟩
@@ -285,7 +285,7 @@ theorem entryLocR_of_regsCtx {ps : List U32} {abi : certcheck_mach.path_check.Ab
 locations): an 8-byte write list entry whose value node is the parameter's `Val u` node and whose
 address node evaluates to the `Ctx` node's word plus `off` (`loc_node`: `Ctx + Imm off`, through
 `Arena::add`'s folding) in every later arena. -/
-def EntryMem (A : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : List U32) (al : List certfmt.MachLoc)
+def EntryMem (A : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc)
     (x : U32 × U8 × U32) : Prop :=
   x.2.1 = 8#u8 ∧ ∃ (j : Nat) (u off c : U32), ps[j]? = some u ∧ al[j]? = some (.CtxWord off) ∧
     (A.overflow = false → A.nodes.val[x.2.2.val]? = some (.Val u) ∧ A.nodes.val[c.val]? = some .Ctx) ∧
@@ -417,7 +417,7 @@ theorem loc_node_ctx {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {off : U32}
 
 /-- A register binding of the entry start state: the `Val u` node of a parameter whose argument
 location is the register, or the register's own `Csr` node. -/
-def EntryReg (A : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : List U32) (al : List certfmt.MachLoc)
+def EntryReg (A : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc)
     (r x : Nat) : Prop :=
   (∃ (u : U32) (j : Nat) (r' : U32), ps[j]? = some u ∧ al[j]? = some (.Reg r') ∧ r'.val = r ∧
     A.nodes.val[x]? = some (.Val u)) ∨
@@ -432,7 +432,7 @@ theorem EntryReg.mono {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps al r x}
 /-- **`start_term`** (R3 `37a234b7`): the arena grows, only `terms` changes, and a pushed term is
 the `Val u` node of the location's `Val u` meaning (without overflow). -/
 theorem start_term_spec {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {mng : certfmt.LocMeaning} {st st' : certcheck_mach.MState}
+    {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : certcheck_mach.MState}
     (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
     Grows ar ar' ∧ st' = { st with terms := st'.terms } ∧
       ∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨
@@ -504,9 +504,9 @@ def TermsP (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (ar : BeamcCore.O
 /-- **One entry location** (`start_loc`): the arena grows, only the register table and the terms
 change, a new binding is an `EntryReg` and a new term a parameter's `Val` node (without
 overflow). -/
-theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
+theorem start_loc_entry {ps : List U32} {al : List BeamcCore.Opt.certfmt.MachLoc}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : certcheck_mach.MState}
+    {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : certcheck_mach.MState}
     {work work' : U64} {code : U8}
     (he : EntryLocR ps al e) (hs : Sorted st.regs.val)
     (h : certcheck_mach.path_check.start_loc ar f e st work = ok (code, ar', st', work')) :
@@ -700,7 +700,7 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
             exact BeamcProofs.RouteB.Cut.Wexpand.prefix_get ((g2.trans g4).trans g5).1 n1
 
 /-- The start-contract loop's invariant from start state `st0`. -/
-def LoopInv (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (al : List certfmt.MachLoc) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def LoopInv (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st0 : certcheck_mach.MState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) : Prop :=
   Grows ar0 ar ∧ Sorted st.regs.val ∧
@@ -741,8 +741,8 @@ theorem LoopInv.step {f ps al ar0 st0 ar st ar' st'} (h : LoopInv f ps al ar0 st
 /-- **The start-contract loop at the entry** (`path_loop0`, R3 `207ee2fa`): from a state with no
 registers and no terms, the arena grows, only the register table and the terms change, every
 binding is an `EntryReg` and every term a parameter's `Val` node (without overflow). -/
-theorem path_loop0_entry {ps : List U32} {al : List certfmt.MachLoc}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 work st0 code i3 res}
+theorem path_loop0_entry {ps : List U32} {al : List BeamcCore.Opt.certfmt.MachLoc}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt} {ar0 work st0 code i3 res}
     (hk : ∀ x ∈ k.mach_locs.val, EntryLocR ps al x) (h0 : st0.regs.val = [])
     (ht0 : st0.terms.val = [])
     (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 code i3 = ok res) :

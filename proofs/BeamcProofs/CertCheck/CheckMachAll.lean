@@ -21,7 +21,7 @@ variable {World : Type}
 
 /-- Path `q`'s acceptance, at every cut it is a path of (below `2 ^ 32`). -/
 def PathAcc (f : BeamcCore.Opt.ssa.SsaFunction)
-    (segs : Slice opt_verify.seg.Segment) (cert : certfmt.Cert)
+    (segs : Slice opt_verify.seg.Segment) (cert : BeamcCore.Opt.certfmt.Cert)
     (bifs : Slice (Std.U32 × Std.U32 × Std.Usize)) (abi : certcheck_mach.path_check.Abi)
     (q : Std.Usize) : Prop :=
   ∃ ar0 w0, ∀ ci : Std.Usize, certcheck_mach.path_check.path_of_cut cert.cut q ci = ok true →
@@ -32,7 +32,7 @@ def PathAcc (f : BeamcCore.Opt.ssa.SsaFunction)
 /-- **`path_code` accepting path `p`** gives `path` accepting it at its cut. -/
 theorem pathCode_acc {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {p : Std.Usize} {budget : Std.U64}
+    {cert : BeamcCore.Opt.certfmt.Cert} {p : Std.Usize} {budget : Std.U64}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {w2 : Std.U64}
     (h : certcheck_mach.path_check.path_code ar f segs cert p budget bifs abi work =
@@ -91,7 +91,7 @@ set_option maxHeartbeats 1000000 in
 cut (`PathAcc`), with the BIF keys it computes. -/
 theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar'))
