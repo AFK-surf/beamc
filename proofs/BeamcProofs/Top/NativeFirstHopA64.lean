@@ -115,7 +115,6 @@ theorem a64RunningPlan {mask : Nat → Nat} {sym : Callee → String}
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
@@ -138,7 +137,7 @@ theorem a64RunningPlan {mask : Nat → Nat} {sym : Callee → String}
     (fun f pc l h => D.next f pc _ h (by unfold DepthKeeping; simp))
     (fun _ _ _ _ _ => rfl)
     (fun running pending rel top facts _ hw hinv guard nl =>
-      a64Other quiet pcOf D P (fun _ _ => rfl) F hthunk noExit (a64Restart D) growPlan leaSym
+      a64Other quiet pcOf D P (fun _ _ => rfl) F hthunk (a64Restart D) growPlan leaSym
         running pending hw rel top facts hinv guard nl)
 
 /-- **The first hop of any program on AArch64**: the ranked simulation of the blocks. -/
@@ -148,7 +147,6 @@ noncomputable def a64FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
@@ -171,7 +169,7 @@ noncomputable def a64FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
       (Guard Arch.a64 mabi prog tbl) :=
   a64FirstHop (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
-    (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf
+    (a64RunningPlan quiet pcOf D P F hthunk growPlan leaSym) quiet land landOk pcOf
     noSite F.trapNoSite
 
 /-- **The boot is related** (AArch64, as `x86FirstHopNative_boot`): a native state at function
@@ -184,7 +182,6 @@ theorem a64FirstHopNative_boot
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
@@ -211,7 +208,7 @@ theorem a64FirstHopNative_boot
       RegsRel (MachEv.xentryState Arch.a64 xW (prog.nparams s0.func) m0) y →
       A64Block code relocs costs mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
     (ahead : A64Ahead mabi prog tbl runtime s0) :
-    (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
+    (a64FirstHopNative quiet pcOf D P F hthunk growPlan leaSym land landOk
       noSite).related native s0 [] := by
   obtain ⟨cpu, world⟩ := native
   simp only at atEntry pre block
@@ -220,7 +217,7 @@ theorem a64FirstHopNative_boot
   have blk := block y ypc yrel
   let cov := a64Cover (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
-    (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf noSite
+    (a64RunningPlan quiet pcOf D P F hthunk growPlan leaSym) quiet land landOk pcOf noSite
     F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
@@ -252,7 +249,6 @@ theorem a64FirstHopNative_live
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
@@ -270,16 +266,17 @@ theorem a64FirstHopNative_live
       OffInMemA64 prog ms ∧ LandingValA64 mabi prog ms)
     (noSite : costs ret = none)
     {t : EventState A64St W} {m : State W} {owed : Trace}
-    (related : (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
+    (related : (a64FirstHopNative quiet pcOf D P F hthunk growPlan leaSym land landOk
       noSite).related t m owed)
     (guarded : Guard Arch.a64 mabi prog tbl m)
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.a64 mabi prog tbl runtime) m k tr m' →
       m'.outcome ≠ .fault) :
     (∃ out v, A64Edge code relocs abi runtime reds costs t out v) ∨
-      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu := by
+      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu ∨
+        ∃ e, abi.envEndAt t.cpu t.world e := by
   rcases (a64Cover (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
-    (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf noSite
+    (a64RunningPlan quiet pcOf D P F hthunk growPlan leaSym) quiet land landOk pcOf noSite
     F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck (noFault k pre m' path)

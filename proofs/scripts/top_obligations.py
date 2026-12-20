@@ -711,7 +711,7 @@ E2E_OPEN_PREMISES = {
                 "statement's LoadsImage.arrivals (SIGNAL-FETCH-COMMUTE, message half; since F2 step 5, "
                 "lead 12-15 16:36, it replaced F0-ONE-PROCESS here too): the admitted BIFs answer the "
                 "same after an early drain (R-RT-FETCH-LOCAL, TCB-ORACLE); messages and exit signals may "
-                "arrive (NO-EXIT-SIGNAL left it on x86-64: a certified call ends the process inside it on "
+                "arrive (NO-EXIT-SIGNAL left it on both targets: a certified call ends the process inside it on "
                 "a fetched exit, THUNK-RETURN-EXIT). Strictly weaker than the OneProcess it replaced "
                 "(Runtime.OneProcess.arrivalsOk, Runtime.arrivalWitness_not_oneProcess, "
                 "Runtime.exitWitness_arrivalsOk)",
