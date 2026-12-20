@@ -17,8 +17,8 @@
 #![allow(clippy::manual_is_multiple_of, clippy::manual_range_contains, clippy::collapsible_match)]
 
 use crate::abi::{
-    encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_NIL,
-    TERM_THE_NON_VALUE,
+    encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_EXTRA_COUNT,
+    CTX_X_MAX_ARGS, CTX_X_REG_COUNT, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
@@ -294,6 +294,9 @@ pub enum Src {
     Reg(u8),
     Slot(u64),
     Ctxw(u64),
+    /// The word at byte offset `o` of the `x_extra` buffer (`x[16 + o / 8]`), a region apart
+    /// from the frame and from `ctx`.
+    Xw(u64),
     Imm(u64),
     None,
 }
@@ -317,7 +320,36 @@ fn apart(o: u64, o2: u64) -> bool {
     (o <= u64::MAX - 8 && o + 8 <= o2) || (o2 <= u64::MAX - 8 && o2 + 8 <= o)
 }
 
-/// `back arch op l`: the source, before `op`, of location `l` after it.
+/// `XeOff o`: `o` is the byte offset of an `x_extra` word.
+fn xe_off(o: u64) -> bool {
+    o % 8 == 0 && o / 8 < CTX_X_EXTRA_COUNT as u64
+}
+
+/// `argSrc arch j`: where argument `j` of a boxed call is passed (`mach.rs` `arg_loc`): an
+/// argument register, then the 16 `ctx` x registers, then `x_extra`.
+pub fn arg_src(a: &ArchC, j: usize) -> Src {
+    let n = a.c_args.len();
+    if j < n {
+        Src::Reg(a.c_args[j])
+    } else {
+        x_src(j - n)
+    }
+}
+
+/// `xSrc j`: x register `j` (`ctx` x register below 16, else `x_extra[j - 16]`).
+pub fn x_src(j: usize) -> Src {
+    if j < CTX_X_REG_COUNT {
+        Src::Ctxw((CTX_OFF_X_REGS as u64) + 8 * (j as u64))
+    } else if j < CTX_X_MAX_ARGS {
+        Src::Xw(8 * ((j - CTX_X_REG_COUNT) as u64))
+    } else {
+        Src::None
+    }
+}
+
+/// `back arch op l`: the source, before `op`, of location `l` after it. A `Load` / `Store` off
+/// `SP` is a frame slot, off `ctx` a `ctx` word, and off any other base an `x_extra` word
+/// (`MovesOk` admits such a base only right after it is loaded from `ctx.x_extra`).
 pub fn back(a: &ArchC, op: &MachOp, l: Src) -> Src {
     match (op, l) {
         (MachOp::MovRR { dst, src }, Src::Reg(r)) => {
@@ -338,8 +370,10 @@ pub fn back(a: &ArchC, op: &MachOp, l: Src) -> Src {
             if *dst == r {
                 if *base == a.sp {
                     Src::Slot(sext(*off))
-                } else {
+                } else if *base == a.ctx {
                     Src::Ctxw(sext(*off))
+                } else {
+                    Src::Xw(sext(*off))
                 }
             } else {
                 Src::Reg(r)
@@ -359,12 +393,23 @@ pub fn back(a: &ArchC, op: &MachOp, l: Src) -> Src {
             }
         }
         (MachOp::Store { src, base, off }, Src::Ctxw(o)) => {
-            if *base == a.sp {
+            if *base != a.ctx {
                 Src::Ctxw(o)
             } else if o == sext(*off) {
                 Src::Reg(*src)
             } else if apart(o, sext(*off)) {
                 Src::Ctxw(o)
+            } else {
+                Src::None
+            }
+        }
+        (MachOp::Store { src, base, off }, Src::Xw(o)) => {
+            if *base == a.sp || *base == a.ctx {
+                Src::Xw(o)
+            } else if o == sext(*off) {
+                Src::Reg(*src)
+            } else if apart(o, sext(*off)) {
+                Src::Xw(o)
             } else {
                 Src::None
             }
@@ -449,6 +494,7 @@ impl Fx {
         match s {
             Src::Slot(o) => self.slot_in(o),
             Src::Ctxw(o) => self.x_off(o),
+            Src::Xw(o) => xe_off(o),
             _ => true,
         }
     }
@@ -471,12 +517,48 @@ impl Fx {
         }
     }
 
-    /// `∀ op ∈ ops[from..to], MoveOk`.
+    /// `XPtrLoad arch op d`: `op` loads the `x_extra` pointer from `ctx` into GPR `d`.
+    fn xptr_load(&self, op: &MachOp) -> Option<u8> {
+        match op {
+            MachOp::Load { dst, base, off } => {
+                if *base == self.a.ctx && *off == CTX_OFF_X_EXTRA && is_gpr(*dst) && !pinned(&self.a, *dst) {
+                    Some(*dst)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `XeAccess arch op b`: `op` moves an `x_extra` word through base GPR `b` (neither `SP`
+    /// nor `ctx`).
+    fn xe_access(&self, op: &MachOp) -> Option<u8> {
+        let (b, off, ok) = match op {
+            MachOp::Load { dst, base, off } => (*base, *off, is_gpr(*dst) && !pinned(&self.a, *dst)),
+            MachOp::Store { src, base, off } => (*base, *off, is_gpr(*src)),
+            _ => return None,
+        };
+        if ok && is_gpr(b) && b != self.a.sp && b != self.a.ctx && xe_off(sext(off)) {
+            Some(b)
+        } else {
+            None
+        }
+    }
+
+    /// `MovesOk`: every op of `ops[from..to]` is a `MoveOk` move, a load of the `x_extra`
+    /// pointer, or an `x_extra` access through the register the op right before it (in the
+    /// run) loaded that pointer into.
     fn moves_ok(&self, from: usize, to: usize) -> bool {
         let mut i = from;
         let mut ok = to <= self.mf.ops.len();
         while ok && i < to {
-            if !self.move_ok(&self.mf.ops[i]) {
+            let op = &self.mf.ops[i];
+            let xe = match self.xe_access(op) {
+                Some(b) => i > from && self.xptr_load(&self.mf.ops[i - 1]) == Some(b),
+                None => false,
+            };
+            if !(self.move_ok(op) || self.xptr_load(op).is_some() || xe) {
                 ok = false;
             }
             i += 1;
@@ -1331,9 +1413,8 @@ fn tail_mfa_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[V
     let mut j = 0;
     let mut args_ok = args.len() <= CTX_X_REG_COUNT;
     while args_ok && j < args.len() {
-        let off = (CTX_OFF_X_REGS as u64) + 8 * (j as u64);
         let here = match fx.loc(i, args[j].0) {
-            Some(l) => fx.msrc(k, mend, Src::Ctxw(off)) == src_of_vloc(l),
+            Some(l) => fx.msrc(k, mend, x_src(j)) == src_of_vloc(l),
             None => false,
         };
         if !(fx.ty_is(args[j], ValType::Term) && here) {
@@ -1380,7 +1461,7 @@ fn tail_direct_row(fx: &Fx, prog: &LowProgram, i: usize, callee: u32, args: &[Va
         return Err(36);
     }
     let entry = &cf.blocks[0].params;
-    if args.len() != entry.len() || args.len() > fx.a.c_args.len() {
+    if args.len() != entry.len() || args.len() > CTX_X_MAX_ARGS {
         return Err(37);
     }
     let mut j = 0;
@@ -1406,7 +1487,7 @@ fn tail_direct_row(fx: &Fx, prog: &LowProgram, i: usize, callee: u32, args: &[Va
     let mut args_ok = true;
     while j < args.len() {
         let here = match fx.loc(i, args[j].0) {
-            Some(l) => fx.msrc(k, mend, Src::Reg(fx.a.c_args[j])) == src_of_vloc(l),
+            Some(l) => fx.msrc(k, mend, arg_src(&fx.a, j)) == src_of_vloc(l),
             None => false,
         };
         if !here {
@@ -1518,18 +1599,16 @@ fn entry_body(fx: &Fx, q: usize) -> bool {
     ok
 }
 
-/// An entry parameter located at row 0 is in its argument register after the entry moves.
+/// An entry parameter located at row 0 holds, after the entry moves, the word of its argument
+/// location (`arg_src`: an argument register or an x register).
 fn entry_loc_ok(fx: &Fx, from: usize, k0: usize, e: LocEntry) -> bool {
     let at = index_of(&fx.f.blocks[0].params, e.id);
     if at == NONE {
         return true;
     }
     let s = src_of_vloc(e.loc);
-    if (at as usize) >= fx.a.c_args.len() {
-        return false;
-    }
-    let r = fx.a.c_args[at as usize];
-    fx.src_ok(s) && fx.msrc(from, k0, s) == Src::Reg(r)
+    let p = arg_src(&fx.a, at as usize);
+    p != Src::None && fx.src_ok(s) && fx.msrc(from, k0, s) == p
 }
 
 /// `EntryCert`: a leaf whose frame is within the guard, or the stack check at ops 0–4.
@@ -1691,8 +1770,9 @@ pub fn check_func_cert(
         return Err(CertReject { why: 59, row: 0 });
     }
     let a = arch_of(target);
-    // The Mach function takes the entry block's parameters, all in argument registers.
-    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+    // The Mach function takes the entry block's parameters, at most `CTX_X_MAX_ARGS` of them (the
+    // first in argument registers, the rest in x registers: `arg_src`).
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > CTX_X_MAX_ARGS {
         return Err(CertReject { why: 64, row: 0 });
     }
     // The boot enters with tagged terms in the argument registers: every entry parameter is a

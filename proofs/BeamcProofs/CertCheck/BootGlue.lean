@@ -84,7 +84,8 @@ theorem boot_hP {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.Mach
   have hc := hal j r hr
   obtain ⟨v, hv⟩ : ∃ v, args[j]? = some v :=
     ⟨args[j]'(by rw [ok.count]; exact hjl), List.getElem?_eq_getElem _⟩
-  obtain ⟨ty, hty, hrep⟩ := ok.argsRepr j u' r.val v hj hc hv
+  obtain ⟨ty, hty, hrep⟩ := ok.argsRepr j u' v hj hv
+  rw [BeamcProofs.Sim.MachEv.argWord_reg hc] at hrep
   refine ⟨ty, v, hty, ?_, ?_⟩
   · rw [bootEs_val u', slot_at nd hj]; exact hv
   · rw [paramW_at nd hj hc]; exact hrep
@@ -106,8 +107,7 @@ theorem boot_hty {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.Mac
   · rename_i j hj
     obtain ⟨hjl, hjv, -⟩ := List.idxOf?_eq_some_iff.mp hj
     obtain ⟨r, hr⟩ := harg j hjl
-    obtain ⟨ty, hty, hrep⟩ := ok.argsRepr j v r.val x (by rw [List.getElem?_eq_getElem hjl, hjv])
-      (hal j r hr) hx
+    obtain ⟨ty, hty, hrep⟩ := ok.argsRepr j v x (by rw [List.getElem?_eq_getElem hjl, hjv]) hx
     have e : ty = t := Option.some.inj ((show fc.fn.val_types.val[v.val]? = some ty from hty).symm.trans ht)
     subst e
     exact BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep

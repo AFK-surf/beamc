@@ -369,7 +369,8 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     rw [show w u'.val = _ from paramWc_at ea.nodup hj]
     by_cases hlt : j < X.arch.cArgs.length
     · obtain ⟨r, hr⟩ : ∃ r, X.arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hlt⟩
-      obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j u' r v hjf hr hv
+      obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j u' v hjf hv
+      rw [BeamcProofs.Sim.MachEv.argWord_reg hr] at hrep
       refine ⟨ty, v, by rw [← hfn]; exact hty, hes, ?_⟩
       rw [if_pos hlt]
       have : X.arch.cArgs.getD j 0 = r := by simp [List.getD_eq_getElem?_getD, hr]
@@ -388,7 +389,8 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       have hjf : fc.entry[j]? = some v := by rw [hent, List.getElem?_eq_getElem hjl, hjv]
       by_cases hlt : j < X.arch.cArgs.length
       · obtain ⟨r, hr⟩ : ∃ r, X.arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hlt⟩
-        obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j v r x hjf hr hx
+        obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j v x hjf hx
+        rw [BeamcProofs.Sim.MachEv.argWord_reg hr] at hrep
         have e : ty = t := Option.some.inj ((show fc.fn.val_types.val[v.val]? = some ty from hty).symm.trans (by rw [hfn]; exact ht))
         subst e
         exact BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep

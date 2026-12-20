@@ -1760,16 +1760,14 @@ theorem tail_typed_loop {args : Slice ssa.ValId} {cf : ssa.SsaFunction}
 
 theorem tail_args_loop1 (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend : Usize}
     {args : Slice ssa.ValId} :
-    ∀ j ok1, mach_verify.cert.tail_direct_row_loop1 x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra
-      x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
+    ∀ j ok1, mach_verify.cert.tail_direct_row_loop1 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
       x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom
       x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
       x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
       x.frame x.save x.label_at x.block_row x.cert i args k mend j ok1 = .ok true →
       ok1 = true ∧ ∀ q, j.val ≤ q → q < args.val.length →
         tailDirectArg (absFx x arch) i.val k.val mend.val args.val q = true := by
-  apply loop_all_of args.val.length _ (fun j ok1 => mach_verify.cert.tail_direct_row_loop1
-      x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f.id
+  apply loop_all_of args.val.length _ (fun j ok1 => mach_verify.cert.tail_direct_row_loop1 x.a x.f.id
       x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv x.f.param_types x.f.ret_types x.f.blocks
       x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets
       x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops x.mf.jump_tables
@@ -1800,21 +1798,19 @@ theorem tail_args_loop1 (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k men
     | none => simp at hhere
     | some l =>
       simp only at hhere
-      obtain ⟨r, hr, hhere⟩ := bind_ok_iff.mp hhere
-      obtain ⟨hrl, hrv⟩ := vec_index_ok hr
+      obtain ⟨sq, hsq, hhere⟩ := bind_ok_iff.mp hhere
+      have hsq' := arg_src_ok ar hsq
       obtain ⟨s1, hs1, hhere⟩ := bind_ok_iff.mp hhere
       have hs1' := msrc_ok ar hs1
       obtain ⟨s2, hs2, hhere⟩ := bind_ok_iff.mp hhere
       have hs2' := src_of_vloc_ok hs2
       have e := src_eq_ok hhere
       have e' : s1 = s2 := by simpa using e.symm
-      have hcr : arch.cArgs[j.val]? = some r.val := by
-        rw [← ar.cArgs, hrv]; simp [List.getElem?_eq_getElem hrl]
       have hloc : (absFx x arch).loc i.val vi = some (vlocAbs l) := by rw [← ho']; rfl
-      simp only [tailDirectArg, List.getElem?_eq_getElem hvl, ← hvv, absFx_arch, hcr, hloc,
+      simp only [tailDirectArg, List.getElem?_eq_getElem hvl, ← hvv, absFx_arch, hloc,
         decide_eq_true_eq]
-      rw [← hs2', ← e', hs1']
-      rfl
+      rw [← hs2', ← e', hs1', hsq']
+      all_goals simp
 
 theorem tail_typed_loop2 {args : Slice ssa.ValId} {cf : ssa.SsaFunction}
     {params : alloc.vec.Vec ssa.ValId} :
@@ -1868,16 +1864,14 @@ theorem tail_typed_loop2 {args : Slice ssa.ValId} {cf : ssa.SsaFunction}
 
 theorem tail_args_loop3 (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend : Usize}
     {args : Slice ssa.ValId} :
-    ∀ j ok1, mach_verify.cert.tail_direct_row_loop3 x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra
-      x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
+    ∀ j ok1, mach_verify.cert.tail_direct_row_loop3 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
       x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom
       x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
       x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
       x.frame x.save x.label_at x.block_row x.cert i args k mend j ok1 = .ok true →
       ok1 = true ∧ ∀ q, j.val ≤ q → q < args.val.length →
         tailDirectArg (absFx x arch) i.val k.val mend.val args.val q = true := by
-  apply loop_all_of args.val.length _ (fun j ok1 => mach_verify.cert.tail_direct_row_loop3
-      x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f.id
+  apply loop_all_of args.val.length _ (fun j ok1 => mach_verify.cert.tail_direct_row_loop3 x.a x.f.id
       x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv x.f.param_types x.f.ret_types x.f.blocks
       x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets
       x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops x.mf.jump_tables
@@ -1908,21 +1902,19 @@ theorem tail_args_loop3 (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k men
     | none => simp at hhere
     | some l =>
       simp only at hhere
-      obtain ⟨r, hr, hhere⟩ := bind_ok_iff.mp hhere
-      obtain ⟨hrl, hrv⟩ := vec_index_ok hr
+      obtain ⟨sq, hsq, hhere⟩ := bind_ok_iff.mp hhere
+      have hsq' := arg_src_ok ar hsq
       obtain ⟨s1, hs1, hhere⟩ := bind_ok_iff.mp hhere
       have hs1' := msrc_ok ar hs1
       obtain ⟨s2, hs2, hhere⟩ := bind_ok_iff.mp hhere
       have hs2' := src_of_vloc_ok hs2
       have e := src_eq_ok hhere
       have e' : s1 = s2 := by simpa using e.symm
-      have hcr : arch.cArgs[j.val]? = some r.val := by
-        rw [← ar.cArgs, hrv]; simp [List.getElem?_eq_getElem hrl]
       have hloc : (absFx x arch).loc i.val vi = some (vlocAbs l) := by rw [← ho']; rfl
-      simp only [tailDirectArg, List.getElem?_eq_getElem hvl, ← hvv, absFx_arch, hcr, hloc,
+      simp only [tailDirectArg, List.getElem?_eq_getElem hvl, ← hvv, absFx_arch, hloc,
         decide_eq_true_eq]
-      rw [← hs2', ← e', hs1']
-      rfl
+      rw [← hs2', ← e', hs1', hsq']
+      all_goals simp
 
 theorem conv_ne_ok {c : ssa.CallConv}
     (h : core.cmp.PartialEq.ne.trait_default
@@ -1984,10 +1976,12 @@ theorem tail_direct_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     swap
     · rw [if_pos (by simp; scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
     rw [if_neg (by simp; scalar_tac)] at h
-    by_cases hl2 : args.val.length ≤ x.a.c_args.val.length
+    have e256 : (BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS).val = 256 := by
+      simp [BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS]
+    by_cases hl2 : args.val.length ≤ 256
     swap
-    · rw [if_pos (by scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
-    rw [if_neg (by scalar_tac)] at h
+    · rw [if_pos (by have := e256; scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+    rw [if_neg (by have := e256; scalar_tac)] at h
     obtain ⟨typed, htyped, h⟩ := bind_ok_iff.mp h
     cases typed
     · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
@@ -2051,9 +2045,8 @@ theorem tail_direct_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     simp only [tailDirectRow, hfns, e0, absFx_ops, hex, hjump, hmo, hall1, hall2, hboxed, absFx_arch,
       hid, hl1, hl2, ← hb2', decide_true, Bool.true_and, Bool.and_true, Bool.and_false,
       Bool.not_false, absFx_f]
-    have hl2' : args.val.length ≤ arch.cArgs.length := by rw [← ar.cArgs]; simpa using hl2
     rw [← hl1]
-    simp only [hall1, hall2, decide_eq_true hl2', Bool.and_true, Bool.true_and]
+    simp only [hall1, hall2, decide_eq_true hl2, Bool.and_true, Bool.true_and]
   · rw [if_neg hce] at h
     obtain ⟨sb, hsb, h⟩ := bind_ok_iff.mp h
     obtain ⟨hsbl, hsbv⟩ := vec_index_ok hsb
@@ -2063,10 +2056,12 @@ theorem tail_direct_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     swap
     · rw [if_pos (by simp; scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
     rw [if_neg (by simp; scalar_tac)] at h
-    by_cases hl2 : args.val.length ≤ x.a.c_args.val.length
+    have e256 : (BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS).val = 256 := by
+      simp [BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS]
+    by_cases hl2 : args.val.length ≤ 256
     swap
-    · rw [if_pos (by scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
-    rw [if_neg (by scalar_tac)] at h
+    · rw [if_pos (by have := e256; scalar_tac)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+    rw [if_neg (by have := e256; scalar_tac)] at h
     obtain ⟨typed, htyped, h⟩ := bind_ok_iff.mp h
     cases typed
     · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
@@ -2131,9 +2126,8 @@ theorem tail_direct_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     simp only [tailDirectRow, hfns, e0, absFx_ops, hex, hjump, hmo, hall1, hall2, hboxed, absFx_arch,
       hid, hl1, hl2, hce', decide_true, decide_false, Bool.true_and, Bool.and_true, Bool.false_and,
       Bool.not_false, absFx_f]
-    have hl2' : args.val.length ≤ arch.cArgs.length := by rw [← ar.cArgs]; simpa using hl2
     rw [← hl1]
-    simp only [hall1, hall2, decide_eq_true hl2', Bool.and_true, Bool.true_and]
+    simp only [hall1, hall2, decide_eq_true hl2, Bool.and_true, Bool.true_and]
 
 /-! ## `roots_in_frame` -/
 
@@ -2772,7 +2766,7 @@ theorem ctxw_off {j : Usize} {i18 i19 i20 off : U64}
   omega
 
 theorem tail_mfa_loop (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend : Usize}
-    {args : Slice ssa.ValId} (hlen : args.val.length ≤ 16) :
+    {args : Slice ssa.ValId} :
     ∀ j ok1, mach_verify.cert.tail_mfa_row_loop x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra
       x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity
       x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops
@@ -2800,10 +2794,6 @@ theorem tail_mfa_loop (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend 
     · simp at h
     simp only [↓reduceIte] at h
     rw [if_pos (by scalar_tac)] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨i20, hi20, h⟩ := bind_ok_iff.mp h
-    obtain ⟨off, hoff, h⟩ := bind_ok_iff.mp h
-    have hoffv := ctxw_off rfl rfl hi20 hoff (lt_of_lt_of_le hlt hlen)
     obtain ⟨vi, hvi, h⟩ := bind_ok_iff.mp h
     obtain ⟨hvl, hvv⟩ := slice_index_ok' hvi
     obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
@@ -2824,6 +2814,8 @@ theorem tail_mfa_loop (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend 
     | none => simp at hhere
     | some l =>
       simp only at hhere
+      obtain ⟨sq, hsq, hhere⟩ := bind_ok_iff.mp hhere
+      have hsq' := x_src_ok hsq
       obtain ⟨s1, hs1, hhere⟩ := bind_ok_iff.mp hhere
       have hs1' := msrc_ok ar hs1
       obtain ⟨s2, hs2, hhere⟩ := bind_ok_iff.mp hhere
@@ -2833,8 +2825,7 @@ theorem tail_mfa_loop (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend 
       have hloc : (absFx x arch).loc i.val vi = some (vlocAbs l) := by rw [← ho']; rfl
       simp only [tailMfaArg, List.getElem?_eq_getElem hvl, ← hvv, ← hb1', Bool.true_and, hloc,
         decide_eq_true_eq]
-      rw [← hs2', ← e', hs1']
-      simp [srcAbs, hoffv]
+      rw [← hs2', ← e', hs1', hsq']
 
 theorem tail_mfa_loop_start {i k mend j : Usize} {args : Slice ssa.ValId} {ok1 : Bool}
     (h : mach_verify.cert.tail_mfa_row_loop x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra
@@ -3036,7 +3027,7 @@ theorem tail_mfa_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     unfold BeamcCore.MachVerify.abi.CTX_X_REG_COUNT at this
     simp [Slice.len] at this
     scalar_tac
-  have hargs := (tail_mfa_loop (arch := arch) ar asc hl16 0#usize _ haok).2
+  have hargs := (tail_mfa_loop (arch := arch) ar asc 0#usize _ haok).2
   have htj : isTailJmpRet (absFx x arch) kt.val = true := by
     unfold isTailJmpRet
     rw [absFx_ops, ← ho5']
@@ -3309,6 +3300,7 @@ theorem call_safe_ok (ar : ArchRel x.a arch) {rs : Slice abi.StackMapRoot} {id :
       subst this
       simp [h8]
   | Ctxw o => simp at h; simp [← h, callSafeB, srcAbs]
+  | Xw o => simp at h; simp [← h, callSafeB, srcAbs]
   | Imm w =>
     simp only [callSafeB, srcAbs, ← ht]
     cases term

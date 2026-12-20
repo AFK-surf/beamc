@@ -79,39 +79,39 @@ theorem entry_loc_ok_ok (ar : ArchRel x.a arch) {b0 : ssa.SsaBlock}
     obtain ⟨s1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     have hiv := cast_u32_usize hi
-    have hargs : arch.cArgs = x.a.c_args.val.map (·.val) := ar.cArgs.symm
-    dsimp only at h
+    obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hq' := arg_src_ok ar hq
+    rw [hiv] at hq'
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hc' := src_ne_none_ok hc
+    simp only [absFx_arch]
+    simp only [← hq']
+    simp only [← src_of_vloc_ok hs1, absFx_frame, absFx_save]
     split at h
-    · rename_i hge
-      cases Result.ok_injective h
-      have : x.a.c_args.val.length ≤ n.val := by
-        simp [alloc.vec.Vec.len] at hge; omega
-      rw [absFx_arch, hargs, List.getElem?_map, List.getElem?_eq_none (by omega)]
-      rfl
-    · rename_i hlt
-      have hlt' : n.val < x.a.c_args.val.length := by
-        simp [alloc.vec.Vec.len] at hlt; omega
-      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hi2v := cast_u32_usize hi2
-      obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, hr'⟩ := vidx_ok _ _ _ hr
+    · rename_i hct
+      rw [hct] at hc'
+      have hne : srcAbs q ≠ .none := by simpa using hc'.symm
       obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
       have hsrc := src_ok_ok hsb
-      rw [absFx_arch, hargs, List.getElem?_map, List.getElem?_eq_getElem hlt']
-      simp only [Option.map_some]
-      have rEq : r = x.a.c_args.val[n.val] := by rw [hr']; congr 1 <;> omega
-      simp only [← src_of_vloc_ok hs1]
-      simp only [absFx_frame, absFx_save]
       split at h
       · rename_i hok
         obtain ⟨s2, hs2, h⟩ := (bind_eq_ok _ _ _).mp h
         have hm := msrc_ok ar hs2
-        rw [src_eq_reg_ok h, hm, ← hsrc, hok, rEq]
-        simp
+        have he := src_eq_gen_ok h
+        rw [he, ← hm, ← hsrc, hok]
+        apply Bool.eq_iff_iff.mpr
+        simp only [hne, decide_eq_true_eq, Bool.and_eq_true, ne_eq, not_false_eq_true, true_and,
+          Bool.true_and, decide_not, Bool.not_eq_true', decide_eq_false_iff_not]
+        exact ⟨fun e => by rw [e], srcAbs_inj⟩
       · rename_i hno
         cases Result.ok_injective h
         rw [← hsrc]
         simp [hno]
+    · rename_i hcf
+      cases Result.ok_injective h
+      have hn : srcAbs q = .none := by
+        rw [show c = false by simpa using hcf] at hc'; simpa using hc'.symm
+      simp [hn]
 
 /-- `entry_body`'s loop 0 (the entry row's locations), on `x`'s fields. -/
 abbrev entryLoop0 (x : RFx) (k0 fr : Usize) (r0 : RRow) (j : Usize) (ok1 : Bool) : Result Bool :=

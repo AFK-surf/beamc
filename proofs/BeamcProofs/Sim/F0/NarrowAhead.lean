@@ -87,15 +87,15 @@ theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {s0 : 
     {fc : FuncCert} {process : Process W} {args : List FullVal}
     (term : EntryParamsTerm fc) (count : args.length = fc.entry.length)
     (accepted : args.all (CallRep.accepts .term) = true)
-    (argsRepr : ∀ (j r : Nat) (v : FullVal), arch.cArgs[j]? = some r → args[j]? = some v →
-      LaneRepr (heapView arch prog s0) .Term (s0.m.regs r) v)
+    (argsRepr : ∀ (j : Nat) (v : FullVal), args[j]? = some v →
+      LaneRepr (heapView arch prog s0) .Term (argWord arch abi s0 j) v)
     (world : s0.proc.world = process.world)
     (mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
       (process.mailbox.messages.map (·.value))) :
     BootOk arch abi prog s0 fc process args where
   count := count
-  argsRepr j id r v hid hr hv :=
-    ⟨.Term, term id (List.mem_of_getElem? hid), argsRepr j r v hr hv⟩
+  argsRepr j id v hid hv :=
+    ⟨.Term, term id (List.mem_of_getElem? hid), argsRepr j v hv⟩
   typed := regsTyped_of_entryParamsTerm term count accepted
   world := world
   mailbox := mailbox
@@ -132,8 +132,8 @@ theorem guardAhead_of_call {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0)
     (entryLink : ∃ fc, cert.funcs s0.func = some fc ∧ point = ⟨fc.modAtom, fc.base⟩ ∧
       call.args.length = fc.entry.length)
-    (argsRepr : ∀ (j r : Nat) (v : FullVal), arch.cArgs[j]? = some r → call.args[j]? = some v →
-      LaneRepr (heapView arch prog s0) .Term (s0.m.regs r) v)
+    (argsRepr : ∀ (j : Nat) (v : FullVal), call.args[j]? = some v →
+      LaneRepr (heapView arch prog s0) .Term (argWord arch AbiWitness.abiReal s0 j) v)
     (world : s0.proc.world = process.world)
     (mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
       (process.mailbox.messages.map (·.value))) :

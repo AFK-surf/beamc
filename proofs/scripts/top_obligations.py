@@ -644,14 +644,14 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "267eeff21f1e1cf663e636d478ca0bbcf52371a3892b50607e0a1d616b85e1cc",  # FunT switch #1823: C2 e7d1d8ec1 gives FuncCert.WellFormed / Placed / HopOk the FunT table as a parameter; the witness passes none (wfA / wfB / wfC / certWfS / hopOkS signatures only)
+    "sha256": "4a1e1a023fbe63b1732c1bd70b700217e96e55bbbf82a23d0e3bfc28751f5019",  # nparams #1648 (L1/V2): MovesOk with the x_extra pointer load and MachRel.xplace; the witness proofs pass the new move / placement facts (lead 12-20 13:23, Fable review of the whole file)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
 }
 E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
-     "sha256": "10de43eae90ad7eecaf8a9649371260dab7c2bd44c63c90faa923cc7087cf7dd",
+     "sha256": "9c76ec4d94f124399715247e5815502a64abf0e5fa7ccd56cf95c0c04356e87b",  # nparams #1648: abiOk_real gains xExtraOff / xMaxSmall (AbiOk fields)
      "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
     # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
     {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",

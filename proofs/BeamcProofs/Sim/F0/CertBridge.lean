@@ -71,6 +71,7 @@ def srcAbs : RSrc → Src
   | .Reg r => .reg r.val
   | .Slot o => .slot o.bv
   | .Ctxw o => .ctxw o.bv
+  | .Xw o => .xw o.bv
   | .Imm w => .imm w.bv
   | .None => .none
 
@@ -400,6 +401,61 @@ theorem x_off_ok {o : U64} {b : Bool} (h : mach_verify.cert.Fx.x_off x o = .ok b
     have h' := (Result.ok_injective h).symm; subst h'
     symm; simp only [decide_eq_false_iff_not]; omega
 
+theorem ctxXExtraCount_val {c : Usize} (h : BeamcCore.MachVerify.abi.CTX_X_EXTRA_COUNT = ok c) :
+    c.val = 240 := by
+  have spec : BeamcCore.MachVerify.abi.CTX_X_EXTRA_COUNT ⦃ v => v.val = 240 ⦄ := by
+    simp only [BeamcCore.MachVerify.abi.CTX_X_EXTRA_COUNT, BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS,
+      BeamcCore.MachVerify.abi.CTX_X_REG_COUNT]
+    step*
+  obtain ⟨v, run, value⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp spec
+  rw [run] at h
+  cases Result.ok_injective h
+  exact value
+
+theorem ctxOffXExtra : BeamcCore.MachVerify.abi.CTX_OFF_X_EXTRA = ok 232#i32 := by
+  have spec : BeamcCore.MachVerify.abi.CTX_OFF_X_EXTRA ⦃ offset => offset.val = 232 ⦄ := by
+    simp only [BeamcCore.MachVerify.abi.CTX_OFF_X_EXTRA, BeamcCore.MachVerify.abi.CTX_X_REG_COUNT]
+    step*
+  obtain ⟨offset, run, value⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp spec
+  have equal : offset = 232#i32 := IScalar.eq_of_val_eq (by simpa using value)
+  rwa [equal] at run
+
+theorem xe_off_ok {o : U64} {b : Bool} (h : mach_verify.cert.xe_off o = .ok b) :
+    b = xeOffB o.val := by
+  unfold mach_verify.cert.xe_off at h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi1v := urem8 hi1
+  unfold xeOffB
+  split at h
+  · rename_i hz
+    have hz' : i1.val = 0 := by have := (UScalar.eq_equiv _ _).mp hz; simpa using this
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi2v := udiv_val (by decide) hi2
+    have e8 : (8#u64 : U64).val = 8 := rfl
+    rw [e8] at hi2v
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hcv := ctxXExtraCount_val hc
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi3v : i3.val = 240 := by rw [lift_ok hi3, UScalar.cast_val_eq, hcv]; rfl
+    have h' := (Result.ok_injective h).symm; subst h'
+    apply Bool.eq_iff_iff.mpr
+    simp only [decide_eq_true_eq, UScalar.lt_equiv]
+    omega
+  · rename_i hz
+    have hz' : i1.val ≠ 0 := fun q => hz ((UScalar.eq_equiv _ _).mpr (by simpa using q))
+    have h' := (Result.ok_injective h).symm; subst h'
+    symm; simp only [decide_eq_false_iff_not]; omega
+
+theorem opt_eq_u8 {a b : Option U8} {r : Bool}
+    (h : BeamcCore.MachVerify.core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU8 a b =
+      ok r) : r = decide (a = b) := by
+  first
+  | (cases a <;> cases b <;>
+      simp_all [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.PartialEqU8,
+        read_discriminant] <;>
+      first | (have := Result.ok_injective h; subst this; simp [UScalar.eq_equiv]) | skip)
+
 theorem src_ok_ok {s : RSrc} {b : Bool} (h : mach_verify.cert.Fx.src_ok x s = .ok b) :
     b = srcOkB x.frame.val x.save.val (srcAbs s) := by
   cases s with
@@ -411,6 +467,9 @@ theorem src_ok_ok {s : RSrc} {b : Bool} (h : mach_verify.cert.Fx.src_ok x s = .o
     simpa [srcAbs, srcOkB] using this
   | Ctxw o =>
     have := x_off_ok (x := x) h
+    simpa [srcAbs, srcOkB] using this
+  | Xw o =>
+    have := xe_off_ok h
     simpa [srcAbs, srcOkB] using this
 
 theorem pinned_ok (ar : ArchRel x.a arch) {r : U8} {b : Bool}
@@ -1891,20 +1950,227 @@ theorem moves_end_ok {ops : Slice mach.MachOp} {k : Usize} {e : Usize}
   have := moves_end_loop_ok _ k true e rfl h
   simpa using this
 
-/-- The per-position test of `movesOkB`. -/
-def moveAt (arch : Arch) (frame save : Nat) (ops : List mach.MachOp) (k : Nat) : Bool :=
-  match ops[k]? with
-  | some op => moveOkB arch frame save op
-  | none => false
+theorem sext_bv {off : I32} {s : U64} (h : mach_verify.cert.sext off = .ok s) :
+    s.bv = off.bv.signExtend 64 := by
+  unfold mach_verify.cert.sext at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [lift_ok hi] at h
+  have e := (Result.ok_injective h).symm
+  subst e
+  show (off.bv.signExtend 64).signExtend 64 = _
+  rw [BitVec.signExtend_eq]
 
-theorem moves_ok_loop_ok (ar : ArchRel x.a arch) {tt : Usize} :
+theorem i32_eq_iff {a b : I32} : a = b ↔ a.val = b.val := by
+  constructor
+  · rintro rfl; rfl
+  · intro h; exact IScalar.eq_equiv a b |>.mpr h
+
+theorem xptr_load_ok (ar : ArchRel x.a arch) {op : mach.MachOp} {o : Option U8}
+    (h : mach_verify.cert.Fx.xptr_load x op = .ok o) : o.map (·.val) = xptrB arch op := by
+  have veq : ∀ p q : U8, (p = q) ↔ p.val = q.val := fun p q => UScalar.eq_equiv p q
+  cases op
+  case Load d b off =>
+    simp only [mach_verify.cert.Fx.xptr_load] at h
+    simp only [xptrB]
+    split at h
+    · rename_i hb
+      have hb' : b.val = arch.ctxReg := by rw [← ar.ctx]; exact (veq _ _).mp hb
+      obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+      rw [ctxOffXExtra] at hc
+      cases Result.ok_injective hc
+      split at h
+      · rename_i ho
+        have ho' : off.val = 232 := by rw [ho]; rfl
+        obtain ⟨g, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hg' := is_gpr_ok hg
+        split at h
+        · rename_i tg
+          obtain ⟨pn, hpn, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hpn' := pinned_ok (x := x) ar hpn
+          split at h
+          · rename_i tp
+            cases Result.ok_injective h
+            rw [if_neg]; · rfl
+            rintro ⟨-, -, -, hp⟩
+            rw [← hpn', tp] at hp; cases hp
+          · rename_i tp
+            cases Result.ok_injective h
+            rw [if_pos]; · rfl
+            refine ⟨hb', ho', by rw [tg] at hg'; simpa using hg'.symm, ?_⟩
+            rw [← hpn']; simpa using tp
+        · rename_i tg
+          cases Result.ok_injective h
+          rw [if_neg]; · rfl
+          rintro ⟨-, -, hd, -⟩
+          have : g = false := by simpa using tg
+          rw [this] at hg'; simp at hg'; omega
+      · rename_i ho
+        cases Result.ok_injective h
+        rw [if_neg]; · rfl
+        rintro ⟨-, ho', -⟩
+        exact ho (i32_eq_iff.mpr (by rw [ho']; rfl))
+    · rename_i hb
+      cases Result.ok_injective h
+      rw [if_neg]; · rfl
+      rintro ⟨hb', -⟩
+      exact hb ((veq _ _).mpr (by rw [ar.ctx]; exact hb'))
+  all_goals (simp only [mach_verify.cert.Fx.xptr_load] at h; cases Result.ok_injective h; rfl)
+
+theorem xe_access_ok (ar : ArchRel x.a arch) {op : mach.MachOp} {o : Option U8}
+    (h : mach_verify.cert.Fx.xe_access x op = .ok o) : o.map (·.val) = xeB arch op := by
+  have veq : ∀ p q : U8, (p = q) ↔ p.val = q.val := fun p q => UScalar.eq_equiv p q
+  have nsp : ∀ b : U8, (b != x.a.sp) = true ↔ b.val ≠ arch.spReg := by
+    intro b; rw [← ar.sp]; simp [bne_iff_ne, veq]
+  have nctx : ∀ b : U8, (b != x.a.ctx) = true ↔ b.val ≠ arch.ctxReg := by
+    intro b; rw [← ar.ctx]; simp [bne_iff_ne, veq]
+  cases op
+  case Load d b off =>
+    simp only [mach_verify.cert.Fx.xe_access] at h
+    simp only [xeB]
+    obtain ⟨g, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg' := is_gpr_ok hg
+    subst hg'
+    -- `ok1`: `d` a GPR that is not pinned.
+    obtain ⟨ok1, hok1', h⟩ : ∃ ok1 : Bool, ok1 = (decide (d.val < 32) && !pinnedB arch d.val) ∧
+        (if ok1 = true then do
+            let b1 ← mach_verify.cert.is_gpr b
+            if b1 = true then
+              if (b != x.a.sp) = true then
+                if (b != x.a.ctx) = true then do
+                  let i ← mach_verify.cert.sext off
+                  let b2 ← mach_verify.cert.xe_off i
+                  if b2 = true then ok (some b) else ok none
+                else ok none
+              else ok none
+            else ok none
+          else ok none) = ok o := by
+      by_cases hd : d.val < 32
+      · simp only [hd, decide_true, ↓reduceIte] at h
+        obtain ⟨⟨x1, k1⟩, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨pn, hpn, hp⟩ := (bind_eq_ok _ _ _).mp hp
+        have hpn' := pinned_ok (x := x) ar hpn
+        have e := Result.ok_injective hp
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        refine ⟨_, ?_, h⟩
+        rw [← hpn']; simp [hd]
+      · simp only [hd, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+        exact ⟨false, by simp [hd], h⟩
+    subst hok1'
+    split at h
+    · rename_i t1
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at t1
+      obtain ⟨gb, hgb, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hgb' := is_gpr_ok hgb
+      split at h
+      · rename_i t2
+        split at h
+        · rename_i t3
+          split at h
+          · rename_i t4
+            obtain ⟨sx, hsx, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hsx' := sext_bv hsx
+            obtain ⟨xo, hxo, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hxo' := xe_off_ok hxo
+            have hsv : sx.val = (off.bv.signExtend 64).toNat := by rw [← hsx']; rfl
+            rw [hsv] at hxo'
+            split at h
+            · rename_i t5
+              cases Result.ok_injective h
+              rw [if_pos]; · rfl
+              exact ⟨t1.1, t1.2, by rw [t2] at hgb'; simpa using hgb'.symm, (nsp b).mp t3,
+                (nctx b).mp t4, by rw [← hxo']; simpa using t5⟩
+            · rename_i t5
+              cases Result.ok_injective h
+              rw [if_neg]; · rfl
+              rintro ⟨-, -, -, -, -, hx⟩
+              rw [← hxo'] at hx; simp_all
+          · rename_i t4
+            cases Result.ok_injective h
+            rw [if_neg]; · rfl
+            rintro ⟨-, -, -, -, hc, -⟩
+            exact t4 ((nctx b).mpr hc)
+        · rename_i t3
+          cases Result.ok_injective h
+          rw [if_neg]; · rfl
+          rintro ⟨-, -, -, hs, -⟩
+          exact t3 ((nsp b).mpr hs)
+      · rename_i t2
+        cases Result.ok_injective h
+        rw [if_neg]; · rfl
+        rintro ⟨-, -, hb, -⟩
+        have : gb = false := by simpa using t2
+        rw [this] at hgb'; simp at hgb'; omega
+    · rename_i t1
+      cases Result.ok_injective h
+      rw [if_neg]; · rfl
+      rintro ⟨hd, hp, -⟩
+      apply t1
+      simp [hd, hp]
+  case Store r b off =>
+    simp only [mach_verify.cert.Fx.xe_access] at h
+    simp only [xeB]
+    obtain ⟨g, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg' := is_gpr_ok hg
+    split at h
+    · rename_i t1
+      obtain ⟨gb, hgb, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hgb' := is_gpr_ok hgb
+      split at h
+      · rename_i t2
+        split at h
+        · rename_i t3
+          split at h
+          · rename_i t4
+            obtain ⟨sx, hsx, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hsx' := sext_bv hsx
+            obtain ⟨xo, hxo, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hxo' := xe_off_ok hxo
+            have hsv : sx.val = (off.bv.signExtend 64).toNat := by rw [← hsx']; rfl
+            rw [hsv] at hxo'
+            split at h
+            · rename_i t5
+              cases Result.ok_injective h
+              rw [if_pos]; · rfl
+              exact ⟨by rw [t1] at hg'; simpa using hg'.symm, by rw [t2] at hgb'; simpa using hgb'.symm,
+                (nsp b).mp t3, (nctx b).mp t4, by rw [← hxo']; simpa using t5⟩
+            · rename_i t5
+              cases Result.ok_injective h
+              rw [if_neg]; · rfl
+              rintro ⟨-, -, -, -, hx⟩
+              rw [← hxo'] at hx; simp_all
+          · rename_i t4
+            cases Result.ok_injective h
+            rw [if_neg]; · rfl
+            rintro ⟨-, -, -, hc, -⟩
+            exact t4 ((nctx b).mpr hc)
+        · rename_i t3
+          cases Result.ok_injective h
+          rw [if_neg]; · rfl
+          rintro ⟨-, -, hs, -⟩
+          exact t3 ((nsp b).mpr hs)
+      · rename_i t2
+        cases Result.ok_injective h
+        rw [if_neg]; · rfl
+        rintro ⟨-, hb, -⟩
+        have : gb = false := by simpa using t2
+        rw [this] at hgb'; simp at hgb'; omega
+    · rename_i t1
+      cases Result.ok_injective h
+      rw [if_neg]; · rfl
+      rintro ⟨hr, -⟩
+      have : g = false := by simpa using t1
+      rw [this] at hg'; simp at hg'; omega
+  all_goals (simp only [mach_verify.cert.Fx.xe_access] at h; cases Result.ok_injective h; rfl)
+
+theorem moves_ok_loop_ok (ar : ArchRel x.a arch) {fr tt : Usize} :
     ∀ n (i : Usize) (ok1 r : Bool), tt.val - i.val = n →
       mach_verify.cert.Fx.moves_ok_loop x.a x.f x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity
         x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops
         x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims x.frame
-        x.save x.label_at x.block_row x.cert tt i ok1 = .ok r →
+        x.save x.label_at x.block_row x.cert fr tt i ok1 = .ok r →
       r = (ok1 && (List.range (tt.val - i.val)).all
-        (fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + k))) := by
+        (fun k => moveAtB arch x.frame.val x.save.val x.mf.ops.val fr.val (i.val + k))) := by
   intro n
   induction n with
   | zero =>
@@ -1925,33 +2191,97 @@ theorem moves_ok_loop_ok (ar : ArchRel x.a arch) {tt : Usize} :
       · rename_i hi
         obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨hil, hmo'⟩ := vidx_ok _ _ _ hmo
+        obtain ⟨oxe, hoxe, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hoxe' := xe_access_ok (x := x) ar hoxe
+        obtain ⟨xe, hxe, h⟩ := (bind_eq_ok _ _ _).mp h
+        -- `xe`: an access right after the load of its base, inside the run.
+        have hxe' : xe = (match xeB arch mo with
+            | some p => decide (fr.val < i.val) &&
+                (match x.mf.ops.val[i.val - 1]? with
+                 | some q => decide (xptrB arch q = some p)
+                 | none => false)
+            | none => false) := by
+          cases oxe with
+          | none =>
+            simp only [Option.map_none] at hoxe'
+            rw [← hoxe']
+            exact (Result.ok_injective hxe).symm
+          | some base =>
+            simp only [Option.map_some] at hoxe'
+            rw [← hoxe']
+            simp only at hxe ⊢
+            split at hxe
+            · rename_i hgt
+              have hgt' : fr.val < i.val := (UScalar.lt_equiv _ _).mp hgt
+              obtain ⟨i11, hi11, hxe⟩ := (bind_eq_ok _ _ _).mp hxe
+              have hi11v := (usub_val hi11).2
+              obtain ⟨mq, hmq, hxe⟩ := (bind_eq_ok _ _ _).mp hxe
+              obtain ⟨hql, hmq'⟩ := vidx_ok _ _ _ hmq
+              obtain ⟨o1, ho1, hxe⟩ := (bind_eq_ok _ _ _).mp hxe
+              have ho1' := xptr_load_ok (x := x) ar ho1
+              have heq := opt_eq_u8 hxe
+              have e1 : (1#usize : Usize).val = 1 := rfl
+              rw [e1] at hi11v
+              have hq : x.mf.ops.val[i.val - 1]? = some mq := by
+                rw [← hi11v, List.getElem?_eq_getElem hql, ← hmq']
+              simp only [decide_eq_true_eq.mpr hgt', Bool.true_and, hq, heq]
+              rw [← ho1']
+              cases o1 <;> simp [UScalar.eq_equiv]
+            · rename_i hgt
+              have hgt' : ¬ fr.val < i.val := fun q => hgt ((UScalar.lt_equiv _ _).mpr q)
+              rw [← Result.ok_injective hxe]
+              simp [hgt']
         obtain ⟨bm, hbm, h⟩ := (bind_eq_ok _ _ _).mp h
         have hbm' : mach_verify.cert.Fx.move_ok x mo = ok bm := hbm
         have hm := move_ok_ok ar hbm'
         obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hok2' : ok2 = (ok1 && (bm || (xptrB arch mo).isSome || xe)) := by
+          split at hok2
+          · rename_i t
+            have e : ok2 = ok1 := by
+              first | exact (Result.ok_injective hok2).symm | exact hok2.symm | exact hok2
+            rw [e, t]; simp
+          · rename_i t
+            obtain ⟨o1, ho1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            have ho1' := xptr_load_ok (x := x) ar ho1
+            have tb : bm = false := by simpa using t
+            rw [tb, ← ho1']
+            cases o1 with
+            | some _ =>
+              have e : ok2 = ok1 := by
+                simp at hok2
+                first | exact (Result.ok_injective hok2).symm | exact hok2.symm | exact hok2
+              rw [e]; simp
+            | none =>
+              cases xe
+              · have e : ok2 = false := by
+                  simp [core.option.Option.is_some] at hok2
+                  first | exact (Result.ok_injective hok2).symm | exact hok2.symm | exact hok2
+                rw [e]; simp
+              · have e : ok2 = ok1 := by
+                  simp [core.option.Option.is_some] at hok2
+                  first | exact (Result.ok_injective hok2).symm | exact hok2.symm | exact hok2
+                rw [e]; simp
         obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
         have hi2v := add1_ok _ _ hi2
         have r' := ih i2 ok2 r (by omega) h
         rw [r', hi2v, hn, List.range_succ_eq_map, List.all_cons, List.all_map]
-        have head : moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + 0) = bm := by
-          simp only [moveAt, Nat.add_zero, List.getElem?_eq_getElem hil, ← hmo', hm]
-        rw [head, hok]
+        have head : moveAtB arch x.frame.val x.save.val x.mf.ops.val fr.val (i.val + 0) =
+            (bm || (xptrB arch mo).isSome || xe) := by
+          rw [hm, hxe']
+          simp only [moveAtB, Nat.add_zero, List.getElem?_eq_getElem hil, ← hmo']
+          rfl
+        rw [head, hok2']
         have tail : ((List.range n).all
-            ((fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + k)) ∘ Nat.succ)) =
+            ((fun k => moveAtB arch x.frame.val x.save.val x.mf.ops.val fr.val (i.val + k)) ∘ Nat.succ)) =
             (List.range (tt.val - (i.val + 1))).all
-              (fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + 1 + k)) := by
+              (fun k => moveAtB arch x.frame.val x.save.val x.mf.ops.val fr.val (i.val + 1 + k)) := by
           rw [show tt.val - (i.val + 1) = n by omega]
           congr 1
           funext k
           simp only [Function.comp, Nat.add_succ, Nat.succ_add]
         rw [tail]
-        split at hok2
-        · rename_i t
-          have e := (Result.ok_injective hok2).symm; rw [e, t]; simp [hok]
-        · rename_i t
-          have e := (Result.ok_injective hok2).symm; rw [e]
-          have : bm = false := by simpa using t
-          rw [this]; simp
+        cases ok1 <;> simp
       · rename_i hi
         have : ¬ i.val < tt.val := fun q => hi ((UScalar.lt_equiv _ _).mpr q)
         omega
@@ -1970,16 +2300,6 @@ theorem moves_ok_ok (ar : ArchRel x.a arch) {a b : Usize} {r : Bool}
   show _ = movesOkB arch x.frame.val x.save.val x.mf.ops.val a.val b.val
   unfold movesOkB
   congr 1
-
-theorem sext_bv {off : I32} {s : U64} (h : mach_verify.cert.sext off = .ok s) :
-    s.bv = off.bv.signExtend 64 := by
-  unfold mach_verify.cert.sext at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [lift_ok hi] at h
-  have e := (Result.ok_injective h).symm
-  subst e
-  show (off.bv.signExtend 64).signExtend 64 = _
-  rw [BitVec.signExtend_eq]
 
 theorem apart_ok {o o2 : U64} {b : Bool} (h : mach_verify.cert.apart o o2 = .ok b) :
     b = apart o.bv o2.bv := by
@@ -2048,6 +2368,7 @@ theorem back_ok {a : RArch} (ar : ArchRel a arch) {op : mach.MachOp} {l s : RSrc
     (h : mach_verify.cert.back a op l = .ok s) :
     srcAbs s = BeamcProofs.Sim.F0.back arch op (srcAbs l) := by
   have hsp := ar.sp
+  have hctx := ar.ctx
   cases op
   case MovRR d sr =>
     cases l <;> simp only [mach_verify.cert.back] at h
@@ -2090,10 +2411,20 @@ theorem back_ok {a : RArch} (ar : ArchRel a arch) {op : mach.MachOp} {l s : RSrc
           simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hiv]
         · rename_i eb
           have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
-          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have hiv := sext_bv hi
-          have e' := (Result.ok_injective h).symm; subst e'
-          simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hiv]
+          split at h
+          · rename_i ec
+            have hc : base.val = arch.ctxReg := by rw [← hctx]; exact u8_eq_iff.mp ec
+            have hcs : ¬ arch.ctxReg = arch.spReg := by rw [← hc]; exact hb
+            obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hiv := sext_bv hi
+            have e' := (Result.ok_injective h).symm; subst e'
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hc, hiv, hcs]
+          · rename_i ec
+            have hc : base.val ≠ arch.ctxReg := fun q => ec (u8_eq_iff.mpr (by rw [q, hctx]))
+            obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hiv := sext_bv hi
+            have e' := (Result.ok_injective h).symm; subst e'
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hc, hiv]
       · rename_i e
         have e' := (Result.ok_injective h).symm; subst e'
         have : d.val ≠ r.val := fun q => e (u8_eq_iff.mpr q)
@@ -2132,11 +2463,13 @@ theorem back_ok {a : RArch} (ar : ArchRel a arch) {op : mach.MachOp} {l s : RSrc
     case Ctxw o =>
       split at h
       · rename_i eb
-        have hb : base.val = arch.spReg := by rw [← hsp]; exact u8_eq_iff.mp eb
+        have hb : base.val ≠ arch.ctxReg := fun q =>
+          bne_iff_ne.mp eb (u8_eq_iff.mpr (by rw [q, hctx]))
         have e' := (Result.ok_injective h).symm; subst e'
         simp [srcAbs, BeamcProofs.Sim.F0.back, hb]
       · rename_i eb
-        have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
+        have hb : base.val = arch.ctxReg := by
+          rw [← hctx]; simpa [bne_iff_ne, u8_eq_iff] using eb
         obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
         have hiv := sext_bv hi
         split at h
@@ -2157,6 +2490,41 @@ theorem back_ok {a : RArch} (ar : ArchRel a arch) {op : mach.MachOp} {l s : RSrc
             have e' := (Result.ok_injective h).symm; subst e'
             have : ap = false := by simpa using t
             simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hne, ← hap', this]
+    case Xw o =>
+      split at h
+      · rename_i eb
+        have hb : base.val = arch.spReg := by rw [← hsp]; exact u8_eq_iff.mp eb
+        have e' := (Result.ok_injective h).symm; subst e'
+        simp [srcAbs, BeamcProofs.Sim.F0.back, hb]
+      · rename_i eb
+        have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
+        split at h
+        · rename_i ec
+          have hc : base.val = arch.ctxReg := by rw [← hctx]; exact u8_eq_iff.mp ec
+          have e' := (Result.ok_injective h).symm; subst e'
+          simp [srcAbs, BeamcProofs.Sim.F0.back, hc]
+        · rename_i ec
+          have hc : base.val ≠ arch.ctxReg := fun q => ec (u8_eq_iff.mpr (by rw [q, hctx]))
+          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hiv := sext_bv hi
+          split at h
+          · rename_i eo
+            have e' := (Result.ok_injective h).symm; subst e'
+            have : o.bv = off.bv.signExtend 64 := by rw [← hiv]; exact u64_eq_iff.mp eo
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hc, this]
+          · rename_i eo
+            have hne : o.bv ≠ off.bv.signExtend 64 := fun q => eo (u64_eq_iff.mpr (by rw [q, hiv]))
+            obtain ⟨ap, hap, h⟩ := (bind_eq_ok _ _ _).mp h
+            have hap' := apart_ok hap
+            rw [hiv] at hap'
+            split at h
+            · rename_i t
+              have e' := (Result.ok_injective h).symm; subst e'
+              simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hc, hne, ← hap', t]
+            · rename_i t
+              have e' := (Result.ok_injective h).symm; subst e'
+              have : ap = false := by simpa using t
+              simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hc, hne, ← hap', this]
     all_goals (have e' := (Result.ok_injective h).symm; subst e'; rfl)
   all_goals
     simp only [mach_verify.cert.back] at h
@@ -2206,6 +2574,125 @@ theorem moves_src_loop_ok {a : RArch} (ar : ArchRel a arch) {ops : Slice mach.Ma
     · rename_i hgt
       have : ¬ fr.val < i.val := fun q => hgt ((UScalar.lt_equiv _ _).mpr q)
       omega
+
+theorem u64_bv_ofNat (u : U64) : u.bv = BitVec.ofNat 64 u.val := by
+  apply BitVec.eq_of_toNat_eq
+  show u.bv.toNat = (BitVec.ofNat 64 u.bv.toNat).toNat
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt u.bv.isLt]
+
+theorem x_src_ok {j : Usize} {s : RSrc} (h : mach_verify.cert.x_src j = .ok s) :
+    srcAbs s = xSrcM j.val := by
+  unfold mach_verify.cert.x_src at h
+  unfold xSrcM
+  have e16 : (BeamcCore.MachVerify.abi.CTX_X_REG_COUNT).val = 16 := by
+    simp [BeamcCore.MachVerify.abi.CTX_X_REG_COUNT]
+  have e256 : (BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS).val = 256 := by
+    simp [BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS]
+  split at h
+  · rename_i hj
+    have hj' : j.val < 16 := by rw [← e16]; exact (UScalar.lt_equiv _ _).mp hj
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv : i.val = 104 := by
+      rw [lift_ok hi, IScalar.hcast_val_eq]
+      simp [BeamcCore.MachVerify.abi.CTX_OFF_X_REGS]
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi1v : i1.val = j.val := by
+      rw [lift_ok hi1, UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by scalar_tac)
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e8 : (8#u64 : U64).val = 8 := rfl
+    obtain ⟨z, hz, hzv⟩ := BeamcProofs.umul_ok (8#u64 : U64) i1
+      (by rw [e8, hi1v]; scalar_tac)
+    rw [hz] at hi2
+    have hzi := Result.ok_injective hi2
+    have hi2v : i2.val = 8 * j.val := by rw [← hzi, hzv, e8, hi1v]
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi3v := (uadd_val hi3).1
+    cases Result.ok_injective h
+    rw [if_pos hj']
+    simp only [srcAbs]
+    rw [u64_bv_ofNat]
+    congr 2
+    rw [hi3v, hiv, hi2v]
+  · rename_i hj
+    have hj' : ¬ j.val < 16 := fun q => hj ((UScalar.lt_equiv _ _).mpr (by rw [e16]; exact q))
+    rw [if_neg hj']
+    split at h
+    · rename_i hk
+      have hk' : j.val < 256 := by rw [← e256]; exact (UScalar.lt_equiv _ _).mp hk
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hiv := (usub_val hi).2
+      rw [e16] at hiv
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi1v : i1.val = i.val := by
+        rw [lift_ok hi1, UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by scalar_tac)
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e8 : (8#u64 : U64).val = 8 := rfl
+      obtain ⟨z, hz, hzv⟩ := BeamcProofs.umul_ok (8#u64 : U64) i1
+        (by rw [e8, hi1v, hiv]; scalar_tac)
+      rw [hz] at hi2
+      have hzi := Result.ok_injective hi2
+      have hi2v : i2.val = 8 * (j.val - 16) := by rw [← hzi, hzv, e8, hi1v, hiv]
+      cases Result.ok_injective h
+      rw [if_pos hk']
+      simp only [srcAbs]
+      rw [u64_bv_ofNat, hi2v]
+    · rename_i hk
+      have hk' : ¬ j.val < 256 := fun q => hk ((UScalar.lt_equiv _ _).mpr (by rw [e256]; exact q))
+      cases Result.ok_injective h
+      rw [if_neg hk']; rfl
+
+theorem arg_src_ok (ar : ArchRel x.a arch) {j : Usize} {s : RSrc}
+    (h : mach_verify.cert.arg_src x.a j = .ok s) : srcAbs s = argSrcM arch j.val := by
+  unfold mach_verify.cert.arg_src at h
+  unfold argSrcM
+  have hargs : arch.cArgs = x.a.c_args.val.map (·.val) := ar.cArgs.symm
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : j.val < x.a.c_args.val.length := by
+      have := (UScalar.lt_equiv _ _).mp hlt; simpa [alloc.vec.Vec.len] using this
+    obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hr'⟩ := vidx_ok _ _ _ hr
+    cases Result.ok_injective h
+    rw [hargs, List.getElem?_map, List.getElem?_eq_getElem hlt']
+    simp only [Option.map_some, srcAbs]
+    rw [hr']
+  · rename_i hge
+    have hge' : x.a.c_args.val.length ≤ j.val := by
+      have := hge; simp [alloc.vec.Vec.len, UScalar.lt_equiv] at this; omega
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv := (usub_val hi).2
+    rw [hargs, List.getElem?_map, List.getElem?_eq_none hge']
+    simp only [Option.map_none, List.length_map]
+    rw [x_src_ok h, hiv]
+    simp [alloc.vec.Vec.len]
+
+theorem srcAbs_inj {a b : RSrc} (h : srcAbs a = srcAbs b) : a = b := by
+  cases a <;> cases b <;> simp only [srcAbs, reduceCtorEq] at h
+  all_goals first
+    | rfl
+    | (congr 1; injection h with h; first
+        | exact UScalar.eq_of_val_eq h
+        | exact u64_eq_iff.mpr h)
+
+open Classical in
+theorem src_eq_gen_ok {a b : RSrc} {r : Bool}
+    (h : mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq a b = .ok r) : r = decide (a = b) := by
+  cases a <;> cases b <;>
+    simp_all [mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq,
+      mach_verify.cert.Src.read_discriminant, core.cmp.impls.PartialEqU8.eq,
+      core.cmp.impls.PartialEqU64.eq, lift]
+
+theorem src_ne_none_ok {p : RSrc} {b : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc p
+      mach_verify.cert.Src.None = .ok b) : b = decide (srcAbs p ≠ .none) := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases p <;>
+    simp_all [mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc,
+      mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq, mach_verify.cert.Src.read_discriminant,
+      srcAbs, lift]
+  all_goals first | (subst_vars; rfl) | (rw [← Result.ok_injective h]; simp_all) | skip
 
 theorem msrc_ok (ar : ArchRel x.a arch) {a b : Usize} {l s : RSrc}
     (h : mach_verify.cert.Fx.msrc x a b l = .ok s) :

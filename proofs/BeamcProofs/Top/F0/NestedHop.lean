@@ -175,7 +175,7 @@ theorem initG : Init Arch.x86 abiReal progR 1 sG := by
 
 theorem bootG : BeamcProofs.Sim.F0.BootOk iF0.arch iF0.abi iF0.prog sG fcR processMI [] where
   count := by rw [fcR_entry]; rfl
-  argsRepr _ _ _ _ _ _ hv := by simp at hv
+  argsRepr _ _ _ _ hv := by simp at hv
   typed id x h := by
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand, FullSsa.Operand.read, fcR_entry] at h
   world := rfl

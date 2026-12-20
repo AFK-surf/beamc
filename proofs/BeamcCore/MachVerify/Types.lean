@@ -84,6 +84,7 @@ inductive mach_verify.cert.Src where
 | Reg : Std.U8 → mach_verify.cert.Src
 | Slot : Std.U64 → mach_verify.cert.Src
 | Ctxw : Std.U64 → mach_verify.cert.Src
+| Xw : Std.U64 → mach_verify.cert.Src
 | Imm : Std.U64 → mach_verify.cert.Src
 | None : mach_verify.cert.Src
 
@@ -122,6 +123,7 @@ inductive mach_verify.linear.matcher.Av where
 | Val : Std.U32 → mach_verify.linear.matcher.Av
 | Imm : Std.U64 → mach_verify.linear.matcher.Av
 | Ctx : mach_verify.linear.matcher.Av
+| XPtr : mach_verify.linear.matcher.Av
 | Csr : Std.U8 → mach_verify.linear.matcher.Av
 | Res : mach_verify.linear.matcher.Av
 
@@ -142,6 +144,7 @@ structure mach_verify.linear.matcher.AState where
   regs : Array mach_verify.linear.matcher.Av 64#usize
   slots : alloc.vec.Vec mach_verify.linear.matcher.Av
   xregs : Array mach_verify.linear.matcher.Av 16#usize
+  xextra : alloc.vec.Vec mach_verify.linear.matcher.Av
   framed : Bool
   flags : mach_verify.linear.matcher.Flags
 

@@ -45,19 +45,27 @@ def AddrOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (b : Std.U8) (off :
   (b.val = arch.spReg ∧ SlotIn arch prog g (off.bv.signExtend 64)) ∨
   (b.val = arch.ctxReg ∧ XOff abi (off.bv.signExtend 64))
 
+/-- A byte offset of an `x_extra` word: 8-aligned and below `8 · xExtraCap`. -/
+def XeOff (abi : Abi) (o : BitVec 64) : Prop :=
+  o.toNat % 8 = 0 ∧ o.toNat + 8 ≤ 8 * xExtraCap abi
+
 /-- **The store at the state's op, if any, writes a frame slot or a `ctx` x register**
-(`AddrOk`), and the op is no `DivRem`: so it writes no return-address slot, given the frame
-link (`SP + frameSize` is the entry SP). -/
+(`AddrOk`), or an `x_extra` word through a base holding the buffer's address (which ends at
+`stackLo`, `XExtraSep`'s pin), and the op is no `DivRem`: so it writes no return-address slot,
+given the frame link (`SP + frameSize` is the entry SP). -/
 def StoreShapeAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
   (∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
-      AddrOk arch abi prog s.func b off ∧ (s.entered = true ∨ prog.frameSize s.func = 0)) ∧
+      (AddrOk arch abi prog s.func b off ∧ (s.entered = true ∨ prog.frameSize s.func = 0)) ∨
+      (b.val ≠ arch.spReg ∧ b.val ≠ arch.ctxReg ∧ s.m.regs b.val = ctxWord abi s .xExtra ∧
+        XeOff abi (off.bv.signExtend 64) ∧
+        (ctxWord abi s .xExtra).toNat + 8 * xExtraCap abi = s.stackLo.toNat)) ∧
     ∀ rem, prog.opAt s.func s.m.pc ≠ some (.DivRem rem)
 
 /-- **What the state's next edge writes may be written** when the state is separated
 (`StepWritesKeep`, MACHEV-OFF-IN-MEM's premise; `w` of `MachEv.reach_mem`). Carried by every
 in-flight state of a template (`Det`, `MFlight`). -/
 def WKAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
-  (CtxApart abi s → OffSeparated abi prog s → BinsSeparated abi s →
+  (CtxApart abi s → OffSeparated abi prog s → BinsSeparated abi s → XExtraSep abi prog s →
       StepWritesKeep arch abi prog s) ∧
     StoreShapeAt arch abi prog s
 
@@ -78,7 +86,7 @@ theorem wkAt_of_op' {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
     (q5 : ∀ fr, op = .FrameEnter fr → fr.val = 0)
     (nx : ∀ r, op = .TailJmpInd r → s.outcome = .running → prog.funcAt (s.m.regs r.val) = none) :
     WKAt arch abi prog s := by
-  refine ⟨fun _ _ _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  refine ⟨fun _ _ _ _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h; exact absurd rfl (q1 r b off)
   · rw [hop] at h; cases h; exact absurd rfl (q2 rem)

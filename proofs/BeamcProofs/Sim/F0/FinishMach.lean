@@ -599,7 +599,7 @@ theorem wkAt_of_callee (archOk : ArchOk arch) {s : MachEv.State W} {c : Callee}
     intro fr h; subst h; rcases hk with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
   have nti : ∀ r, op ≠ .TailJmpInd r := by
     intro r h; subst h; rcases hk with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
-  refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  refine ⟨fun hs os bs _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h; exact absurd rfl (nst r b off)
   · rw [hop] at h; cases h; exact absurd rfl (ndv rem)
@@ -628,7 +628,7 @@ theorem wkAt_enter {u : MachEv.State W} {fr : Std.U32}
     (hop : prog.opAt u.func u.m.pc = some (.FrameEnter fr))
     (room : u.stackLo.toNat + fr.val ≤ (u.m.regs arch.spReg).toNat)
     (top : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat) : WKAt arch abi prog u := by
-  refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  refine ⟨fun hs os bs _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h
   · rw [hop] at h; cases h

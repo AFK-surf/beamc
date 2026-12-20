@@ -102,6 +102,28 @@ theorem sep_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp 
   · show _ ≤ (m'.regs arch.heapReg).toNat
     rw [pinned' _ heapP]; exact s4
 
+/-- The `x_extra` placement survives moves that keep the untouched words: the pointer and
+`heap_limit` words are `ctx` words apart from what moves write. -/
+theorem xplace_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {lim : Nat}
+    (abiOk : AbiOk abi) (env : MoveEnv arch abi prog u lim) (xp : XExtraPlaced abi u)
+    {m' : MState}
+    (untouched' : ∀ a, Untouched arch abi prog u a → m'.mem.read64 a = u.m.mem.read64 a) :
+    XExtraPlaced abi { u with m := m' } := by
+  have hl : ctxWord abi { u with m := m' } .heapLimit = ctxWord abi u .heapLimit :=
+    untouched' _ (untouched_ctx abiOk env (fun _ h => by cases h))
+  have hx : ctxWord abi { u with m := m' } .xExtra = ctxWord abi u .xExtra :=
+    untouched' _ (untouched_ctx abiOk env (fun _ h => by cases h))
+  simp only [XExtraPlaced, hl, hx] at xp ⊢
+  exact xp
+
+/-- `xplace_kept` from `MachRel`. -/
+theorem xplace_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
+    {s : MachEv.State W} {t : FullMachine.State W} (abiOk : AbiOk abi)
+    (rel : MachRel arch abi prog cert bootSp s t) {m' : MState}
+    (untouched' : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
+    XExtraPlaced abi { s with m := m' } :=
+  xplace_kept abiOk (machRel_moveEnv rel) rel.xplace untouched'
+
 /-- Separation survives moves that keep the pinned registers and the untouched words (any start
 state with a move environment). -/
 theorem sep_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {lim : Nat}
@@ -231,6 +253,7 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
         · show _ ≤ (m'.regs arch.heapReg).toNat
           rw [pinned' _ heapP]; exact s4
+      xplace := xplace_after abiOk rel untouched'
       plain := by rw [handlers', caught']; exact rel.plain
       world := by rw [world']; exact rel.world
       mailbox := by rw [view', mailbox']; exact rel.mailbox
@@ -250,6 +273,7 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
     (limit' : ctxWord abi ({ s with m := m', proc := p' } : MachEv.State W) .stackLimit =
       ctxWord abi s .stackLimit)
     (sep' : Separated arch abi ({ s with m := m', proc := p' } : MachEv.State W))
+    (xplace' : XExtraPlaced abi ({ s with m := m', proc := p' } : MachEv.State W))
     (env' : m'.env = s.m.env)
     {t' : FullMachine.State W} (mod' : t'.frame.point.modAtom = t.frame.point.modAtom)
     (stack' : t'.stack = t.stack) (handlers' : t'.frame.handlers = t.frame.handlers)
@@ -293,6 +317,7 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
         rw [ctx', ctxAddr']; exact c1
       entered := rel.entered
       sep := sep'
+      xplace := xplace'
       plain := by rw [handlers', caught']; exact rel.plain
       world := world'
       mailbox := mailbox'

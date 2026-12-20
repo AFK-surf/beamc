@@ -138,7 +138,7 @@ structure JumpRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Func
     (params args : List ssa.ValId) (tpc : Nat) (empty : Bool) : Prop where
   ops : ∃ ops k moves kt, prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g moves) ∧
     EdgeOps ops (k + moves.length) kt ∧ fc.opAt tpc = some kt ∧
     (empty = true → moves = [] ∧ kt = k) ∧
     (empty = false → moves ≠ [] ∨ kt ≠ k + moves.length ∨ JmpEdge ops (k + moves.length) kt) ∧
@@ -200,7 +200,7 @@ theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
     (rel : MachRel arch abi prog cert bootSp s t) {ops moves : List mach.MachOp} {kt : Nat}
     (hops : prog.funcs[s.func]? = some ops)
     (laid : ∀ i (h : i < moves.length), ops[s.m.pc + i]? = some moves[i])
-    (movesOk : ∀ op ∈ moves, MoveOk arch abi prog s.func op)
+    (movesOk : MovesOk arch abi prog s.func moves)
     (edgeOps : EdgeOps ops (s.m.pc + moves.length) kt) {empty : Bool}
     (hE : empty = true → moves = [] ∧ kt = s.m.pc)
     (hN : empty = false → moves ≠ [] ∨ kt ≠ s.m.pc + moves.length ∨

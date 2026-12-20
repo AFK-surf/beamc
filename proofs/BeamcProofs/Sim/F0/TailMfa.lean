@@ -134,7 +134,7 @@ structure TailMfaRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
       (cm : List mach.MachOp) (kRet : Nat),
     prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g moves) ∧
     ops[k + moves.length]? = some (.CallFunc thunk sym) ∧
     tbl.thunkOf thunk.val = some .applyMfaPacked ∧
     ops[k + moves.length + 1]? = some (.CmpRI cret cmp) ∧ cmp.bv.signExtend 64 = 0 ∧
@@ -147,7 +147,7 @@ structure TailMfaRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
       ∃ l, fc.loc pc a = some l ∧
         movesSrc arch moves (.ctxw (BitVec.ofNat 64 (abi.ctxOff (.xReg i)))) = Src.ofVLoc l) ∧
     (∀ i (h : i < cm.length), ops[kCold + 1 + i]? = some cm[i]) ∧
-    (∀ op ∈ cm, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g cm) ∧
     movesSrc arch cm (.reg arch.retReg) = .imm theNonValue ∧
     ExitOps prog g ops (kCold + 1 + cm.length) kRet ∧ ops[kRet]? = some .Ret ∧
     CallCert arch prog tbl g (k + moves.length) (.thunk .applyMfaPacked)
@@ -350,6 +350,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have envS := machRel_moveEnv rel
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
     envS.with (keep1 _ spP) (keep1 _ ctxP) (keep1 _ heapP)
+      (untouched1 _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   have funcR : sr.func = s.func := cr.func
   have spR : sr.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact keep1 _ spP
   have ctxR : sr.m.regs arch.ctxReg = sr.proc.ctxAddr := by
@@ -463,6 +464,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       step_local' (s := { sr with m := m4.goto kCold }) pok cr.running (by rw [funcR]; exact hops) (.label hcold) (wkAt_ops (s := { sr with m := m4.goto kCold }) (by rw [funcR]; exact hops) hcold (by simp [Quiet]))
     -- The moves of `cold_propagate`.
     have sepR : Separated arch abi sr := cr.sep (sep_after abiOk rel keep1 untouched1)
+    have xpR : XExtraPlaced abi sr := cr.xplace (xplace_after abiOk rel untouched1)
     have regs5 : m5.regs = sr.m.regs := rfl
     have envR : MoveEnv arch abi prog { sr with m := m5 } (ctxWord abi sr .heapLimit).toNat := {
       ctx := by show m5.regs _ = _; rw [regs5]; exact ctxR,
@@ -476,11 +478,14 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       ctxw := sepR.2.2.1,
       ent := by
         show sr.entered = true ∨ prog.frameSize sr.func = 0
-        rw [cr.entered, funcR]; exact rel.entered }
+        rw [cr.entered, funcR]; exact rel.entered
+      xpin := xpR.1,
+      xctx := xpR.2.2,
+      xyoung := xpR.2.1 }
     have laidCm : ∀ i (h : i < cm.length), ops[m5.pc + i]? = some cm[i] := by
       intro i h; show ops[kCold + 1 + i]? = _; exact laidCold i h
     have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops
-    have cmOkR : ∀ op ∈ cm, MoveOk arch abi prog sr.func op := by rw [funcR]; exact cmOk
+    have cmOkR : MovesOk arch abi prog sr.func cm := by rw [funcR]; exact cmOk
     obtain ⟨m6, run6, pc6, -, keep6, view6, untouched6, words6⟩ :=
       moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm { sr with m := m5 }
         cr.running hopsR laidCm cmOkR envR
@@ -488,8 +493,10 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     rw [← pc6'] at exitCold
     have untR : ∀ a, Untouched arch abi prog s a →
         Untouched arch abi prog ({ sr with m := m5 } : MachEv.State W) a := by
-      intro a ⟨fits', frame, xs⟩
-      refine ⟨fits', ?_, ?_⟩
+      intro a ⟨fits', frame, xs, xb⟩
+      refine ⟨fits', ?_, ?_,
+        (show a.toNat + 8 + 8 * xExtraCap abi ≤ sr.stackLo.toNat ∨ sr.stackLo.toNat ≤ a.toNat
+          by rw [cr.stackLo]; exact xb)⟩
       · show _ ∨ (m5.regs arch.spReg).toNat + (prog.frameSize sr.func - _) ≤ _
         rw [regs5, spR, funcR]; exact frame
       · intro i hi; simp only [ctxA, cr.ctxAddr]; exact xs i hi
