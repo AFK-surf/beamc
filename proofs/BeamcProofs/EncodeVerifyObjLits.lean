@@ -258,8 +258,41 @@ theorem snapshot_places {img : encode.CompiledProgram} {snap : encode.verify.obj
   | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hs
   | Ok places =>
   simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hs
+  obtain ⟨refs, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
   cases Result.ok_injective hs
   exact h2
+
+/-- The snapshot's `refs` are `image_refs` of the image. -/
+theorem snapshot_refs {img : encode.CompiledProgram} {snap : encode.verify.objlits.LitSnapshot}
+    (hs : encode.verify.objlits.snapshot img = ok (.Ok snap)) :
+    encode.verify.objlits.image_refs img = ok snap.refs := by
+  unfold encode.verify.objlits.snapshot at hs
+  obtain ⟨r0, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+  cases r0 with
+  | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hs
+  | Ok _ =>
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hs
+  obtain ⟨r1, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+  cases r1 with
+  | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hs
+  | Ok di =>
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hs
+  obtain ⟨b, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+  cases b with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hs
+    obtain ⟨ce, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+    cases Result.ok_injective hs
+  | true =>
+  simp only [↓reduceIte] at hs
+  obtain ⟨r2, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+  cases r2 with
+  | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hs
+  | Ok places =>
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hs
+  obtain ⟨refs, hrefs, hs⟩ := (bind_eq_ok _ _ _).mp hs
+  cases Result.ok_injective hs
+  exact hrefs
 
 
 /-! ## `object_places`: each view literal symbol is checked against its recorded place -/
@@ -734,7 +767,9 @@ theorem check_object_places {snap : encode.verify.objlits.LitSnapshot} {view : e
     (hc : encode.verify.objlits.check snap view outside = ok (.Ok ())) :
     ∃ seen, encode.verify.objlits.object_places view (alloc.vec.Vec.deref snap.places) =
       ok (.Ok seen) ∧
-      encode.verify.objlits.references view outside (alloc.vec.Vec.deref seen) = ok (.Ok ()) := by
+      encode.verify.objlits.references view outside (alloc.vec.Vec.deref seen) = ok (.Ok ()) ∧
+      encode.verify.objlits.refs_defined view (alloc.vec.Vec.deref snap.refs)
+        (alloc.vec.Vec.len snap.places) = ok (.Ok ()) := by
   unfold encode.verify.objlits.check at hc
   obtain ⟨q0, -, hc⟩ := (bind_eq_ok _ _ _).mp hc
   cases q0 with
@@ -767,7 +802,13 @@ theorem check_object_places {snap : encode.verify.objlits.LitSnapshot} {view : e
   | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hc
   | Ok seen =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hc
-    exact ⟨seen, hr2, hc⟩
+    obtain ⟨r3, hr3, hc⟩ := (bind_eq_ok _ _ _).mp hc
+    cases r3 with
+    | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hc
+    | Ok u =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hc
+      cases u
+      exact ⟨seen, hr2, hr3, hc⟩
 
 
 theorem image_places_pure {img : encode.CompiledProgram}
@@ -804,7 +845,7 @@ theorem objlits_references {snap : encode.verify.objlits.LitSnapshot} {view : en
     OutsideClean outside outside.val.length ∧
     ∀ r ∈ view.relocs.val ++ view.relro_relocs.val, ∀ n, nameLit r.symbol = ok (some n) →
       LitAmong view view.symbols.val.length n.val := by
-  obtain ⟨seen, hseen, href⟩ := check_object_places hc
+  obtain ⟨seen, hseen, href, -⟩ := check_object_places hc
   obtain ⟨pv, hpv⟩ := object_places_pure hseen
   obtain ⟨-, -, hS⟩ := object_places_spec hseen hpv
   obtain ⟨hout, R1, R2⟩ := references_spec href
@@ -852,6 +893,7 @@ theorem objlits_areas {img view : encode.CompiledProgram}
   | Err e => simp [core.result.Result.Insts.CoreOpsTry.branch, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hs
   | Ok places =>
   simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hs
+  obtain ⟨refs, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
   cases Result.ok_injective hs
   -- the check on the view
   unfold encode.verify.objlits.check at hc
@@ -912,7 +954,7 @@ theorem objlits_places {img view : encode.CompiledProgram}
       ∃ t a, t ∈ img.symbols.val ∧ litIndexOf t = ok (some n) ∧
         encode.verify.objlits.place_of t pi = ok (some a) ∧
         encode.verify.objlits.place_of s pv = ok (some a) := by
-  obtain ⟨seen, hseen, -⟩ := check_object_places hc
+  obtain ⟨seen, hseen, -, -⟩ := check_object_places hc
   obtain ⟨pv, hpv⟩ := object_places_pure hseen
   obtain ⟨pi, hpi⟩ := image_places_pure (snapshot_places hs)
   refine ⟨pi, pv, hpi, hpv, ?_⟩
@@ -930,5 +972,188 @@ theorem objlits_places {img view : encode.CompiledProgram}
   have hi : i < view.symbols.val.length := (List.getElem?_eq_some_iff.mp hsym).1
   have hj : j < view.symbols.val.length := (List.getElem?_eq_some_iff.mp hs').1
   exact (uniq i j s s' n' hi hj hsym hs' hn hn2).symm
+
+/-! ## `refs`: every literal name core's code relocations carry is defined in the object -/
+
+theorem image_refs_spec {img : encode.CompiledProgram} {refs : alloc.vec.Vec String}
+    (h : encode.verify.objlits.image_refs img = ok refs) :
+    ∀ r ∈ img.relocs.val, ∀ n, nameLit r.symbol = ok (some n) → r.symbol ∈ refs.val := by
+  unfold encode.verify.objlits.image_refs encode.verify.objlits.image_refs_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : alloc.vec.Vec String × Std.Usize => ∀ j < x.2.val, ∀ r,
+      img.relocs.val[j]? = some r → ∀ n, nameLit r.symbol = ok (some n) → r.symbol ∈ x.1.val)
+    (Q := fun y : alloc.vec.Vec String => ∀ r ∈ img.relocs.val, ∀ n,
+      nameLit r.symbol = ok (some n) → r.symbol ∈ y.val)
+    _ ?_ ?_ (alloc.vec.Vec.new String, 0#usize) refs (fun j hj => by simp at hj) h
+  · rintro ⟨rs, k⟩ ⟨rs2, k2⟩ hI hb
+    try dsimp only at *
+    unfold encode.verify.objlits.image_refs_loop.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt
+    obtain ⟨r, hr, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨s1, hs1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨o, ho, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨rs1, hrs1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨k1, hk1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    have e := Result.ok_injective hb
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    obtain ⟨e1, e2⟩ := e
+    subst e1 e2
+    have grow : ∀ x ∈ rs.val, x ∈ rs1.val := by
+      intro x hx
+      split at hrs1
+      · obtain ⟨c, -, hp⟩ := (bind_eq_ok _ _ _).mp hrs1
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hp]; exact List.mem_append_left _ hx
+      · cases Result.ok_injective hrs1; exact hx
+    intro j hj r' hr' n hn
+    rw [BeamcProofs.Ssa.add1_ok _ _ hk1] at hj
+    by_cases e : j = k.val
+    · subst e
+      rw [vidx hr] at hr'; cases hr'
+      have hn' := hn
+      unfold nameLit at hn'
+      rw [hs1, bind_ok, ho] at hn'
+      cases Result.ok_injective hn'
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at hrs1
+      obtain ⟨c, hc, hp⟩ := (bind_eq_ok _ _ _).mp hrs1
+      have hc' : c = r.symbol := (Result.ok_injective hc).symm
+      subst hc'
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hp]; simp
+    · exact grow _ (hI j (by omega) r' hr' n hn)
+  · rintro ⟨rs, k⟩ y hI hb
+    try dsimp only at *
+    unfold encode.verify.objlits.image_refs_loop.body at hb
+    try simp only [] at hb
+    split at hb
+    · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      cases Result.ok_injective hb
+    · rename_i hlt
+      cases Result.ok_injective hb
+      intro r hr n hn
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hr
+      have := (List.getElem?_eq_some_iff.mp hj).1
+      have : img.relocs.val.length ≤ k.val := by simpa [alloc.vec.Vec.len] using hlt
+      exact hI j (by omega) r hj n hn
+
+theorem ref_defined_true {view : encode.CompiledProgram} {ats : Slice Std.Usize} {nm : String}
+    (h : encode.verify.objlits.ref_defined view ats nm = ok true) :
+    ∃ s ∈ view.symbols.val, s.name = nm := by
+  unfold encode.verify.objlits.ref_defined at h
+  obtain ⟨s1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some n =>
+  simp only at h
+  obtain ⟨li, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h; swap; · cases Result.ok_injective h
+  obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h; swap; · cases Result.ok_injective h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ds, hds, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine ⟨ds, List.mem_of_getElem? (vidx hds), ?_⟩
+  simpa [alloc.string.String.Insts.CoreCmpPartialEqString.eq] using h
+
+private theorem refs_loop0_syms {view : encode.CompiledProgram} {bound : Std.Usize}
+    {ats : alloc.vec.Vec Std.Usize} {y : _}
+    (h : encode.verify.objlits.refs_defined_loop0 view bound ats 0#usize = ok y) :
+    y.2.2.2.2.2.2.2.2.2.1 = view.symbols := by
+  unfold encode.verify.objlits.refs_defined_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success (I := fun _ => True)
+    (Q := fun y => y.2.2.2.2.2.2.2.2.2.1 = view.symbols)
+    _ (fun _ _ _ _ => trivial) ?_ (ats, 0#usize) y trivial h
+  rintro ⟨a, k⟩ y' - hb
+  try dsimp only at *
+  unfold encode.verify.objlits.refs_defined_loop0.body at hb
+  try simp only [] at hb
+  split at hb
+  · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    cases Result.ok_injective hb
+  · cases Result.ok_injective hb; rfl
+
+theorem refs_defined_spec {view : encode.CompiledProgram} {refs : Slice String} {bound : Std.Usize}
+    (h : encode.verify.objlits.refs_defined view refs bound = ok (.Ok ())) :
+    ∀ nm ∈ refs.val, ∃ s ∈ view.symbols.val, s.name = nm := by
+  unfold encode.verify.objlits.refs_defined at h
+  obtain ⟨ats, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨t, v, v1, v2, v3, v4, v5, i, v6, v7, v8, v9, v10, v11, v12, v13, at1⟩, h0, h⟩ :=
+    (bind_eq_ok _ _ _).mp h
+  have e7 : v7 = view.symbols := refs_loop0_syms h0
+  subst e7
+  try dsimp only at h
+  obtain ⟨ok1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1 with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨ce, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  | true =>
+  unfold encode.verify.objlits.refs_defined_loop1 at h1
+  have L := BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : Bool × Std.Usize => x.1 = true → ∀ j < x.2.val, ∀ nm, refs.val[j]? = some nm →
+      ∃ s ∈ view.symbols.val, s.name = nm)
+    (Q := fun y : Bool => y = true → ∀ nm ∈ refs.val, ∃ s ∈ view.symbols.val, s.name = nm)
+    _ ?_ ?_ (true, 0#usize) true (fun _ j hj => by simp at hj) h1
+  · exact L rfl
+  · rintro ⟨o, k⟩ ⟨o2, k2⟩ hI hb
+    try dsimp only at *
+    unfold encode.verify.objlits.refs_defined_loop1.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt ho
+    obtain ⟨s1, hs1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨ok2, hok2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨k1, hk1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    cases Result.ok_injective hb
+    intro h2 j hj nm hnm
+    rw [BeamcProofs.Ssa.add1_ok _ _ hk1] at hj
+    by_cases e : j = k.val
+    · subst e
+      rw [sidx hs1] at hnm; cases hnm
+      subst h2
+      exact ref_defined_true hok2
+    · exact hI ho j (by omega) nm hnm
+  · rintro ⟨o, k⟩ y hI hb
+    try dsimp only at *
+    unfold encode.verify.objlits.refs_defined_loop1.body at hb
+    try simp only [] at hb
+    split at hb
+    · split at hb
+      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · cases Result.ok_injective hb; intro h; simp_all
+    · rename_i hlt
+      cases Result.ok_injective hb
+      intro ht nm hnm
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hnm
+      have := (List.getElem?_eq_some_iff.mp hj).1
+      have : refs.val.length ≤ k.val := by simpa using hlt
+      exact hI ht j (by omega) nm hj
+
+/-- **Referenced literal symbols are defined** (LIT-VALUE-FROM-VERIFY's `defined`): every literal
+name a relocation of core's code carries is the name of a symbol the written object defines. The
+driver prunes only literal symbols no relocation names, so the check refuses no real object. -/
+theorem objlits_refs_defined {img view : encode.CompiledProgram}
+    {snap : encode.verify.objlits.LitSnapshot} {outside : Slice String}
+    (hs : encode.verify.objlits.snapshot img = ok (.Ok snap))
+    (hc : encode.verify.objlits.check snap view outside = ok (.Ok ())) :
+    ∀ r ∈ img.relocs.val, ∀ n, nameLit r.symbol = ok (some n) →
+      ∃ s ∈ view.symbols.val, s.name = r.symbol := by
+  intro r hr n hn
+  obtain ⟨-, -, -, hd⟩ := check_object_places hc
+  exact refs_defined_spec hd r.symbol
+    (by simpa [alloc.vec.Vec.deref] using image_refs_spec (snapshot_refs hs) r hr n hn)
 
 end BeamcProofs.EncodeVerify.ObjLits

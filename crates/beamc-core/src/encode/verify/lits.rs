@@ -455,6 +455,16 @@ fn has_prefix(b: &[u8]) -> bool {
     ok
 }
 
+/// The name the encoder gives literal `l` (`sym_ref_name`, the name its relocations carry) is a
+/// literal symbol name that `literal_index` reads back as `l`.
+fn names_literal(prog: &PhysMachProgram, l: u32) -> bool {
+    let name = super::super::sym_ref_name(prog, SymRef::Literal(l));
+    match literal_index(&name) {
+        Some(m) => m == l,
+        None => false,
+    }
+}
+
 /// Parse `beamc_lit_<n>`.
 pub(super) fn literal_index(name: &str) -> Option<u32> {
     let b = name.as_bytes();
@@ -512,6 +522,12 @@ pub(super) fn check(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(),
             k += 1;
         }
         fi += 1;
+    }
+    // The name the encoder gives each literal reads back as that literal (`sym_ref_name`).
+    let mut li = 0;
+    while li < n && ok {
+        ok = names_literal(prog, li as u32);
+        li += 1;
     }
     if ok {
         ok = records(lits, prog, out, &mut c);

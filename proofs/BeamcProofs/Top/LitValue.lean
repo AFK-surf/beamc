@@ -147,11 +147,13 @@ areas loaded that address represents its value.
   object's (`v`'s); `linked` is `NativeModel.LinkData obj` (`Top/General.lean`) for `link`.
 * `loaded` is the trusted clause on the constant area `area`, of the written object `v.data`
   (on the headline `prog.literals`). `sees` is OPEN `LIT-AREA-VISIBLE`.
-* `named` and `defined` are the two composition facts LIT-VALUE-FROM-VERIFY lists (not counted
-  OPEN rows, lead 12-19 21:53): the name the encoder gives literal `n` (`encode.sym_ref_name`,
-  opaque in the verify slice; Rust `literal_symbol`: `beamc_lit_<n>`) is a literal symbol name that
-  `literal_index` reads back as `n`; and the written object defines a symbol of that name (the
-  object writer keeps every literal symbol a relocation names, `obj_lits`/`obj_elf`). -/
+* `used` and `referenced` are what the ConstLiteral row materialising `n` has at its `LeaSym`: some
+  function's op is `LeaSym _ (Literal n)`, and core's output carries a relocation to the name the
+  encoder gives `n` (`symRefName`; `VerifyLocalEnvX86` gives it from `verify_encoded`). From them the
+  checks give what were the composition facts `named` / `defined` (closed 12-20): `check`'s names
+  loop makes that name read back as `n` (`literal_index`, so a `beamc_lit_` name,
+  `literal_index_prefix`), and `objlits`' `refs` makes the written object define a symbol of that
+  exact name (`objlits_refs_defined`). -/
 theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     {out : encode.CompiledProgram} {p : BeamcCore.Opt.ssa.SsaProgram} {obj : Image}
     {link : Frontend.Linkage} {h : HeapView} {n : Std.U32}
@@ -168,13 +170,28 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     {area : Mem} (loaded : LitAreaLoaded link v.data area)
     (sees : ∀ a x, area a = some x → h.stable a = some x)
     (kinds : LitKindsCovered p n.val)
-    (named : EncodeVerify.ObjLits.nameLit (symRefName prog (.Literal n)) = .ok (some n) ∧
-      "beamc_lit_".isPrefixOf (symRefName prog (.Literal n)) = true)
-    (defined : ∃ s ∈ v.data.symbols.val, s.name = symRefName prog (.Literal n)) :
+    (used : ∃ f ∈ prog.functions.val, ∃ op ∈ f.ops.val, ∃ r, op = .LeaSym r (.Literal n))
+    (referenced : ∃ r ∈ out.relocs.val, r.symbol = symRefName prog (.Literal n)) :
     ∃ a, link.dataAddr (symRefName prog (.Literal n)) = some a ∧ LitWordRepr h p n.val a := by
+  -- the name the encoder gives `n` reads back as `n` (`check`'s names loop) and is defined in the
+  -- written object (`objlits`' `refs`)
+  obtain ⟨-, -, -, -, -, -, -, names, leas⟩ := EncodeVerify.Lits.check_spec checked
+  have hlt : n.val < prog.literals.val.length := by
+    obtain ⟨f, hf, op, hop, r, hr⟩ := used; exact leas f hf op hop r n hr
+  obtain ⟨nm0, hnm0, hidx⟩ := names n hlt
+  have hsym : symRefName prog (.Literal n) = nm0 := BeamcProofs.Sim.symRefName_eq hnm0
+  have named : EncodeVerify.ObjLits.nameLit (symRefName prog (.Literal n)) = .ok (some n) ∧
+      "beamc_lit_".isPrefixOf (symRefName prog (.Literal n)) = true := by
+    rw [hsym]; exact ⟨hidx, EncodeVerify.Lits.literal_index_prefix hidx⟩
+  have defined : ∃ s ∈ v.data.symbols.val, s.name = symRefName prog (.Literal n) := by
+    obtain ⟨r, hr, hrs⟩ := referenced
+    obtain ⟨s, hs, e⟩ := EncodeVerify.ObjLits.objlits_refs_defined snapd objChecked r hr n
+      (by rw [hrs]; exact named.1)
+    exact ⟨s, hs, e.trans hrs⟩
+  clear used referenced
   generalize symRefName prog (.Literal n) = nm at named defined ⊢
   -- the checker on the image
-  obtain ⟨areas, hdec, pl, pure, hpure, objs, allb⟩ := EncodeVerify.Lits.check_spec checked
+  obtain ⟨areas, hdec, pl, pure, hpure, objs, allb, -, -⟩ := EncodeVerify.Lits.check_spec checked
   obtain ⟨di, hdi, hdia⟩ := EncodeVerify.LitAreas.decode_areas_of_decode hdec
   obtain ⟨di', dv, hdi', hdv, hsame, -, -⟩ := EncodeVerify.ObjLits.objlits_areas snapd objChecked
   have edi : di' = di := by

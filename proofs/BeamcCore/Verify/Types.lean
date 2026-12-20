@@ -453,6 +453,7 @@ structure encode.verify.objlits.LitSnapshot where
   header_size : Std.Usize
   literal_bss_size : Std.U32
   places : alloc.vec.Vec (Option encode.verify.objlits.LitAt)
+  refs : alloc.vec.Vec String
 
 /-- [beamc_core::encode::verify::objtab::Row]
     Source: 'crates/beamc-core/src/encode/verify/objtab.rs'

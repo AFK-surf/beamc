@@ -1365,9 +1365,9 @@ theorem Checked.step {lits : List ssa.LitNode} {c c3 : LCheck} {hd : Nat} (g : G
 /-- The work loop: when it accepts, a final state extends the start, every bound literal is
 queued, and every queued literal's object is checked. -/
 theorem work_loop_spec {lits : alloc.vec.Vec ssa.LitNode} {c : LCheck} {ok0 : Bool} {r : Bool}
-    (h : encode.verify.lits.check_loop2 lits c ok0 0#usize = ok r) (g : Good c) :
+    (h : encode.verify.lits.check_loop3 lits c ok0 0#usize = ok r) (g : Good c) :
     r = true → ok0 = true ∧ ∃ cF, Mono c cF ∧ Good cF ∧ Checked lits.val cF cF.work.val.length := by
-  unfold encode.verify.lits.check_loop2 at h
+  unfold encode.verify.lits.check_loop3 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (I := fun x : LCheck × Bool × Std.Usize => Mono c x.1 ∧ Good x.1 ∧
       (x.2.1 = true → ok0 = true ∧ Checked lits.val x.1 x.2.2.val))
@@ -1376,7 +1376,7 @@ theorem work_loop_spec {lits : alloc.vec.Vec ssa.LitNode} {c : LCheck} {ok0 : Bo
     _ ?_ ?_ (c, ok0, 0#usize) r ⟨Mono.refl c, g, fun h0 => ⟨h0, fun k hk => by simp at hk⟩⟩ h
   · rintro ⟨c1, o1, hd⟩ ⟨c2, o2, hd2⟩ ⟨m, g1, hI⟩ hb
     try dsimp only at *
-    unfold encode.verify.lits.check_loop2.body at hb
+    unfold encode.verify.lits.check_loop3.body at hb
     try simp only [] at hb
     split at hb; swap; · cases Result.ok_injective hb
     split at hb; swap; · cases Result.ok_injective hb
@@ -1392,7 +1392,7 @@ theorem work_loop_spec {lits : alloc.vec.Vec ssa.LitNode} {c : LCheck} {ok0 : Bo
     exact Checked.step g1 m3 (hI ho1).2 (List.getElem?_eq_getElem hk) (by simpa using hobj h2)
   · rintro ⟨c1, o1, hd⟩ y ⟨m, g1, hI⟩ hb
     try dsimp only at *
-    unfold encode.verify.lits.check_loop2.body at hb
+    unfold encode.verify.lits.check_loop3.body at hb
     try simp only [] at hb
     split at hb
     · split at hb
@@ -1721,6 +1721,349 @@ theorem lea_spec {fs : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction} {lits
       exact (hI ht).2 k' (by omega) f hk'
 
 
+/-! ## Literal names are `beamc_lit_` names (bytes to characters) -/
+
+private theorem bytes_toList_loop_eq (bs : ByteArray) : ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
+    ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+  have e : bs.size = bs.data.toList.length := by rw [Array.length_toList]; rfl
+  intro k
+  induction k with
+  | zero =>
+    intro i r hk
+    rw [ByteArray.toList.loop.eq_def, ite_cond_eq_false _ _ (by simp only [eq_iff_iff, iff_false]; omega)]
+    rw [List.drop_eq_nil_of_le (by omega), List.append_nil]
+  | succ k ih =>
+    intro i r hk
+    rw [ByteArray.toList.loop.eq_def, ite_cond_eq_true _ _ (by simp only [eq_iff_iff, iff_true]; omega),
+      ih (i + 1) _ (by omega)]
+    have hi : i < bs.data.toList.length := by omega
+    rw [List.drop_eq_getElem_cons hi, List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 2
+    have hi' : i < bs.data.size := by simpa using hi
+    simp only [ByteArray.get!]
+    first | exact getElem!_pos bs.data i hi' | simp [getElem!_def, hi'] | simp [Array.getElem!_eq_getD, Array.getD, hi'] | grind
+
+private theorem bytes_toList_eq_data (bs : ByteArray) : bs.toList = bs.data.toList := by
+  rw [ByteArray.toList.eq_1, bytes_toList_loop_eq bs _ 0 [] rfl]; simp
+
+/-- A list of chars whose UTF-8 encoding starts with the bytes of ASCII chars `p` starts with `p`. -/
+private theorem first_byte_ge (c : Char) (h : ¬ c.toNat ≤ 127) :
+    ∃ b rest, String.utf8EncodeChar c = b :: rest ∧ 128 ≤ b.toNat := by
+  rw [String.utf8EncodeChar.eq_1]
+  have h' : ¬ c.val.toNat ≤ 127 := by simpa using h
+  rw [if_neg h']
+  split
+  · exact ⟨_, _, rfl, by simp [UInt8.toNat_ofNat]; omega⟩
+  · split
+    · exact ⟨_, _, rfl, by simp [UInt8.toNat_ofNat]; omega⟩
+    · exact ⟨_, _, rfl, by simp [UInt8.toNat_ofNat]; omega⟩
+
+private theorem ascii_char (c : Char) (h : c.toNat ≤ 127) :
+    String.utf8EncodeChar c = [UInt8.ofNat c.toNat] := by
+  rw [String.utf8EncodeChar.eq_1, if_pos (by simpa using h)]; simp
+
+private theorem enc_cons (c : Char) (l : List Char) :
+    (c :: l).utf8Encode.data.toList = String.utf8EncodeChar c ++ l.utf8Encode.data.toList := by
+  rw [List.utf8Encode_cons, List.utf8Encode_singleton, ByteArray.toList_data_append,
+    List.toList_data_toByteArray]
+
+private theorem enc_nil : ([] : List Char).utf8Encode.data.toList = [] := by
+  rw [List.utf8Encode_nil]; rfl
+
+/-- If the UTF-8 encoding of `l` starts with that of `p`, all of whose bytes are ASCII, `p` is a
+prefix of `l`. -/
+private theorem ascii_prefix_chars : ∀ (p l : List Char) (rest : List UInt8),
+    (∀ b ∈ p.utf8Encode.data.toList, b.toNat < 128) →
+    l.utf8Encode.data.toList = p.utf8Encode.data.toList ++ rest → p <+: l
+  | [], _, _, _, _ => List.nil_prefix
+  | c :: p, l, rest, hp, h => by
+    rw [enc_cons] at hp h
+    by_cases hc : c.toNat ≤ 127
+    swap
+    · exfalso
+      obtain ⟨b, r, e, hb⟩ := first_byte_ge c hc
+      rw [e] at hp; have := hp b (by simp); omega
+    rw [ascii_char c hc] at hp h
+    cases l with
+    | nil => rw [enc_nil] at h; simp at h
+    | cons d l =>
+      rw [enc_cons] at h
+      by_cases hd : d.toNat ≤ 127
+      swap
+      · exfalso
+        obtain ⟨b, r, e, hb⟩ := first_byte_ge d hd
+        rw [e] at h
+        simp only [List.cons_append, List.singleton_append, List.cons.injEq] at h
+        have := congrArg UInt8.toNat h.1
+        simp [UInt8.toNat_ofNat] at this; omega
+      rw [ascii_char d hd] at h
+      simp only [List.cons_append, List.singleton_append, List.cons.injEq] at h
+      obtain ⟨h1, h2⟩ := h
+      have : d = c := by
+        have := congrArg UInt8.toNat h1
+        simp [UInt8.toNat_ofNat] at this
+        apply Char.ext; apply UInt32.toNat_inj.mp; simp only [Char.toNat_val]; omega
+      subst this
+      exact List.cons_prefix_cons.mpr ⟨rfl, ascii_prefix_chars p l rest
+        (fun b hb => hp b (by simp [hb])) h2⟩
+
+private theorem ascii_prefix (s p : String) (rest : List UInt8)
+    (hp : ∀ b ∈ p.toUTF8.toList, b.toNat < 128)
+    (h : s.toUTF8.toList = p.toUTF8.toList ++ rest) : p.isPrefixOf s = true := by
+  rw [String.isPrefixOf, String.startsWith_string_iff]
+  have e : ∀ t : String, t.toUTF8.toList = t.toList.utf8Encode.data.toList := by
+    intro t
+    rw [bytes_toList_eq_data, String.toUTF8_eq_toByteArray, ← String.toByteArray_ofList,
+      String.ofList_toList]
+  rw [e, e] at h; rw [e] at hp
+  exact ascii_prefix_chars p.toList s.toList rest hp h
+
+/-- The ten bytes `has_prefix` compares with. -/
+def litPrefix : List Std.U8 := [98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 95#u8, 108#u8, 105#u8, 116#u8, 95#u8]
+
+private theorem sidx_ok' {α} {v : Slice α} {i : Std.Usize} {x : α}
+    (h : Slice.index_usize v i = ok x) : v.val[i.val]? = some x := by
+  obtain ⟨hi, e⟩ := sidx_ok v i x h; rw [e]; exact List.getElem?_eq_getElem hi
+
+private theorem has_prefix_spec {b : Slice Std.U8} (h : encode.verify.lits.has_prefix b = ok true) :
+    ∀ j < 10, b.val[j]? = litPrefix[j]? := by
+  unfold encode.verify.lits.has_prefix at h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨pp, hp, h⟩ := h
+  have hpv : pp.val = litPrefix := by
+    have := Result.ok_injective (by simpa [lift] using hp); rw [← this]; rfl
+  unfold encode.verify.lits.has_prefix_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : Bool × Std.Usize => x.1 = true → ∀ j < x.2.val, b.val[j]? = litPrefix[j]?)
+    (Q := fun y : Bool => y = true → ∀ j < 10, b.val[j]? = litPrefix[j]?)
+    _ ?_ ?_ _ true (fun _ j hj => by simp at hj) h rfl
+  · rintro ⟨o, k⟩ ⟨o2, k2⟩ hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.has_prefix_loop.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt ho
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i1, hi1, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i2, hi2, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨k1, hk1, hb⟩ := hb
+    cases Result.ok_injective hb
+    intro h2 j hj
+    rw [add1_ok _ _ hk1] at hj
+    by_cases e : j = k.val
+    · subst e
+      have e1 := sidx_ok' hi1; have e2 := sidx_ok' hi2
+      rw [hpv] at e2
+      have : i1 = i2 := by simpa using h2
+      rw [e1, e2, this]
+    · exact hI ho j (by omega)
+  · rintro ⟨o, k⟩ y hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.has_prefix_loop.body at hb
+    try simp only [] at hb
+    split at hb
+    · split at hb
+      · replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        cases Result.ok_injective hb
+      · cases Result.ok_injective hb; intro h; simp_all
+    · rename_i hlt
+      cases Result.ok_injective hb
+      intro ht j hj
+      have : pp.val.length ≤ k.val := by simpa using hlt
+      rw [hpv] at this
+      exact hI ht j (by simp [litPrefix] at this; omega)
+
+private theorem index_loop_false {b : Slice Std.U8} {k : Std.Usize} {v : Std.U64} {r : Bool × Std.U64}
+    (h : encode.verify.lits.literal_index_loop b false k v = ok r) : r.1 = false := by
+  unfold encode.verify.lits.literal_index_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success (I := fun x : Bool × Std.Usize × Std.U64 => x.1 = false)
+    (Q := fun y : Bool × Std.U64 => y.1 = false) _ ?_ ?_ (false, k, v) r rfl h
+  · rintro ⟨o, k0, v0⟩ x' hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.literal_index_loop.body at hb
+    try simp only [] at hb
+    subst hI
+    split at hb <;> cases Result.ok_injective hb
+  · rintro ⟨o, k0, v0⟩ y hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.literal_index_loop.body at hb
+    try simp only [] at hb
+    subst hI
+    split at hb <;> cases Result.ok_injective hb <;> rfl
+
+private theorem u8_of_inj {a b : UInt8}
+    (h : (⟨BitVec.ofNat 8 a.toNat⟩ : Std.U8) = ⟨BitVec.ofNat 8 b.toNat⟩) : a = b := by
+  have := congrArg (fun x : Std.U8 => x.bv.toNat) h
+  try dsimp only at this
+  rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at this
+  have ha := a.toNat_lt; have hb := b.toNat_lt
+  apply UInt8.toNat_inj.mp
+  rw [Nat.mod_eq_of_lt (by simpa using ha), Nat.mod_eq_of_lt (by simpa using hb)] at this
+  exact this
+
+private theorem omap_inj {α β} {f : α → β} (hf : ∀ a b, f a = f b → a = b) :
+    ∀ {x y : Option α}, x.map f = y.map f → x = y
+  | none, none, _ => rfl
+  | some a, some b, h => by
+    have h' : some (f a) = some (f b) := h
+    rw [hf a b (Option.some.inj h')]
+  | none, some b, h => by
+    have h' : (none : Option β) = some (f b) := h
+    cases h'
+  | some a, none, h => by
+    have h' : some (f a) = (none : Option β) := h
+    cases h'
+
+/-- A name `literal_index` accepts starts with `beamc_lit_`, as a Lean string. -/
+theorem literal_index_prefix {nm : String} {n : Std.U32}
+    (h : (do let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref nm
+             encode.verify.lits.literal_index s) = ok (some n)) :
+    "beamc_lit_".isPrefixOf nm = true := by
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨s, hs, h⟩ := h
+  have hsv : s.val = beamc_core.utf8Bytes nm := by
+    unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref at hs
+    split at hs
+    · cases Result.ok_injective hs
+      first | rfl | exact Slice.from_val _ _ | simp [Slice.from_val] | simp [Slice.from, Slice.val]
+    · simp at hs
+  unfold encode.verify.lits.literal_index at h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b, hb, h⟩ := h
+  have hbv : b = s := (Result.ok_injective hb).symm
+  subst hbv
+  try dsimp only at h
+  split at h; · cases Result.ok_injective h
+  try dsimp only at h
+  split at h; · cases Result.ok_injective h
+  try dsimp only at h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok1, hok1, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i2, -, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨lz, -, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ok2, v⟩, hl, h⟩ := h
+  have hok2 : ok2 = true := by
+    try dsimp only at h
+    cases ok2
+    · simp at h
+    · rfl
+  have hok : ok1 = true := by
+    cases ok1
+    · have hf := index_loop_false (by simpa using hl)
+      dsimp only at hf; rw [hok2] at hf; cases hf
+    · rfl
+  subst hok
+  have P := has_prefix_spec hok1
+  rw [hsv] at P
+  -- the string's UTF-8 bytes start with those of `beamc_lit_`
+  have hlit : beamc_core.utf8Bytes "beamc_lit_" = litPrefix := by first | rfl | decide +kernel
+  have hPl : "beamc_lit_".toUTF8.toList.length = 10 := by
+    have := congrArg List.length hlit
+    simpa [beamc_core.utf8Bytes, litPrefix] using this
+  have hasc : ∀ b ∈ "beamc_lit_".toUTF8.toList, b.toNat < 128 := by
+    intro b hb
+    have hm : (⟨BitVec.ofNat 8 b.toNat⟩ : Std.U8) ∈ litPrefix := by
+      rw [← hlit]; unfold beamc_core.utf8Bytes; exact List.mem_map_of_mem hb
+    have hall : ∀ x ∈ litPrefix, x.bv.toNat < 128 := by first | decide | decide +kernel | simp [litPrefix]
+    have h1 : (BitVec.ofNat 8 b.toNat).toNat < 128 := hall _ hm
+    rw [BitVec.toNat_ofNat] at h1
+    have := b.toNat_lt
+    rw [Nat.mod_eq_of_lt (by simpa using this)] at h1
+    exact h1
+  have key : ∀ j < 10, nm.toUTF8.toList[j]? = "beamc_lit_".toUTF8.toList[j]? := by
+    intro j hj
+    have := P j hj
+    rw [← hlit] at this
+    unfold beamc_core.utf8Bytes at this
+    rw [List.getElem?_map, List.getElem?_map] at this
+    exact omap_inj (fun a b h => u8_of_inj h) this
+  have eL : nm.toUTF8.toList = "beamc_lit_".toUTF8.toList ++ nm.toUTF8.toList.drop 10 := by
+    apply List.ext_getElem?
+    intro j
+    by_cases hj : j < 10
+    · rw [List.getElem?_append_left (by omega)]; exact key j hj
+    · rw [List.getElem?_append_right (by omega), List.getElem?_drop, hPl]
+      congr 1; omega
+  exact ascii_prefix nm "beamc_lit_" (nm.toUTF8.toList.drop 10) hasc eL
+
+/-! ## The literal names -/
+
+/-- The name the encoder gives literal `l` (`encode.sym_ref_name`, the name its relocations carry)
+reads back as `l` (`literal_index`). -/
+def NamesLit (prog : BeamcCore.Mach.mach.PhysMachProgram) (l : Std.U32) : Prop :=
+  ∃ nm, encode.sym_ref_name prog (.Literal l) = ok nm ∧
+    (do let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref nm
+        encode.verify.lits.literal_index s) = ok (some l)
+
+theorem names_literal_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {l : Std.U32}
+    (h : encode.verify.lits.names_literal prog l = ok true) : NamesLit prog l := by
+  unfold encode.verify.lits.names_literal at h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨nm, hnm, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨s, hs, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨o, ho, h⟩ := h
+  refine ⟨nm, hnm, ?_⟩
+  cases o with
+  | none => cases Result.ok_injective h
+  | some m =>
+    have hm : m = l := by simpa using (Result.ok_injective h)
+    subst hm
+    rw [hs, bind_ok, ho]
+
+/-- The names loop of `check`: every literal index below the arena's length names its literal. -/
+theorem names_loop_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {n : Std.Usize}
+    (hn : n.val = prog.literals.val.length) {ok0 : Bool} {r : Bool}
+    (h : encode.verify.lits.check_loop2 prog.atom_table prog.functions prog.exports prog.literals
+      prog.on_load prog.records n ok0 0#usize = ok r) :
+    r = true → ok0 = true ∧ ∀ l : Std.U32, l.val < prog.literals.val.length → NamesLit prog l := by
+  unfold encode.verify.lits.check_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : Bool × Std.Usize => x.1 = true → ok0 = true ∧
+      ∀ l : Std.U32, l.val < x.2.val → NamesLit prog l)
+    (Q := fun y : Bool => y = true → ok0 = true ∧
+      ∀ l : Std.U32, l.val < prog.literals.val.length → NamesLit prog l)
+    _ ?_ ?_ (ok0, 0#usize) r (fun h0 => ⟨h0, fun l hl => by simp at hl⟩) h
+  · rintro ⟨o, k⟩ ⟨o2, k2⟩ hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.check_loop2.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt ho
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i, hi, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨ok2, hok2, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨k1, hk1, hb⟩ := hb
+    cases Result.ok_injective hb
+    intro h2
+    refine ⟨(hI ho).1, fun l hl => ?_⟩
+    rw [add1_ok _ _ hk1] at hl
+    by_cases e : l.val = k.val
+    · have ei : UScalar.cast .U32 k = i := by
+        first | exact Result.ok_injective hi | (simp only [lift] at hi; exact Result.ok_injective hi)
+      have hkl : k.val < 2 ^ 32 := by have := l.hBounds; simp at this; omega
+      have iv : i.val = k.val := by
+        rw [← ei]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simpa using hkl)
+      have : i = l := by
+        first | exact UScalar.eq_of_val_eq (by omega) | (apply UScalar.val_injective; omega) | (apply UScalar.ext; omega) | scalar_tac
+      subst this
+      exact names_literal_spec (h2 ▸ hok2)
+    · exact (hI ho).2 l (by omega)
+  · rintro ⟨o, k⟩ y hI hb
+    try dsimp only at *
+    unfold encode.verify.lits.check_loop2.body at hb
+    try simp only [] at hb
+    split at hb
+    · split at hb
+      · replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        cases Result.ok_injective hb
+      · cases Result.ok_injective hb; intro h; simp_all
+    · rename_i hlt
+      cases Result.ok_injective hb
+      intro ht
+      refine ⟨(hI ht).1, fun l hl => (hI ht).2 l ?_⟩
+      have : n.val ≤ k.val := by simpa using hlt
+      omega
+
+
 /-! ## `check` -/
 
 theorem resize_val {α} (cl : core.clone.Clone α) {v w : alloc.vec.Vec α} {n : Std.Usize} {x : α}
@@ -1743,7 +2086,10 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
       (∀ j q node, pl j = some q → prog.literals.val[j]? = some node →
         ObjOK prog.literals.val areas.ro.val areas.storage.val pl q node) ∧
       (∀ s ∈ out.symbols.val, ∀ l : Std.U32, litIdx s = ok (some l) →
-          ∃ q, pl l.val = some q ∧ BoundAt s pure q) := by
+          ∃ q, pl l.val = some q ∧ BoundAt s pure q) ∧
+      (∀ l : Std.U32, l.val < prog.literals.val.length → NamesLit prog l) ∧
+      (∀ f ∈ prog.functions.val, ∀ op ∈ f.ops.val, ∀ r (l : Std.U32),
+          op = .LeaSym r (.Literal l) → l.val < prog.literals.val.length) := by
   unfold encode.verify.lits.check at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨r0, hr0, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cf, hcf, h⟩ := h
@@ -1769,6 +2115,7 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ds, hds, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨c, seen1, ok1⟩, h0, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok2, h1, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨okN, hN, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨c1, ok3⟩, hrec, h⟩ := h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok4, h2, h⟩ := h
   split at h
@@ -1789,8 +2136,8 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   have s0 : SeenOK out ds.offset c0 seen.val := by
     intro j hj; rw [sval, List.getElem?_replicate] at hj; split at hj <;> simp at hj
   obtain ⟨ks, -, hs⟩ := symbols_loop_spec h0 s0
-  have hrecF : KeepsState c c1 ∧ (ok3 = true → ok2 = true) := by
-    cases ok2 with
+  have hrecF : KeepsState c c1 ∧ (ok3 = true → okN = true) := by
+    cases okN with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hrec
       cases Result.ok_injective hrec
@@ -1802,15 +2149,17 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
       cases Result.ok_injective hrec
       exact ⟨records_keeps hr5, fun _ => rfl⟩
   obtain ⟨hok3, cF, mF, gF, chk⟩ := work_loop_spec h2 (hrecF.1.2 (ks.2 g0)) h4
-  have hok2 : ok2 = true := hrecF.2 hok3
+  have hokN : okN = true := hrecF.2 hok3
+  obtain ⟨hok2, names⟩ := names_loop_spec (by simp [alloc.vec.Vec.len]) hN hokN
   have m1 : Mono c c1 := hrecF.1.1
-  obtain ⟨hok1, -⟩ := lea_spec (by simp [alloc.vec.Vec.len]) h1 hok2
+  obtain ⟨hok1, hlea⟩ := lea_spec (by simp [alloc.vec.Vec.len]) h1 hok2
   have mAll : Mono c0 cF := (ks.1.trans m1).trans mF
   have hareas : cF.areas = areas := mAll.1
   have hpure : encode.verify.objlits.pure_offset out = ok (.Ok ds.offset) := by
     unfold encode.verify.objlits.pure_offset encode.verify.objlits.PURE
     rw [ho]; simp only [bind_ok]; rw [hds, bind_ok]
-  refine ⟨plOf cF, ds.offset, hpure, fun j q node hq hn => ?_, fun s hsm l hl => ?_⟩
+  refine ⟨plOf cF, ds.offset, hpure, fun j q node hq hn => ?_, fun s hsm l hl => ?_, names,
+    fun f hf op hop r l hl => (hlea f hf op hop r l hl).1⟩
   · -- every bound literal is queued, and every queued one was checked
     obtain ⟨w, hw, hwj⟩ := gF.1 j q hq
     obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hw

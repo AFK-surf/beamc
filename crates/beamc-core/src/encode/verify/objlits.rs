@@ -37,6 +37,8 @@ pub struct LitSnapshot {
     header_size: usize,
     literal_bss_size: u32,
     places: Vec<Option<LitAt>>,
+    /// The literal names core's code relocations (`.text`) carry, one per such relocation.
+    refs: Vec<alloc::string::String>,
 }
 
 /// The literal snapshot of `img`, the image core returned (`lits::check` checked it), taken by
@@ -51,7 +53,8 @@ pub(crate) fn snapshot(img: &CompiledProgram) -> Result<LitSnapshot, CompileErro
         return Err(verr("image: literal area header relocations differ"));
     }
     let places = image_places(img)?;
-    Ok(LitSnapshot { areas: d.areas, header_size: d.header_size, literal_bss_size: img.literal_bss_size, places })
+    let refs = image_refs(img);
+    Ok(LitSnapshot { areas: d.areas, header_size: d.header_size, literal_bss_size: img.literal_bss_size, places, refs })
 }
 
 /// `snapshot` of an image that is not a certified build's, for the object tests of programs the
@@ -88,7 +91,8 @@ pub(super) fn check(snap: &LitSnapshot, view: &CompiledProgram, outside: &[alloc
         return Err(verr("object: literal areas differ from the image"));
     }
     let seen = object_places(view, &snap.places)?;
-    references(view, outside, &seen)
+    references(view, outside, &seen)?;
+    refs_defined(view, &snap.refs, snap.places.len())
 }
 
 /// `beamc_pure_literals` (`.rodata`) and the area header (`.relro`) exist once; for a packed
@@ -279,6 +283,63 @@ fn literal_or_area(name: &str) -> bool {
 }
 
 /// A referenced literal symbol is one the object defines (area symbols: `area_symbols`).
+/// The literal names core's `.text` relocations carry (`snapshot`'s `refs`).
+fn image_refs(img: &CompiledProgram) -> Vec<alloc::string::String> {
+    let mut refs: Vec<alloc::string::String> = Vec::new();
+    let mut k = 0;
+    while k < img.relocs.len() {
+        if literal_index(&img.relocs[k].symbol).is_some() {
+            refs.push(img.relocs[k].symbol.clone());
+        }
+        k += 1;
+    }
+    refs
+}
+
+/// Every literal name a relocation of core's code carries is the name of a symbol the object
+/// defines (the driver prunes only literal symbols no relocation names), compared byte for byte.
+/// `at[n]` is one plus the index of the object's symbol with literal number `n` (`n < bound`).
+fn refs_defined(view: &CompiledProgram, refs: &[alloc::string::String], bound: usize) -> Result<(), CompileError> {
+    let mut at: Vec<usize> = Vec::new();
+    at.resize(bound, 0);
+    let mut i = 0;
+    while i < view.symbols.len() {
+        if let Some(n) = literal_index(&view.symbols[i].name) {
+            let li = n as usize;
+            if li < bound {
+                at[li] = i + 1;
+            }
+        }
+        i += 1;
+    }
+    let mut ok = true;
+    let mut k = 0;
+    while k < refs.len() && ok {
+        ok = ref_defined(view, &at, &refs[k]);
+        k += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(verr("object: a literal symbol core's code names is not defined in the object"))
+    }
+}
+
+/// `name` is a literal name whose number `n` has `at[n]` set to the object symbol named `name`.
+fn ref_defined(view: &CompiledProgram, at: &[usize], name: &alloc::string::String) -> bool {
+    match literal_index(name) {
+        Some(n) => {
+            let li = n as usize;
+            if li < at.len() && at[li] != 0 {
+                view.symbols[at[li] - 1].name == *name
+            } else {
+                false
+            }
+        }
+        None => false,
+    }
+}
+
 fn referenced_defined(name: &str, seen: &[bool]) -> bool {
     match literal_index(name) {
         Some(n) => (n as usize) < seen.len() && seen[n as usize],
