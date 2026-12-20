@@ -66,7 +66,7 @@ theorem atomName_coreNames {mode : Std.U64} {raw : List (Slice Std.U8)} {target 
   intro n
   obtain ⟨hm, hl, ho⟩ := General.atomsEq_of_compileSpec compiled cert
   rw [hatom, hm, hl, ho]
-  rfl
+  simp [coreNames, alloc.vec.Vec.deref]
 
 variable {World : Type} {names : Nat → String}
 
