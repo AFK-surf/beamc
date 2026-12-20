@@ -2343,7 +2343,7 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
             | «local» => exact .localFn hargs
             | exported m f a => exact .exportedFn (hop.2 m f a rfl) hargs
             | legacy e => exact absurd rfl (hop.1 e))
-         | (split <;> simp)
+         | (split <;> simp_all [af_ofBool]; done)
          | (trace "AF-LEFT"; trace_state; sorry))
 
 /-- **Every primitive keeps `ApplyFree`.** -/
