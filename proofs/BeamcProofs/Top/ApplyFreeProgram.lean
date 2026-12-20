@@ -66,12 +66,13 @@ theorem term_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
     | skip
   all_goals sorry
 
+set_option maxHeartbeats 4000000 in
 theorem instr_applyFree {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} (hlink : LinkApplyFree names link) {b : Block}
     (h : instr f base entry i link = some b) : Block.ApplyFree names b := by
   cases i <;> simp only [instr] at h
   all_goals first
-    | (simp_all [operation, arith, divide, continuation, smallValue, directCall, Block.ApplyFree,
+    | (simp_all (config := {maxSteps := 200000}) [operation, arith, divide, continuation, smallValue, directCall, Block.ApplyFree,
         Operands.ApplyFree, Operand.ApplyFree, Prim.ApplyFreeOp, Term.ApplyFree, operand,
         Option.bind_eq_some_iff, Option.map_eq_some_iff]; done)
     | (trace "AFP"; trace_state; sorry)
