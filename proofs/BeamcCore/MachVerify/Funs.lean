@@ -308,6 +308,45 @@ def abi_names.native_thunk.NativeThunk.is_reserved
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
   ok (func >= i)
 
+/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+def abi_names.native_thunk.NativeThunk.from_rt
+  (sym : beamc_core.mach.RtSym) : Result BeamcCore.Mach.abi_names.native_thunk.NativeThunk := do
+  match sym with
+  | beamc_core.mach.RtSym.Yield => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield
+  | beamc_core.mach.RtSym.GcAlloc => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc
+  | beamc_core.mach.RtSym.GrowStack => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack
+  | beamc_core.mach.RtSym.Raise => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise
+  | beamc_core.mach.RtSym.ApplyMfa => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa
+  | beamc_core.mach.RtSym.Send => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send
+  | beamc_core.mach.RtSym.RecvPeek => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek
+  | beamc_core.mach.RtSym.RecvWait => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait
+  | beamc_core.mach.RtSym.RecvRemove => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove
+  | beamc_core.mach.RtSym.BifAdd => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd
+  | beamc_core.mach.RtSym.BifSub => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub
+  | beamc_core.mach.RtSym.BifMul => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifMul
+  | beamc_core.mach.RtSym.BifDiv => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifDiv
+  | beamc_core.mach.RtSym.BifRem => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifRem
+  | beamc_core.mach.RtSym.BifCmp => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp
+  | beamc_core.mach.RtSym.ApplyFun => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun
+  | beamc_core.mach.RtSym.MakeFun => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun
+  | beamc_core.mach.RtSym.Prim => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim
+  | beamc_core.mach.RtSym.BsStartMatch =>
+    ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch
+  | beamc_core.mach.RtSym.BsMatch => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch
+
+/-- [beamc_core::abi_names::native_thunk::{impl core::cmp::PartialEq<beamc_core::abi_names::native_thunk::NativeThunk> for beamc_core::abi_names::native_thunk::NativeThunk}::eq]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Visibility: public -/
+def abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
+  (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
+  (other : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
 /-- [beamc_core::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW]
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'
     Visibility: public -/
@@ -2958,6 +2997,20 @@ def mach_verify.cert.why_text (why : Std.U16) : Result Str := do
   | 69#uscalar => ok (toStr "literal address")
   | 70#uscalar => ok (toStr "roots in frame")
   | 71#uscalar => ok (toStr "saved csr mask root")
+  | 72#uscalar => ok (toStr "make_fun: closure shape")
+  | 73#uscalar => ok (toStr "make_fun call")
+  | 74#uscalar => ok (toStr "make_fun locations across the call")
+  | 75#uscalar => ok (toStr "tail_fun call")
+  | 76#uscalar => ok (toStr "tail_fun frame exit")
+  | 77#uscalar => ok (toStr "tail_fun template")
+  | 78#uscalar => ok (toStr "const_lit: not a pointer literal")
+  | 79#uscalar => ok (toStr "const_lit template")
+  | 80#uscalar => ok (toStr "const_lit locations")
+  | 81#uscalar => ok (toStr "const_lit: a map reachable from the literal")
+  | 82#uscalar =>
+    ok (toStr "const_lit: an exported fun reachable from the literal")
+  | 83#uscalar =>
+    ok (toStr "const_lit: a native record reachable from the literal")
   | _ => ok (toStr "unknown")
 
 /-- [beamc_core::mach_verify::cert::NO_REG]
@@ -13110,6 +13163,455 @@ def mach_verify.cert.uses_term_ok
     let s := alloc.vec.Vec.deref args
     mach_verify.cert.all_located fx i s
 
+/-- [beamc_core::mach_verify::cert::lit_pointer]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_pointer
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize n)
+  let i1 := Slice.len lits
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize n)
+    let ln ← Slice.index_usize lits i2
+    let b ←
+      match ln with
+      | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
+      | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
+      | BeamcCore.Opt.ssa.LitNode.Nil => ok true
+      | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+    ok (¬ b)
+  else ok false
+
+/-- [beamc_core::mach_verify::cert::lit_kind_refused]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_kind_refused
+  (node : BeamcCore.Opt.ssa.LitNode) : Result Std.U16 := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok 81#u16
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok 82#u16
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok 83#u16
+
+/-- [beamc_core::mach_verify::cert::lit_push]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_push
+  (c : Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  let i ← lift (UScalar.cast .Usize c)
+  let i1 := Slice.len seen
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize c)
+    let b ← Slice.index_usize seen i2
+    if b
+    then ok (seen, work)
+    else
+      let i3 ← lift (UScalar.cast .Usize c)
+      let seen1 ← Slice.update seen i3 true
+      let work1 ← alloc.vec.Vec.push work c
+      ok (seen1, work1)
+  else ok (seen, work)
+
+/-- [beamc_core::mach_verify::cert::lit_push_all]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.lit_push_all_loop
+  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32)
+  (j : Std.Usize) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  let i := Slice.len ids
+  if j < i
+  then
+    let i1 ← Slice.index_usize ids j
+    let (seen1, work1) ← mach_verify.cert.lit_push i1 seen work
+    let j1 ← j + 1#usize
+    mach_verify.cert.lit_push_all_loop ids seen1 work1 j1
+  else ok (seen, work)
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::lit_push_all]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[reducible]
+def mach_verify.cert.lit_push_all
+  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  mach_verify.cert.lit_push_all_loop ids seen work 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_push_children]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_push_children
+  (node : BeamcCore.Opt.ssa.LitNode) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
+    let s := alloc.vec.Vec.deref ids
+    mach_verify.cert.lit_push_all s seen work
+  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
+    let (seen1, work1) ← mach_verify.cert.lit_push head seen work
+    mach_verify.cert.lit_push tail seen1 work1
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
+    let s := alloc.vec.Vec.deref keys
+    let (seen1, work1) ← mach_verify.cert.lit_push_all s seen work
+    let s1 := alloc.vec.Vec.deref values
+    mach_verify.cert.lit_push_all s1 seen1 work1
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
+    let s := alloc.vec.Vec.deref values
+    mach_verify.cert.lit_push_all s seen work
+
+/-- [beamc_core::mach_verify::cert::all_below]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.all_below_loop
+  (ids : Slice Std.U32) (len : Std.Usize) (ok1 : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len ids
+  if j < i
+  then
+    let i1 ← Slice.index_usize ids j
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let ok2 ← if i2 >= len
+                then ok false
+                else ok ok1
+    let j1 ← j + 1#usize
+    mach_verify.cert.all_below_loop ids len ok2 j1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::all_below]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[reducible]
+def mach_verify.cert.all_below
+  (ids : Slice Std.U32) (len : Std.Usize) : Result Bool := do
+  mach_verify.cert.all_below_loop ids len true 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_children_in_range]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_children_in_range
+  (node : BeamcCore.Opt.ssa.LitNode) (len : Std.Usize) : Result Bool := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok true
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
+    let s := alloc.vec.Vec.deref ids
+    mach_verify.cert.all_below s len
+  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
+    let i ← lift (UScalar.cast .Usize head)
+    if i < len
+    then let i1 ← lift (UScalar.cast .Usize tail)
+         ok (i1 < len)
+    else ok false
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
+    let s := alloc.vec.Vec.deref keys
+    let b ← mach_verify.cert.all_below s len
+    if b
+    then let s1 := alloc.vec.Vec.deref values
+         mach_verify.cert.all_below s1 len
+    else ok false
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
+    let s := alloc.vec.Vec.deref values
+    mach_verify.cert.all_below s len
+
+/-- [beamc_core::mach_verify::cert::lit_kinds]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.lit_kinds_loop
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (seen : alloc.vec.Vec Bool)
+  (work : alloc.vec.Vec Std.U32) (why : Std.U16) (cur : Std.Usize) :
+  Result Std.U16
+  := do
+  if why = 0#u16
+  then
+    let i := alloc.vec.Vec.len work
+    if cur < i
+    then
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          work cur
+      let i2 ← lift (UScalar.cast .Usize i1)
+      let node ← Slice.index_usize lits i2
+      let why1 ← mach_verify.cert.lit_kind_refused node
+      let why2 ←
+        if why1 = 0#u16
+        then
+          do
+          let i3 := Slice.len lits
+          let b ← mach_verify.cert.lit_children_in_range node i3
+          if b
+          then ok why1
+          else ok 78#u16
+        else ok why1
+      let (seen1, work1) ←
+        if why2 = 0#u16
+        then
+          do
+          let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut seen)
+          let (s1, work2) ← mach_verify.cert.lit_push_children node s work
+          let seen2 := deref_mut_back s1
+          ok (seen2, work2)
+        else ok (seen, work)
+      let cur1 ← cur + 1#usize
+      mach_verify.cert.lit_kinds_loop lits seen1 work1 why2 cur1
+    else ok why
+  else ok why
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::lit_kinds]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_kinds
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
+  let i ← lift (UScalar.cast .Usize n)
+  let i1 := Slice.len lits
+  if i >= i1
+  then ok 78#u16
+  else
+    let i2 := Slice.len lits
+    let seen ←
+      alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i2
+        false
+    let i3 ← lift (UScalar.cast .Usize n)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) seen
+        i3
+    let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) n
+    let seen1 := index_mut_back true
+    mach_verify.cert.lit_kinds_loop lits seen1 work 0#u16 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_admitted]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_admitted
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
+  let b ← mach_verify.cert.lit_pointer lits n
+  if b
+  then mach_verify.cert.lit_kinds lits n
+  else ok 78#u16
+
+/-- [beamc_core::mach_verify::cert::lit_loc_ok]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_loc_ok
+  (fx : mach_verify.cert.Fx) (i : Std.Usize) (k : Std.Usize) (m1 : Std.Usize)
+  (d : Std.U8) (dst : BeamcCore.Opt.ssa.ValId) (e : mach_verify.cert.LocEntry) :
+  Result Bool
+  := do
+  let l2 ← mach_verify.cert.src_of_vloc e.loc
+  if e.id = dst
+  then
+    mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq l2
+      (mach_verify.cert.Src.Reg d)
+  else
+    let b ← mach_verify.cert.Fx.src_ok fx l2
+    if b
+    then
+      let b1 ←
+        mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq l2
+          (mach_verify.cert.Src.Reg d)
+      if b1
+      then ok false
+      else
+        let o ← mach_verify.cert.Fx.loc fx i e.id
+        match o with
+        | none => ok false
+        | some l =>
+          let s ← mach_verify.cert.Fx.msrc fx k m1 l2
+          let s1 ← mach_verify.cert.src_of_vloc l
+          mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq s s1
+    else ok false
+
+/-- [beamc_core::mach_verify::cert::lit_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.lit_row_loop
+  (ac : mach_verify.cert.ArchC) (sf : BeamcCore.Opt.ssa.SsaFunction) (fi : BeamcCore.Opt.ssa.FuncId)
+  (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32)
+  (i5 : Std.U32) (i6 : Std.U8) (i7 : Std.U32) (v : alloc.vec.Vec beamc_core.mach.MachOp)
+  (v1 : alloc.vec.Vec BeamcCore.Mach.mach.JumpTable) (v2 : alloc.vec.Vec BeamcCore.Mach.mach.MachSafepoint)
+  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : BeamcCore.Mach.mach.RegAllocSource)
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.PrimOp) (i8 : Std.U64) (i9 : Std.U64)
+  (v4 : alloc.vec.Vec Std.U32) (v5 : alloc.vec.Vec Std.U32)
+  (fc : mach_verify.cert.FuncCert) (i10 : Std.Usize) (dst : BeamcCore.Opt.ssa.ValId)
+  (k : Std.Usize) (m1 : Std.Usize) (d : Std.U8) (r2 : mach_verify.cert.RowCert)
+  (j : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  let i11 := alloc.vec.Vec.len r2.loc
+  if j < i11
+  then
+    let le ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach_verify.cert.LocEntry) r2.loc j
+    let b ←
+      mach_verify.cert.lit_loc_ok
+        {
+          a := ac,
+          f := sf,
+          mf :=
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              nparams := i3,
+              nrets := i4,
+              frame_size := i5,
+              saved_csr_mask := i6,
+              num_labels := i7,
+              ops := v,
+              jump_tables := v1,
+              safepoints := v2,
+              regalloc := fraw,
+              regalloc_source := ras,
+              prims := v3
+            },
+          frame := i8,
+          save := i9,
+          label_at := v4,
+          block_row := v5,
+          cert := fc
+        } i10 k m1 d dst le
+    let ok2 ← if b
+                then ok ok1
+                else ok false
+    let j1 ← j + 1#usize
+    mach_verify.cert.lit_row_loop ac sf fi i i1 i2 i3 i4 i5 i6 i7 v v1 v2 fraw
+      ras v3 i8 i9 v4 v5 fc i10 dst k m1 d r2 j1 ok2
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::lit_row]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_row
+  (fx : mach_verify.cert.Fx) (prog : BeamcCore.Mach.lower_rt.LowProgram) (i : Std.Usize)
+  (dst : BeamcCore.Opt.ssa.ValId) (lit : Std.U32) :
+  Result (core.result.Result Unit Std.U16)
+  := do
+  let b ← mach_verify.cert.Fx.ty_is fx dst BeamcCore.Opt.ssa.ValType.Term
+  if b
+  then
+    let s := alloc.vec.Vec.deref prog.literals
+    let why ← mach_verify.cert.lit_admitted s lit
+    if why != 0#u16
+    then ok (core.result.Result.Err why)
+    else
+      let i1 ← mach_verify.cert.Fx.op_at fx i
+      let k ← lift (UScalar.cast .Usize i1)
+      let s1 := alloc.vec.Vec.deref fx.mf.ops
+      let m1 ← mach_verify.cert.moves_end s1 k
+      let o ← mach_verify.cert.Fx.op fx m1
+      match o with
+      | none => ok (core.result.Result.Err 79#u16)
+      | some mo =>
+        match mo with
+        | beamc_core.mach.MachOp.Label _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.MovRR _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.MovRI _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Load _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Store _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Lea _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.AluRR _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.AluRI _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.MulOvf _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Shift _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.CmpRR _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.CmpRI _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.SetCC _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Jmp _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Jcc _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.DivRem _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.CallFunc _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.CallRt _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.TailJmpFunc _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.GrowStack _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FrameEnter _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FrameExit _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Ret => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Trap => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.LeaSym d sr =>
+          match sr with
+          | beamc_core.mach.SymRef.Literal n =>
+            if n = lit
+            then
+              let b1 ← mach_verify.cert.is_gpr d
+              if b1
+              then
+                let b2 ← mach_verify.cert.pinned fx.a d
+                if b2
+                then ok (core.result.Result.Err 79#u16)
+                else
+                  let b3 ← mach_verify.cert.Fx.moves_ok fx k m1
+                  if b3
+                  then
+                    let i2 ← i + 1#usize
+                    let i3 ← mach_verify.cert.Fx.op_at fx i2
+                    let i4 ← m1 + 1#usize
+                    let i5 ← lift (UScalar.cast .U32 i4)
+                    if i3 = i5
+                    then
+                      let o1 ← mach_verify.cert.Fx.row fx i2
+                      match o1 with
+                      | none => ok (core.result.Result.Err 80#u16)
+                      | some r =>
+                        let ok1 ←
+                          mach_verify.cert.lit_row_loop fx.a fx.f fx.mf.id
+                            fx.mf.mod_atom fx.mf.fun_atom fx.mf.arity
+                            fx.mf.nparams fx.mf.nrets fx.mf.frame_size
+                            fx.mf.saved_csr_mask fx.mf.num_labels fx.mf.ops
+                            fx.mf.jump_tables fx.mf.safepoints fx.mf.regalloc
+                            fx.mf.regalloc_source fx.mf.prims fx.frame
+                            fx.save fx.label_at fx.block_row fx.cert i dst k m1
+                            d r 0#usize true
+                        if ok1
+                        then ok (core.result.Result.Ok ())
+                        else ok (core.result.Result.Err 80#u16)
+                    else ok (core.result.Result.Err 79#u16)
+                  else ok (core.result.Result.Err 79#u16)
+              else ok (core.result.Result.Err 79#u16)
+            else ok (core.result.Result.Err 79#u16)
+          | beamc_core.mach.SymRef.XEntry _ => ok (core.result.Result.Err 79#u16)
+          | beamc_core.mach.SymRef.XRet => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.CallInd _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.TailJmpInd _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.Bswap _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.RorRI _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FloatNeg _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.IntToFloat _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Err 79#u16)
+        | beamc_core.mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Err 79#u16)
+  else ok (core.result.Result.Err 78#u16)
+
 /-- [beamc_core::mach_verify::cert::check_row]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 @[rust_loop]
@@ -13415,7 +13917,55 @@ def mach_verify.cert.check_row
                 let ins ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     BeamcCore.Opt.ssa.SsaInstr) blk.instrs k
-                let dst ← mach_verify.cert.const_dst ins
+                let dst ←
+                  match ins with
+                  | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.RecvRemove =>
+                    mach_verify.cert.const_dst BeamcCore.Opt.ssa.SsaInstr.RecvRemove
+                  | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Line _ => mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral dst1 _ => ok (some dst1)
+                  | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
+                    mach_verify.cert.const_dst ins
+                  | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => mach_verify.cert.const_dst ins
                 let i4 ← i + 1#usize
                 let o1 ← mach_verify.cert.Fx.row fx i4
                 match o1 with
@@ -13490,8 +14040,8 @@ def mach_verify.cert.check_row
                       mach_verify.cert.silent_row fx i ins
                     | BeamcCore.Opt.ssa.SsaInstr.Line _ =>
                       mach_verify.cert.silent_row fx i ins
-                    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ =>
-                      mach_verify.cert.silent_row fx i ins
+                    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral dst1 lit =>
+                      mach_verify.cert.lit_row fx prog i dst1 lit
                     | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ =>
                       mach_verify.cert.silent_row fx i ins
                     | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
@@ -17302,6 +17852,7 @@ def mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv.eq
       | mach_verify.linear.matcher.Av.Ctx => ok true
       | mach_verify.linear.matcher.Av.Csr _ => ok true
       | mach_verify.linear.matcher.Av.Res => ok true
+      | mach_verify.linear.matcher.Av.XEntry _ => ok true
     | mach_verify.linear.matcher.Av.Imm __self_0 =>
       match other with
       | mach_verify.linear.matcher.Av.Unknown => ok true
@@ -17311,6 +17862,7 @@ def mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv.eq
       | mach_verify.linear.matcher.Av.Ctx => ok true
       | mach_verify.linear.matcher.Av.Csr _ => ok true
       | mach_verify.linear.matcher.Av.Res => ok true
+      | mach_verify.linear.matcher.Av.XEntry _ => ok true
     | mach_verify.linear.matcher.Av.Ctx => ok true
     | mach_verify.linear.matcher.Av.Csr __self_0 =>
       match other with
@@ -17321,7 +17873,18 @@ def mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv.eq
       | mach_verify.linear.matcher.Av.Csr __arg1_0 =>
         lift (core.cmp.impls.PartialEqU8.eq __self_0 __arg1_0)
       | mach_verify.linear.matcher.Av.Res => ok true
+      | mach_verify.linear.matcher.Av.XEntry _ => ok true
     | mach_verify.linear.matcher.Av.Res => ok true
+    | mach_verify.linear.matcher.Av.XEntry __self_0 =>
+      match other with
+      | mach_verify.linear.matcher.Av.Unknown => ok true
+      | mach_verify.linear.matcher.Av.Val _ => ok true
+      | mach_verify.linear.matcher.Av.Imm _ => ok true
+      | mach_verify.linear.matcher.Av.Ctx => ok true
+      | mach_verify.linear.matcher.Av.Csr _ => ok true
+      | mach_verify.linear.matcher.Av.Res => ok true
+      | mach_verify.linear.matcher.Av.XEntry __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
   else ok false
 
 /-- Trait implementation: [beamc_core::mach_verify::linear::matcher::{impl core::cmp::PartialEq<beamc_core::mach_verify::linear::matcher::Av> for beamc_core::mach_verify::linear::matcher::Av}]
@@ -17763,7 +18326,7 @@ def mach_verify.linear.matcher.Mx.new
   let i7 ← lift (UScalar.cast .U64 i6)
   let i8 ← mach_verify.linear.matcher.WORK_PER_OP * i7
   let i9 ← i8 + 4096#u64
-  let a := Array.repeat 13#usize 0#u32
+  let a := Array.repeat 16#usize 0#u32
   let a1 := Array.repeat 2#usize 0#u32
   let v1 ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) nslots
@@ -17843,8 +18406,37 @@ def mach_verify.linear.matcher.Mx.new
       row_base := v9,
       seq := 0#u32,
       ovr_pc := 0#usize,
-      ovr_st := none
+      ovr_st := none,
+      arities := (alloc.vec.Vec.new Std.U32)
     }
+
+/-- [beamc_core::mach_verify::linear::matcher::args_sorted]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+@[rust_loop]
+def mach_verify.linear.matcher.args_sorted_loop
+  (vs : Slice BeamcCore.Opt.ssa.ValId) (out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (i : Std.Usize) :
+  Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  := do
+  let i1 := Slice.len vs
+  if i < i1
+  then
+    let vi ← Slice.index_usize vs i
+    let one ← alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) vi
+    let s := alloc.vec.Vec.deref out
+    let s1 := alloc.vec.Vec.deref one
+    let out1 ← lower_rt.union_sorted s s1
+    let i2 ← i + 1#usize
+    mach_verify.linear.matcher.args_sorted_loop vs out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::matcher::args_sorted]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+@[reducible]
+def mach_verify.linear.matcher.args_sorted
+  (vs : Slice BeamcCore.Opt.ssa.ValId) : Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId) := do
+  mach_verify.linear.matcher.args_sorted_loop vs (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
+    0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::jump_target]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -17980,34 +18572,6 @@ def mach_verify.linear.matcher.target_or
   then ok t
   else ok b
 
-/-- [beamc_core::mach_verify::linear::matcher::args_sorted]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
-@[rust_loop]
-def mach_verify.linear.matcher.args_sorted_loop
-  (vs : Slice BeamcCore.Opt.ssa.ValId) (out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (i : Std.Usize) :
-  Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
-  := do
-  let i1 := Slice.len vs
-  if i < i1
-  then
-    let vi ← Slice.index_usize vs i
-    let one ← alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) vi
-    let s := alloc.vec.Vec.deref out
-    let s1 := alloc.vec.Vec.deref one
-    let out1 ← lower_rt.union_sorted s s1
-    let i2 ← i + 1#usize
-    mach_verify.linear.matcher.args_sorted_loop vs out1 i2
-  else ok out
-partial_fixpoint
-
-/-- [beamc_core::mach_verify::linear::matcher::args_sorted]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
-@[reducible]
-def mach_verify.linear.matcher.args_sorted
-  (vs : Slice BeamcCore.Opt.ssa.ValId) : Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId) := do
-  mach_verify.linear.matcher.args_sorted_loop vs (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-    0#usize
-
 /-- [beamc_core::mach_verify::linear::matcher::term_uses]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
 def mach_verify.linear.matcher.term_uses
@@ -18028,10 +18592,150 @@ def mach_verify.linear.matcher.term_uses
   | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
   | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
   | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun fun_val args =>
+    let vs ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+    let vs1 ← alloc.vec.Vec.push vs fun_val
+    let s := alloc.vec.Vec.deref vs1
+    mach_verify.linear.matcher.args_sorted s
   | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ args =>
     let s := alloc.vec.Vec.deref args
     mach_verify.linear.matcher.args_sorted s
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::live_at]: loop 1:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+@[rust_loop]
+def mach_verify.linear.matcher.Mx.live_at_loop0_loop0
+  (uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (free : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  (q : Std.Usize) :
+  Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  := do
+  let i := alloc.vec.Vec.len free
+  if q < i
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId)
+        free q
+    let uses1 ← alloc.vec.Vec.push uses vi
+    let q1 ← q + 1#usize
+    mach_verify.linear.matcher.Mx.live_at_loop0_loop0 uses1 free q1
+  else ok uses
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::live_at]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+@[rust_loop]
+def mach_verify.linear.matcher.Mx.live_at_loop0
+  (uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (ins : alloc.vec.Vec BeamcCore.Opt.ssa.SsaInstr)
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+  := do
+  let i := alloc.vec.Vec.len ins
+  if j < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr)
+        ins j
+    match si with
+    | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.RecvRemove =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Line _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ free =>
+      let uses1 ←
+        mach_verify.linear.matcher.Mx.live_at_loop0_loop0 uses free 0#usize
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses1 ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+    | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ =>
+      let j1 ← j + 1#usize
+      mach_verify.linear.matcher.Mx.live_at_loop0 uses ins j1
+  else ok uses
+partial_fixpoint
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::live_at]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -18044,13 +18748,19 @@ def mach_verify.linear.matcher.Mx.live_at
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
       low.ssa.blocks b
   let uses ← mach_verify.linear.matcher.term_uses sb.term
-  let t ← mach_verify.linear.matcher.jump_target sb.term
+  let uses1 ← mach_verify.linear.matcher.Mx.live_at_loop0 uses sb.instrs k
+  let s := alloc.vec.Vec.deref uses1
+  let uses2 ← mach_verify.linear.matcher.args_sorted s
+  let sb1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+      low.ssa.blocks b
+  let t ← mach_verify.linear.matcher.jump_target sb1.term
   let n := alloc.vec.Vec.len low.ssa.blocks
   let «at» ← mach_verify.linear.matcher.target_or t n b
   let li ← lower_rt.Liveness.live_in self.lv «at»
-  let live ← mach_verify.linear.matcher.merge_live uses li (t < n)
-  let s := alloc.vec.Vec.deref live
-  mach_verify.linear.matcher.not_defined_from low.ssa b k s
+  let live ← mach_verify.linear.matcher.merge_live uses2 li (t < n)
+  let s1 := alloc.vec.Vec.deref live
+  mach_verify.linear.matcher.not_defined_from low.ssa b k s1
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::canon]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -18126,6 +18836,7 @@ def mach_verify.linear.matcher.Mx.holds
   | mach_verify.linear.matcher.Av.Ctx => ok false
   | mach_verify.linear.matcher.Av.Csr _ => ok false
   | mach_verify.linear.matcher.Av.Res => ok false
+  | mach_verify.linear.matcher.Av.XEntry _ => ok false
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::home_loc]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -18177,12 +18888,12 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop0
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (i10 : Std.U32)
   (found : Option mach_verify.cert.VLoc) (r1 : Std.Usize) :
   Result (mach_verify.linear.matcher.AState × (Option mach_verify.cert.VLoc))
@@ -18228,7 +18939,8 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop0
             row_base := v14,
             seq := i8,
             ovr_pc := i9,
-            ovr_st := o
+            ovr_st := o,
+            arities := v15
           } a2 i10
       let found1 ←
         if b3
@@ -18239,8 +18951,8 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop0
         else ok found
       let r2 ← r1 + 1#usize
       mach_verify.linear.matcher.Mx.cert_loc_loop0 i i1 i2 t r v v1 l v2 v3 v4
-        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o st
-        i10 found1 r2
+        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+        st i10 found1 r2
     else ok (st, found)
   else ok (st, found)
 partial_fixpoint
@@ -18257,12 +18969,12 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop1
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (i10 : Std.U32)
   (found : Option mach_verify.cert.VLoc) (s : Std.Usize) :
   Result (Option mach_verify.cert.VLoc)
@@ -18313,7 +19025,8 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop1
               row_base := v14,
               seq := i8,
               ovr_pc := i9,
-              ovr_st := o
+              ovr_st := o,
+              arities := v15
             } a2 i10
         let found1 ←
           if b3
@@ -18326,7 +19039,7 @@ def mach_verify.linear.matcher.Mx.cert_loc_loop1
         let s1 ← s + 1#usize
         mach_verify.linear.matcher.Mx.cert_loc_loop1 i i1 i2 t r v v1 l v2 v3
           v4 v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9
-          o st i10 found1 s1
+          o v15 st i10 found1 s1
       else ok found
     else ok found
   else ok found
@@ -18378,15 +19091,15 @@ def mach_verify.linear.matcher.Mx.cert_loc
           self.nslots self.elided_reds_ok self.leaf_ok self.steps self.budget
           self.templates self.uses self.absent self.scratch self.seen
           self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc
-          self.ovr_st st v found1 0#usize
+          self.ovr_st self.arities st v found1 0#usize
       mach_verify.linear.matcher.Mx.cert_loc_loop1 self.csr_mask
         self.frame_size self.nblocks self.target self.ri self.csrs self.locs
         self.lv self.label_at self.covered self.konst self.konst_ok self.alias
         self.walked self.sp_base self.sp_pairs self.slot_limit self.nslots
         self.elided_reds_ok self.leaf_ok self.steps self.budget self.templates
         self.uses self.absent self.scratch self.seen self.root_slot
-        self.cert_rows self.row_base self.seq self.ovr_pc self.ovr_st st1 v
-        found2 0#usize
+        self.cert_rows self.row_base self.seq self.ovr_pc self.ovr_st
+        self.arities st1 v found2 0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::record]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -18400,12 +19113,12 @@ def mach_verify.linear.matcher.Mx.record_loop
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (live : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
   (loc : alloc.vec.Vec mach_verify.cert.LocEntry) (j : Std.Usize) :
   Result (alloc.vec.Vec mach_verify.cert.LocEntry)
@@ -18451,7 +19164,8 @@ def mach_verify.linear.matcher.Mx.record_loop
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
+          ovr_st := o,
+          arities := v15
         } st vi
     let loc1 ←
       match o1 with
@@ -18461,7 +19175,7 @@ def mach_verify.linear.matcher.Mx.record_loop
           mach_verify.cert.LocEntry)
     let j1 ← j + 1#usize
     mach_verify.linear.matcher.Mx.record_loop i i1 i2 t r v v1 l v2 v3 v4 v5 v6
-      v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o st live
+      v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15 st live
       loc1 j1
   else ok loc
 partial_fixpoint
@@ -18509,8 +19223,9 @@ def mach_verify.linear.matcher.Mx.record
           self.walked self.sp_base self.sp_pairs self.slot_limit self.nslots
           self.elided_reds_ok self.leaf_ok self.steps self.budget
           self.templates self.uses self.absent self.scratch self.seen
-          self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc o st
-          live (alloc.vec.Vec.new mach_verify.cert.LocEntry) 0#usize
+          self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc o
+          self.arities st live (alloc.vec.Vec.new mach_verify.cert.LocEntry)
+          0#usize
       let (rc1, index_mut_back) ←
         alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
           mach_verify.cert.RowCert) self.cert_rows i2
@@ -18562,7 +19277,7 @@ def mach_verify.linear.matcher.straight_instr
   | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok true
   | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
   | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok true
-  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok true
   | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok false
   | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
   | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok false
@@ -19278,12 +19993,12 @@ def mach_verify.linear.matcher.Mx.block_state_loop0
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (li : Slice BeamcCore.Opt.ssa.ValId)
   (i10 : Std.Usize) :
   Result mach_verify.linear.matcher.AState
@@ -19327,12 +20042,13 @@ def mach_verify.linear.matcher.Mx.block_state_loop0
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
+          ovr_st := o,
+          arities := v15
         } st vi
     let i12 ← i10 + 1#usize
     mach_verify.linear.matcher.Mx.block_state_loop0 i i1 i2 t r v v1 l v2 v3 v4
-      v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o st1
-      li i12
+      v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+      st1 li i12
   else ok st
 partial_fixpoint
 
@@ -19349,12 +20065,12 @@ def mach_verify.linear.matcher.Mx.block_state_loop1
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (ps : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
   (i10 : Std.Usize) :
   Result mach_verify.linear.matcher.AState
@@ -19400,12 +20116,13 @@ def mach_verify.linear.matcher.Mx.block_state_loop1
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
+          ovr_st := o,
+          arities := v15
         } st vi
     let i12 ← i10 + 1#usize
     mach_verify.linear.matcher.Mx.block_state_loop1 i i1 i2 t r v v1 l v2 v3 v4
-      v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o st1
-      ps i12
+      v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+      st1 ps i12
   else ok st
 partial_fixpoint
 
@@ -19433,7 +20150,8 @@ def mach_verify.linear.matcher.Mx.block_state
       self.elided_reds_ok self.leaf_ok self.steps self.budget self.templates
       self.uses self.absent self.scratch self.seen self.root_slot
       self.cert_rows self.row_base self.seq self.ovr_pc self.ovr_st
-      { st with slots := v, framed := (self.frame_size != 0#u32) } li 0#usize
+      self.arities { st with slots := v, framed := (self.frame_size != 0#u32) }
+      li 0#usize
   let sb ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
       low.ssa.blocks b
@@ -19443,7 +20161,7 @@ def mach_verify.linear.matcher.Mx.block_state
     self.sp_pairs self.slot_limit self.nslots self.elided_reds_ok self.leaf_ok
     self.steps self.budget self.templates self.uses self.absent self.scratch
     self.seen self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc
-    self.ovr_st st1 sb.params 0#usize
+    self.ovr_st self.arities st1 sb.params 0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::csrs_intact]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -19735,7 +20453,21 @@ def mach_verify.linear.matcher.Mx.try_move
   | beamc_core.mach.MachOp.FrameExit _ => ok (core.result.Result.Ok false, st)
   | beamc_core.mach.MachOp.Ret => ok (core.result.Result.Ok false, st)
   | beamc_core.mach.MachOp.Trap => ok (core.result.Result.Ok false, st)
-  | beamc_core.mach.MachOp.LeaSym _ _ => ok (core.result.Result.Ok false, st)
+  | beamc_core.mach.MachOp.LeaSym dst sr =>
+    match sr with
+    | beamc_core.mach.SymRef.Literal _ => ok (core.result.Result.Ok false, st)
+    | beamc_core.mach.SymRef.XEntry fid =>
+      let b ← mach_verify.linear.matcher.Mx.movable self dst
+      if b
+      then
+        let i ← lift (UScalar.cast .Usize dst)
+        let a ←
+          Array.update st.regs i (mach_verify.linear.matcher.Av.XEntry fid)
+        ok (core.result.Result.Ok true, { st with regs := a })
+      else
+        ok (core.result.Result.Err (toStr "move into a pinned or FP register"),
+          st)
+    | beamc_core.mach.SymRef.XRet => ok (core.result.Result.Ok false, st)
   | beamc_core.mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Ok false, st)
   | beamc_core.mach.MachOp.CallInd _ _ => ok (core.result.Result.Ok false, st)
   | beamc_core.mach.MachOp.TailJmpInd _ => ok (core.result.Result.Ok false, st)
@@ -19902,6 +20634,7 @@ def mach_verify.linear.matcher.csr_misplaced
       let i5 ← lift (UScalar.cast .Usize i4)
       ok (i5 != r)
   | mach_verify.linear.matcher.Av.Res => ok false
+  | mach_verify.linear.matcher.Av.XEntry _ => ok false
 
 /-- [beamc_core::mach_verify::linear::matcher::is_csr_word]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -19914,6 +20647,7 @@ def mach_verify.linear.matcher.is_csr_word
   | mach_verify.linear.matcher.Av.Ctx => ok false
   | mach_verify.linear.matcher.Av.Csr _ => ok true
   | mach_verify.linear.matcher.Av.Res => ok false
+  | mach_verify.linear.matcher.Av.XEntry _ => ok false
 
 /-- [beamc_core::mach_verify::linear::matcher::root_slot_index]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -20049,6 +20783,7 @@ def mach_verify.linear.matcher.Mx.is_term_val
   | mach_verify.linear.matcher.Av.Ctx => ok false
   | mach_verify.linear.matcher.Av.Csr _ => ok false
   | mach_verify.linear.matcher.Av.Res => ok false
+  | mach_verify.linear.matcher.Av.XEntry _ => ok false
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::stale_csr]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -20168,12 +20903,13 @@ def mach_verify.linear.matcher.Mx.clobber_loop2
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState) (low : BeamcCore.Mach.lower_rt.LowFunction)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
+  (low : BeamcCore.Mach.lower_rt.LowFunction)
   (a2 : Array mach_verify.linear.matcher.Av 64#usize)
   (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (c : Std.Usize) :
   Result (Array mach_verify.linear.matcher.Av 64#usize)
@@ -20222,7 +20958,8 @@ def mach_verify.linear.matcher.Mx.clobber_loop2
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
+          ovr_st := o,
+          arities := v15
         } low s a3 c
     if b2
     then
@@ -20230,13 +20967,13 @@ def mach_verify.linear.matcher.Mx.clobber_loop2
       let a5 ← Array.update a2 r1 a4
       let c1 ← c + 1#usize
       mach_verify.linear.matcher.Mx.clobber_loop2 i i1 i2 t r v v1 l v2 v3 v4
-        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o low
-        a5 roots c1
+        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+        low a5 roots c1
     else
       let c1 ← c + 1#usize
       mach_verify.linear.matcher.Mx.clobber_loop2 i i1 i2 t r v v1 l v2 v3 v4
-        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o low
-        a2 roots c1
+        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+        low a2 roots c1
   else ok a2
 partial_fixpoint
 
@@ -20375,12 +21112,13 @@ def mach_verify.linear.matcher.Mx.clobber_loop8
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState) (low : BeamcCore.Mach.lower_rt.LowFunction)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
+  (low : BeamcCore.Mach.lower_rt.LowFunction)
   (a2 : Array mach_verify.linear.matcher.Av 64#usize)
   (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (c : Std.Usize) :
   Result (Array mach_verify.linear.matcher.Av 64#usize)
@@ -20429,7 +21167,8 @@ def mach_verify.linear.matcher.Mx.clobber_loop8
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
+          ovr_st := o,
+          arities := v15
         } low s a3 c
     if b2
     then
@@ -20437,13 +21176,13 @@ def mach_verify.linear.matcher.Mx.clobber_loop8
       let a5 ← Array.update a2 r1 a4
       let c1 ← c + 1#usize
       mach_verify.linear.matcher.Mx.clobber_loop8 i i1 i2 t r v v1 l v2 v3 v4
-        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o low
-        a5 roots c1
+        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+        low a5 roots c1
     else
       let c1 ← c + 1#usize
       mach_verify.linear.matcher.Mx.clobber_loop8 i i1 i2 t r v v1 l v2 v3 v4
-        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o low
-        a2 roots c1
+        v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o v15
+        low a2 roots c1
   else ok a2
 partial_fixpoint
 
@@ -20564,7 +21303,7 @@ def mach_verify.linear.matcher.Mx.clobber
           self3.slot_limit self3.nslots self3.elided_reds_ok self3.leaf_ok i5
           self3.budget self3.templates self3.uses self3.absent self3.scratch
           self3.seen self3.root_slot self3.cert_rows self3.row_base self3.seq
-          self3.ovr_pc self3.ovr_st low st1.regs ms.roots 0#usize
+          self3.ovr_pc self3.ovr_st self3.arities low st1.regs ms.roots 0#usize
       let a1 ←
         mach_verify.linear.matcher.Mx.clobber_loop3 self3.csrs a 0#usize
       let v1 ← mach_verify.linear.matcher.Mx.clobber_loop4 v 0#usize
@@ -20609,7 +21348,7 @@ def mach_verify.linear.matcher.Mx.clobber
           self3.slot_limit self3.nslots self3.elided_reds_ok self3.leaf_ok i5
           self3.budget self3.templates self3.uses self3.absent self3.scratch
           self3.seen self3.root_slot self3.cert_rows self3.row_base self3.seq
-          self3.ovr_pc self3.ovr_st low st1.regs ms.roots 0#usize
+          self3.ovr_pc self3.ovr_st self3.arities low st1.regs ms.roots 0#usize
       let a2 ←
         mach_verify.linear.matcher.Mx.clobber_loop9 self3.csrs a1 0#usize
       let v1 ← mach_verify.linear.matcher.Mx.clobber_loop10 v 0#usize
@@ -20748,6 +21487,7 @@ def mach_verify.linear.matcher.Mx.unmark_root
   | mach_verify.linear.matcher.Av.Ctx => ok self
   | mach_verify.linear.matcher.Av.Csr _ => ok self
   | mach_verify.linear.matcher.Av.Res => ok self
+  | mach_verify.linear.matcher.Av.XEntry _ => ok self
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::unmark_roots]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -20828,6 +21568,7 @@ def mach_verify.linear.matcher.Mx.mark_root
       | mach_verify.linear.matcher.Av.Ctx => ok (false, self)
       | mach_verify.linear.matcher.Av.Csr _ => ok (false, self)
       | mach_verify.linear.matcher.Av.Res => ok (false, self)
+      | mach_verify.linear.matcher.Av.XEntry _ => ok (false, self)
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::mark_roots]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -21408,8 +22149,8 @@ def mach_verify.linear.table.call_written_slots
     | beamc_core.mach.RtSym.BifDiv => ok core.num.U32.MAX
     | beamc_core.mach.RtSym.BifRem => ok core.num.U32.MAX
     | beamc_core.mach.RtSym.BifCmp => ok core.num.U32.MAX
-    | beamc_core.mach.RtSym.ApplyFun => ok core.num.U32.MAX
-    | beamc_core.mach.RtSym.MakeFun => ok core.num.U32.MAX
+    | beamc_core.mach.RtSym.ApplyFun => ok 0#u32
+    | beamc_core.mach.RtSym.MakeFun => ok 0#u32
     | beamc_core.mach.RtSym.Prim => ok core.num.U32.MAX
     | beamc_core.mach.RtSym.BsStartMatch => ok core.num.U32.MAX
     | beamc_core.mach.RtSym.BsMatch => ok core.num.U32.MAX
@@ -21424,17 +22165,10 @@ def mach_verify.linear.table.call_written_slots
   | mach_verify.linear.table.Pat.RetResult => ok 0#u32
   | mach_verify.linear.table.Pat.RetNonValue => ok 0#u32
   | mach_verify.linear.table.Pat.TailJmpIndResult => ok 0#u32
+  | mach_verify.linear.table.Pat.LeaLit => ok 0#u32
   | mach_verify.linear.table.Pat.TailJmpFunc => ok 0#u32
   | mach_verify.linear.table.Pat.Edge => ok 0#u32
   | mach_verify.linear.table.Pat.Barrier => ok 0#u32
-
-/-- [beamc_core::mach_verify::linear::table::framed]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-def mach_verify.linear.table.framed
-  (pat : mach_verify.linear.table.Pat) :
-  Result mach_verify.linear.table.Elem
-  := do
-  ok { pat, when := mach_verify.linear.table.When.Framed }
 
 /-- [beamc_core::mach_verify::linear::table::e]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
@@ -21443,6 +22177,14 @@ def mach_verify.linear.table.e
   Result mach_verify.linear.table.Elem
   := do
   ok { pat, when := mach_verify.linear.table.When.Always }
+
+/-- [beamc_core::mach_verify::linear::table::framed]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.framed
+  (pat : mach_verify.linear.table.Pat) :
+  Result mach_verify.linear.table.Elem
+  := do
+  ok { pat, when := mach_verify.linear.table.When.Framed }
 
 /-- [beamc_core::mach_verify::linear::table::opt]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
@@ -21457,7 +22199,7 @@ def mach_verify.linear.table.opt
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.TABLE
-  : Result (Array mach_verify.linear.table.Template 13#usize) := do
+  : Result (Array mach_verify.linear.table.Template 16#usize) := do
   let e ←
     mach_verify.linear.table.opt mach_verify.linear.table.Side.LeafFrame
       mach_verify.linear.table.Pat.ProbeLea
@@ -21544,8 +22286,22 @@ def mach_verify.linear.table.TABLE
   let e25 ←
     mach_verify.linear.table.e mach_verify.linear.table.Pat.TailJmpFunc
   let s12 ← lift (Array.to_slice (Array.make 4#usize [ e6, e10, e25, e12 ]))
+  let e26 ←
+    mach_verify.linear.table.e (mach_verify.linear.table.Pat.CallRt
+      beamc_core.mach.RtSym.MakeFun (mach_verify.linear.table.Sync.Row
+      BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh))
+  let s13 ← lift (Array.to_slice (Array.make 2#usize [ e6, e26 ]))
+  let e27 ←
+    mach_verify.linear.table.e (mach_verify.linear.table.Pat.CallRt
+      beamc_core.mach.RtSym.ApplyFun (mach_verify.linear.table.Sync.Row
+      BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver))
+  let s14 ←
+    lift (Array.to_slice
+      (Array.make 7#usize [ e6, e27, e16, e17, e10, e18, e12 ]))
+  let e28 ← mach_verify.linear.table.e mach_verify.linear.table.Pat.LeaLit
+  let s15 ← lift (Array.to_slice (Array.make 2#usize [ e6, e28 ]))
   ok
-    (Array.make 13#usize [
+    (Array.make 16#usize [
       ({
          form := mach_verify.linear.table.Form.Entry,
          elems := s,
@@ -21625,6 +22381,27 @@ def mach_verify.linear.table.TABLE
          note :=
            (toStr
              "at jump: func = callee, A(i) ~ arg i (n <= #A), CTX pinned, frame left, unsaved CSRs intact")
+       } : mach_verify.linear.table.Template),
+      ({
+         form := mach_verify.linear.table.Form.MakeFun,
+         elems := s13,
+         note :=
+           (toStr
+             "at call: row MakeFun (Fresh): A(1)=XEntry(callee), A(2)=arity-n, A(3)=n, X(i) ~ free i, roots; after: CRET = dst")
+       } : mach_verify.linear.table.Template),
+      ({
+         form := mach_verify.linear.table.Form.TailFun,
+         elems := s14,
+         note :=
+           (toStr
+             "at call: row ApplyFun (Resolver): A(1) ~ fun, A(2)=n, X(i) ~ arg i, roots; at jump: CRET = result")
+       } : mach_verify.linear.table.Template),
+      ({
+         form := mach_verify.linear.table.Form.ConstLit,
+         elems := s15,
+         note :=
+           (toStr
+             "LeaSym d (Literal lit); after: d = dst (a pointer literal\'s linked address)")
        } : mach_verify.linear.table.Template)
       ])
 
@@ -21693,6 +22470,9 @@ def mach_verify.linear.table.form_index
   | mach_verify.linear.table.Form.ColdYield => ok 10#usize
   | mach_verify.linear.table.Form.ColdPropagate => ok 11#usize
   | mach_verify.linear.table.Form.TailDirect => ok 12#usize
+  | mach_verify.linear.table.Form.MakeFun => ok 13#usize
+  | mach_verify.linear.table.Form.TailFun => ok 14#usize
+  | mach_verify.linear.table.Form.ConstLit => ok 15#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::av_res]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -21715,11 +22495,11 @@ def mach_verify.linear.matcher.Mx.args_in_regs_loop
   (v10 : alloc.vec.Vec Bool) (v11 : alloc.vec.Vec Std.U32)
   (v12 : alloc.vec.Vec (Std.U32 × Std.U32)) (i11 : Std.I32) (i12 : Std.Usize)
   (b : Bool) (b1 : Bool) (i13 : Std.U64) (i14 : Std.U64) (i15 : Std.U64)
-  (a : Array Std.U32 13#usize) (a1 : Array Std.U32 2#usize)
+  (a : Array Std.U32 16#usize) (a1 : Array Std.U32 2#usize)
   (v13 : alloc.vec.Vec Bool) (v14 : alloc.vec.Vec Bool)
   (v15 : alloc.vec.Vec Bool) (v16 : alloc.vec.Vec mach_verify.cert.RowCert)
   (v17 : alloc.vec.Vec Std.U32) (i16 : Std.U32) (i17 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v18 : alloc.vec.Vec Std.U32)
   (st : mach_verify.linear.matcher.AState) (args : Slice BeamcCore.Opt.ssa.ValId)
   (base : Std.Usize) (ok1 : Bool) (i18 : Std.Usize) :
   Result Bool
@@ -21785,7 +22565,8 @@ def mach_verify.linear.matcher.Mx.args_in_regs_loop
             row_base := v17,
             seq := i16,
             ovr_pc := i17,
-            ovr_st := o
+            ovr_st := o,
+            arities := v18
           } a2 vi
       let ok2 ← if b2
                   then ok ok1
@@ -21793,7 +22574,7 @@ def mach_verify.linear.matcher.Mx.args_in_regs_loop
       let i23 ← i18 + 1#usize
       mach_verify.linear.matcher.Mx.args_in_regs_loop i i1 i2 t v v1 v2 i3 i4
         i5 i6 i7 i8 i9 i10 v3 v4 l v5 v6 v7 v8 v9 v10 v11 v12 i11 i12 b b1 i13
-        i14 i15 a a1 v13 v14 v15 v16 v17 i16 i17 o st args base ok2 i23
+        i14 i15 a a1 v13 v14 v15 v16 v17 i16 i17 o v18 st args base ok2 i23
     else ok ok1
   else ok ok1
 partial_fixpoint
@@ -21817,7 +22598,7 @@ def mach_verify.linear.matcher.Mx.args_in_regs
     self.sp_pairs self.slot_limit self.nslots self.elided_reds_ok self.leaf_ok
     self.steps self.budget self.templates self.uses self.absent self.scratch
     self.seen self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc
-    self.ovr_st st args base (i1 <= i2) 0#usize
+    self.ovr_st self.arities st args base (i1 <= i2) 0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::bound_label]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -21971,14 +22752,14 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop0
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (a2 : Array mach_verify.linear.matcher.Av 64#usize)
-  (v15 : alloc.vec.Vec mach_verify.linear.matcher.Av)
+  (v16 : alloc.vec.Vec mach_verify.linear.matcher.Av)
   (a3 : Array mach_verify.linear.matcher.Av 16#usize) (b2 : Bool)
   (f : mach_verify.linear.matcher.Flags) (args : Slice BeamcCore.Opt.ssa.ValId)
   (ps : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (ok1 : Bool) (i10 : Std.Usize) :
@@ -21994,7 +22775,7 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop0
     let (_, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) v10
         i12
-    let v16 := index_mut_back true
+    let v17 := index_mut_back true
     let o1 ←
       mach_verify.linear.matcher.Mx.get_loc
         {
@@ -22023,15 +22804,16 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop0
           templates := i7,
           uses := a,
           absent := a1,
-          scratch := v16,
+          scratch := v17,
           seen := v11,
           root_slot := v12,
           cert_rows := v13,
           row_base := v14,
           seq := i8,
           ovr_pc := i9,
-          ovr_st := o
-        } { regs := a2, slots := v15, xregs := a3, framed := b2, flags := f }
+          ovr_st := o,
+          arities := v15
+        } { regs := a2, slots := v16, xregs := a3, framed := b2, flags := f }
         vi
     let ok2 ←
       match o1 with
@@ -22067,22 +22849,23 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop0
               templates := i7,
               uses := a,
               absent := a1,
-              scratch := v16,
+              scratch := v17,
               seen := v11,
               root_slot := v12,
               cert_rows := v13,
               row_base := v14,
               seq := i8,
               ovr_pc := i9,
-              ovr_st := o
+              ovr_st := o,
+              arities := v15
             } a4 vi1
         if b3
         then ok ok1
         else ok false
     let i13 ← i10 + 1#usize
     mach_verify.linear.matcher.Mx.contract_holds_loop0 i i1 i2 t r v v1 l v2 v3
-      v4 v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v16 v11 v12 v13 v14 i8 i9 o a2
-      v15 a3 b2 f args ps ok2 i13
+      v4 v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v17 v11 v12 v13 v14 i8 i9 o
+      v15 a2 v16 a3 b2 f args ps ok2 i13
   else ok (v10, ok1)
 partial_fixpoint
 
@@ -22099,14 +22882,14 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop1
   (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Bool)
   (v8 : alloc.vec.Vec Std.U32) (v9 : alloc.vec.Vec (Std.U32 × Std.U32))
   (i3 : Std.I32) (i4 : Std.Usize) (b : Bool) (b1 : Bool) (i5 : Std.U64)
-  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 13#usize)
+  (i6 : Std.U64) (i7 : Std.U64) (a : Array Std.U32 16#usize)
   (a1 : Array Std.U32 2#usize) (v10 : alloc.vec.Vec Bool)
   (v11 : alloc.vec.Vec Bool) (v12 : alloc.vec.Vec Bool)
   (v13 : alloc.vec.Vec mach_verify.cert.RowCert) (v14 : alloc.vec.Vec Std.U32)
   (i8 : Std.U32) (i9 : Std.Usize)
-  (o : Option mach_verify.linear.matcher.AState)
+  (o : Option mach_verify.linear.matcher.AState) (v15 : alloc.vec.Vec Std.U32)
   (a2 : Array mach_verify.linear.matcher.Av 64#usize)
-  (v15 : alloc.vec.Vec mach_verify.linear.matcher.Av)
+  (v16 : alloc.vec.Vec mach_verify.linear.matcher.Av)
   (a3 : Array mach_verify.linear.matcher.Av 16#usize) (b2 : Bool)
   (f : mach_verify.linear.matcher.Flags) (ok1 : Bool) (li : Slice BeamcCore.Opt.ssa.ValId)
   (i10 : Std.Usize) :
@@ -22159,9 +22942,10 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop1
               row_base := v14,
               seq := i8,
               ovr_pc := i9,
-              ovr_st := o
+              ovr_st := o,
+              arities := v15
             }
-            { regs := a2, slots := v15, xregs := a3, framed := b2, flags := f }
+            { regs := a2, slots := v16, xregs := a3, framed := b2, flags := f }
             vi
         match o1 with
         | none => ok false
@@ -22201,15 +22985,16 @@ def mach_verify.linear.matcher.Mx.contract_holds_loop1
                 row_base := v14,
                 seq := i8,
                 ovr_pc := i9,
-                ovr_st := o
+                ovr_st := o,
+                arities := v15
               } a4 vi
           if b4
           then ok ok1
           else ok false
     let i13 ← i10 + 1#usize
     mach_verify.linear.matcher.Mx.contract_holds_loop1 i i1 i2 t r v v1 l v2 v3
-      v4 v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o a2
-      v15 a3 b2 f ok2 li i13
+      v4 v5 v6 v7 v8 v9 i3 i4 b b1 i5 i6 i7 a a1 v10 v11 v12 v13 v14 i8 i9 o
+      v15 a2 v16 a3 b2 f ok2 li i13
   else ok ok1
 partial_fixpoint
 
@@ -22271,8 +23056,8 @@ def mach_verify.linear.matcher.Mx.contract_holds
           self.nslots self.elided_reds_ok self.leaf_ok i6 self.budget
           self.templates self.uses self.absent self.scratch self.seen
           self.root_slot self.cert_rows self.row_base self.seq self.ovr_pc
-          self.ovr_st st.regs st.slots st.xregs st.framed st.flags args
-          sb.params ok1 0#usize
+          self.ovr_st self.arities st.regs st.slots st.xregs st.framed
+          st.flags args sb.params ok1 0#usize
       let li ← lower_rt.Liveness.live_in self.lv c
       let ok3 ←
         mach_verify.linear.matcher.Mx.contract_holds_loop1 self.csr_mask
@@ -22282,7 +23067,8 @@ def mach_verify.linear.matcher.Mx.contract_holds
           self.nslots self.elided_reds_ok self.leaf_ok i6 self.budget
           self.templates self.uses self.absent v self.seen self.root_slot
           self.cert_rows self.row_base self.seq self.ovr_pc self.ovr_st
-          st.regs st.slots st.xregs st.framed st.flags ok2 li 0#usize
+          self.arities st.regs st.slots st.xregs st.framed st.flags ok2 li
+          0#usize
       let v1 ←
         mach_verify.linear.matcher.Mx.contract_holds_loop2 v sb.params 0#usize
       ok (ok3, { self with steps := i6, scratch := v1 })
@@ -22568,6 +23354,524 @@ def mach_verify.linear.matcher.Mx.edge
       mach_verify.linear.matcher.fail (toStr "edge for a non-jump terminator")
         w
     ok (core.result.Result.Err f, self, w)
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::xvals_ok]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+@[rust_loop]
+def mach_verify.linear.matcher.Mx.xvals_ok_loop
+  (self : mach_verify.linear.matcher.Mx)
+  (st : mach_verify.linear.matcher.AState) (vs : Slice BeamcCore.Opt.ssa.ValId) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  if ok1
+  then
+    let i1 := Slice.len vs
+    if i < i1
+    then
+      let a ← Array.index_usize st.xregs i
+      let vi ← Slice.index_usize vs i
+      let b ← mach_verify.linear.matcher.Mx.holds self a vi
+      let ok2 ← if b
+                  then ok ok1
+                  else ok false
+      let i2 ← i + 1#usize
+      mach_verify.linear.matcher.Mx.xvals_ok_loop self st vs ok2 i2
+    else ok ok1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::xvals_ok]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+def mach_verify.linear.matcher.Mx.xvals_ok
+  (self : mach_verify.linear.matcher.Mx)
+  (st : mach_verify.linear.matcher.AState) (vs : Slice BeamcCore.Opt.ssa.ValId) :
+  Result Bool
+  := do
+  let i := Slice.len vs
+  mach_verify.linear.matcher.Mx.xvals_ok_loop self st vs (i <=
+    abi.CTX_X_REG_COUNT) 0#usize
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::make_fun_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+def mach_verify.linear.matcher.Mx.make_fun_at
+  (low : BeamcCore.Mach.lower_rt.LowFunction) (site : mach_verify.linear.matcher.Site) :
+  Result (Option (BeamcCore.Opt.ssa.ValId × Std.U32 × (Slice BeamcCore.Opt.ssa.ValId)))
+  := do
+  let i ← lift (UScalar.cast .Usize site.b)
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+      low.ssa.blocks i
+  let k ← lift (UScalar.cast .Usize site.k)
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if k < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr)
+        sb.instrs k
+    match si with
+    | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.MakeFun dst callee free =>
+      let s := alloc.vec.Vec.deref free
+      ok (some (dst, callee, s))
+    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok none
+    | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok none
+  else ok none
+
+/-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::row_sync]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
+def mach_verify.linear.matcher.Mx.row_sync
+  (self : mach_verify.linear.matcher.Mx) (low : BeamcCore.Mach.lower_rt.LowFunction)
+  (w : mach_verify.linear.matcher.Walk)
+  (shape : BeamcCore.Verify.mach_verify.linear.table.RtResult)
+  (site : mach_verify.linear.matcher.Site) (implicit_ctx_ok : Bool) :
+  Result ((core.result.Result Unit mach_verify.linear.matcher.Fail) ×
+    mach_verify.linear.matcher.Mx)
+  := do
+  let i := alloc.vec.Vec.len self.ri.args
+  if i < 4#usize
+  then
+    let f ←
+      mach_verify.linear.matcher.fail (toStr
+        "row call needs four argument registers") w
+    ok (core.result.Result.Err f, self)
+  else
+    if implicit_ctx_ok
+    then
+      match shape with
+      | BeamcCore.Verify.mach_verify.linear.table.RtResult.Own =>
+        let f ←
+          mach_verify.linear.matcher.fail (toStr "row with its own convention")
+            w
+        ok (core.result.Result.Err f, self)
+      | BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver =>
+        let i1 ← lift (UScalar.cast .Usize site.b)
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Opt.ssa.SsaBlock) low.ssa.blocks i1
+        match sb.term with
+        | BeamcCore.Opt.ssa.SsaTerm.Return _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.Unreachable =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.TailCallFun fun_val args =>
+          let s := alloc.vec.Vec.deref args
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              self.ri.args 1#usize
+          let i3 ← lift (UScalar.cast .Usize i2)
+          let a ← Array.index_usize w.st.regs i3
+          let b ← mach_verify.linear.matcher.Mx.holds self a fun_val
+          if b
+          then
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) self.ri.args 2#usize
+            let i5 ← lift (UScalar.cast .Usize i4)
+            let a1 ← Array.index_usize w.st.regs i5
+            let i6 := Slice.len s
+            let i7 ← lift (UScalar.cast .U64 i6)
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a1
+                (mach_verify.linear.matcher.Av.Imm i7)
+            if b1
+            then
+              let f ←
+                mach_verify.linear.matcher.fail (toStr
+                  "fun resolver arguments do not match") w
+              ok (core.result.Result.Err f, self)
+            else
+              let b2 ← mach_verify.linear.matcher.Mx.xvals_ok self w.st s
+              if b2
+              then ok (core.result.Result.Ok (), self)
+              else
+                let f ←
+                  mach_verify.linear.matcher.fail (toStr
+                    "call argument not in its x register") w
+                ok (core.result.Result.Err f, self)
+          else
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver arguments do not match") w
+            ok (core.result.Result.Err f, self)
+        | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fun resolver for a non-fun call") w
+          ok (core.result.Result.Err f, self)
+      | BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh =>
+        let o ← mach_verify.linear.matcher.Mx.make_fun_at low site
+        match o with
+        | none =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "fresh-term row for a non-MakeFun instruction") w
+          ok (core.result.Result.Err f, self)
+        | some t =>
+          let (_, callee, free) := t
+          let i1 ← lift (UScalar.cast .Usize callee)
+          let i2 := alloc.vec.Vec.len self.arities
+          if i1 >= i2
+          then
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "closure of an unknown function") w
+            ok (core.result.Result.Err f, self)
+          else
+            let i3 ← lift (UScalar.cast .Usize callee)
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) self.arities i3
+            let arity ← lift (UScalar.cast .U64 i4)
+            let i5 := Slice.len free
+            let n ← lift (UScalar.cast .U64 i5)
+            if n > arity
+            then
+              let f ←
+                mach_verify.linear.matcher.fail (toStr
+                  "closure row arguments do not match") w
+              ok (core.result.Result.Err f, self)
+            else
+              let i6 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) self.ri.args 1#usize
+              let i7 ← lift (UScalar.cast .Usize i6)
+              let a ← Array.index_usize w.st.regs i7
+              let b ←
+                core.cmp.PartialEq.ne.trait_default
+                  mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a
+                  (mach_verify.linear.matcher.Av.XEntry callee)
+              if b
+              then
+                let f ←
+                  mach_verify.linear.matcher.fail (toStr
+                    "closure row arguments do not match") w
+                ok (core.result.Result.Err f, self)
+              else
+                let i8 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) self.ri.args 2#usize
+                let i9 ← lift (UScalar.cast .Usize i8)
+                let a1 ← Array.index_usize w.st.regs i9
+                let i10 ← arity - n
+                let b1 ←
+                  core.cmp.PartialEq.ne.trait_default
+                    mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a1
+                    (mach_verify.linear.matcher.Av.Imm i10)
+                if b1
+                then
+                  let f ←
+                    mach_verify.linear.matcher.fail (toStr
+                      "closure row arguments do not match") w
+                  ok (core.result.Result.Err f, self)
+                else
+                  let i11 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) self.ri.args 3#usize
+                  let i12 ← lift (UScalar.cast .Usize i11)
+                  let a2 ← Array.index_usize w.st.regs i12
+                  let b2 ←
+                    core.cmp.PartialEq.ne.trait_default
+                      mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a2
+                      (mach_verify.linear.matcher.Av.Imm n)
+                  if b2
+                  then
+                    let f ←
+                      mach_verify.linear.matcher.fail (toStr
+                        "closure row arguments do not match") w
+                    ok (core.result.Result.Err f, self)
+                  else
+                    let b3 ←
+                      mach_verify.linear.matcher.Mx.xvals_ok self w.st free
+                    if b3
+                    then ok (core.result.Result.Ok (), self)
+                    else
+                      let f ←
+                        mach_verify.linear.matcher.fail (toStr
+                          "free variable not in its x register") w
+                      ok (core.result.Result.Err f, self)
+      | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "primitive dispatch row on the linear route") w
+        ok (core.result.Result.Err f, self)
+    else
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          self.ri.args 0#usize
+      let i2 ← lift (UScalar.cast .Usize i1)
+      let a ← Array.index_usize w.st.regs i2
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a
+          mach_verify.linear.matcher.Av.Ctx
+      if b
+      then
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "runtime helper without its ctx argument") w
+        ok (core.result.Result.Err f, self)
+      else
+        match shape with
+        | BeamcCore.Verify.mach_verify.linear.table.RtResult.Own =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "row with its own convention") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver =>
+          let i3 ← lift (UScalar.cast .Usize site.b)
+          let sb ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Opt.ssa.SsaBlock) low.ssa.blocks i3
+          match sb.term with
+          | BeamcCore.Opt.ssa.SsaTerm.Return _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.Unreachable =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.TailCallFun fun_val args =>
+            let s := alloc.vec.Vec.deref args
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) self.ri.args 1#usize
+            let i5 ← lift (UScalar.cast .Usize i4)
+            let a1 ← Array.index_usize w.st.regs i5
+            let b1 ← mach_verify.linear.matcher.Mx.holds self a1 fun_val
+            if b1
+            then
+              let i6 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) self.ri.args 2#usize
+              let i7 ← lift (UScalar.cast .Usize i6)
+              let a2 ← Array.index_usize w.st.regs i7
+              let i8 := Slice.len s
+              let i9 ← lift (UScalar.cast .U64 i8)
+              let b2 ←
+                core.cmp.PartialEq.ne.trait_default
+                  mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a2
+                  (mach_verify.linear.matcher.Av.Imm i9)
+              if b2
+              then
+                let f ←
+                  mach_verify.linear.matcher.fail (toStr
+                    "fun resolver arguments do not match") w
+                ok (core.result.Result.Err f, self)
+              else
+                let b3 ← mach_verify.linear.matcher.Mx.xvals_ok self w.st s
+                if b3
+                then ok (core.result.Result.Ok (), self)
+                else
+                  let f ←
+                    mach_verify.linear.matcher.fail (toStr
+                      "call argument not in its x register") w
+                  ok (core.result.Result.Err f, self)
+            else
+              let f ←
+                mach_verify.linear.matcher.fail (toStr
+                  "fun resolver arguments do not match") w
+              ok (core.result.Result.Err f, self)
+          | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fun resolver for a non-fun call") w
+            ok (core.result.Result.Err f, self)
+        | BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh =>
+          let o ← mach_verify.linear.matcher.Mx.make_fun_at low site
+          match o with
+          | none =>
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "fresh-term row for a non-MakeFun instruction") w
+            ok (core.result.Result.Err f, self)
+          | some t =>
+            let (_, callee, free) := t
+            let i3 ← lift (UScalar.cast .Usize callee)
+            let i4 := alloc.vec.Vec.len self.arities
+            if i3 >= i4
+            then
+              let f ←
+                mach_verify.linear.matcher.fail (toStr
+                  "closure of an unknown function") w
+              ok (core.result.Result.Err f, self)
+            else
+              let i5 ← lift (UScalar.cast .Usize callee)
+              let i6 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) self.arities i5
+              let arity ← lift (UScalar.cast .U64 i6)
+              let i7 := Slice.len free
+              let n ← lift (UScalar.cast .U64 i7)
+              if n > arity
+              then
+                let f ←
+                  mach_verify.linear.matcher.fail (toStr
+                    "closure row arguments do not match") w
+                ok (core.result.Result.Err f, self)
+              else
+                let i8 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) self.ri.args 1#usize
+                let i9 ← lift (UScalar.cast .Usize i8)
+                let a1 ← Array.index_usize w.st.regs i9
+                let b1 ←
+                  core.cmp.PartialEq.ne.trait_default
+                    mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a1
+                    (mach_verify.linear.matcher.Av.XEntry callee)
+                if b1
+                then
+                  let f ←
+                    mach_verify.linear.matcher.fail (toStr
+                      "closure row arguments do not match") w
+                  ok (core.result.Result.Err f, self)
+                else
+                  let i10 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) self.ri.args 2#usize
+                  let i11 ← lift (UScalar.cast .Usize i10)
+                  let a2 ← Array.index_usize w.st.regs i11
+                  let i12 ← arity - n
+                  let b2 ←
+                    core.cmp.PartialEq.ne.trait_default
+                      mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv a2
+                      (mach_verify.linear.matcher.Av.Imm i12)
+                  if b2
+                  then
+                    let f ←
+                      mach_verify.linear.matcher.fail (toStr
+                        "closure row arguments do not match") w
+                    ok (core.result.Result.Err f, self)
+                  else
+                    let i13 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.U8)
+                        self.ri.args 3#usize
+                    let i14 ← lift (UScalar.cast .Usize i13)
+                    let a3 ← Array.index_usize w.st.regs i14
+                    let b3 ←
+                      core.cmp.PartialEq.ne.trait_default
+                        mach_verify.linear.matcher.Av.Insts.CoreCmpPartialEqAv
+                        a3 (mach_verify.linear.matcher.Av.Imm n)
+                    if b3
+                    then
+                      let f ←
+                        mach_verify.linear.matcher.fail (toStr
+                          "closure row arguments do not match") w
+                      ok (core.result.Result.Err f, self)
+                    else
+                      let b4 ←
+                        mach_verify.linear.matcher.Mx.xvals_ok self w.st free
+                      if b4
+                      then ok (core.result.Result.Ok (), self)
+                      else
+                        let f ←
+                          mach_verify.linear.matcher.fail (toStr
+                            "free variable not in its x register") w
+                        ok (core.result.Result.Err f, self)
+        | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "primitive dispatch row on the linear route") w
+          ok (core.result.Result.Err f, self)
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::term_args]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -22991,6 +24295,18 @@ def mach_verify.linear.matcher.Mx.sync
                 Unit (core.convert.FromSame mach_verify.linear.matcher.Fail)
                 residual
             ok (r1, self)
+  | mach_verify.linear.table.Sync.Row shape =>
+    let (r, self1) ←
+      mach_verify.linear.matcher.Mx.row_sync self low w shape site true
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      mach_verify.linear.matcher.Mx.safepoint self1 low mf w site.b site.k sp
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame mach_verify.linear.matcher.Fail) residual
+      ok (r1, self1)
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::exit_ok]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
@@ -23790,6 +25106,45 @@ def mach_verify.linear.matcher.head_kind_matches
     | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
     | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
     | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+  | mach_verify.linear.table.Pat.LeaLit =>
+    match op with
+    | beamc_core.mach.MachOp.Label _ => ok false
+    | beamc_core.mach.MachOp.MovRR _ _ => ok false
+    | beamc_core.mach.MachOp.MovRI _ _ => ok false
+    | beamc_core.mach.MachOp.Load _ _ _ => ok false
+    | beamc_core.mach.MachOp.Store _ _ _ => ok false
+    | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+    | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+    | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+    | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+    | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+    | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+    | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+    | beamc_core.mach.MachOp.SetCC _ _ => ok false
+    | beamc_core.mach.MachOp.Jmp _ => ok false
+    | beamc_core.mach.MachOp.Jcc _ _ => ok false
+    | beamc_core.mach.MachOp.DivRem _ => ok false
+    | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+    | beamc_core.mach.MachOp.CallRt _ _ => ok false
+    | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+    | beamc_core.mach.MachOp.GrowStack _ => ok false
+    | beamc_core.mach.MachOp.FrameEnter _ => ok false
+    | beamc_core.mach.MachOp.FrameExit _ => ok false
+    | beamc_core.mach.MachOp.Ret => ok false
+    | beamc_core.mach.MachOp.Trap => ok false
+    | beamc_core.mach.MachOp.LeaSym _ _ => ok true
+    | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+    | beamc_core.mach.MachOp.CallInd _ _ => ok false
+    | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+    | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | beamc_core.mach.MachOp.Bswap _ _ => ok false
+    | beamc_core.mach.MachOp.RorRI _ _ => ok false
+    | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+    | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+    | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+    | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+    | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+    | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
   | mach_verify.linear.table.Pat.TailJmpFunc =>
     match op with
     | beamc_core.mach.MachOp.Label _ => ok false
@@ -24124,7 +25479,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24135,13 +25491,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.ProbeLea op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.ProbeLea op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24177,7 +25533,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24188,13 +25545,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.ProbeLimit op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.ProbeLimit
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24230,7 +25587,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24241,13 +25599,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.ProbeCmp op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.ProbeCmp op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24281,7 +25639,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24292,12 +25651,12 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } p op site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } p op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24390,7 +25749,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24401,13 +25761,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.FrameEnter op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.FrameEnter
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24443,7 +25803,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24454,13 +25815,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.FrameExit op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.FrameExit op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24496,7 +25857,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24507,13 +25869,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.RedsSub op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.RedsSub op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24547,7 +25909,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24558,12 +25921,12 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } p op site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } p op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24597,7 +25960,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24608,12 +25972,12 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } p op site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } p op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24649,7 +26013,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24660,13 +26025,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.CmpCretZero op
-            site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.CmpCretZero
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24702,7 +26067,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24713,13 +26079,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.GrowStack op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.GrowStack op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24755,7 +26121,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24766,13 +26133,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.JmpRejoin op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.JmpRejoin op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24808,7 +26175,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24819,13 +26187,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.RetOperand op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.RetOperand
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24861,7 +26229,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24872,13 +26241,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.RetResult op site
-            w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.RetResult op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24914,7 +26283,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24925,13 +26295,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.RetNonValue op
-            site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.RetNonValue
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -24967,7 +26337,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -24978,13 +26349,67 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.TailJmpIndResult
-            op site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a }
+            mach_verify.linear.table.Pat.TailJmpIndResult op site w1.st.flags
+        let i2 ← w1.pc + 1#usize
+        ok (r1, self2, { w2 with pc := i2 })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame mach_verify.linear.matcher.Fail) residual
+      ok (r1, self1, w1)
+  | mach_verify.linear.table.Pat.LeaLit =>
+    let (r, self1, w1) ← mach_verify.linear.matcher.Mx.settle self mf w
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+          mf.ops w1.pc
+      let op ← mach.MachOp.Insts.CoreCloneClone.clone mo
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+          self1.covered w1.pc
+      let i ← self1.steps + 1#u64
+      let i1 ←
+        mach_verify.linear.table.call_written_slots
+          mach_verify.linear.table.Pat.LeaLit
+      if i1 != 0#u32
+      then
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "runtime row writes frame slots")
+            {
+              w1
+                with
+                st :=
+                  { w1.st with flags := mach_verify.linear.matcher.Flags.None }
+            }
+        let v := index_mut_back true
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
+          {
+            w1
+              with
+              st :=
+                { w1.st with flags := mach_verify.linear.matcher.Flags.None }
+          })
+      else
+        let v := index_mut_back true
+        let a ←
+          mach_verify.linear.matcher.Mx.drop_scratch
+            { self1 with covered := v, steps := i, ovr_st := none }
+            { w1.st with flags := mach_verify.linear.matcher.Flags.None }
+        let (r1, self2, w2) ←
+          mach_verify.linear.matcher.Mx.fixed
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.LeaLit op
+            site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -25020,7 +26445,8 @@ def mach_verify.linear.matcher.Mx.match_pat
                   { w1.st with flags := mach_verify.linear.matcher.Flags.None }
             }
         let v := index_mut_back true
-        ok (core.result.Result.Err f, { self1 with covered := v, steps := i },
+        ok (core.result.Result.Err f,
+          { self1 with covered := v, steps := i, ovr_st := none },
           {
             w1
               with
@@ -25031,13 +26457,13 @@ def mach_verify.linear.matcher.Mx.match_pat
         let v := index_mut_back true
         let a ←
           mach_verify.linear.matcher.Mx.drop_scratch
-            { self1 with covered := v, steps := i }
+            { self1 with covered := v, steps := i, ovr_st := none }
             { w1.st with flags := mach_verify.linear.matcher.Flags.None }
         let (r1, self2, w2) ←
           mach_verify.linear.matcher.Mx.fixed
-            { self1 with covered := v, steps := i } low mf atoms
-            { w1 with st := a } mach_verify.linear.table.Pat.TailJmpFunc op
-            site w1.st.flags
+            { self1 with covered := v, steps := i, ovr_st := none } low mf
+            atoms { w1 with st := a } mach_verify.linear.table.Pat.TailJmpFunc
+            op site w1.st.flags
         let i2 ← w1.pc + 1#usize
         ok (r1, self2, { w2 with pc := i2 })
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -27046,14 +28472,53 @@ def mach_verify.linear.matcher.Mx.fixed
                 false false
             let b1 ←
               mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.Raise
-            if b1
-            then
-              let a1 ← mach_verify.linear.matcher.av_unknown
-              let i ← lift (UScalar.cast .Usize self2.ri.cret)
-              let a2 ← Array.update a.regs i a1
-              ok (core.result.Result.Ok (), self2,
-                { w with st := { a with regs := a2 } })
-            else ok (core.result.Result.Ok (), self2, { w with st := a })
+            let (self3, a1) ←
+              if b1
+              then
+                do
+                let a2 ← mach_verify.linear.matcher.av_unknown
+                let i ← lift (UScalar.cast .Usize self2.ri.cret)
+                let a3 ← Array.update a.regs i a2
+                ok (self2, { a with regs := a3 })
+              else ok (self2, a)
+            match sync with
+            | mach_verify.linear.table.Sync.Yield =>
+              ok (core.result.Result.Ok (), self3, { w with st := a1 })
+            | mach_verify.linear.table.Sync.Raise =>
+              ok (core.result.Result.Ok (), self3, { w with st := a1 })
+            | mach_verify.linear.table.Sync.BifDirect =>
+              ok (core.result.Result.Ok (), self3, { w with st := a1 })
+            | mach_verify.linear.table.Sync.Mfa =>
+              ok (core.result.Result.Ok (), self3, { w with st := a1 })
+            | mach_verify.linear.table.Sync.Row rr =>
+              match rr with
+              | BeamcCore.Verify.mach_verify.linear.table.RtResult.Own =>
+                ok (core.result.Result.Ok (), self3, { w with st := a1 })
+              | BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver =>
+                let a2 ← mach_verify.linear.matcher.av_res
+                let i ← lift (UScalar.cast .Usize self3.ri.cret)
+                let a3 ← Array.update a1.regs i a2
+                ok (core.result.Result.Ok (), self3,
+                  { w with st := { a1 with regs := a3 } })
+              | BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh =>
+                let o ← mach_verify.linear.matcher.Mx.make_fun_at low site
+                match o with
+                | none =>
+                  let f ←
+                    mach_verify.linear.matcher.fail (toStr
+                      "fresh-term row for a non-MakeFun instruction")
+                      { w with st := a1 }
+                  ok (core.result.Result.Err f, self3, { w with st := a1 })
+                | some t =>
+                  let (dst, _, _) := t
+                  let i ← lift (UScalar.cast .Usize self3.ri.cret)
+                  let a2 ←
+                    Array.update a1.regs i (mach_verify.linear.matcher.Av.Val
+                      dst)
+                  ok (core.result.Result.Ok (), self3,
+                    { w with st := { a1 with regs := a2 } })
+              | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
+                ok (core.result.Result.Ok (), self3, { w with st := a1 })
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r2 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -28910,6 +30375,387 @@ def mach_verify.linear.matcher.Mx.fixed
         mach_verify.linear.matcher.fail (toStr
           "op does not match the template") w
       ok (core.result.Result.Err f, self, w)
+  | mach_verify.linear.table.Pat.LeaLit =>
+    match op with
+    | beamc_core.mach.MachOp.Label _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.MovRR _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.MovRI _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Load _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Store _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Lea _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.AluRR _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.AluRI _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.MulOvf _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Shift _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.CmpRR _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.CmpRI _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.SetCC _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Jmp _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Jcc _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.DivRem _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.CallFunc _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.CallRt _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.TailJmpFunc _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.GrowStack _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FrameEnter _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FrameExit _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Ret =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Trap =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.LeaSym d sr =>
+      match sr with
+      | beamc_core.mach.SymRef.Literal n =>
+        let i ← lift (UScalar.cast .Usize site.b)
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Opt.ssa.SsaBlock) low.ssa.blocks i
+        let i1 ← lift (UScalar.cast .Usize site.k)
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Opt.ssa.SsaInstr) sb.instrs i1
+        match si with
+        | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.RecvRemove =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Line _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral dst lit =>
+          if lit != n
+          then
+            let f ←
+              mach_verify.linear.matcher.fail (toStr
+                "address of another literal") w
+            ok (core.result.Result.Err f, self, w)
+          else
+            let b ← mach_verify.linear.matcher.Mx.movable self d
+            if b
+            then
+              let i2 ← lift (UScalar.cast .Usize d)
+              let a ←
+                Array.update w.st.regs i2 (mach_verify.linear.matcher.Av.Val
+                  dst)
+              ok (core.result.Result.Ok (), self,
+                { w with st := { w.st with regs := a } })
+            else
+              let f ←
+                mach_verify.linear.matcher.fail (toStr
+                  "literal address into a pinned or FP register") w
+              ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+        | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "literal address for another instruction") w
+          ok (core.result.Result.Err f, self, w)
+      | beamc_core.mach.SymRef.XEntry _ =>
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "op does not match the template") w
+        ok (core.result.Result.Err f, self, w)
+      | beamc_core.mach.SymRef.XRet =>
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "op does not match the template") w
+        ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.PrimDesc _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.CallInd _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.TailJmpInd _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.LoadIdx _ _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.Bswap _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.RorRI _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FloatBin _ _ _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FloatSqrt _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FloatNeg _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.IntToFloat _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FloatToInt _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
+    | beamc_core.mach.MachOp.FloatCmp _ _ =>
+      let f ←
+        mach_verify.linear.matcher.fail (toStr
+          "op does not match the template") w
+      ok (core.result.Result.Err f, self, w)
   | mach_verify.linear.table.Pat.TailJmpFunc =>
     match op with
     | beamc_core.mach.MachOp.Label _ =>
@@ -29225,6 +31071,449 @@ def mach_verify.linear.matcher.fall_into
         fall := mach_verify.linear.matcher.NONE
     }
 
+/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_APPLY]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_APPLY : Std.U32 := 3#u32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_TRACE : Result Std.U16 := 1#u16 <<< 8#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_REASON]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_REASON : Result Std.U16 := 1#u16 <<< 7#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_CLASS]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_CLASS : Result Std.U16 := 1#u16 <<< 6#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC : Result Std.U16 := do
+  let i ← mach_verify.linear.table.CTX_EXC_CLASS
+  let i1 ← mach_verify.linear.table.CTX_EXC_REASON
+  let i2 ← lift (i ||| i1)
+  let i3 ← mach_verify.linear.table.CTX_EXC_TRACE
+  ok (i2 ||| i3)
+
+/-- [beamc_core::mach_verify::linear::table::CTX_STACK_LIMIT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
+  1#u16 <<< 4#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_SAVED_SP]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
+
+/-- [beamc_core::mach_verify::linear::table::FP_MAILBOX]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
+
+/-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.RT_ENTRIES
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
+  let i ← mach_verify.linear.table.CTX_EXC
+  let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
+  let i2 ← mach_verify.linear.table.CTX_SAVED_SP
+  let i3 ← lift (i1 ||| i2)
+  let i4 ←
+    lift (mach_verify.linear.table.FP_WORLD |||
+      mach_verify.linear.table.FP_MAILBOX)
+  ok
+    (Array.make 16#usize [
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := true,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGcAlloc,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRaise,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleValue,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleXRet,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGrow,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i3,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_MAKE_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.PrimDispatch,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_PRIM
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtSend,
+        footprint := i4,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_APPLY
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      }
+      ])
+
+/-- [beamc_core::mach_verify::linear::table::rt_entry_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.rt_entry_at
+  (i : Std.Usize) : Result BeamcCore.Verify.mach_verify.linear.table.RtEntry := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  Array.index_usize a i
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[rust_loop]
+def mach_verify.linear.table.rt_row_loop
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  let s ← lift (Array.to_slice a)
+  let i1 := Slice.len s
+  if i >= i1
+  then ok none
+  else
+    let e ← mach_verify.linear.table.rt_entry_at i
+    let b ←
+      abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
+        e.key k
+    if b
+    then ok (some e)
+    else let i2 ← i + 1#usize
+         mach_verify.linear.table.rt_row_loop k i2
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[reducible]
+def mach_verify.linear.table.rt_row
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  mach_verify.linear.table.rt_row_loop k 0#usize
+
+/-- [beamc_core::mach_verify::linear::table::{impl core::cmp::PartialEq<beamc_core::mach_verify::linear::table::RtResult> for beamc_core::mach_verify::linear::table::RtResult}::eq]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult.eq
+  (self : BeamcCore.Verify.mach_verify.linear.table.RtResult)
+  (other : BeamcCore.Verify.mach_verify.linear.table.RtResult) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [beamc_core::mach_verify::linear::table::{impl core::cmp::PartialEq<beamc_core::mach_verify::linear::table::RtResult> for beamc_core::mach_verify::linear::table::RtResult}]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[reducible]
+impl_def mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult :
+  core.cmp.PartialEq BeamcCore.Verify.mach_verify.linear.table.RtResult
+  BeamcCore.Verify.mach_verify.linear.table.RtResult := {
+  eq := mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult
+}
+
+/-- [beamc_core::mach_verify::linear::table::row_call]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.row_call
+  (sym : beamc_core.mach.RtSym) : Result (Option BeamcCore.Verify.mach_verify.linear.table.RtResult) := do
+  let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
+  let o ← mach_verify.linear.table.rt_row nt
+  match o with
+  | none => ok none
+  | some e =>
+    if e.admitted
+    then
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult
+          e.result BeamcCore.Verify.mach_verify.linear.table.RtResult.Own
+      if b
+      then ok (some e.result)
+      else ok none
+    else ok none
+
 /-- [beamc_core::mach_verify::linear::matcher::all_term_or_i64]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs' -/
 @[rust_loop]
@@ -29485,7 +31774,44 @@ def mach_verify.linear.matcher.classify_term
   | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok none
   | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok none
   | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok none
-  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok none
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun fun_val args =>
+    let i ← lift (UScalar.cast .Usize fun_val)
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType)
+        f.val_types i
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Term
+    if b
+    then
+      let i1 := alloc.vec.Vec.len args
+      if i1 <= abi.CTX_X_REG_COUNT
+      then
+        let s := alloc.vec.Vec.deref args
+        let b1 ← mach_verify.linear.matcher.all_term f s
+        if b1
+        then
+          let i2 := alloc.vec.Vec.len f.ret_types
+          if i2 = 1#usize
+          then
+            let vt1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                BeamcCore.Opt.ssa.ValType) f.ret_types 0#usize
+            let b2 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 BeamcCore.Opt.ssa.ValType.Term
+            if b2
+            then
+              let o ← mach_verify.linear.table.row_call beamc_core.mach.RtSym.ApplyFun
+              let b3 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult
+                  o (some BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver)
+              if b3
+              then ok (some mach_verify.linear.table.Form.TailFun)
+              else ok none
+            else ok none
+          else ok none
+        else ok none
+      else ok none
+    else ok none
   | BeamcCore.Opt.ssa.SsaTerm.TailCallBif mod_atom fun_atom args =>
     let i ← lift (UScalar.cast .Usize mod_atom)
     let i1 := Slice.len atoms
@@ -29592,8 +31918,41 @@ def mach_verify.linear.matcher.classify_instr
     else ok none
   | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok none
   | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (some mach_verify.linear.table.Form.Line)
-  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok none
-  | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral dst _ =>
+    let i ← lift (UScalar.cast .Usize dst)
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType)
+        f.val_types i
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Term
+    if b
+    then ok (some mach_verify.linear.table.Form.ConstLit)
+    else ok none
+  | BeamcCore.Opt.ssa.SsaInstr.MakeFun dst _ free =>
+    let i ← lift (UScalar.cast .Usize dst)
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType)
+        f.val_types i
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Term
+    if b
+    then
+      let i1 := alloc.vec.Vec.len free
+      if i1 <= abi.CTX_X_REG_COUNT
+      then
+        let s := alloc.vec.Vec.deref free
+        let b1 ← mach_verify.linear.matcher.all_term f s
+        if b1
+        then
+          let o ← mach_verify.linear.table.row_call beamc_core.mach.RtSym.MakeFun
+          let b2 ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult
+              o (some BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh)
+          if b2
+          then ok (some mach_verify.linear.table.Form.MakeFun)
+          else ok none
+        else ok none
+      else ok none
+    else ok none
   | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok none
   | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok none
 
@@ -30523,6 +32882,190 @@ def mach_verify.linear.frameless_violation
   (target : BeamcCore.Opt.Target) (ops : Slice beamc_core.mach.MachOp) : Result (Option Std.U32) := do
   mach_verify.linear.frameless_violation_loop target ops 0#usize none
 
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop0
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop0 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 1:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop1
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop1 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 2:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop2
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop2 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 3:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop3
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop3 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 4:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop4
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop4 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 5:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop5
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop5 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 6:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop6
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop6 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::linear_check_cert]: loop 7:
+    Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.linear_check_cert_loop7
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction) (mx : mach_verify.linear.matcher.Mx)
+  (fi : Std.Usize) :
+  Result mach_verify.linear.matcher.Mx
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v fi
+    let i1 := alloc.vec.Vec.len lf.ssa.param_types
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let v1 ← alloc.vec.Vec.push mx.arities i2
+    let fi1 ← fi + 1#usize
+    mach_verify.linear.linear_check_cert_loop7 v { mx with arities := v1 } fi1
+  else ok mx
+partial_fixpoint
+
 /-- [beamc_core::mach_verify::linear::linear_check_cert]:
     Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
     Visibility: public -/
@@ -30697,29 +33240,32 @@ def mach_verify.linear.linear_check_cert
                                                   let mx ←
                                                     mach_verify.linear.matcher.Mx.new
                                                       low mf target l lv
+                                                  let mx1 ←
+                                                    mach_verify.linear.linear_check_cert_loop0
+                                                      prog.functions mx 0#usize
                                                   let s5 :=
                                                     alloc.vec.Vec.deref
                                                       prog.atom_table
                                                   let s6 :=
                                                     alloc.vec.Vec.deref
                                                       prog.functions
-                                                  let (r2, mx1) ←
-                                                    mach_verify.linear.run mx
+                                                  let (r2, mx2) ←
+                                                    mach_verify.linear.run mx1
                                                       low mf s5 s6 match_ctx
                                                   match r2 with
                                                   | core.result.Result.Ok _ =>
                                                     let v ←
                                                       alloc.vec.CloneVec.clone
                                                         mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                        mx1.cert_rows
+                                                        mx2.cert_rows
                                                     ok
                                                       (mach_verify.linear.LinearVerdict.Accepted
                                                       {
-                                                        steps := mx1.steps,
+                                                        steps := mx2.steps,
                                                         templates :=
-                                                          mx1.templates,
-                                                        uses := mx1.uses,
-                                                        absent := mx1.absent
+                                                          mx2.templates,
+                                                        uses := mx2.uses,
+                                                        absent := mx2.absent
                                                       }, some { rows := v })
                                                   | core.result.Result.Err f =>
                                                     let lv1 ←
@@ -30795,29 +33341,32 @@ def mach_verify.linear.linear_check_cert
                                                 let mx ←
                                                   mach_verify.linear.matcher.Mx.new
                                                     low mf target l lv
+                                                let mx1 ←
+                                                  mach_verify.linear.linear_check_cert_loop1
+                                                    prog.functions mx 0#usize
                                                 let s4 :=
                                                   alloc.vec.Vec.deref
                                                     prog.atom_table
                                                 let s5 :=
                                                   alloc.vec.Vec.deref
                                                     prog.functions
-                                                let (r2, mx1) ←
-                                                  mach_verify.linear.run mx low
-                                                    mf s4 s5 match_ctx
+                                                let (r2, mx2) ←
+                                                  mach_verify.linear.run mx1
+                                                    low mf s4 s5 match_ctx
                                                 match r2 with
                                                 | core.result.Result.Ok _ =>
                                                   let v ←
                                                     alloc.vec.CloneVec.clone
                                                       mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                      mx1.cert_rows
+                                                      mx2.cert_rows
                                                   ok
                                                     (mach_verify.linear.LinearVerdict.Accepted
                                                     {
-                                                      steps := mx1.steps,
+                                                      steps := mx2.steps,
                                                       templates :=
-                                                        mx1.templates,
-                                                      uses := mx1.uses,
-                                                      absent := mx1.absent
+                                                        mx2.templates,
+                                                      uses := mx2.uses,
+                                                      absent := mx2.absent
                                                     }, some { rows := v })
                                                 | core.result.Result.Err f =>
                                                   let lv1 ←
@@ -30914,29 +33463,32 @@ def mach_verify.linear.linear_check_cert
                                                 let mx ←
                                                   mach_verify.linear.matcher.Mx.new
                                                     low mf target l lv
+                                                let mx1 ←
+                                                  mach_verify.linear.linear_check_cert_loop2
+                                                    prog.functions mx 0#usize
                                                 let s5 :=
                                                   alloc.vec.Vec.deref
                                                     prog.atom_table
                                                 let s6 :=
                                                   alloc.vec.Vec.deref
                                                     prog.functions
-                                                let (r2, mx1) ←
-                                                  mach_verify.linear.run mx low
-                                                    mf s5 s6 match_ctx
+                                                let (r2, mx2) ←
+                                                  mach_verify.linear.run mx1
+                                                    low mf s5 s6 match_ctx
                                                 match r2 with
                                                 | core.result.Result.Ok _ =>
                                                   let v ←
                                                     alloc.vec.CloneVec.clone
                                                       mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                      mx1.cert_rows
+                                                      mx2.cert_rows
                                                   ok
                                                     (mach_verify.linear.LinearVerdict.Accepted
                                                     {
-                                                      steps := mx1.steps,
+                                                      steps := mx2.steps,
                                                       templates :=
-                                                        mx1.templates,
-                                                      uses := mx1.uses,
-                                                      absent := mx1.absent
+                                                        mx2.templates,
+                                                      uses := mx2.uses,
+                                                      absent := mx2.absent
                                                     }, some { rows := v })
                                                 | core.result.Result.Err f =>
                                                   let lv1 ←
@@ -31010,28 +33562,31 @@ def mach_verify.linear.linear_check_cert
                                               let mx ←
                                                 mach_verify.linear.matcher.Mx.new
                                                   low mf target l lv
+                                              let mx1 ←
+                                                mach_verify.linear.linear_check_cert_loop3
+                                                  prog.functions mx 0#usize
                                               let s4 :=
                                                 alloc.vec.Vec.deref
                                                   prog.atom_table
                                               let s5 :=
                                                 alloc.vec.Vec.deref
                                                   prog.functions
-                                              let (r2, mx1) ←
-                                                mach_verify.linear.run mx low
+                                              let (r2, mx2) ←
+                                                mach_verify.linear.run mx1 low
                                                   mf s4 s5 match_ctx
                                               match r2 with
                                               | core.result.Result.Ok _ =>
                                                 let v ←
                                                   alloc.vec.CloneVec.clone
                                                     mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                    mx1.cert_rows
+                                                    mx2.cert_rows
                                                 ok
                                                   (mach_verify.linear.LinearVerdict.Accepted
                                                   {
-                                                    steps := mx1.steps,
-                                                    templates := mx1.templates,
-                                                    uses := mx1.uses,
-                                                    absent := mx1.absent
+                                                    steps := mx2.steps,
+                                                    templates := mx2.templates,
+                                                    uses := mx2.uses,
+                                                    absent := mx2.absent
                                                   }, some { rows := v })
                                               | core.result.Result.Err f =>
                                                 let lv1 ←
@@ -31135,29 +33690,32 @@ def mach_verify.linear.linear_check_cert
                                                 let mx ←
                                                   mach_verify.linear.matcher.Mx.new
                                                     low mf target l lv
+                                                let mx1 ←
+                                                  mach_verify.linear.linear_check_cert_loop4
+                                                    prog.functions mx 0#usize
                                                 let s5 :=
                                                   alloc.vec.Vec.deref
                                                     prog.atom_table
                                                 let s6 :=
                                                   alloc.vec.Vec.deref
                                                     prog.functions
-                                                let (r2, mx1) ←
-                                                  mach_verify.linear.run mx low
-                                                    mf s5 s6 match_ctx
+                                                let (r2, mx2) ←
+                                                  mach_verify.linear.run mx1
+                                                    low mf s5 s6 match_ctx
                                                 match r2 with
                                                 | core.result.Result.Ok _ =>
                                                   let v ←
                                                     alloc.vec.CloneVec.clone
                                                       mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                      mx1.cert_rows
+                                                      mx2.cert_rows
                                                   ok
                                                     (mach_verify.linear.LinearVerdict.Accepted
                                                     {
-                                                      steps := mx1.steps,
+                                                      steps := mx2.steps,
                                                       templates :=
-                                                        mx1.templates,
-                                                      uses := mx1.uses,
-                                                      absent := mx1.absent
+                                                        mx2.templates,
+                                                      uses := mx2.uses,
+                                                      absent := mx2.absent
                                                     }, some { rows := v })
                                                 | core.result.Result.Err f =>
                                                   let lv1 ←
@@ -31231,28 +33789,31 @@ def mach_verify.linear.linear_check_cert
                                               let mx ←
                                                 mach_verify.linear.matcher.Mx.new
                                                   low mf target l lv
+                                              let mx1 ←
+                                                mach_verify.linear.linear_check_cert_loop5
+                                                  prog.functions mx 0#usize
                                               let s4 :=
                                                 alloc.vec.Vec.deref
                                                   prog.atom_table
                                               let s5 :=
                                                 alloc.vec.Vec.deref
                                                   prog.functions
-                                              let (r2, mx1) ←
-                                                mach_verify.linear.run mx low
+                                              let (r2, mx2) ←
+                                                mach_verify.linear.run mx1 low
                                                   mf s4 s5 match_ctx
                                               match r2 with
                                               | core.result.Result.Ok _ =>
                                                 let v ←
                                                   alloc.vec.CloneVec.clone
                                                     mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                    mx1.cert_rows
+                                                    mx2.cert_rows
                                                 ok
                                                   (mach_verify.linear.LinearVerdict.Accepted
                                                   {
-                                                    steps := mx1.steps,
-                                                    templates := mx1.templates,
-                                                    uses := mx1.uses,
-                                                    absent := mx1.absent
+                                                    steps := mx2.steps,
+                                                    templates := mx2.templates,
+                                                    uses := mx2.uses,
+                                                    absent := mx2.absent
                                                   }, some { rows := v })
                                               | core.result.Result.Err f =>
                                                 let lv1 ←
@@ -31345,28 +33906,31 @@ def mach_verify.linear.linear_check_cert
                                               let mx ←
                                                 mach_verify.linear.matcher.Mx.new
                                                   low mf target l lv
+                                              let mx1 ←
+                                                mach_verify.linear.linear_check_cert_loop6
+                                                  prog.functions mx 0#usize
                                               let s5 :=
                                                 alloc.vec.Vec.deref
                                                   prog.atom_table
                                               let s6 :=
                                                 alloc.vec.Vec.deref
                                                   prog.functions
-                                              let (r2, mx1) ←
-                                                mach_verify.linear.run mx low
+                                              let (r2, mx2) ←
+                                                mach_verify.linear.run mx1 low
                                                   mf s5 s6 match_ctx
                                               match r2 with
                                               | core.result.Result.Ok _ =>
                                                 let v ←
                                                   alloc.vec.CloneVec.clone
                                                     mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                    mx1.cert_rows
+                                                    mx2.cert_rows
                                                 ok
                                                   (mach_verify.linear.LinearVerdict.Accepted
                                                   {
-                                                    steps := mx1.steps,
-                                                    templates := mx1.templates,
-                                                    uses := mx1.uses,
-                                                    absent := mx1.absent
+                                                    steps := mx2.steps,
+                                                    templates := mx2.templates,
+                                                    uses := mx2.uses,
+                                                    absent := mx2.absent
                                                   }, some { rows := v })
                                               | core.result.Result.Err f =>
                                                 let lv1 ←
@@ -31437,28 +34001,31 @@ def mach_verify.linear.linear_check_cert
                                             let mx ←
                                               mach_verify.linear.matcher.Mx.new
                                                 low mf target l lv
+                                            let mx1 ←
+                                              mach_verify.linear.linear_check_cert_loop7
+                                                prog.functions mx 0#usize
                                             let s4 :=
                                               alloc.vec.Vec.deref
                                                 prog.atom_table
                                             let s5 :=
                                               alloc.vec.Vec.deref
                                                 prog.functions
-                                            let (r2, mx1) ←
-                                              mach_verify.linear.run mx low mf
+                                            let (r2, mx2) ←
+                                              mach_verify.linear.run mx1 low mf
                                                 s4 s5 match_ctx
                                             match r2 with
                                             | core.result.Result.Ok _ =>
                                               let v ←
                                                 alloc.vec.CloneVec.clone
                                                   mach_verify.cert.RowCert.Insts.CoreCloneClone
-                                                  mx1.cert_rows
+                                                  mx2.cert_rows
                                               ok
                                                 (mach_verify.linear.LinearVerdict.Accepted
                                                 {
-                                                  steps := mx1.steps,
-                                                  templates := mx1.templates,
-                                                  uses := mx1.uses,
-                                                  absent := mx1.absent
+                                                  steps := mx2.steps,
+                                                  templates := mx2.templates,
+                                                  uses := mx2.uses,
+                                                  absent := mx2.absent
                                                 }, some { rows := v })
                                             | core.result.Result.Err f =>
                                               let lv1 ←

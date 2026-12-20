@@ -81,6 +81,11 @@ structure ProgChecked (arch : Arch) (prog : Prog) (cert : Cert) (p : ssa.SsaProg
       fns[id.val]? = some fc'.fn ∧
       (fc'.fn.blocks.val[0]?).map (fun b => b.params.val) = some fc'.entry ∧
       (programLink (funIndex := none) p).callee id = some (fc'.fn, fc'.base)
+  /-- A certified `ConstLiteral` row's literal constant holds its value (`LitWords`; vacuous while
+  the strict gate refuses every literal address, reason 69). -/
+  litWords : ∀ (W : Type) g fc pc dst (lit : Std.U32), cert.funcs g = some fc →
+    fc.InstrAt pc (.ConstLiteral dst lit) → LitRowOk arch AbiWitness.abiReal prog g fc pc dst lit.val →
+    LitWords W arch AbiWitness.abiReal prog cert p g lit
 
 /-- `head?` form of the entry parameters. -/
 theorem entry_head {f : ssa.SsaFunction} {entry : List ssa.ValId}
@@ -124,7 +129,8 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       ∀ pc' k, fc.opAt pc' = some k →
         RowCert arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code g fc
             (rankFn fx base) pc' ∨
-          LocalTail fx fns prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc pc' := by
+          LocalTail fx fns prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc pc' ∨
+          LitRowShape arch AbiWitness.abiReal prog g fc pc' := by
     intro g fc hfc
     obtain ⟨fx, modAtom, base, entry, rfl, harch, fits, hc, hentry, member, placed, hmod, hpm⟩ :=
       pc.funcs g fc hfc
@@ -147,8 +153,12 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
   · show ∀ g fc, cert.funcs g = some fc → _
     intro g fc hfc
     obtain ⟨fx, harch, -, base, -, -, rows⟩ := sound g fc hfc
-    refine ⟨rankFn fx base, fun pc' k hk => (rows pc' k hk).imp id fun lt => ⟨trivial, ?_⟩⟩
-    exact tailRowCert_of_local harch (fun id args tat => pc.callees g fc pc' id args hfc tat) lt
+    refine ⟨rankFn fx base, fun pc' k hk => ?_⟩
+    rcases rows pc' k hk with r | lt | ⟨dst, lit, iat, lok⟩
+    · exact .inl r
+    · exact .inr (.inl ⟨trivial,
+        tailRowCert_of_local harch (fun id args tat => pc.callees g fc pc' id args hfc tat) lt⟩)
+    · exact .inr (.inr ⟨dst, lit, iat, lok, pc.litWords W g fc pc' dst lit hfc iat lok⟩)
   · intro g ops hops
     have hg : g < prog.funcs.length := (List.getElem?_eq_some_iff.mp hops).1
     obtain ⟨fc, hfc⟩ := pc.total g hg

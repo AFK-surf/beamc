@@ -178,7 +178,8 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     ⟨vs, v, tat, hv, rok⟩ |
     ⟨tag, reason, cls0, tat, hc0, rok⟩ |
     ⟨m, f, args, tat, rok, f0, builtin⟩) |
-    ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩
+    ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩ |
+    ⟨dst, lit, liat, lok, -⟩
   · exact same sok.empty rk
   · exact same sok.empty rk
   · -- `reds_check`
@@ -242,5 +243,12 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
     obtain ⟨op, hop', P⟩ := exit_op exit htail (.inl (by simp [PlainOp]))
     exact boundaryOp_moves laid movesOk (fun ne => ⟨op, by subst ne; simpa using hop', P⟩)
+  · -- `const_lit`
+    obtain ⟨ops', k', moves, d, hops', hk', laid, movesOk, ⟨n, -, hlea⟩, -⟩ := lok.ops
+    obtain rfl := funcs hops'
+    obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
+    refine boundaryOp_moves laid movesOk (fun ne => ⟨.LeaSym d (.Literal n), ?_, .inl ?_⟩)
+    · subst ne; simpa using hlea
+    · simp [PlainOp]
 
 end BeamcProofs.Sim.F0

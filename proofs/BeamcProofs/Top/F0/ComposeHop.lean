@@ -221,13 +221,28 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (kl f)
   · exact absurd hf (kn f)
 
+/-- No op of the F0 run is a literal `LeaSym` (`noLit`, checked over the selected functions). -/
+def notLitLea : beamc_core.mach.MachOp → Bool
+  | .LeaSym _ (.Literal _) => false
+  | _ => true
+
+theorem noLitF0 : ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction),
+    stF0.mach.functions.val[g]? = some f →
+    ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
+  have all : stF0.mach.functions.val.all (fun f => f.ops.val.all notLitLea) = true := by
+    first | rfl | decide
+  intro g f hf k d l hk
+  have hf' := List.all_eq_true.mp all f (List.mem_of_getElem? hf)
+  have := List.all_eq_true.mp hf' _ (List.mem_of_getElem? hk)
+  simp [notLitLea] at this
+
 /-- **`ProgChecked` on the F0 run**, from the mirror (no `CertifiedRun`). -/
 theorem progCheckedF0 :
     ProgChecked (archOf .LinuxX86_64) iF0.prog (certOf mirrorF0 (lowOf stF0)) (lowOf stF0)
       loweredLive stF0.mach.atom_table.val (fnsOf stF0) iF0.thunkOf iF0.unpack :=
   progChecked_of_run instanceOf_f0.vals mirrorF0 idsF0 sameLenF0 selHeaderF0 tailTargetsF0
     fnsSmallF0 hexpF0
-    (BeamcProofs.Sim.MachEv.Prog.denseAt_none_of fun _ _ => rfl)
+    (BeamcProofs.Sim.MachEv.Prog.denseAt_none_of fun _ _ => rfl) noLitF0
 
 theorem checkedF0 (W : Type) :
     Checked W iF0.arch iF0.abi iF0.prog (certOf mirrorF0 (lowOf stF0)) (lowOf stF0) none loweredLive

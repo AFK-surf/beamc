@@ -18,6 +18,7 @@ the program defines to that function's entry, `programExt_exports_callee`).
 (`TailDirect.lean`).
 -/
 import BeamcProofs.Sim.F0.HopRows
+import BeamcProofs.Sim.F0.ConstLit
 import Batteries.Tactic.OpenPrivate
 
 open Aeneas Aeneas.Std
@@ -158,6 +159,27 @@ theorem tailSrc_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.Fu
   · obtain ⟨e, he⟩ := lowered
     exact .inr ⟨_, _, row, programExt_exports_callee he hl hx, hm'⟩
 
+/-- **A checked `ConstLiteral` row** (`lit_row`): its SSA form and `LitRowOk`. -/
+def LitRowShape (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat) : Prop :=
+  ∃ (dst : ssa.ValId) (lit : Std.U32), fc.InstrAt pc (.ConstLiteral dst lit) ∧
+    LitRowOk arch abi prog g fc pc dst lit.val
+
+/-- **What a literal's constant holds** at every boundary of its function: the linked literal's
+value, in the boundary's heap view (B3's `LitWordRepr` on the headline; `programLink`'s literals do
+not read the FunT index table). -/
+def LitWords (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (p : ssa.SsaProgram)
+    (g : Nat) (lit : Std.U32) : Prop :=
+  ∀ (bootSp : BitVec 64) (s : MachEv.State W) (t : FullMachine.State W) (v : FullVal),
+    MachRel arch abi prog cert bootSp s t → s.func = g →
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).literal lit.val = some v →
+    FullRepr (heapView arch prog s) (s.m.env.syms (.Literal lit)) v
+
+/-- **A certified `ConstLiteral` row**: checked, with its literal's constant (`LitWords`). -/
+def LitRowCert (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (p : ssa.SsaProgram)
+    (g : Nat) (fc : FuncCert) (pc : Nat) : Prop :=
+  ∃ (dst : ssa.ValId) (lit : Std.U32), fc.InstrAt pc (.ConstLiteral dst lit) ∧
+    LitRowOk arch abi prog g fc pc dst lit.val ∧ LitWords W arch abi prog cert p g lit
+
 /-! ## The rows with tail calls -/
 
 /-- **Every certified boundary is an F0 row** (`RowCert`) **or, when `tails`, a local tail call**
@@ -167,7 +189,7 @@ def F0RowsT (tails : Prop) (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTab
     (cert : Cert) : Prop :=
   ∀ g fc, cert.funcs g = some fc → ∃ rank : Nat → Nat, ∀ pc k, fc.opAt pc = some k →
     RowCert arch abi prog tbl unpack code g fc rank pc ∨
-      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc)
+      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨ LitRowCert W arch abi prog cert p g fc pc
 
 /-- **The premises of the hop with tail rows**: `HopCore`, the rows `F0RowsT tails`, and, when
 there are tail rows, the program is the closed-world lowering `programExt p e` (for some imports

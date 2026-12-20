@@ -6,6 +6,7 @@ The extracted `check_row` returning `ok (Ok ())` implies the mirror's `checkRow`
 `CertBridge.lean`, the seven row checks in `CertBridgeRows.lean`.
 -/
 import BeamcProofs.Sim.F0.CertBridgeRows
+import BeamcProofs.Sim.F0.CertBridgeLit
 
 open Aeneas Aeneas.Std
 
@@ -112,7 +113,8 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     rw [List.getElem?_eq_getElem hk', ← hins']
     simp only
     obtain ⟨dst, hdst, h⟩ := bind_ok_iff.mp h
-    have hdst' := const_dst_ok hdst
+    have hdst' : dst = rowDst ins := by
+      cases ins <;> simp only [mach_verify.cert.const_dst, ok.injEq] at hdst <;> (subst hdst; rfl)
     obtain ⟨i4, hi4, h⟩ := bind_ok_iff.mp h
     have hi4v := add1_ok _ _ hi4
     obtain ⟨o1, ho1, h⟩ := bind_ok_iff.mp h
@@ -140,6 +142,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     rw [hflow, Bool.true_and]
     cases ins <;> first
       | exact reds_row_ok ar asc hsmall h
+      | exact (lit_row_ok ar asc hsmall h).1
       | exact silent_row_ok asc h
   · -- the terminator
     rename_i hk

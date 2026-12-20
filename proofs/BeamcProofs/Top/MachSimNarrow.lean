@@ -40,6 +40,7 @@ import BeamcProofs.Opt.Extracted.SroaEditWrapper
 import BeamcProofs.Top.RecheckFacts
 import BeamcProofs.Sim.F0.CertBridgeFunc
 import BeamcProofs.Sim.F0.CertBridgeProgram
+import BeamcProofs.Sim.F0.CertBridgeAssemble
 
 open Aeneas Aeneas.Std
 
@@ -169,7 +170,9 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     (fnsSmall : (fnsOf st).length ≤ 2 ^ 32 - 5)
     (hexp : ∀ m f n, F0Builtin (i.prog.atomName m) (i.prog.atomName f) n →
       code.exports m f n = .builtin)
-    (noDense : ∀ f pc, i.prog.denseAt f pc = none) :
+    (noDense : ∀ f pc, i.prog.denseAt f pc = none)
+    (noLit : ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
+      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l))) :
     ProgChecked (archOf target) i.prog (certOf mirror (lowOf st)) (lowOf st) code
       st.mach.atom_table.val (fnsOf st) i.thunkOf i.unpack := by
   have lenF : (fnsOf st).length = st.mach.functions.val.length := by
@@ -177,7 +180,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
   have rowOf : ∀ {g} (hg : g < st.mach.functions.val.length),
       (lowOf st).functions.val[g]? = some (fxOf mirror g hg).f := fun hg => by
     rw [lowOf_functions]; exact (fxOf_spec mirror hg).2.2.2.1
-  refine ⟨?_, noDense, ?_, ?_, ?_, ?_, hexp, ?_⟩
+  refine ⟨?_, noDense, ?_, ?_, ?_, ?_, hexp, ?_, ?_⟩
   · -- funcs
     intro g fc hfc
     by_cases hg : g < st.mach.functions.val.length
@@ -235,6 +238,16 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
       exact this
     · rw [certOf_none mirror _ hg] at hfc
       cases hfc
+  · -- litWords: no literal address in the program (reason 69), so no `LitRowOk`
+    intro W g fc pc dst lit _ _ lok
+    obtain ⟨ops, k, moves, d, hops, -, -, -, ⟨n, -, hlea⟩, -⟩ := lok.ops
+    rw [inst.funcs, List.getElem?_map] at hops
+    cases hmf : st.mach.functions.val[g]? with
+    | none => rw [hmf] at hops; cases hops
+    | some mf =>
+      rw [hmf] at hops
+      obtain rfl := Option.some.inj hops
+      exact absurd hlea (noLit g mf hmf _ _ _)
 
 /-- **No dense table dispatch in a strictly checked program** (MACHEV-JUMP-TABLE): the strict
 check refuses every function with jump tables (`certify`), and the instance's tables are the
@@ -276,6 +289,7 @@ theorem progChecked_of_strict {target : Target} {st : Stages} {i : MachEvInst}
   exact progChecked_of_run inst mirror ids sameLen selHeader
     (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp
     (noDense_of_strict inst.denseTables hstrict)
+    (BeamcProofs.Sim.F0.CertBridge.noLiteralLea_of_strict hstrict)
 
 /-- **The boot functions' entry parameters are terms** (`EntryParamsTerm`, V2's `bootOk`): every
 certificate's entry parameters have type `Term`, given that every function's entry block does
@@ -328,6 +342,8 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
     (exportsFree : Sim.F0.ExportsApplyFree runtime lowered)
     (noDense : ∀ f pc, i.prog.denseAt f pc = none)
+    (noLit : ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
+      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)))
     {s0 : MachEv.State W} {f : Nat} (init : Init i.arch i.abi i.prog f s0) {fc : FuncCert}
     (hfc : (certOf mirror (lowOf st)).funcs s0.func = some fc) {process : Process W}
     {args : List FullVal} (boot : BootOk i.arch i.abi i.prog s0 fc process args)
@@ -350,7 +366,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     RecheckFacts.recheck_ids rechecked (by simp [fnsOf] at fnsSmall; omega) i g
       (by rw [lowOf_functions] at h; exact h)
   have pc := progChecked_of_run (code := lowered) inst.vals mirror ids sameLen selHeader
-    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp noDense
+    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp noDense noLit
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) lowLinks pc
   rw [inst.abi] at init boot ⊢

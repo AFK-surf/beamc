@@ -5,6 +5,7 @@ public import BeamcCore.Abi.Funs
 public import BeamcCore.Encode.Types
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
+public import BeamcCore.Verify.Funs
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -124,6 +125,7 @@ inductive mach_verify.linear.matcher.Av where
 | Ctx : mach_verify.linear.matcher.Av
 | Csr : Std.U8 → mach_verify.linear.matcher.Av
 | Res : mach_verify.linear.matcher.Av
+| XEntry : Std.U32 → mach_verify.linear.matcher.Av
 
 /-- [beamc_core::mach_verify::linear::matcher::Flags]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -172,6 +174,9 @@ inductive mach_verify.linear.table.Form where
 | ColdYield : mach_verify.linear.table.Form
 | ColdPropagate : mach_verify.linear.table.Form
 | TailDirect : mach_verify.linear.table.Form
+| MakeFun : mach_verify.linear.table.Form
+| TailFun : mach_verify.linear.table.Form
+| ConstLit : mach_verify.linear.table.Form
 
 /-- [beamc_core::mach_verify::linear::matcher::Site]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -224,7 +229,7 @@ structure mach_verify.linear.matcher.Mx where
   steps : Std.U64
   budget : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 13#usize
+  uses : Array Std.U32 16#usize
   absent : Array Std.U32 2#usize
   scratch : alloc.vec.Vec Bool
   seen : alloc.vec.Vec Bool
@@ -234,6 +239,7 @@ structure mach_verify.linear.matcher.Mx where
   seq : Std.U32
   ovr_pc : Std.Usize
   ovr_st : Option mach_verify.linear.matcher.AState
+  arities : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach_verify::linear::matcher::Walk]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -268,6 +274,7 @@ inductive mach_verify.linear.table.Sync where
 | Raise : mach_verify.linear.table.Sync
 | BifDirect : mach_verify.linear.table.Sync
 | Mfa : mach_verify.linear.table.Sync
+| Row : BeamcCore.Verify.mach_verify.linear.table.RtResult → mach_verify.linear.table.Sync
 
 /-- [beamc_core::mach_verify::linear::table::Thunk]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -309,6 +316,7 @@ inductive mach_verify.linear.table.Pat where
 | RetResult : mach_verify.linear.table.Pat
 | RetNonValue : mach_verify.linear.table.Pat
 | TailJmpIndResult : mach_verify.linear.table.Pat
+| LeaLit : mach_verify.linear.table.Pat
 | TailJmpFunc : mach_verify.linear.table.Pat
 | Edge : mach_verify.linear.table.Pat
 | Barrier : mach_verify.linear.table.Pat
@@ -351,7 +359,7 @@ structure mach_verify.linear.table.Template where
 structure mach_verify.linear.LinearStats where
   steps : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 13#usize
+  uses : Array Std.U32 16#usize
   absent : Array Std.U32 2#usize
 
 /-- [beamc_core::mach_verify::linear::LinearVerdict]

@@ -48,6 +48,40 @@ variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootS
   {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {stop : MachEv.State W → Prop}
 
+/-- **`const_lit`.** The Mach instance (the moves and the `LeaSym`) completes with the source's
+`move` of the linked literal. -/
+theorem flight_lit (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
+    {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
+    (at_ : At arch abi prog cert bootSp runtime code s t fc)
+    {dst : ssa.ValId} {lit : Std.U32}
+    (lok : LitRowOk arch abi prog s.func fc t.frame.point.pc dst lit.val)
+    (words : LitWords W arch abi prog cert p s.func lit)
+    {blk : FullSsa.Block} {resume : Option FullSsa.Edge}
+    (row : (code.blocks fc.modAtom)[t.frame.point.pc]? = some blk)
+    (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt (.ofProgram p) fc.fn fc.base fc.entry
+      (.ConstLiteral dst lit) (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p funIndex) resume =
+      some blk) :
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
+      [] := by
+  have row' := row
+  rw [← at_.mod] at row'
+  obtain ⟨v, step, s', ⟨s₁, e, d, run⟩, rel'⟩ :=
+    const_lit (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
+      ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top lok row' lowered
+      (fun v hv => words bootSp s t v at_.rel rfl hv)
+      (fun v hv => BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_literal_notRaw p hv)
+  have stk' : (t.advance.withRegs (t.frame.regs.write
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot fc.entry dst) v)).stack = [] := at_.stk
+  have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 ([] ++ [])
+      (t.advance.withRegs (t.frame.regs.write
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot fc.entry dst) v)) :=
+    .cons (resumeStep_next step) (.nil _)
+  have safe' := safe_after at_.safe seg
+  have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
+      t [] s' :=
+    ⟨1, [] ++ [], _, Nat.one_pos, seg, rfl, rel', stk', safe'⟩
+  exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d done
+
 /-- **Every boundary finishes.** -/
 theorem boundary_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p funIndex code thunkOf unpack exportOf)
@@ -90,7 +124,8 @@ theorem boundary_flight {tails : Prop}
       ⟨vs, v, tat, hv, rok⟩ |
       ⟨tag, reason, cls0, tat, hc0, rok⟩ |
       ⟨m, f, args, tat, rok, f0, builtin⟩) |
-      ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩
+      ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩ |
+      ⟨dst, lit, liat, lok, words⟩
     · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
       exact flight_line at_ ih row lowered sok rk
     · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
@@ -114,6 +149,8 @@ theorem boundary_flight {tails : Prop}
     · obtain ⟨e, linked⟩ := ok.linked htails
       exact flight_tailDirect ok.toHopCore exportsFree hHalt hEnter at_ hfc'
         (tailSrc_of wf (ok.certWf callee fc' hfc').2 ⟨e, linked⟩ tat hl boxed) rok
+    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row liat
+      exact flight_lit ok.toHopCore at_ lok words row lowered
 
 /-- **The entry template finishes**, from the boot state to the first row's boundary. -/
 theorem init_flight {tails : Prop}

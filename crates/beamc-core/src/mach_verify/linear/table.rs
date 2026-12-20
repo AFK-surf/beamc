@@ -505,9 +505,21 @@ pub enum Form {
     /// left, `TailJmpFunc callee`. (The self call the selector compiles as a loop back to block
     /// 0, `Jmp 0`, is outside the table: `classify_tail_direct`.)
     TailDirect,
+    /// `MakeFun { dst, callee, free }`: the free variables into `X(i)`, a call through the
+    /// runtime-entry row of `MakeFun` (`RtResult::Fresh`), `dst` = its result in `CRET`.
+    MakeFun,
+    /// `TailCallFun { fun, args }`: the arguments into `X(i)`, a call through the row of
+    /// `ApplyFun` (`RtResult::Resolver`), then `TailMfa`'s continuation (zero test, propagate,
+    /// frame left, `TailJmpInd CRET`).
+    TailFun,
+    /// `ConstLiteral { dst, lit }` of a pointer literal (not an immediate): a run of moves, then
+    /// `LeaSym d (Literal lit)`, `dst` = `d` (the literal's linked address, `env.syms (.Literal
+    /// lit)`; its value is B3's `LitWordRepr`). Kinds the value proof does not cover (a map, an
+    /// exported fun, a native record reachable from `lit`) are refused by the certificate check.
+    ConstLit,
 }
 
-pub const FORM_COUNT: usize = 13;
+pub const FORM_COUNT: usize = 16;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -524,6 +536,9 @@ pub fn form_index(f: Form) -> usize {
         Form::ColdYield => 10,
         Form::ColdPropagate => 11,
         Form::TailDirect => 12,
+        Form::MakeFun => 13,
+        Form::TailFun => 14,
+        Form::ConstLit => 15,
     }
 }
 
@@ -541,7 +556,10 @@ pub fn form_label(i: usize) -> &'static str {
         9 => "cold_grow",
         10 => "cold_yield",
         11 => "cold_propagate",
-        _ => "tail_direct",
+        12 => "tail_direct",
+        13 => "make_fun",
+        14 => "tail_fun",
+        _ => "const_lit",
     }
 }
 
@@ -576,6 +594,26 @@ pub enum Sync {
     BifDirect,
     /// `A(1) = mid | fid << 16 | arity << 32`, `X(i) ~ arg i`.
     Mfa,
+    /// A call through a runtime-entry row (`row_call`): the row's calling convention, read
+    /// off its `RtResult` (`A(0) = CTX` unless implicit; `Fresh`: `A(1) = XEntry(callee)`,
+    /// `A(2) = arity - n`, `A(3) = n`, `X(i) ~ free i`; `Resolver`: `A(1) ~ fun`, `A(2) = n`,
+    /// `X(i) ~ arg i`); roots of the owner's safepoint.
+    Row(RtResult),
+}
+
+/// The row a `CallRt sym` calls through, if the certified build admits it: its calling
+/// convention (`RtEntry.result`, V1b's column; one generic `CallRt` pattern per convention).
+pub fn row_call(sym: RtSym) -> Option<RtResult> {
+    match rt_row(NativeThunk::from_rt(sym)) {
+        Some(e) => {
+            if e.admitted && e.result != RtResult::Own {
+                Some(e.result)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -617,6 +655,8 @@ pub enum Pat {
     RetNonValue,
     /// `TailJmpInd CRET` with `CRET` = the resolved entry and `X(i) ~ arg i`.
     TailJmpIndResult,
+    /// `LeaSym d (Literal lit)` of the form's `ConstLiteral { dst, lit }`: `d` = `dst`.
+    LeaLit,
     /// `TailJmpFunc callee` with `A(i) ~ arg i`, `CTX` pinned, the frame left and the unsaved
     /// callee-saved registers intact.
     TailJmpFunc,
@@ -804,6 +844,32 @@ pub static TABLE: [Template; FORM_COUNT] = [
         ],
         note: "at jump: func = callee, A(i) ~ arg i (n <= #A), CTX pinned, frame left, unsaved CSRs intact",
     },
+    Template {
+        form: Form::MakeFun,
+        elems: &[
+            e(Pat::Moves),
+            e(Pat::CallRt(RtSym::MakeFun, Sync::Row(RtResult::Fresh))),
+        ],
+        note: "at call: row MakeFun (Fresh): A(1)=XEntry(callee), A(2)=arity-n, A(3)=n, X(i) ~ free i, roots; after: CRET = dst",
+    },
+    Template {
+        form: Form::TailFun,
+        elems: &[
+            e(Pat::Moves),
+            e(Pat::CallRt(RtSym::ApplyFun, Sync::Row(RtResult::Resolver))),
+            e(Pat::CmpCretZero),
+            e(Pat::JccCold(Cond::Eq, Cold::Propagate)),
+            framed(Pat::FrameExit),
+            e(Pat::TailJmpIndResult),
+            e(Pat::Barrier),
+        ],
+        note: "at call: row ApplyFun (Resolver): A(1) ~ fun, A(2)=n, X(i) ~ arg i, roots; at jump: CRET = result",
+    },
+    Template {
+        form: Form::ConstLit,
+        elems: &[e(Pat::Moves), e(Pat::LeaLit)],
+        note: "LeaSym d (Literal lit); after: d = dst (a pointer literal's linked address)",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -817,6 +883,8 @@ pub fn call_written_slots(p: Pat) -> u32 {
         | Pat::CallThunk(Thunk::CallBifDirect, _)
         | Pat::CallThunk(Thunk::ApplyMfaPacked, _)
         | Pat::GrowStack => 0,
+        // The fun rows write the heap and `X(i)`, no frame slot (R-RT-MakeFun / R-RT-ApplyFun).
+        Pat::CallRt(RtSym::MakeFun, _) | Pat::CallRt(RtSym::ApplyFun, _) => 0,
         // Any other runtime row is outside F0: unknown footprint.
         Pat::CallRt(_, _) => u32::MAX,
         _ => 0,
@@ -845,6 +913,8 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::FrameExit => "FrameExit FRAME",
         Pat::RedsSub => "AluRI Sub REDS,cost",
         Pat::CallRt(RtSym::Raise, _) => "CallRt Raise sp",
+        Pat::CallRt(RtSym::MakeFun, _) => "CallRt MakeFun sp",
+        Pat::CallRt(RtSym::ApplyFun, _) => "CallRt ApplyFun sp",
         Pat::CallRt(_, _) => "CallRt Yield sp",
         Pat::CallThunk(Thunk::CallBifDirect, _) => "CallFunc CallBifDirect sp",
         Pat::CallThunk(Thunk::ApplyMfaPacked, _) => "CallFunc ApplyMfaPacked sp",
@@ -855,6 +925,7 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::RetResult => "Ret [R(0) = result]",
         Pat::RetNonValue => "Ret [R(0) = THE_NON_VALUE]",
         Pat::TailJmpIndResult => "TailJmpInd CRET",
+        Pat::LeaLit => "LeaSym d,Literal(lit)",
         Pat::TailJmpFunc => "TailJmpFunc callee",
         Pat::Edge => "Edge",
         Pat::Barrier => "Trap*",
