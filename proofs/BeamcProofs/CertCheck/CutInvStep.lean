@@ -91,14 +91,16 @@ theorem SrcPart.congr {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
 layer: the machine runs the segment step at the cursor). For a coherent tgt valuation at the state
 before the step, the step's premises (`StepPrem`, with the reads of `σt` and `σt'`); a step that is
 not a collection only grows the machine's heap view; a collection keeps the frame of the valuation
-but its view, which lies below `σt'`'s (**GC-KEEPS**). -/
+but its view, which lies below `σt'`'s (**GC-KEEPS**). `prem`'s `ma` / `pin` / `pin'` are chosen
+per hop: nothing ties one hop's `pin'` to the next hop's `pin`, so a consumer that needs pins to
+persist across hops (`TERMCMP-OPERAND-WORDS`) must restate `Hop`. -/
 structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
-  prem : ∃ Zn' stp, StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
+  prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-      lits s y y' stp ∧
+      ma pin pin' lits s y y' stp ∧
     ((∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) →
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')) ∧
@@ -135,7 +137,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hop : ∀ Zn, Hop X σt σt' Zn lits s choices y y') :
     InvBody X entryCsr pin c σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, Ew, ρ, φ, hco, hcsr, hsp, hctx, hvw, hsrc⟩ := hb
-  obtain ⟨Zn', stp, p, hview, hgc, hbif⟩ := (hop Zn).prem
+  obtain ⟨Zn', stp, _, _, _, p, hview, hgc, hbif⟩ := (hop Zn).prem
   by_cases hk : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hk
     obtain ⟨E', ρ', φ', hco', hv, hsp', hctx', hcsr', hvw'⟩ := hgc k ro ke rm hk Ew ρ φ hco

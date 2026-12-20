@@ -187,6 +187,15 @@ structure WEnv where
   primDesc : Nat → Option (BitVec 64)
   /-- `Opaque k a b`: an uninterpreted operation `k` of the operand words. -/
   opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
+  /-- The term comparison of R-RT-BifCmp, `termCmpWord exact mem wa wb`: the result word of
+  `beamrt_bif_cmp` as a function of `exact`, the raw memory and the two operand words (the walk
+  takes `Runtime.termCmpWord`, #1762). A segment's `TermCmp` node `Opaque(OPQ_TERM_CMP_SEG + x,
+  a, b)` evaluates through it at the step's reads (`MachInv.evalNode`). -/
+  termCmpWord : BitVec 64 → Memory → BitVec 64 → BitVec 64 → BitVec 64 := fun _ _ _ _ => 0
+  /-- Ghost: the memory a resolved term comparison `TermCmp(x, a, b, e, n)` reads, the entry
+  memory of epoch `e` with the epoch's first `n` writes applied (P1's `CMPMEM-COH`, set when
+  `subst` resolves the segment node). -/
+  cmpMem : Nat → Nat → Option Memory := fun _ _ => none
 
 /-- The machine state the read leaves of a step read: the state before the step. -/
 structure Reads where

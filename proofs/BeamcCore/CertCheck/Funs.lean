@@ -33655,6 +33655,102 @@ def certcheck_mach.barrier_gc_step
   | opt_verify.seg.StepKind.Join => ok (none, ar, st)
   | opt_verify.seg.StepKind.End => ok (none, ar, st)
 
+/-- [beamc_core::certcheck_mach::written_before]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.written_before_loop.body
+  (ws : Slice opt_verify.seg.Write) (i : Std.Usize) (l : opt_verify.seg.Loc)
+  (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if j < i
+  then
+    let i1 := Slice.len ws
+    if j < i1
+    then
+      let w ← Slice.index_usize ws j
+      let b ← certcheck_mach.write_is_at w l
+      let found1 ← if b
+                     then ok true
+                     else ok found
+      let j1 ← j + 1#usize
+      ok (cont (found1, j1))
+    else ok (done found)
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::written_before]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.written_before_loop
+  (ws : Slice opt_verify.seg.Write) (i : Std.Usize) (l : opt_verify.seg.Loc)
+  (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => certcheck_mach.written_before_loop.body ws i l found1
+      j1)
+    (found, j)
+
+/-- [beamc_core::certcheck_mach::written_before]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.written_before
+  (ws : Slice opt_verify.seg.Write) (i : Std.Usize) (l : opt_verify.seg.Loc) :
+  Result Bool
+  := do
+  certcheck_mach.written_before_loop ws i l false 0#usize
+
+/-- [beamc_core::certcheck_mach::barrier_write_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.barrier_write_ok
+  (writes : Slice opt_verify.seg.Write) (i : Std.Usize) : Result Bool := do
+  let w ← Slice.index_usize writes i
+  match w.loc with
+  | opt_verify.seg.Loc.Reg _ =>
+    let b ← certcheck_mach.written_before writes i w.loc
+    ok (¬ b)
+  | opt_verify.seg.Loc.Mem _ _ => ok (w.val = ssa_sym.sym.NONE)
+  | opt_verify.seg.Loc.Flags => ok (w.val = ssa_sym.sym.NONE)
+
+/-- [beamc_core::certcheck_mach::barrier_writes_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.barrier_writes_ok_loop.body
+  (writes : Slice opt_verify.seg.Write) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len writes
+  if i < i1
+  then
+    let b ← certcheck_mach.barrier_write_ok writes i
+    let ok2 ← if b
+                then ok ok1
+                else ok false
+    let i2 ← i + 1#usize
+    ok (cont (ok2, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::barrier_writes_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.barrier_writes_ok_loop
+  (writes : Slice opt_verify.seg.Write) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.barrier_writes_ok_loop.body writes ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::barrier_writes_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[reducible]
+def certcheck_mach.barrier_writes_ok
+  (writes : Slice opt_verify.seg.Write) : Result Bool := do
+  certcheck_mach.barrier_writes_ok_loop writes true 0#usize
+
 /-- [beamc_core::certcheck_mach::csr_home_nodes]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -33715,21 +33811,21 @@ def certcheck_mach.csr_home_nodes
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.finish_barrier_loop0.body
-  (results : Slice Std.U32) (stp : opt_verify.seg.SymStep)
+  (results : Slice Std.U32) (v : alloc.vec.Vec opt_verify.seg.Write)
   (ws : alloc.vec.Vec opt_verify.seg.Write) (k : Std.Usize) (i : Std.Usize)
   (ok1 : Bool) :
   Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize ×
-    Std.Usize × Bool) (opt_verify.seg.StepKind × Std.U32 × (alloc.vec.Vec
-    opt_verify.seg.Write) × Std.Usize × Bool))
+    Std.Usize × Bool) ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize ×
+    Bool))
   := do
-  let i1 := alloc.vec.Vec.len stp.writes
+  let i1 := alloc.vec.Vec.len v
   if i < i1
   then
     if ok1
     then
       let w ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          opt_verify.seg.Write) stp.writes i
+          opt_verify.seg.Write) v i
       let (ws1, k1, ok2) ←
         if w.val = ssa_sym.sym.NONE
         then
@@ -33754,23 +33850,22 @@ def certcheck_mach.finish_barrier_loop0.body
           else ok (ws, k, false)
       let i2 ← i + 1#usize
       ok (cont (ws1, k1, i2, ok2))
-    else ok (done (stp.kind, stp.next, ws, k, ok1))
-  else ok (done (stp.kind, stp.next, ws, k, ok1))
+    else ok (done (ws, k, ok1))
+  else ok (done (ws, k, ok1))
 
 /-- [beamc_core::certcheck_mach::finish_barrier]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.finish_barrier_loop0
-  (results : Slice Std.U32) (stp : opt_verify.seg.SymStep)
+  (results : Slice Std.U32) (v : alloc.vec.Vec opt_verify.seg.Write)
   (ws : alloc.vec.Vec opt_verify.seg.Write) (k : Std.Usize) (i : Std.Usize)
   (ok1 : Bool) :
-  Result (opt_verify.seg.StepKind × Std.U32 × (alloc.vec.Vec
-    opt_verify.seg.Write) × Std.Usize × Bool)
+  Result ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize × Bool)
   := do
   loop
     (fun (ws1, k1, i1, ok2) => certcheck_mach.finish_barrier_loop0.body results
-      stp ws1 k1 i1 ok2)
+      v ws1 k1 i1 ok2)
     (ws, k, i, ok1)
 
 /-- [beamc_core::certcheck_mach::finish_barrier]: loop body 1:
@@ -33869,35 +33964,42 @@ def certcheck_mach.finish_barrier
   let stp ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
       opt_verify.seg.SymStep) s.steps i
-  let (sk, i1, ws, k, ok1) ←
-    certcheck_mach.finish_barrier_loop0 results stp (alloc.vec.Vec.new
-      opt_verify.seg.Write) 0#usize 0#usize true
-  if ok1
+  let s1 := alloc.vec.Vec.deref stp.writes
+  let b ← certcheck_mach.barrier_writes_ok s1
+  if b
   then
-    let i2 := Slice.len results
-    if k = i2
+    let (ws, k, ok1) ←
+      certcheck_mach.finish_barrier_loop0 results stp.writes (alloc.vec.Vec.new
+        opt_verify.seg.Write) 0#usize 0#usize true
+    if ok1
     then
-      let s1 := alloc.vec.Vec.deref ws
-      let (o, ar1, st1) ← certcheck_mach.barrier_gc_step ar st sk s1
-      match o with
-      | none => ok (false, ar1, st1, cur)
-      | some c =>
-        let st2 ← certcheck_mach.new_epoch st1
-        let i3 := alloc.vec.Vec.len c
-        let v ← certcheck_mach.finish_barrier_loop1 st2.terms terms 0#usize
-        let (ar2, st3, ok2) ←
-          certcheck_mach.finish_barrier_loop2 ar1
-            {
-              st2
-                with
-                flags := ssa_sym.sym.NONE,
-                mem := c,
-                terms := v,
-                mem_facts := i3
-            } ws ok1 0#usize
-        let v1 ←
-          alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) st3.regs
-        ok (ok2, ar2, { st3 with epoch_regs := v1 }, { cur with step := i1 })
+      let i1 := Slice.len results
+      if k = i1
+      then
+        let s2 := alloc.vec.Vec.deref ws
+        let (o, ar1, st1) ← certcheck_mach.barrier_gc_step ar st stp.kind s2
+        match o with
+        | none => ok (false, ar1, st1, cur)
+        | some c =>
+          let st2 ← certcheck_mach.new_epoch st1
+          let i2 := alloc.vec.Vec.len c
+          let v ← certcheck_mach.finish_barrier_loop1 st2.terms terms 0#usize
+          let (ar2, st3, ok2) ←
+            certcheck_mach.finish_barrier_loop2 ar1
+              {
+                st2
+                  with
+                  flags := ssa_sym.sym.NONE,
+                  mem := c,
+                  terms := v,
+                  mem_facts := i2
+              } ws ok1 0#usize
+          let v1 ←
+            alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32))
+              st3.regs
+          ok (ok2, ar2, { st3 with epoch_regs := v1 },
+            { cur with step := stp.next })
+      else ok (false, ar, st, cur)
     else ok (false, ar, st, cur)
   else ok (false, ar, st, cur)
 
