@@ -29,6 +29,8 @@ def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
+  | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
+  | .recvWait => "recvWait"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart"
