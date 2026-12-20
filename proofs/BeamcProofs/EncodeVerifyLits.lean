@@ -355,7 +355,8 @@ theorem ObjOK.mono {lits : List ssa.LitNode} {ro : List Std.U64} {st : List LWor
   | FloatBits b => exact h
   | BigInt n mag => exact h
   | Binary bs sz => exact h
-  | Map _ _ => trivial
+  | Map ks vs => exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, fun k c hk => SlotOK.mono m (h.2.2.2.2.1 k c hk),
+      fun k c hk => SlotOK.mono m (h.2.2.2.2.2 k c hk)⟩
   | ExternalFun _ _ _ => trivial
   | NativeRecord _ _ _ _ _ => trivial
   | Small _ => exact h
@@ -776,6 +777,181 @@ theorem object_loop2_keeps {lits : Slice ssa.LitNode} {c : LCheck} {r : Bool} {o
       · cases Result.ok_injective hb; exact ks
     · cases Result.ok_injective hb; exact ks
 
+/-- `object`'s map-key loop: on success every key slot `2 + k` holds key `k`. -/
+theorem object_loop1_spec {lits : Slice ssa.LitNode} {c : LCheck} {r : Bool} {o : Std.U32}
+    {keys : alloc.vec.Vec Std.U32} {ok0 : Bool} {res : LCheck × Bool}
+    (h : encode.verify.lits.object_loop1 lits c r o keys ok0 0#usize = ok res) :
+    KeepsState c res.1 ∧ (res.2 = true → ok0 = true ∧ ∀ k (e : Std.U32), keys.val[k]? = some e →
+      SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf res.1)
+        { readonly := r, offset := o } (1 + (1 + k)) e.val) := by
+  unfold encode.verify.lits.object_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : LCheck × Bool × Std.Usize => KeepsState c x.1 ∧ (x.2.1 = true → ok0 = true ∧
+      ∀ k < x.2.2.val, ∀ (e : Std.U32), keys.val[k]? = some e →
+        SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf x.1)
+          { readonly := r, offset := o } (1 + (1 + k)) e.val))
+    (Q := fun y : LCheck × Bool => KeepsState c y.1 ∧ (y.2 = true → ok0 = true ∧
+      ∀ k (e : Std.U32), keys.val[k]? = some e →
+        SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf y.1)
+          { readonly := r, offset := o } (1 + (1 + k)) e.val)) _ ?_ ?_ (c, ok0, 0#usize) res
+    ⟨⟨Mono.refl c, id⟩, fun h0 => ⟨h0, fun k hk => by simp at hk⟩⟩ h
+  · rintro ⟨c1, o1, k⟩ ⟨c2, o2, k2⟩ ⟨ks, hI⟩ hb
+    try dsimp only at *
+    unfold encode.verify.lits.object_loop1.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt ho1
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i2, hi2, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i3, hi3, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨⟨ok2, c3⟩, hs, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨k1, hk1, hb⟩ := hb
+    cases Result.ok_injective hb
+    obtain ⟨m, g, hsl⟩ := slot_spec hs
+    obtain ⟨hk, rfl⟩ := vidx_ok _ _ _ hi3
+    refine ⟨ks.trans ⟨m, g⟩, fun h2 => ?_⟩
+    obtain ⟨h0, hp⟩ := hI ho1
+    refine ⟨h0, fun k' hk' e he => ?_⟩
+    rw [add1_ok _ _ hk1] at hk'
+    by_cases ek : k' = k.val
+    · subst ek
+      rw [List.getElem?_eq_getElem hk] at he; cases he
+      have := hsl h2
+      have e : i2.val = 1 + (1 + k.val) := by
+        rw [uadd_val hi2]; first | omega | (simp <;> omega) | (norm_num <;> omega)
+      rw [e, ks.1.1] at this
+      exact this
+    · exact SlotOK.mono m.2.2.1 (hp k' (by omega) e he)
+  · rintro ⟨c1, o1, k⟩ y ⟨ks, hI⟩ hb
+    try dsimp only at *
+    unfold encode.verify.lits.object_loop1.body at hb
+    try simp only [] at hb
+    split at hb
+    · split at hb
+      · replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        cases Result.ok_injective hb
+      · cases Result.ok_injective hb; exact ⟨ks, fun h => by simp_all⟩
+    · rename_i hlt
+      cases Result.ok_injective hb
+      refine ⟨ks, fun h1 => ⟨(hI h1).1, fun k' e he => (hI h1).2 k' ?_ e he⟩⟩
+      have := (List.getElem?_eq_some_iff.mp he).1
+      have : keys.val.length ≤ k.val := by simpa using hlt
+      omega
+
+/-- `object`'s map-value loop: on success every value slot `2 + n + k` holds value `k`. -/
+theorem object_loop2_spec {lits : Slice ssa.LitNode} {c : LCheck} {r : Bool} {o : Std.U32}
+    {keys values : alloc.vec.Vec Std.U32} {ok0 : Bool} {res : Bool × LCheck}
+    (h : encode.verify.lits.object_loop2 lits c r o keys values ok0 0#usize = ok res) :
+    KeepsState c res.2 ∧ (res.1 = true → ok0 = true ∧ ∀ k (e : Std.U32), values.val[k]? = some e →
+      SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf res.2)
+        { readonly := r, offset := o } (1 + (1 + keys.val.length + k)) e.val) := by
+  unfold encode.verify.lits.object_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (I := fun x : LCheck × Bool × Std.Usize => KeepsState c x.1 ∧ (x.2.1 = true → ok0 = true ∧
+      ∀ k < x.2.2.val, ∀ (e : Std.U32), values.val[k]? = some e →
+        SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf x.1)
+          { readonly := r, offset := o } (1 + (1 + keys.val.length + k)) e.val))
+    (Q := fun y : Bool × LCheck => KeepsState c y.2 ∧ (y.1 = true → ok0 = true ∧
+      ∀ k (e : Std.U32), values.val[k]? = some e →
+        SlotOK lits.val c.areas.ro.val c.areas.storage.val (plOf y.2)
+          { readonly := r, offset := o } (1 + (1 + keys.val.length + k)) e.val)) _ ?_ ?_
+    (c, ok0, 0#usize) res
+    ⟨⟨Mono.refl c, id⟩, fun h0 => ⟨h0, fun k hk => by simp at hk⟩⟩ h
+  · rintro ⟨c1, o1, k⟩ ⟨c2, o2, k2⟩ ⟨ks, hI⟩ hb
+    try dsimp only at *
+    unfold encode.verify.lits.object_loop2.body at hb
+    try simp only [] at hb
+    split at hb; swap; · cases Result.ok_injective hb
+    split at hb; swap; · cases Result.ok_injective hb
+    rename_i hlt ho1
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i3, hi3, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i4, hi4, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨i5, hi5, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨⟨ok2, c3⟩, hs, hb⟩ := hb
+    replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨k1, hk1, hb⟩ := hb
+    cases Result.ok_injective hb
+    obtain ⟨m, g, hsl⟩ := slot_spec hs
+    obtain ⟨hk, rfl⟩ := vidx_ok _ _ _ hi5
+    refine ⟨ks.trans ⟨m, g⟩, fun h2 => ?_⟩
+    obtain ⟨h0, hp⟩ := hI ho1
+    refine ⟨h0, fun k' hk' e he => ?_⟩
+    rw [add1_ok _ _ hk1] at hk'
+    by_cases ek : k' = k.val
+    · subst ek
+      rw [List.getElem?_eq_getElem hk] at he; cases he
+      have := hsl h2
+      have e : i4.val = 1 + (1 + keys.val.length + k.val) := by
+        rw [uadd_val hi4, uadd_val hi3]
+        first | (simp [alloc.vec.Vec.len] <;> omega) | omega | (norm_num [alloc.vec.Vec.len] <;> omega)
+      rw [e, ks.1.1] at this
+      exact this
+    · exact SlotOK.mono m.2.2.1 (hp k' (by omega) e he)
+  · rintro ⟨c1, o1, k⟩ y ⟨ks, hI⟩ hb
+    try dsimp only at *
+    unfold encode.verify.lits.object_loop2.body at hb
+    try simp only [] at hb
+    split at hb
+    · split at hb
+      · replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        replace hb := (bind_eq_ok _ _ _).mp hb; obtain ⟨_, -, hb⟩ := hb
+        cases Result.ok_injective hb
+      · cases Result.ok_injective hb; exact ⟨ks, fun h => by simp_all⟩
+    · rename_i hlt
+      cases Result.ok_injective hb
+      refine ⟨ks, fun h1 => ⟨(hI h1).1, fun k' e he => (hI h1).2 k' ?_ e he⟩⟩
+      have := (List.getElem?_eq_some_iff.mp he).1
+      have : values.val.length ≤ k.val := by simpa using hlt
+      omega
+
+/-- The map's meta word: `encode_small(n << MAP_KIND_SHIFT)` is `encodeSmall (4 n)` for `n < 2 ^ 56`. -/
+theorem map_meta_val {n : Std.Usize} {i5 i6 : Std.I64} {kind : Option Std.U64}
+    (hn : n.val < 2 ^ 56)
+    (h5 : lift (UScalar.hcast .I64 n) = ok i5)
+    (h6 : i5 <<< BeamcCore.Mach.abi_names.term_layout.MAP_KIND_SHIFT = ok i6)
+    (hk : beamc_core.abi.encode_small i6 = ok kind) :
+    ∃ t, kind = some t ∧ t.val = (encodeSmall ((4 * n.val : Nat) : Int)).toNat := by
+  have e5 : i5.val = n.val := by
+    cases Result.ok_injective h5
+    rw [UScalar.hcast_val_eq]
+    have : IScalarTy.I64.numBits = 64 := rfl
+    rw [this]; simp only [Int.bmod]
+    split <;> omega
+  have e6 : i6.val = 4 * n.val := by
+    have hsh : BeamcCore.Mach.abi_names.term_layout.MAP_KIND_SHIFT = 2#u8 := by
+      unfold BeamcCore.Mach.abi_names.term_layout.MAP_KIND_SHIFT; rfl
+    rw [hsh] at h6
+    have h6' : i6 = ⟨i5.bv <<< 2⟩ := by
+      have e : (i5 <<< (2#u8 : Std.U8) : Result Std.I64) = ok ⟨i5.bv <<< (2 : Nat)⟩ := by
+        show IScalar.shiftLeft_UScalar i5 2#u8 = _
+        unfold IScalar.shiftLeft_UScalar IScalar.shiftLeft
+        simp only [show (2#u8 : Std.U8).val = 2 from rfl, show (2 : Nat) < IScalarTy.I64.numBits from by decide,
+          ↓reduceIte]
+        rfl
+      rw [e] at h6; exact (Result.ok_injective h6).symm
+    subst h6'
+    have hb : i5.bv.toNat = n.val := by
+      have hv : i5.val = i5.bv.toInt := rfl
+      have hc := BitVec.toInt_eq_toNat_cond i5.bv
+      split at hc <;> omega
+    have hshNat : (i5.bv <<< 2).toNat = n.val * 4 := by
+      rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, hb]
+      exact Nat.mod_eq_of_lt (by omega)
+    have hv : (⟨i5.bv <<< 2⟩ : Std.I64).val = (i5.bv <<< 2).toInt := rfl
+    have hc := BitVec.toInt_eq_toNat_cond (i5.bv <<< 2)
+    split at hc <;> omega
+  have fix : IsFixnum i6.val := by
+    unfold IsFixnum fixMin fixMax; rw [e6]; omega
+  obtain ⟨t, ht, htv⟩ := BeamcProofs.Spec.encodeSmall_eq_abi i6 fix
+  rw [ht] at hk
+  refine ⟨t, (Result.ok_injective hk).symm, ?_⟩
+  rw [← htv, e6]; norm_cast
+
 theorem object_loop4_keeps {lits : Slice ssa.LitNode} {c : LCheck} {r : Bool} {o : Std.U32}
     {fa values : alloc.vec.Vec Std.U32} {ok0 : Bool} {fat : Std.Usize} {k0 : Std.Usize}
     {res : Bool × LCheck}
@@ -1096,16 +1272,62 @@ theorem object_spec {lits : Slice ssa.LitNode} {c c' : LCheck} {n : Std.U32} {b 
       exact ⟨⟨m1, g1⟩, by simp⟩
   | Map keys values =>
     simp only at h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i5, hi5, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i6, hi6, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨kind, hkind, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok1, hok1, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok2, hok2, h⟩ := h
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨c1, ok3⟩, h1, h⟩ := h
-    have k1 := object_loop1_keeps h1
-    have k2 := object_loop2_keeps h
-    refine ⟨k1.trans k2, fun _ q hq' node hn => ?_⟩
-    rw [hnode node hn]; trivial
+    have l1 := object_loop1_spec h1
+    have l2 := object_loop2_spec h
+    refine ⟨l1.1.trans l2.1, fun hbt q hq' node hn => ?_⟩
+    rw [hq q hq', hnode node hn]
+    obtain ⟨ok3t, vslots⟩ := l2.2 hbt
+    obtain ⟨ok2t, kslots⟩ := l1.2 ok3t
+    simp only at ok2t kslots vslots
+    subst ok2t
+    -- the meta word passed, so did the header
+    cases kind with
+    | none => cases Result.ok_injective hok2
+    | some t =>
+    simp only at hok2
+    split at hok2; swap; · cases Result.ok_injective hok2
+    rename_i ok1t
+    subst ok1t
+    split at hok1; swap; · cases Result.ok_injective hok1
+    rename_i ht
+    split at hok1; swap; · cases Result.ok_injective hok1
+    rename_i hlen
+    replace hok1 := (bind_eq_ok _ _ _).mp hok1; obtain ⟨i10, hi10, hok1⟩ := hok1
+    replace hok1 := (bind_eq_ok _ _ _).mp hok1; obtain ⟨i11, hi11, hok1⟩ := hok1
+    replace hok1 := (bind_eq_ok _ _ _).mp hok1; obtain ⟨i12, hi12, hok1⟩ := hok1
+    replace hok1 := (bind_eq_ok _ _ _).mp hok1; obtain ⟨i13, hi13, hok1⟩ := hok1
+    replace hok1 := (bind_eq_ok _ _ _).mp hok1; obtain ⟨i14, hi14, hok1⟩ := hok1
+    have hm : beamc_core.abi.HDR_MAP = ok ⟨BitVec.ofNat 64 (11 * 4)⟩ :=
+      BeamcProofs.Spec.value_headers_match_abi.2.2.2.2.2.2
+    rw [hm] at hi13; cases Result.ok_injective hi13
+    obtain ⟨hv, ehv, vhv⟩ := make_header_val 11 (by omega) i12
+    rw [ehv] at hi14; cases Result.ok_injective hi14
+    have e12 : i12.val = 1 + 2 * keys.val.length := by
+      rw [uadd_val hi12, umul_val hi11, cast_usize_u64 hi10]; rfl
+    have t2 := tag_eq ht; rw [tag_boxed, etag] at t2
+    have hlen' : keys.val.length = values.val.length := by
+      simpa [alloc.vec.Vec.len] using congrArg (·.val) hlen
+    have ea : c1.areas = c.areas := l1.1.1.1
+    refine ⟨t2, hlen', ?_, fun lt => ?_, fun k e he => ?_, fun k e he => ?_⟩
+    · have := imm' hok1 rfl
+      rw [vhv, e12] at this
+      simpa [hdrMap] using this
+    · obtain ⟨t', ht', htv⟩ := map_meta_val (n := alloc.vec.Vec.len keys) (by simpa [alloc.vec.Vec.len] using lt)
+        hi5 hi6 hkind
+      cases ht'
+      have := imm' hok2 rfl
+      rw [htv] at this
+      simpa [alloc.vec.Vec.len] using this
+    · exact (SlotOK_base e3).mp (SlotOK.mono l2.1.1.2.2.1 (kslots k e he))
+    · have := vslots k e he
+      rw [ea] at this
+      exact (SlotOK_base e3).mp this
   | ExternalFun m f a =>
     simp only at h
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h

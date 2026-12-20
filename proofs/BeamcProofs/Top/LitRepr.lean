@@ -80,14 +80,23 @@ inductive LitReach (p : BeamcCore.Opt.ssa.SsaProgram) : Nat → Nat → Prop whe
       p.literals.val[n]? = some node → c ∈ litChildren node → LitReach p c k → LitReach p n k
 
 /-- The literal kinds (1) covers, **for literal `n`** (lead's P0 12-18 14:08: per literal, not the
-whole arena): no node reachable from `n` is an exported fun, a native record or a map (V5 P0-1 /
-P0-2: `FullRepr` has no exported-fun or native-record constructor, and `literalNode` builds a map
-by `canonPairs` of the literal's pairs, while the checker compares the arena's own key order).
-OPEN `LIT-VALUE-KINDS` lifts this per kind. -/
+whole arena): no node reachable from `n` is an exported fun or a native record (V5 P0-1:
+`FullRepr` has no exported-fun or native-record constructor; OPEN `LIT-VALUE-KINDS-EXPORT-FUN` /
+`-NATIVE-RECORD`). A map is covered (LIT-VALUE-KINDS, lead 12-20 09:49): its object is
+`FullRepr.flatMap`'s layout, its value `canonPairs` of its pairs on both sides, and its keys are
+distinct (`MapKeysDistinct`, from `check_narrow`'s `map_keys_distinct`). -/
 def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) : Prop :=
   ∀ k node, LitReach p n k → p.literals.val[k]? = some node → match node with
-    | .ExternalFun .. | .NativeRecord .. | .Map .. => False
+    | .ExternalFun .. | .NativeRecord .. => False
     | _ => True
+
+/-- Every map literal's keys, in the literal's own order, have pairwise distinct values
+(`FullRepr.flatMap`'s `ks.Nodup`): what `check_narrow`'s `map_keys_distinct` gives
+(`LiteralMapKeys.literal_map_pool_keys_nodup_of_narrow`). -/
+def MapKeysDistinct (p : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ (j : Nat) (keys values : alloc.vec.Vec Std.U32), p.literals.val[j]? = some (BeamcCore.Opt.ssa.LitNode.Map keys values) →
+    ∀ ks : List FullVal, List.Forall₂ (fun (id : Std.U32) v => (literalTable p)[id.val]? = some (some v))
+      keys.val ks → ks.Nodup
 
 theorem LitKindsCovered.child {p : BeamcCore.Opt.ssa.SsaProgram} {n c : Nat}
     {node : BeamcCore.Opt.ssa.LitNode} (h : LitKindsCovered p n)
@@ -231,7 +240,13 @@ def ObjOK (lits : List ssa.LitNode) (ro : List Std.U64) (st : List encode.verify
       ImmAt ro st ap 1 bs.val ∧ BytesAt ro st ap 2 bytes.val
   | .Tuple es => ap.offset.val % 8 = 2 ∧ ImmAt ro st ap 0 (makeHeader hdrTuple es.val.length).toNat ∧
       ∀ k (c : Std.U32), es.val[k]? = some c → SlotOK lits ro st pl ap (1 + k) c.val
-  | .Map .. | .ExternalFun .. | .NativeRecord .. => True
+  | .Map ks vs => ap.offset.val % 8 = 2 ∧ ks.val.length = vs.val.length ∧
+      ImmAt ro st ap 0 (makeHeader hdrMap (1 + 2 * ks.val.length)).toNat ∧
+      (ks.val.length < 2 ^ 56 → ImmAt ro st ap 1 (encodeSmall ((4 * ks.val.length : Nat) : Int)).toNat) ∧
+      (∀ k (c : Std.U32), ks.val[k]? = some c → SlotOK lits ro st pl ap (1 + (1 + k)) c.val) ∧
+      (∀ k (c : Std.U32), vs.val[k]? = some c →
+        SlotOK lits ro st pl ap (1 + (1 + ks.val.length + k)) c.val)
+  | .ExternalFun .. | .NativeRecord .. => True
   | _ => False
 
 /-! ## The loaded areas -/
@@ -611,12 +626,36 @@ theorem bytes_bound {h : HeapView} {ro st A} (L : Loaded h ro st A)
   obtain ⟨-, -, -, b⟩ := L.imm (hb ((bytes.length + 7) / 8 - 1) (by omega))
   omega
 
+/-- A `mapM` over zipped pairs is the zip of the two `mapM`s. -/
+theorem mapM_zip_pairs {f g : Std.U32 → Option FullVal} :
+    ∀ {keys values : List Std.U32} {ps : List (FullVal × FullVal)}, keys.length = values.length →
+      (keys.zip values).mapM (fun (kv : Std.U32 × Std.U32) =>
+        (f kv.1).bind fun a => (g kv.2).bind fun b => some (a, b)) = some ps →
+      ∃ ks vs, keys.mapM f = some ks ∧ values.mapM g = some vs ∧ ps = ks.zip vs
+  | [], [], ps, _, h => by simp at h; subst h; exact ⟨[], [], rfl, rfl, rfl⟩
+  | [], _ :: _, _, hl, _ => by simp at hl
+  | _ :: _, [], _, hl, _ => by simp at hl
+  | k :: keys, v :: values, ps, hl, h => by
+    simp only [List.zip_cons_cons, List.mapM_cons] at h
+    cases ha : f k with
+    | none => simp [ha] at h
+    | some a =>
+      cases hb : g v with
+      | none => simp [ha, hb] at h
+      | some b =>
+        simp [ha, hb] at h
+        obtain ⟨rest, hr, e⟩ := Option.bind_eq_some_iff.mp h
+        cases Option.some.inj e
+        obtain ⟨ks, vs, hks, hvs, e'⟩ := mapM_zip_pairs (by simpa using hl) hr
+        exact ⟨a :: ks, b :: vs, by simp [List.mapM_cons, ha, hks], by simp [List.mapM_cons, hb, hvs],
+          by simp [e']⟩
+
 /-- **The value half of (1).** Every bound literal whose reachable nodes are covered is
 represented by its place's address. -/
 theorem repr_of_objOK {p : ssa.SsaProgram} {h : HeapView} {ro st A}
     {pl : Nat → Option encode.verify.lits.Place} (L : Loaded h ro st A)
     (objs : ∀ j ap node, pl j = some ap → p.literals.val[j]? = some node →
-      ObjOK p.literals.val ro st pl ap node) :
+      ObjOK p.literals.val ro st pl ap node) (mk : MapKeysDistinct p) :
     ∀ j v ap, (literalTable p)[j]? = some (some v) → LitKindsCovered p j → pl j = some ap →
       FullRepr h (BitVec.ofNat 64 (addrOf A ap)) v := by
   intro j
@@ -774,7 +813,56 @@ theorem repr_of_objOK {p : ssa.SsaProgram} {h : HeapView} {ro st A}
   | Small x => exact absurd hO (by simp [ObjOK])
   | Atom x => exact absurd hO (by simp [ObjOK])
   | Nil => exact absurd hO (by simp [ObjOK])
-  | Map ks vs => exact False.elim (kinds j _ (.refl j) hn)
+  | Map keys values =>
+    obtain ⟨tag, lenKV, h0, h1, kslots, vslots⟩ := hO
+    obtain ⟨ks, vs, hks, hvs, rfl⟩ : ∃ ks vs, keys.val.mapM (fun id : U32 => E[id.val]?.join) = some ks ∧
+        values.val.mapM (fun id : U32 => E[id.val]?.join) = some vs ∧
+        v = .map (FullVal.canonPairs (ks.zip vs)) := by
+      simp only [litNodeVal, lenKV, ne_eq, not_true_eq_false, ↓reduceIte, Option.pure_def,
+        Option.bind_eq_bind] at hl
+      obtain ⟨ps, hps, e⟩ := Option.bind_eq_some_iff.mp hl.symm
+      cases Option.some.inj e
+      obtain ⟨ks, vs, hks, hvs, e'⟩ := mapM_zip_pairs (f := fun id : U32 => E[id.val]?.join)
+        (g := fun id : U32 => E[id.val]?.join) lenKV hps
+      exact ⟨ks, vs, hks, hvs, by rw [e']⟩
+    have fk := mapM_forall₂ hks
+    have fv := mapM_forall₂ hvs
+    have lk := fk.length_eq
+    have lv := fv.length_eq
+    obtain ⟨m0, a8, bd, -⟩ := L.imm h0
+    rw [addr2 tag]
+    -- the number of pairs fits the meta word (each value slot is a word of the area)
+    have lenb : keys.val.length < 2 ^ 56 := by
+      by_cases e : keys.val.length = 0
+      · omega
+      obtain ⟨c, hc⟩ : ∃ c, keys.val[keys.val.length - 1]? = some c :=
+        ⟨_, List.getElem?_eq_getElem (by omega)⟩
+      have := (kslots _ c hc).bound L
+      omega
+    obtain ⟨m1, -⟩ := L.imm (h1 lenb)
+    have nd : ks.Nodup := by
+      unfold MapKeysDistinct at mk
+      exact mk j keys values hn ks (fk.imp fun {id kv} e => (earlier_child hE e).2)
+    refine FullRepr.flatMap (n := keys.val.length) (by omega) (by rw [Nat.add_zero] at bd; omega)
+      lenb lk.symm (by omega) ?_ ?_ ?_ ?_ nd
+    · convert m0 using 2 <;> simp <;> omega
+    · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 =
+        A ap.readonly + 8 * (ap.offset.val / 8 + 1) by rw [base_eq], m1, UInt64.ofNat_toNat]
+      simp only [Nat.cast_mul, Nat.cast_ofNat]
+    · have := elems_repr L hE keys.val ks 1
+        (fun c hc hcj cv hcv q hq => ih c.val hcj cv hcv (by
+          simp only [litChildren]; exact List.mem_append_left _ (List.mem_map_of_mem hc)) q hq) fk
+        (fun k c hk => kslots k c hk)
+      rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 * (1 + 1) =
+        A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 16 by ring] at this
+      exact this
+    · have := elems_repr L hE values.val vs (1 + keys.val.length)
+        (fun c hc hcj cv hcv q hq => ih c.val hcj cv hcv (by
+          simp only [litChildren]; exact List.mem_append_right _ (List.mem_map_of_mem hc)) q hq) fv
+        (fun k c hk => vslots k c hk)
+      rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 * (1 + (1 + keys.val.length)) =
+        A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 16 + 8 * keys.val.length by ring] at this
+      exact this
   | ExternalFun m f a => exact False.elim (kinds j _ (.refl j) hn)
   | NativeRecord m n e fs vs => exact False.elim (kinds j _ (.refl j) hn)
 
@@ -785,7 +873,7 @@ theorem ObjOK.word0 {lits : List ssa.LitNode} {ro : List Std.U64} {st : List enc
     {pl : Nat → Option encode.verify.lits.Place} {q : encode.verify.lits.Place} {node : ssa.LitNode}
     (h : ObjOK lits ro st pl q node)
     (k : match node with
-      | .ExternalFun .. | .NativeRecord .. | .Map .. => False
+      | .ExternalFun .. | .NativeRecord .. => False
       | _ => True) : ∃ x, wordAt ro st q 0 = some x := by
   cases node with
   | Cons hd tl =>
@@ -800,7 +888,7 @@ theorem ObjOK.word0 {lits : List ssa.LitNode} {ro : List Std.U64} {st : List enc
   | Small _ => exact h.elim
   | Atom _ => exact h.elim
   | Nil => exact h.elim
-  | Map _ _ => exact k.elim
+  | Map ks vs => obtain ⟨-, -, ⟨w, hw, -⟩, -⟩ := h; exact ⟨_, hw⟩
   | ExternalFun _ _ _ => exact k.elim
   | NativeRecord _ _ _ _ _ => exact k.elim
 

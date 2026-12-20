@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LitValue
+import BeamcProofs.Top.LiteralMapKeys
 import BeamcProofs.Top.LitSnapFinal
 import BeamcProofs.Top.LitTables
 import BeamcProofs.Top.NativeEncodedInX86Cert
@@ -143,7 +144,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded link v area)
     (sees : ∀ a x, area a = some x → h.stable a = some x)
-    (kinds : LitKindsCovered p n.val)
+    (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true)
     (referenced : ∃ r ∈ out.relocs.val, r.symbol = nm) :
     ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
@@ -163,7 +164,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
     refine litWordRepr_of_view lits checked (v := final)
       ⟨di, hdecF di hdi, fun di' hdi' => by
         rw [hdi] at hdi'; cases Result.ok_injective hdi'; exact ⟨rfl, rfl⟩⟩
-      (first_named defined) ?_ ?_ hds linked (loaded final hv) sees kinds named
+      (first_named defined) ?_ ?_ hds linked (loaded final hv) sees kinds mk named
     · intro s hs hsn pure' hpure'
       rw [hpure] at hpure'
       cases Result.ok_injective hpure'
@@ -201,7 +202,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
         rw [hdi] at hdi''; cases Result.ok_injective hdi''
         exact ⟨ero, est⟩⟩
       (first_named defined) ?_ (LitAreas.area_symbols_storage (LitAreas.objlits_area_symbols hc))
-      hds linked (loaded vo hvo) sees kinds named
+      hds linked (loaded vo hvo) sees kinds mk named
     intro s hs' hsn pure' hpure'
     rw [hpure] at hpure'
     cases Result.ok_injective hpure'
@@ -237,6 +238,22 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
   obtain ⟨_, _, _, _, _, -, hft, -, -, -, -, -, -, -, -, -, ht0⟩ := finish_checked_ok _ _ _ _ _ _ _ hfin
   have ht : out.target = .LinuxX86_64 := htgt.symm.trans (hft.trans ht0)
   have lits := LitTables.mach_literals spec
+  -- map keys are distinct: `check_narrow`'s `map_keys_distinct` on the lifted program, whose
+  -- literals the certified build does not optimise (`OptimizeStep`: the optimized program is it)
+  have mk : MapKeysDistinct (loweredProgram st.optimized st.low) := by
+    have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
+      have h := spec.narrow; rw [certified_certifiedMode] at h; exact h
+    have hopt : st.optimized = st.core := by
+      have h := spec.optimized; unfold OptimizeStep at h; rw [certified_certifiedMode] at h
+      exact h.2
+    have lt : BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable (loweredProgram st.optimized st.low) =
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable st.core := by
+      rw [← hopt]; rfl
+    intro j keys values hn ks hks
+    rw [lt] at hks
+    have hn' : st.core.literals.val[j]? = some (.Map keys values) := by rw [← hopt]; exact hn
+    exact LiteralMapKeys.literal_map_pool_keys_nodup_of_narrow narrow hn'
+      (hks.imp fun {_ _} e => by simp [LiteralMapKeys.litVal, e])
   obtain ⟨-, -, -, -, _, -, -, -, -, -, -, -, hlit⟩ := agrees
   -- the literal's name
   obtain ⟨-, -, -, -, -, -, -, names, lea, -⟩ := Lits.check_spec checked
@@ -251,7 +268,7 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
   have one : ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
       ∃ a, model.link.dataAddr nm = some a ∧ LitWordRepr h (loweredProgram st.optimized st.low) n.val a :=
     fun h sees => litWordRepr_of_agrees lits checked hsym hrel hbss hdecF hlit linkData loaded sees
-      kinds named ⟨r, hr, hrs⟩
+      kinds mk named ⟨r, hr, hrs⟩
   obtain ⟨a, ha, -⟩ := one ⟨literals, fun _ => none⟩ (fun _ _ hx => hx)
   refine ⟨a, ha, fun h sees => ?_⟩
   obtain ⟨a', ha', hrep⟩ := one h sees

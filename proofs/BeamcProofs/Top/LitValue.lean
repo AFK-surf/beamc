@@ -158,7 +158,7 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : LitAreaLoaded link v area)
     (sees : ∀ a x, area a = some x → h.stable a = some x)
-    (kinds : LitKindsCovered p n.val)
+    (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : EncodeVerify.ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true) :
     ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
   -- the checker on the image
@@ -242,7 +242,7 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
     have kk := kinds n.val node (.refl _) hnode
     revert kk hnode; cases node <;> intro _ kk <;> first | trivial | exact kk.elim)
   obtain ⟨-, -, -, hb0, -⟩ := L.word hx0
-  have FR := repr_of_objOK L objs' n.val val q hv kinds hq
+  have FR := repr_of_objOK L objs' mk n.val val q hv kinds hq
   suffices e : link.dataBase (Image.secIdx s.section) + BitVec.ofNat 64 s.offset.val =
       BitVec.ofNat 64 (addrOf A q) by
     simp only at e ⊢; rw [e]; exact FR

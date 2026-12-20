@@ -1001,4 +1001,55 @@ theorem literal_map_keys_nodup_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram
   obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
   exact literal_map_keys_nodup hq ge hk
 
+/-- **Literal map keys are distinct, in the literal's own order** (`FullRepr.flatMap`'s `ks.Nodup`
+for the literal-area object, LIT-VALUE-KINDS): on a pool `first_wide_pool_node` accepts, the values
+of a map node's keys, in the node's order, are pairwise distinct (`lit_same` refuses two keys that
+may be the same value, and equal values are the same once maps are erased). -/
+theorem literal_map_pool_keys_nodup {p : ssa.SsaProgram} {q : Usize}
+    (h : BeamcCore.Lift.ssa.program.first_wide_pool_node p = ok q)
+    (ge : p.literals.val.length ≤ q.val) {j : Nat} {keys values : alloc.vec.Vec U32}
+    (hn : p.literals.val[j]? = some (.Map keys values)) {ks : List FullVal}
+    (hks : List.Forall₂ (fun (id : U32) v => litVal p id.val = some v) keys.val ks) :
+    ks.Nodup := by
+  have checked := BeamcProofs.Top.NarrowLiterals.first_wide_pool_node_checked h ge
+  have narrow : ∀ k (hk : k < p.literals.val.length), PoolNodeOk p.literals.val[k] k :=
+    fun k hk => (checked k hk).1
+  have pool : PoolOk p := ⟨narrow, fun k hk => literalTable_values narrow k hk⟩
+  have kl : j < p.literals.val.length := (List.getElem?_eq_some_iff.mp hn).1
+  have hnode : p.literals.val[j] = .Map keys values := by
+    rw [List.getElem?_eq_getElem kl] at hn; exact Option.some.inj hn
+  obtain ⟨-, k', k'v, distinct⟩ := checked j kl
+  subst k'v
+  unfold BeamcCore.Lift.ssa.program.map_keys_distinct at distinct
+  obtain ⟨ln, hln, distinct⟩ := (bind_eq_ok _ _ _).mp distinct
+  obtain ⟨_, rfl⟩ := slice_index_ok hln
+  simp only [deref_val, hnode] at distinct
+  unfold BeamcCore.Lift.ssa.program.map_keys_distinct_loop0 at distinct
+  have pairs := outer_loop (true, 0#usize) true distinct rfl
+  have len := hks.length_eq
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_iff_getElem]
+  intro i i' hi hi' lt same
+  have hik : i < keys.val.length := by omega
+  have hjk : i' < keys.val.length := by omega
+  have lf := pairs i i' hik hjk (by simp) lt
+  have vi : litVal p (keys.val[i]'hik).val = some (ks[i]'hi) := by
+    have := List.forall₂_iff_get.mp hks; exact this.2 i hik hi
+  have vj : litVal p (keys.val[i']'hjk).val = some (ks[i']'hi') := by
+    have := List.forall₂_iff_get.mp hks; exact this.2 i' hjk hi'
+  have se : SameErased p (keys.val[i]'hik).val (keys.val[i']'hjk).val := by
+    intro va vb ha hb
+    rw [ha] at vi; rw [hb] at vj
+    cases Option.some.inj vi; cases Option.some.inj vj
+    rw [same]
+  exact absurd (lit_same_true pool se lf) (by simp)
+
+/-- `literal_map_pool_keys_nodup` from a certified `check_narrow`. -/
+theorem literal_map_pool_keys_nodup_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram}
+    {p : ssa.SsaProgram} (h : BeamcCore.Lift.ssa.program.check_narrow prog p true = ok (.Ok ()))
+    {j : Nat} {keys values : alloc.vec.Vec U32} (hn : p.literals.val[j]? = some (.Map keys values))
+    {ks : List FullVal} (hks : List.Forall₂ (fun (id : U32) v => litVal p id.val = some v) keys.val ks) :
+    ks.Nodup := by
+  obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
+  exact literal_map_pool_keys_nodup hq ge hn hks
+
 end BeamcProofs.Top.LiteralMapKeys
