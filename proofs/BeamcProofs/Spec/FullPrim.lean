@@ -1887,7 +1887,7 @@ section ApplyFree
 variable (names : Nat → String)
 
 /-- Every message of the mailbox, and the peeked one, is `ApplyFree`. -/
-def Mailbox.ApplyFree (mb : Mailbox) : Prop :=
+abbrev Mailbox.ApplyFree (mb : Mailbox) : Prop :=
   (∀ m ∈ mb.messages, m.value.ApplyFree names) ∧ ∀ m, mb.peeked = some m → m.value.ApplyFree names
 
 /-- A primitive's outcome whose values (or exception) and mailbox are `ApplyFree`. -/
@@ -2304,11 +2304,46 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
     | (simp only [List.mem_cons, forall_eq_or_imp, af_map_iff] at hargs
        exact mapPutMany_af _ proc hmb _ _ (fun e he => ⟨hargs.1.1 e he, hargs.1.2 e he⟩) hargs.2)
     | (repeat' split
+       all_goals (try split_ifs)
        all_goals simp only [PrimOutcome.ApplyFree, Exception.ApplyFree, taggedError, badarg,
-          recordFieldError, bsCreateBinFailure] at hargs ⊢
+          recordFieldError, bsCreateBinFailure, List.mem_cons, List.not_mem_nil, or_false,
+          forall_eq_or_imp, forall_eq, and_true, af_tuple_iff, af_cons_iff, af_record_iff,
+          af_map_iff, af_raw_iff] at hargs ⊢
        all_goals first
          | trivial
-         | (simp_all [List.forall_mem_cons, af_ofBool, unpackStacktrace_af]; done)
+         | (simp_all [af_ofBool, unpackStacktrace_af]; done)
+         | exact ⟨trivial, mailbox_af_useMarker hmb _⟩
+         | exact ⟨trivial, mailbox_af_clearMarker hmb _⟩
+         | exact ⟨trivial, mailbox_af_bind hmb _ _⟩
+         | exact ⟨trivial, mailbox_af_advance hmb⟩
+         | exact ⟨trivial, mailbox_af_reset hmb⟩
+         | (rename_i heq; exact ⟨trivial, (mailbox_af_remove hmb heq).2⟩)
+         | (rename_i heq; have := mailbox_af_reserve hmb runtime.markerSlots; rw [heq] at this
+            exact ⟨trivial, this⟩)
+         | (rename_i heq; exact ⟨mailbox_af_peek hmb heq, hmb.1,
+              fun m hm => by cases hm; exact mailbox_af_peek hmb heq⟩)
+         | exact ⟨trivial, hmb.1, fun m hm => by cases hm⟩
+         | (rename_i heq; have := congrArg Prod.snd heq; simp only at this; subst this
+            exact ⟨⟨hargs.2.1, unpackStacktrace_af hargs.1⟩, hmb⟩)
+         | (rename_i heq; exact ⟨⟨hargs.2.1, unpackStacktrace_af hargs.2.2⟩, hmb⟩)
+         | (rename_i heq; exact ⟨updateTuple_af hargs.1 hargs.2 heq, hmb⟩)
+         | (rename_i heq; exact ⟨updateFields_ok_af hargs.1 hargs.2 heq, hmb⟩)
+         | (rename_i heq; exact ⟨updateFields_error_af heq, hmb⟩)
+         | (rename_i heq; exact ⟨createFields_ok_af hop hargs heq, hmb⟩)
+         | (rename_i heq; exact ⟨createFields_error_af heq, hmb⟩)
+         | (refine ⟨fun x hx => ?_, hmb⟩
+            rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+            · exact hargs.1 x hx
+            · exact hargs.2)
+         | (rename_i heq; exact ⟨hargs _ (List.mem_of_find?_eq_some heq), hmb⟩)
+         | (rename_i heq; exact ⟨(hargs.1 _ (List.mem_of_find?_eq_some heq)), hmb⟩)
+         | (refine ⟨?_, hmb⟩
+            rename_i target
+            cases target with
+            | «local» => exact .localFn hargs
+            | exported m f a => exact .exportedFn (hop.2 m f a rfl) hargs
+            | legacy e => exact absurd rfl (hop.1 e))
+         | (split <;> simp)
          | (trace "AF-LEFT"; trace_state; sorry))
 
 /-- **Every primitive keeps `ApplyFree`.** -/
