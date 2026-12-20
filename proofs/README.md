@@ -238,8 +238,11 @@ Reservations, each with its row:
    assumption was written into the runtime table's definition; step 4 made it the named premise
    `F0-ONE-PROCESS`, step 5 weakens it to these two.) The F0 witnesses' real runs satisfy both:
    f0 / ok0 / tail0 take 0 messages and 0 exits over 5 `fetch_signals` calls (SF, 12-15). So no
-   witness run yet has `pending ≠ []`: the arrival paths are proved, not exercised (OPEN
-   `F0-ARRIVAL-WITNESS`). Today's certified fragment has no message send or receive
+   witness run of those has `pending ≠ []`; the arrival path is exercised by
+   `Sim/F0/ArrivalWitness.lean` (`F0-ARRIVAL-WITNESS`, closed): under `runtimeArrive`, whose every fetch
+   delivers a message, `module_info/0`'s run from `s0` steps to `CallRt Yield` (`arrive_run`, five
+   concrete `MachEvStep`s) and the yield's `RowSat` successor holds the arrived word
+   (`yield_arrive_rowSat`), and `f0_hop` is instantiated over that runtime (`f0_hop_module_info0_arrive`). Today's certified fragment has no message send or receive
    and no dynamic call (apply, behaviour callbacks, a fun call to an export, `spawn(Fun)`): the
    build refuses such programs. **Dynamic calls are on the critical path, not a lasting
    reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's
