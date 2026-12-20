@@ -239,7 +239,7 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
         BeamcCore.CertCheck.opt_verify.VALID
       decide)
   · obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h
+    try dsimp only at h
     split at h
     · -- R2c-b's ABI pre-check refused (`CUT_ABI`), not this `VALID`
       have e := Result.ok_injective h
