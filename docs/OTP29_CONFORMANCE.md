@@ -523,6 +523,16 @@ emits them; they only occur in hand-built `.beam` files:
 | Two FunT entries with the same `index` | loads; both funs become the last one | `duplicate lambda index` |
 | Two native records (`Recs`) with the same name | loads; the first definition is used | `duplicate record name` |
 
+Before the module's first `func_info` only `label` and the line annotations (`line`,
+`executable_line`, `debug_line`, the ones a function head admits) may occur, besides
+`int_code_end` (no instruction of a function: the whole code of a module without functions); any
+other instruction
+there is rejected (`instruction before the first func_info`), in every build. Such an instruction
+belongs to no function: `nif_start` (179), for one, reads its `M:F/A` from the nearest earlier
+`func_info`. The OTP compiler never emits it: the 1,321 modules of OTP 29.1.2 all pass, as do
+the test fixtures; modules compiled with `+beam_debug_info` or for coverage put
+`executable_line` / `debug_line` there, which the rule admits.
+
 Atom names are compared as names: an AtU8 table that repeats a name is accepted, as by the
 loader. The unit tests in `beam/validate.rs` build one counterexample for each row.
 

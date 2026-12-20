@@ -215,6 +215,24 @@ theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports 
       exact (raise_unhandled (s := (s.charge runtime cost).2) (unhandled.of_same rfl rfl) _ h).elim
   · exact invokeResolved_uncaught_any unhandled clear h
 
+/-- A `-nifs` stub's call of its loaded NIF keeps the state uncaught. -/
+theorem nifCall_uncaught {World : Type} {runtime : Runtime World}
+    {s t : State World} {m f : Nat} {values : List FullVal} {tr : Trace} (unhandled : Unhandled s)
+    (clear : Uncaught s) (h : FullMachine.nifCall runtime s m f values = .next tr t) : Uncaught t := by
+  unfold FullMachine.nifCall FullMachine.apply at h
+  generalize hc : s.charge runtime 1 = charged at h
+  obtain ⟨tr0, next⟩ := charged
+  dsimp only at h
+  have sameNext : next.frame = s.frame ∧ next.stack = s.stack := by
+    simp only [State.charge, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact ⟨rfl, rfl⟩
+  have nextClear : Uncaught next := clear.of_same (by rw [sameNext.1]) sameNext.2
+  have nextUnhandled : Unhandled next := unhandled.of_same (by rw [sameNext.1]) sameNext.2
+  obtain ⟨_, h⟩ := prepend_next h
+  obtain ⟨_, h⟩ := prepend_next h
+  exact invokeExport_uncaught nextUnhandled nextClear h
+
 theorem callFun_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
     {funs : FullMachine.FunEntries} {s t : State World} {fv : FullVal} {values : List FullVal}
     {mode : FullMachine.CallMode} {tr : Trace} (unhandled : Unhandled s) (clear : Uncaught s)
@@ -290,8 +308,8 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
         ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
-        ⟨fn, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
-    rotate_left 7
+        ⟨fn, args, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
+    rotate_left 8
     · rw [LiftGuard.source_fetch_data runtime folded s fetched] at stepped
       simp only [LiftGuard.SourceData.step] at stepped
       split at stepped
@@ -344,6 +362,15 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
       split at stepped
       · exact callFun_uncaught unhandled clear stepped
       · cases stepped
+    · simp only [FullBeam.exec] at stepped
+      split at stepped
+      · split at stepped
+        · split at stepped
+          · exact nifCall_uncaught unhandled clear stepped
+          · cases stepped
+        · cases stepped
+      · cases stepped
+        exact clear.of_same (by simp [State.advance, State.atPc]) (by simp [State.advance, State.atPc])
 
 /-- Every state an F0 source reaches from a handler-free, uncaught entry with an empty stack has
 nothing caught. -/

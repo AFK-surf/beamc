@@ -1676,6 +1676,164 @@ theorem emit_swap : EmitOk specSwap := by
     rcases member with rfl | rfl <;> exact trivial) _ dataRun
   forward_state <;> exact step.lifted
 
+/-! ## `nif_start` (179): the `-nifs` stub's query (NIFSTART-PLACED (a))
+
+The lifter (`lift_nif_start`) emits `Prim [loaded] NifStart [M, F, A] none` on the open row, two
+fresh rows, a `Branch loaded nif cont` closing the open row, a `TailCallApply M F x_args` closing
+`nif`, and leaves the cursor on `cont` (the third case of `Lifted`). An arity beyond the register
+file or an open handler gives the legacy marker `Prim [] NifStart [] none` on the open row instead.
+All of it is F0 (`F0Prim NifStart`, `F0TermOk` of `Branch` and `TailCallApply`). -/
+
+/-- `const_small` on any value: a small constant row, or a pushed literal node and its
+`ConstLiteral` row. Either way the rows stay good, the frame and the cursor are kept. -/
+theorem const_small_steps {avoid rows : Nat} (s : FnLift) (v : I64) (good : Good direct made avoid rows s) :
+    Post (FnLift.const_small s v) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨d, after⟩ run
+  unfold FnLift.const_small at run
+  obtain ⟨fits, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · exact emit_constant_f0 s (.Small v) trivial good _ run
+  · obtain ⟨node, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨lit, s1⟩, litRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first : Steps direct made avoid rows s s1 := by
+      unfold FnLift.push_lit at litRun
+      obtain ⟨nodes, _, litRun⟩ := (bind_eq_ok _ _ _).mp litRun
+      obtain ⟨_, _, litRun⟩ := (bind_eq_ok _ _ _).mp litRun
+      simp only [lift, bind_ok] at litRun
+      obtain ⟨_, _, litRun⟩ := (bind_eq_ok _ _ _).mp litRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective litRun)
+      exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+    exact first.trans (emit_constant_f0 s1 _ trivial first.1 _ run)
+
+/-- The id `new_block` returns is at most the old block count (`len as u32` wraps, so only `≤`). -/
+theorem new_block_id_le (s : FnLift) : Post (FnLift.new_block s) (fun out => out.1.val ≤ s.blocks.val.length) := by
+  rintro ⟨id, after⟩ run
+  unfold FnLift.new_block at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨v, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_le _ _
+
+/-- `FnLift.terminate` with an allowed terminator: the rows stay good, the frame is kept, the cursor
+is closed and the block count is unchanged. -/
+theorem terminate_good_emit {avoid rows : Nat} (s : FnLift) (t : ssa.SsaTerm) (good : Good direct made avoid rows s)
+    (allowed : ∀ c, s.cur = some c → F0TermOk direct avoid c.val t) :
+    Post (FnLift.terminate s t) (fun out => Good direct made avoid rows out ∧ Frame s out ∧ out.cur = none ∧
+      out.blocks.val.length = s.blocks.val.length) := by
+  intro out run
+  unfold FnLift.terminate at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨s1, o⟩, termRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective run
+  obtain ⟨rowsOk, len, closed⟩ := terminate_f0 _ _ t good.1 allowed _ termRun
+  refine ⟨⟨rowsOk, ?_⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩, closed, len⟩
+  change rows ≤ s1.val.length
+  rw [len]
+  exact good.2
+
+/-- The legacy marker `prim0 NifStart []`: one F0 row on the open row. -/
+theorem prim0_nifStart_f0 {avoid rows : Nat} (s : FnLift) (good : Good direct made avoid rows s) :
+    Post (FnLift.prim0 s .NifStart (alloc.vec.Vec.new ssa.ValId) none)
+      (fun out => Steps direct made avoid rows s out) := by
+  intro out run
+  unfold FnLift.prim0 at run
+  obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [ssa.lift.effect_primitive] at siRun
+  obtain rfl := Result.ok_injective siRun
+  exact emit_f0 s _ (by trivial) good _ run
+
+/-- **`lift_nif_start`**: the query row and the `Branch` into two fresh rows, the cursor left on the
+fresh `cont` row (`Lifted`'s third case), or the legacy marker on the open row. -/
+theorem lift_nif_start_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx : Usize)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_nif_start s input idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_nif_start at run
+  obtain ⟨i, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · obtain ⟨s1, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (prim0_nifStart_f0 s good _ primRun).lifted
+  obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  swap
+  · obtain ⟨s1, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (prim0_nifStart_f0 s good _ primRun).lifted
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (Steps.refl good).lifted
+  | Ok args =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨⟨mv, s1⟩, mRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st1 := const_atom_g_f0 s _ good _ mRun
+    obtain ⟨⟨fv, s2⟩, fRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st2 := const_atom_g_f0 s1 _ st1.1 _ fRun
+    obtain ⟨i1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨av, s3⟩, aRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st3 := const_small_steps s2 _ st2.1 _ aRun
+    obtain ⟨⟨loaded, s4⟩, vRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st4 := new_val_steps s3 _ st3.1 _ vRun
+    obtain ⟨y, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨y1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s5, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st5 := emit_f0 s4 _ (by trivial) st4.1 _ emitRun
+    obtain ⟨⟨nif, s6⟩, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st6 := (new_block_good s5 st5.1 _ nRun).1
+    obtain ⟨⟨cont, s7⟩, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st7 := new_block_good s6 st6.1 _ cRun
+    have contLe : cont.val ≤ s6.blocks.val.length := new_block_id_le s6 _ cRun
+    have grown : s7.blocks.val.length = s6.blocks.val.length + 1 := by
+      have appended := st7.2
+      dsimp only at appended
+      rw [appended, List.length_append, List.length_singleton]
+    have steps : Steps direct made avoid rows s s7 :=
+      st1.trans (st2.trans (st3.trans (st4.trans (st5.trans (st6.trans st7.1)))))
+    obtain ⟨s8, t1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    have t1 := terminate_good_emit s7 _ steps.1 (fun _ _ => by trivial) _ t1Run
+    obtain ⟨s9, t2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    have t2 := terminate_good_emit { s8 with cur := some nif } _ t1.1 (fun _ _ => by trivial) _ t2Run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have f8 : Frame s7 s8 := t1.2.1
+    have f9 : Frame s8 s9 := t2.2.1
+    have e8 : s8.blocks.val.length = s7.blocks.val.length := t1.2.2.2
+    have e9 : s9.blocks.val.length = s8.blocks.val.length := t2.2.2.2
+    refine ⟨t2.1, steps.2.1.trans (f8.trans f9), .inr (.inr ⟨cont, rfl, ?_⟩)⟩
+    show cont.val < s9.blocks.val.length
+    omega
+
+/-- `lift_metadata` on `nif_start` forwards `lift_nif_start`. -/
+theorem lift_metadata_nifStart_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_metadata s input a 179#u16 idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_metadata at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, nifRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_nif_start_f0 s input idx good _ nifRun
+  forward_state <;> exact step
+
+/-- **NIFSTART-PLACED (a), `emit_nifStart`**: the `emits` field of `nif_start` (179). Its admission
+(the table entry) is #1916's; the field is proved here so the entry can name it. -/
+theorem emit_nifStart : EmitOk specNifStart := by
+  emit_start
+  have h : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa [specNifStart] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, metaRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_metadata_nifStart_f0 s input _ idx good _ metaRun
+  forward_state <;> exact step
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return

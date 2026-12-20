@@ -1492,15 +1492,318 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
     simp [instructionOffsets, List.length_scanl, stripReflection]
     omega
 
-/-- The decoded-module premises of a `projects` case: an instruction of `spec`'s opcode and shape
-in a decoded narrow module whose literals convert, at any PC, satisfies `lowers`. -/
+/-! ### The module prologue (`check_prologue`) -/
+
+private theorem op_vals : beam.opcodes.OP_FUNC_INFO.val = 2 ∧ beam.opcodes.OP_LABEL.val = 1 ∧
+    beam.opcodes.OP_LINE.val = 153 := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold beam.opcodes.OP_FUNC_INFO; rfl
+  · unfold beam.opcodes.OP_LABEL; rfl
+  · unfold beam.opcodes.OP_LINE; rfl
+
+/-- An instruction of the prologue (`label` and the line annotations `line` / `executable_line` /
+`debug_line`), or `int_code_end` (the code of a module without functions). -/
+abbrev Prologue (x : BeamInstr) : Prop :=
+  x.opcode = beam.opcodes.OP_LABEL ∨ x.opcode = beam.opcodes.OP_LINE ∨
+    x.opcode = beam.opcodes.OP_EXECUTABLE_LINE ∨ x.opcode = beam.opcodes.OP_DEBUG_LINE ∨
+    x.opcode = beam.opcodes.OP_INT_CODE_END
+
+theorem prologue_val {x : BeamInstr} (h : Prologue x) :
+    x.opcode.val = 1 ∨ x.opcode.val = 153 ∨ x.opcode.val = 183 ∨ x.opcode.val = 184 ∨
+      x.opcode.val = 3 := by
+  rcases h with e | e | e | e | e <;> rw [e]
+  · left; unfold beam.opcodes.OP_LABEL; rfl
+  · right; left; unfold beam.opcodes.OP_LINE; rfl
+  · right; right; left; unfold beam.opcodes.OP_EXECUTABLE_LINE; rfl
+  · right; right; right; left; unfold beam.opcodes.OP_DEBUG_LINE; rfl
+  · right; right; right; right; unfold beam.opcodes.OP_INT_CODE_END; rfl
+
+/-- What the prologue loop has seen from index `i` on, with `done` its stop flag: when not done,
+every earlier instruction is a prologue one; when done, a `func_info` before `i` follows only
+prologue ones. -/
+abbrev PrologueInv (code : List BeamInstr) (i : Nat) (done : Bool) : Prop :=
+  (done = false → ∀ j < i, ∀ x, code[j]? = some x → Prologue x) ∧
+  (done = true → ∃ k < i, ∃ y : BeamInstr, code[k]? = some y ∧ y.opcode.val = 2 ∧
+    ∀ j < k, ∀ x, code[j]? = some x → Prologue x)
+
+/-- The conclusion: every instruction that is neither a prologue one nor a `func_info` has a
+`func_info` before it. -/
+abbrev AfterFuncInfo (code : List BeamInstr) : Prop :=
+  ∀ (j : Nat) (x : BeamInstr), code[j]? = some x → ¬ Prologue x → x.opcode.val ≠ 2 →
+    ∃ k < j, ∃ y : BeamInstr, code[k]? = some y ∧ y.opcode.val = 2
+
+private theorem after_of_done {code : List BeamInstr} {k : Nat} {y : BeamInstr}
+    (hk : code[k]? = some y) (fi : y.opcode.val = 2)
+    (before : ∀ j < k, ∀ x, code[j]? = some x → Prologue x) : AfterFuncInfo code := by
+  intro j x hx np nf
+  rcases Nat.lt_trichotomy j k with lt | rfl | gt
+  · exact absurd (before j lt x hx) np
+  · rw [hk] at hx; cases hx; exact absurd fi nf
+  · exact ⟨k, gt, y, hk, fi⟩
+
+theorem check_prologue_loop_spec {m : BeamModule} :
+    ∀ (n : Nat) (i : Usize) (ok0 done0 : Bool), m.code.val.length - i.val = n →
+      beam.validate.check_prologue_loop m i ok0 done0 = ok true →
+      PrologueInv m.code.val i.val done0 → ok0 = true ∧ AfterFuncInfo m.code.val := by
+  obtain ⟨vfi, vlab, vline⟩ := op_vals
+  intro n
+  induction n with
+  | zero =>
+    intro i ok0 done0 hn h inv
+    have hge : ¬ i < alloc.vec.Vec.len m.code := by
+      intro lt
+      have : i.val < (alloc.vec.Vec.len m.code).val := lt
+      rw [alloc.vec.Vec.len_val] at this; simp only [alloc.vec.Vec.length] at this; omega
+    unfold beam.validate.check_prologue_loop at h
+    simp only [hge, ↓reduceIte] at h
+    obtain rfl := (Result.ok_injective h)
+    refine ⟨rfl, ?_⟩
+    cases done0 with
+    | false =>
+      intro j x hx np _
+      have hj : j < m.code.val.length := (List.getElem?_eq_some_iff.mp hx).1
+      exact absurd (inv.1 rfl j (by omega) x hx) np
+    | true =>
+      obtain ⟨k, _, y, hk, fi, before⟩ := inv.2 rfl
+      exact after_of_done hk fi before
+  | succ n ih =>
+    intro i ok0 done0 hn h inv
+    have hlt : i < alloc.vec.Vec.len m.code := by
+      show i.val < (alloc.vec.Vec.len m.code).val
+      rw [alloc.vec.Vec.len_val]; simp only [alloc.vec.Vec.length]; omega
+    unfold beam.validate.check_prologue_loop at h
+    simp only [hlt, ↓reduceIte] at h
+    cases done0 with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain rfl := (Result.ok_injective h)
+      obtain ⟨k, _, y, hk, fi, before⟩ := inv.2 rfl
+      exact ⟨rfl, after_of_done hk fi before⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨bi, hbi, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      have hget : m.code.val[i.val]? = some bi := by
+        simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
+          alloc.vec.Vec.getElem?_Nat_eq] at hbi
+        rcases hx : m.code.val[i.val]? with _ | x
+        · rw [hx] at hbi; simp at hbi
+        · rw [hx] at hbi; exact congrArg some (Result.ok_injective hbi)
+      obtain ⟨⟨ok2, done2⟩, hstep, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      obtain ⟨i2, hi2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      have next := add_one_val hi2
+      have before := inv.1 rfl
+      have keep : ∀ (pl : Prologue bi), PrologueInv m.code.val i2.val false := fun pl =>
+        ⟨fun _ j hj x hx => by
+          rcases Nat.lt_or_ge j i.val with lt | ge
+          · exact before j lt x hx
+          · have : j = i.val := by omega
+            subst this; rw [hget] at hx; cases hx; exact pl,
+         fun e => absurd e (by decide)⟩
+      split at hstep
+      · -- `func_info`: done, with every earlier instruction a prologue one
+        rename_i efi
+        have e := Result.ok_injective hstep
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have fi : bi.opcode.val = 2 := by rw [efi, vfi]
+        have inv' : PrologueInv m.code.val i2.val true :=
+          ⟨fun e => absurd e (by decide), fun _ => ⟨i.val, by omega, bi, hget, fi, before⟩⟩
+        exact ih i2 ok0 true (by omega) h inv'
+      · -- not a `func_info`: a prologue instruction goes on, any other stops with `false`
+        repeat' split at hstep
+        all_goals
+          have e := Result.ok_injective hstep
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+        all_goals first
+          | (exfalso
+             unfold beam.validate.check_prologue_loop at h
+             split at h <;> first
+               | (simp at h; done)
+               | (rename_i hn; exact absurd rfl hn)
+               | (split at h <;> first | (simp at h; done) | (rename_i hn; exact absurd rfl hn)))
+          | exact ih i2 ok0 false (by omega) h (keep (by
+              simp only [bne_iff_ne, ne_eq, Decidable.not_not, Bool.not_eq_true] at *
+              first
+                | exact .inl ‹_›
+                | exact .inr (.inl ‹_›)
+                | exact .inr (.inr (.inl ‹_›))
+                | exact .inr (.inr (.inr (.inl ‹_›)))
+                | exact .inr (.inr (.inr (.inr ‹_›)))))
+
+/-- **The module prologue of a decoded module** (`check_prologue`): an instruction that is
+neither `label`, `line` nor `func_info` has a `func_info` before it. -/
+theorem decode_prologue (hd : beam.decode_module bytes = ok (.Ok d)) : AfterFuncInfo d.code.val := by
+  have hp := Frontend.validate_module_prologue (decode_module_validated hd)
+  unfold beam.validate.check_prologue at hp
+  obtain ⟨ok1, hloop, hp⟩ := (bind_tc_ok_iff _ _ _).mp hp
+  cases ok1 with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hp
+    obtain ⟨_, _, hp⟩ := (bind_tc_ok_iff _ _ _).mp hp
+    simp at hp
+  | true =>
+    exact (check_prologue_loop_spec d.code.val.length 0#usize true false (by simp) hloop
+      ⟨fun _ j hj => absurd hj (by simp), fun e => by cases e⟩).2
+
+/-! ### `nif_start`'s function: the nearest earlier `func_info` -/
+
+/-- `check_instr` accepts a `func_info` only with an arity in `0..=255` (`func_info arity out of
+range`). -/
+theorem check_instr_func_info_small {m : BeamModule} {defined : Slice Bool} {i : Usize}
+    {a : Slice Std.U32} {b : Bool} {a' : Slice Std.U32}
+    (h : beam.validate.check_instr m defined i a = ok (.Ok b, a')) {ins : BeamInstr}
+    (hins : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamInstr) m.code i = ok ins)
+    (op : ins.opcode = beam.opcodes.OP_FUNC_INFO) :
+    ∃ n : Std.U64, alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args 2#usize =
+      ok (.Unsigned n) ∧ n ≤ 255#u64 := by
+  rcases check_instr_table h with rfl | ⟨ins', n, l, i1, v, hins', -, harg, -, -, -, -, small⟩
+  · -- the table is unchanged only off a `func_info`
+    unfold beam.validate.check_instr at h
+    rw [hins] at h
+    repeat' (first
+      | (rw [bind_ok_iff] at h; obtain ⟨_, _, h⟩ := h)
+      | split at h
+      | dsimp only at h)
+    all_goals (try (exfalso; apply from_residual_ne_ok _ _ _; assumption; done))
+    all_goals (try (rename_i hres; exact absurd hres (from_residual_ne_ok _ _ _)))
+    all_goals (try (exfalso; simp only [ne_eq, from_residual_ne_ok, not_false_eq_true] at *; done))
+    all_goals (try (exfalso; simp_all [from_residual_ne_ok]; done))
+    all_goals (try (exfalso; rename_i hres _; exact from_residual_ne_ok _ _ _ hres))
+    all_goals first
+      | exact absurd h (from_residual_ne_ok _ _ _)
+      | (rename_i hres; exact absurd hres (from_residual_ne_ok _ _ _))
+      | (exfalso; exact absurd ‹core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ _ _ = _›
+          (from_residual_ne_ok _ _ _))
+      | (have e := Result.ok_injective h; cases e; done)
+      | (simp_all; done)
+      | (simp only [lift, Result.ok.injEq] at *; subst_vars; exact ⟨_, by assumption, by assumption⟩)
+      | (exfalso; simp_all [bne_iff_ne]; done)
+  · rw [hins] at hins'
+    cases Result.ok_injective hins'
+    exact ⟨n, harg, small⟩
+
+/-- **Every `func_info` of a decoded module has arguments `[atom, atom, arity]` with the arity in
+`0..=255`** (`check_instr_operands`' kinds and `check_instr`'s range). -/
+theorem decoded_func_info (hd : beam.decode_module bytes = ok (.Ok d)) {k : Nat} {y : BeamInstr}
+    (hk : d.code.val[k]? = some y) (op : y.opcode.val = 2) :
+    ∃ (a b : U32) (n : U64), y.args.val = [.Atom a, .Atom b, .Unsigned n] ∧ n.val ≤ 255 ∧
+      ArgInRange d (alloc.vec.Vec.deref (Classical.choose (decode_module_operands hd))) (.Atom b) := by
+  obtain ⟨hl, ops⟩ := Classical.choose_spec (decode_module_operands hd)
+  have mem : y ∈ d.code.val := List.mem_of_getElem? hk
+  have hops := ops y mem
+  obtain ⟨⟨r, hr⟩, _⟩ := check_instr_operands_parts hops
+  have rng : ∀ x ∈ y.args.val, ArgInRange d (alloc.vec.Vec.deref (Classical.choose (decode_module_operands hd))) x := by
+    intro x xm; exact check_args_ranges_all hr x (by simpa using xm)
+  obtain ⟨oi, hoi, len, kinds⟩ := check_instr_operands_facts hops
+  have kinds' : Loader.Kinds d y oi.spec := by
+    intro j hj
+    obtain ⟨ha, kd⟩ := kinds j hj
+    exact ⟨by simpa using ha, by simpa using kd⟩
+  cases Loader.entry_of hoi (X := 2#u32) (by rw [op]; rfl) opInfo_2
+  obtain ⟨a0, a1, a2, h⟩ := Loader.len3 (by simpa using len)
+  obtain ⟨a, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  obtain ⟨b, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_AAU kinds' 2 (by simp) _ rfl a2 (by simp [h]))
+  refine ⟨a, b, u, h, ?_, rng _ (by simp [h])⟩
+  -- the arity bound: `check_instr` at `k`
+  obtain ⟨ea, hc⟩ := validate_module_code (decode_module_validated hd)
+  obtain ⟨dv, hl', a0', count, a1', hi⟩ := check_code_instrs hc
+  unfold beam.validate.check_instrs at hi
+  obtain ⟨⟨a2', c2, err⟩, hloop, hi⟩ := (bind_tc_ok_iff _ _ _).mp hi
+  cases err with
+  | some ce => simp at hi
+  | none =>
+    have hkl : k < d.code.val.length := (List.getElem?_eq_some_iff.mp hk).1
+    obtain ⟨kk, aa, bb, aa', hkk, hci⟩ := check_instrs_loop_ok _ a0' 0#u32 none 0#usize a2' c2 rfl hloop
+      k (by simp) hkl
+    have hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamInstr) d.code kk = ok y := by
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq]
+      rw [hkk, hk]
+      try rfl
+    have opc : y.opcode = beam.opcodes.OP_FUNC_INFO := by
+      apply UScalar.eq_of_val_eq; rw [op]; unfold beam.opcodes.OP_FUNC_INFO; rfl
+    obtain ⟨n, harg, small⟩ := check_instr_func_info_small hci hidx opc
+    have : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) y.args 2#usize =
+        ok (.Unsigned u) := by
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq]
+      simp [h]
+    rw [this] at harg
+    cases Result.ok_injective harg
+    exact small
+
+/-- The offsets of a module's instructions strictly increase (every instruction is at least one
+pc wide). -/
+private theorem scanl_ge (w : BeamInstr → Nat) :
+    ∀ (l : List BeamInstr) (a : Nat) (j : Nat) (u : Nat),
+      (l.scanl (fun pc ins => pc + w ins) a)[j]? = some u → a ≤ u
+  | [], a, j, u, h => by
+    cases j with
+    | zero => simp at h; omega
+    | succ j => simp at h
+  | x :: rest, a, j, u, h => by
+    cases j with
+    | zero => simp at h; omega
+    | succ j =>
+      simp only [List.scanl_cons, List.getElem?_cons_succ] at h
+      have := scanl_ge w rest _ j u h
+      omega
+
+private theorem scanl_strict (w : BeamInstr → Nat) (pos : ∀ x, 1 ≤ w x) :
+    ∀ (l : List BeamInstr) (a : Nat) (j i : Nat) (u v : Nat), j < i →
+      (l.scanl (fun pc ins => pc + w ins) a)[j]? = some u →
+      (l.scanl (fun pc ins => pc + w ins) a)[i]? = some v → u < v
+  | [], a, j, i, u, v, lt, hu, hv => by
+    cases i with
+    | zero => omega
+    | succ i => simp at hv
+  | x :: rest, a, j, i, u, v, lt, hu, hv => by
+    cases i with
+    | zero => omega
+    | succ i =>
+      simp only [List.scanl_cons, List.getElem?_cons_succ] at hv
+      cases j with
+      | zero =>
+        simp only [List.scanl_cons, List.getElem?_cons_zero, Option.some.injEq] at hu
+        have := scanl_ge w rest _ i v hv
+        have := pos x
+        omega
+      | succ j =>
+        simp only [List.scanl_cons, List.getElem?_cons_succ] at hu
+        exact scanl_strict w pos rest _ j i u v (by omega) hu hv
+
+private theorem width_pos (m : BeamModule) (x : BeamInstr) : 1 ≤ instructionWidth m x := by
+  unfold instructionWidth
+  split <;> omega
+
+/-- The first offset equal to an instruction's own offset is its own index. -/
+theorem offsets_findIdx {m : BeamModule} {i pc : Nat} (hpc : (instructionOffsets m)[i]? = some pc) :
+    (instructionOffsets m).findIdx? (· = pc) = some i := by
+  have hi : i < (instructionOffsets m).size := (Array.getElem?_eq_some_iff.mp hpc).1
+  rw [Array.findIdx?_eq_some_iff_getElem]
+  refine ⟨hi, by simpa using (Array.getElem?_eq_some_iff.mp hpc).2, fun j hj => ?_⟩
+  have hjv : (instructionOffsets m)[j]? = some (instructionOffsets m)[j] :=
+    Array.getElem?_eq_getElem (by omega)
+  have hu : (m.code.val.scanl (fun pc ins => pc + instructionWidth m ins) 0)[j]? =
+      some (instructionOffsets m)[j] := by
+    rw [← hjv]; simp only [instructionOffsets, List.getElem?_toArray]
+  have hv : (m.code.val.scanl (fun pc ins => pc + instructionWidth m ins) 0)[i]? = some pc := by
+    rw [← hpc]; simp only [instructionOffsets, List.getElem?_toArray]
+  have lt := scanl_strict (instructionWidth m) (width_pos m) m.code.val 0 j i _ pc hj hu hv
+  simp only [decide_eq_true_eq]
+  omega
+
+/-- The decoded-module premises of a `projects` case: the instruction at index `i` of a decoded
+narrow module whose literals convert, of `spec`'s opcode and shape, satisfies `lowers` at its own
+offset `ctx.offsets[i]` (the only pc `instructionPieces` lowers it at; `nif_start`'s lowering reads
+the code before that offset). -/
 def ProjWith (lowers : Context → Nat → BeamInstr → Prop) (spec : LiftAdmit.OpSpec) : Prop :=
   ∀ {link : Linkage} {m d : BeamModule} {bytes : Slice U8}, beam.decode_module bytes = ok (.Ok d) →
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
     ∀ {lits : List (Option FullVal)}, (∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v)) →
     ∀ {ctx : Context}, moduleContext link m lits = some ctx →
-    ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
-      ∀ pc : Nat, lowers ctx pc ins
+    ∀ {i : Nat} {ins : BeamInstr}, m.code.val[i]? = some ins → ins.opcode.val = spec.opcode →
+      spec.shape ins → ∀ {pc : Nat}, ctx.offsets[i]? = some pc → lowers ctx pc ins
 
 /-- An instruction of `spec` lowers under the reference front end (the `projects` field before the
 first `.data` opcode; every opcode outside `LiftAdmit.dataOpcodes` still proves this one). -/
@@ -1515,8 +1818,8 @@ def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- A reference `projects` case is a `projects` case. -/
 theorem projOk_of_ref {spec : LiftAdmit.OpSpec} (h : ProjRefOk spec) : ProjOk spec := by
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
-  obtain ⟨is, hi⟩ := Option.isSome_iff_exists.mp (h hd hm atomsIn narrow litsTotal hctx mem op shape pc)
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  obtain ⟨is, hi⟩ := Option.isSome_iff_exists.mp (h hd hm atomsIn narrow litsTotal hctx insAt op shape hpc)
   simp [LiftGuard.lowerSource, hi]
 
 /-- **On an opcode the extended decoders do not decode, `ProjOk` is the reference statement**
@@ -1528,8 +1831,8 @@ theorem projOk_iff_ref {spec : LiftAdmit.OpSpec}
       LiftGuard.decodeTrim ins = none) :
     ProjOk spec ↔ ProjRefOk spec := by
   refine ⟨fun h => ?_, projOk_of_ref⟩
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
-  have src := h hd hm atomsIn narrow litsTotal hctx mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  have src := h hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
   obtain ⟨g, dd, sel, r, t⟩ := extendedNone ctx ins op
   cases hl : lowerInstruction ctx pc ins with
   | none => simp [LiftGuard.lowerSource, hl, g, dd, sel, r, t] at src
@@ -1538,13 +1841,14 @@ theorem projOk_iff_ref {spec : LiftAdmit.OpSpec}
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
-  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc hpc
+  have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op shape
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1846,6 +2150,49 @@ theorem proj_swap : ProjOk LiftAdmit.specSwap := by
       simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op169]
     simp [LiftGuard.lowerSource, hl, guard, LiftGuard.decodeData, op169, args, register, ra, rb]
 
+open private lowerSingle lowerNifStart arguments from BeamcProofs.Frontend.DecodeInstructions in
+/-- The `projects` field of `nif_start` (`LiftAdmit.specNifStart`, outside the table): at its own
+offset its index is found, the module prologue (`decode_prologue`) puts a `func_info` before it, and
+that `func_info`'s `[atom, atom, arity]` (`decoded_func_info`) name a linked atom and at most 255
+arguments. -/
+theorem proj_nifStart : ProjRefOk LiftAdmit.specNifStart := by
+  proj_start
+  have op179 : ins.opcode.val = 179 := op
+  have args : ins.args.val = [] := shape
+  have insAtD : d.code.val[i]? = some ins := insAt
+  -- the index `lowerNifStart` finds is `i`
+  have hidx : ctx.offsets.findIdx? (· = pc) = some i := by
+    rw [hoff]; exact offsets_findIdx (by rw [← hoff]; exact hpc)
+  -- a `func_info` before `i`
+  obtain ⟨k, hk, y, hy, fiy⟩ := decode_prologue hd i ins insAtD
+    (fun hp => by rcases prologue_val hp with e | e | e | e | e <;> omega) (by omega)
+  have hkLen : k < (m.code.val.take i).length := by
+    have := (List.getElem?_eq_some_iff.mp hy).1
+    simp only [List.length_take]; exact Nat.lt_min.mpr ⟨hk, this⟩
+  have yIn : y ∈ (m.code.val.take i).reverse := by
+    rw [List.mem_reverse]
+    have : (m.code.val.take i)[k]? = some y := by rw [List.getElem?_take_of_lt hk]; exact hy
+    exact List.mem_of_getElem? this
+  obtain ⟨fi, hfi⟩ : ∃ fi, (m.code.val.take i).reverse.find? (·.opcode.val = 2) = some fi := by
+    cases h : (m.code.val.take i).reverse.find? (·.opcode.val = 2) with
+    | some fi => exact ⟨fi, rfl⟩
+    | none =>
+      have := List.find?_eq_none.mp h y yIn
+      simp [fiy] at this
+  have fiOp : fi.opcode.val = 2 := by simpa using List.find?_some hfi
+  have fiMem : fi ∈ d.code.val := by
+    have := List.mem_reverse.mp (List.mem_of_find?_eq_some hfi)
+    exact List.mem_of_mem_take this
+  obtain ⟨kf, hkf⟩ := List.getElem?_of_mem fiMem
+  obtain ⟨a, b, n, fiArgs, small, bIn⟩ := decoded_func_info hd hkf fiOp
+  have bLt : b.val < d.atoms.val.length := by simpa [ArgInRange] using bIn
+  obtain ⟨fa, hfa⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn bLt)
+  have hmod : ctx.module = m := hm
+  have e : lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
+    simp only [lowerInstruction, op179, args, lowerSingle]
+  rw [e]
+  simp [lowerNifStart, hidx, hmod, hfi, fiArgs, hlink, hfa, arguments, small]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec (projOk_of_ref proj_label) (projOk_of_ref proj_funcInfo)
@@ -1861,10 +2208,11 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     {lits : List (Option FullVal)} (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v))
     {ctx : Context} (hctx : moduleContext link m lits = some ctx)
-    {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
+    {i : Nat} {ins : BeamInstr} (insAt : m.code.val[i]? = some ins) (f0 : LiftAdmit.Admitted ins)
+    {pc : Nat} (hpc : ctx.offsets[i]? = some pc) :
     (LiftGuard.lowerSource ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
-  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx mem op shape pc
+  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
 
 end Lower
 
@@ -1947,7 +2295,7 @@ theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     obtain ⟨pc, hpc⟩ : ∃ pc, ctx.offsets[i]? = some pc :=
       ⟨_, Array.getElem?_eq_getElem (by omega)⟩
     obtain ⟨out, hout⟩ := Option.isSome_iff_exists.mp
-      (lower_f0 hd rfl atomsIn narrow litsTotal hctx insMem (f0 ins insMem) pc)
+      (lower_f0 hd rfl atomsIn narrow litsTotal hctx insAt (f0 ins insMem) hpc)
     simp [hpc, hout]
   have exportOne : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc := by

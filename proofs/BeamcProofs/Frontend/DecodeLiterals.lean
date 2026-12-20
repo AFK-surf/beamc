@@ -44,11 +44,11 @@ theorem from_residual_ne_ok {T E F} (inst : core.convert.From F E)
     obtain ⟨_, _, h⟩ := (bind_ok_iff _ _ _).mp h
     simp at h
 
-/-- `validate_module` accepts a module only after `check_literals` accepted it: its last step
-(`crates/beamc-core/src/beam/validate.rs`, `validate_module`). -/
-theorem validate_module_literals {m : BeamModule}
+/-- `validate_module` accepts a module only after `check_literals` and then `check_prologue`
+accepted it: its last two steps (`crates/beamc-core/src/beam/validate.rs`, `validate_module`). -/
+theorem validate_module_tail {m : BeamModule}
     (h : beam.validate.validate_module m = ok (.Ok ())) :
-    beam.validate.check_literals m = ok (.Ok ()) := by
+    beam.validate.check_literals m = ok (.Ok ()) ∧ beam.validate.check_prologue m = ok (.Ok ()) := by
   unfold beam.validate.validate_module at h
   obtain ⟨r, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_tc_ok_iff _ _ _).mp h
@@ -90,7 +90,31 @@ theorem validate_module_literals {m : BeamModule}
         | Ok _ =>
           simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
           cases Result.ok_injective hcf
-          exact h
+          obtain ⟨r, hr, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+          obtain ⟨cf, hcf, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+          cases r with
+          | Err e =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+            cases Result.ok_injective hcf
+            exact absurd h (from_residual_ne_ok _ _ _)
+          | Ok u =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+            cases Result.ok_injective hcf
+            cases u
+            exact ⟨hr, h⟩
+
+/-- `validate_module` accepts a module only after `check_literals` accepted it. -/
+theorem validate_module_literals {m : BeamModule}
+    (h : beam.validate.validate_module m = ok (.Ok ())) :
+    beam.validate.check_literals m = ok (.Ok ()) :=
+  (validate_module_tail h).1
+
+/-- `validate_module` accepts a module only after `check_prologue` accepted it (the module
+prologue: only `label` / `line` before the first `func_info`). -/
+theorem validate_module_prologue {m : BeamModule}
+    (h : beam.validate.validate_module m = ok (.Ok ())) :
+    beam.validate.check_prologue m = ok (.Ok ()) :=
+  (validate_module_tail h).2
 
 /-- `decode_module` returns a module only after `validate_module` accepted that same module
 (`crates/beamc-core/src/beam/mod.rs`, `decode_module`: `decode_module_raw`, then

@@ -96,6 +96,48 @@ def ClosureTablesF0 : Prop :=
     (∀ m index e', lifted.tables.funs m index = some e' →
       ∃ e, folded.tables.funs m index = some e ∧ e.signature = e'.signature)
 
+/-- **`nif_start` with a NIF loaded (NIFSTART-ADMIT, K2 #1773).** At a placed `nif_start` (179) whose
+stub `M:F/A` has a NIF loaded, the pair continues or stops (the loaded branch's `TailCallApply`
+row, which the dynamic-apply admission covers). `placed_nifStart` proves the unloaded branch. Not a
+`PlacedInputs` field while 179 is outside `admittedSpecs`: the PR that admits 179 adds it. -/
+def NifStartLoadedF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0TailBif real →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    ∀ (s t : State World), ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    StatesAgree core lifted s t →
+    ∀ (site : FramePlacement core s.frame t.frame) (ins : beam.BeamInstr) (m f : Nat)
+      (args : List FullBeam.Src),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    ins.opcode.val = 179 → ins.args.val = [] →
+    Frontend.lowerInstruction site.context s.frame.point.pc ins = some [.nifStart m f args] →
+    folded.fetch s.frame.point = some (.reference (.nifStart m f args)) →
+    nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) = true →
+    PlacedOutcome runtime core lifted folded s t
+
+/-- **The placed `nif_start` site (NIFSTART-ADMIT).** At a placed `nif_start` (179) the stub the
+reference lowering reads (`Frontend.lowerNifStart`: the module's own atom, the nearest earlier
+`func_info`'s name and arity) is the lifter's (`mc.mod_atom`, `fi.fun_atom`, `fi.arity`); the arity is
+below `CTX_X_MAX_ARGS` (the validator bounds every `func_info` arity by 255); and the query's four
+values and two rows fit `u32` (`ids_fit_u32`). NIFSTART-ADMIT; a `PlacedInputs` field once 179 is
+admitted. -/
+def NifStartSiteF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (ins : beam.BeamInstr) (m f : Nat) (args : List FullBeam.Src),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real →
+    (site : FramePlacement core s t) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 179 → ins.args.val = [] →
+    Frontend.lowerInstruction site.context s.point.pc ins = some [.nifStart m f args] →
+    ∀ stop, site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+    site.state.hstack.val = [] →
+    m = site.lifted.input.mc.mod_atom.val ∧ f = site.state.fi.fun_atom.val ∧
+      args.length = site.state.fi.arity.val ∧ site.state.fi.arity.val < 256 ∧
+      site.state.val_types.val.length + 4 < 2 ^ 32 ∧ site.state.blocks.val.length + 2 < 2 ^ 32
+
 /-- The named inputs the placed cases draw on (assembled in `LiftHopF0Closed`). -/
 structure PlacedInputs : Prop where
   inputs : F0Inputs

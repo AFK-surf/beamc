@@ -13,7 +13,8 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open private lowerSingle inert callExt callLocal arguments lowerComparison lowerBits lowerStructured
-  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp from BeamcProofs.Frontend.DecodeInstructions
+  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp lowerNifStart
+  from BeamcProofs.Frontend.DecodeInstructions
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
@@ -474,6 +475,44 @@ theorem lowers_swap : LowersOk LiftAdmit.specSwap := by
   intro ctx pc ins l op _shape lowered
   obtain ⟨_, _, la, lb, _, _, _, rfl⟩ := lowered_swap op lowered
   exact ⟨_, rfl, .data _ .swap⟩
+
+/-- `nif_start` with no operand lowers to one `nifStart` (of the function it opens,
+`Frontend.lowerNifStart`). -/
+theorem lowered_nif_start {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 179) (args : ins.args.val = [])
+    (h : Frontend.lowerInstruction ctx pc ins = some is) : ∃ m f a, is = [.nifStart m f a] := by
+  have e : Frontend.lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
+    simp only [Frontend.lowerInstruction, op, args, lowerSingle]
+  rw [e, Option.map_eq_some_iff] at h
+  obtain ⟨i, hi, rfl⟩ := h
+  unfold lowerNifStart at hi
+  simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff] at hi
+  obtain ⟨_, _, info, _, hi⟩ := hi
+  split at hi
+  · try simp only [Option.bind_eq_some_iff, Option.some.injEq] at hi
+    obtain ⟨_, _, _, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl⟩
+  · cases hi
+
+/-- The `lowers` field of `nif_start` (`LiftAdmit.specNifStart`, outside the table): the extended
+decoders never decode 179, so `lowerSource` is the reference lowering, one `nifStart`. -/
+theorem lowers_nifStart : LowersOk LiftAdmit.specNifStart := by
+  intro ctx pc ins l op shape lowered
+  simp only [LiftAdmit.specNifStart] at op
+  have g : LiftGuard.decodeTypeGuard ctx ins = none ∧ LiftGuard.decodeData ctx ins = none ∧
+      LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
+      LiftGuard.decodeTrim ins = none := by
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
+        LiftGuard.decodeRaise, LiftGuard.decodeTrim, op]
+  obtain ⟨g, d, sel, r, t⟩ := g
+  cases ref : Frontend.lowerInstruction ctx pc ins with
+  | none => simp [LiftGuard.lowerSource, ref, g, d, sel, r, t] at lowered
+  | some is =>
+    simp only [LiftGuard.lowerSource, ref, Option.some.injEq] at lowered
+    subst lowered
+    obtain ⟨m, f, a, rfl⟩ := lowered_nif_start op shape ref
+    exact ⟨_, rfl, .nifStart _ _ _⟩
 
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=

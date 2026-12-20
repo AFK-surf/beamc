@@ -1528,6 +1528,10 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
+        // A primitive row (`Prim`): none in the certified build until `nif_start` (179) is
+        // admitted with its query row (NIFSTART-ADMIT; `LiftHopF0Reference.refFunctionExt_of_rows`
+        // reads this).
+        SsaInstr::Prim { .. } => true,
         _ => false,
     }
 }
@@ -2625,7 +2629,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function, non-Term constant or primitive row in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
