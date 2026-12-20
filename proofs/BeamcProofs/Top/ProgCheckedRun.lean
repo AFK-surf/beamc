@@ -32,7 +32,8 @@ theorem progChecked_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.
     {link : Frontend.Linkage} {code : FullSsa.Program}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex =
       some code)
-    (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val) :
+    (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val)
+    (litSees : LitSees st i.prog) :
     ProgChecked (archOf target) i.prog
       (certOf (strictMirror_of_compileSpec compiled cert inst) (lowOf st)) (lowOf st) code
       st.mach.atom_table.val (fnsOf st) i.thunkOf i.unpack := by
@@ -40,7 +41,7 @@ theorem progChecked_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.
   have atoms := atomsEq_of_compileSpec compiled cert
   exact progChecked_of_strict inst strict (compiled.rechecked cert)
     (strictMirror_of_compileSpec compiled cert inst) (selHeader_of_compileSpec compiled cert)
-    (hexp_of_compileSpec compiled cert (atoms.1.trans atoms.2.1) built table inst)
+    (hexp_of_compileSpec compiled cert (atoms.1.trans atoms.2.1) built table inst) litSees
 
 /-- **The entry-param `Term` premise of `certOf_entryParamsTerm`** for a certified run, from the
 strict check's per-function shape (`e67`: E1's `entryParamsTerm_of_strict`, reason 67; once it is on

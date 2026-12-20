@@ -1448,8 +1448,9 @@ fn entry_param_type_mutants_are_rejected() {
     assert!(tried > 0, "{tried}");
 }
 
-/// The certified build takes no literal-pool address (reason 69): a `LeaSym` of a literal is
-/// refused.
+/// Off x86-64 the certified build takes no literal-pool address (reason 69): a `LeaSym` of a
+/// literal is refused. On x86-64 reason 69 refuses it exactly when its literal is not admitted
+/// (`lit_admitted`, a pointer literal of covered kinds).
 #[test]
 fn literal_lea_mutants_are_rejected() {
     use crate::mach::{MachOp, SymRef};
@@ -1472,11 +1473,14 @@ fn literal_lea_mutants_are_rejected() {
                 let mut m = mf.clone();
                 m.ops.push(MachOp::LeaSym { dst: 0, sym: SymRef::Literal(0) });
                 m.ops.push(MachOp::Trap);
-                assert_eq!(
-                    check_func_cert(&prog, i, t, &m, &c).map_err(|e| e.why),
-                    Err(69),
-                    "fn {i} on {t:?}"
-                );
+                let r = check_func_cert(&prog, i, t, &m, &c).map_err(|e| e.why);
+                if crate::mach_verify::cert::is_x86_64(t) {
+                    // Literal 0 is admitted (a pointer literal of covered kinds) or reason 69.
+                    let admitted = crate::mach_verify::cert::lit_admitted(&prog.literals, 0) == 0;
+                    assert_eq!(r == Err(69), !admitted, "fn {i} on {t:?}: {r:?}");
+                } else {
+                    assert_eq!(r, Err(69), "fn {i} on {t:?}");
+                }
             }
         }
     }
@@ -1965,6 +1969,7 @@ fn literal_program() -> LowProgram {
 fn pointer_literals_are_walked() {
     use super::table::{form_index, Form};
     let prog = literal_program();
+    let mut admitted = 0;
     for t in TARGETS {
         for i in 0..5 {
             let mf = select(&prog, i, t);
@@ -1973,15 +1978,25 @@ fn pointer_literals_are_walked() {
                 LinearVerdict::Accepted(st) => assert_eq!(st.uses[form_index(Form::ConstLit)], 1, "{i} {t:?}"),
                 other => panic!("{i} {t:?}: {other:?}\n{:#?}", mf.ops),
             }
-            // The certified build still refuses every literal address (reason 69) until B3's
-            // value proof is in the headline.
+            // On x86-64 (the headline's target) the certified build admits a pointer literal of a
+            // covered kind and refuses the others by kind (`lit_row`); elsewhere it still refuses
+            // every literal address (reason 69).
             let c = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
-            assert!(matches!(c, LinearVerdict::Mismatch { why: "literal address", .. }), "{i} {t:?}: {c:?}");
+            if crate::mach_verify::cert::is_x86_64(t) {
+                let by_kind = matches!(c, LinearVerdict::Mismatch { why, .. } if why == "literal address" || (why.starts_with("const_lit: a") && why.ends_with("reachable from the literal")));
+                assert!(c.accepted() || by_kind, "{i} {t:?}: {c:?}");
+                if c.accepted() {
+                    admitted += 1;
+                }
+            } else {
+                assert!(matches!(c, LinearVerdict::Mismatch { why: "literal address", .. }), "{i} {t:?}: {c:?}");
+            }
         }
         // 5: an immediate through `ConstLiteral` has no `LeaSym`: outside the form (uncovered).
         let mf = select(&prog, 5, t);
         assert!(!linear_check(&prog, 5, t, &mf, &no_mctx(&prog)).accepted(), "immediate {t:?}");
     }
+    assert!(admitted > 0, "no covered pointer literal admitted on x86-64");
 }
 
 #[test]

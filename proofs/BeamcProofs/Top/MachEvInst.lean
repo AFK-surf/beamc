@@ -142,6 +142,20 @@ theorem machDenseTables_none {fns : List mach.PhysMachFunction}
     obtain ⟨hg, rfl⟩ := List.getElem?_eq_some_iff.mp e
     simp [h g hg]
 
+/-- **What a literal's `LeaSym` loads represents the literal** (LIT-VALUE-FROM-VERIFY (1), the
+premise `ProgChecked.litWords` reads): for every `LeaSym _ (Literal lit)` of the selected program,
+in every heap view that reads the constant area (`prog.literals`) as it is, the word the function's
+constants give the literal (`syms (.Literal lit)`, the linked address of its symbol) represents its
+linked value. The headline gives it from B3's `litWordRepr_of_check`; the hop gives the heap view
+(B3's `heapView_sees_literals`, `Top/LitValue.lean`). -/
+def LitSees (st : Stages) (prog : Prog) : Prop :=
+  ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some mf →
+    ∀ (k : Nat) (d : Std.U8) (lit : Std.U32), mf.ops.val[k]? = some (.LeaSym d (.Literal lit)) →
+    ∀ h : HeapView, (∀ a x, prog.literals a = some x → h.stable a = some x) →
+    ∀ v, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) (loweredProgram st.optimized st.low)).literal
+        lit.val = some v →
+      FullRepr h ((prog.consts g).syms (.Literal lit)) v
+
 /-- **The instance of a certified run.** -/
 structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvInst) : Prop where
   arch : i.arch = archOf target

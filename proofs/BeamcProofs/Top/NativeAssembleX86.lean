@@ -121,7 +121,9 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       X86Ahead Sim.F0.AbiWitness.abiReal
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
-        model.runtime s0) :
+        model.runtime s0)
+    (litSees : LitSees st
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st (Image.ofProgram final) obj bootRet literals := by
   have progOf := ProgOfImageX86.instX86_progOfImage (W := World) (bootRet := bootRet)
@@ -153,7 +155,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have inner := nativeMachEvConcl_x86_of (dataAddr := model.link.dataAddr) (funs := funs) (code := (Image.ofProgram final).text)
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
-    rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
+    rfl rfl progOf litSees boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 ahead
   rw [hpad] at inner

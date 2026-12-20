@@ -825,17 +825,43 @@ theorem export_arities_ok_true {prog : BeamcCore.Mach.lower_rt.LowProgram} {f : 
   have := all k hk (by simp) hf
   rw [this]; simp [alloc.vec.Vec.len]
 
-/-- `no_literal_lea`'s loop accepting: no op from `k` on takes a literal's address. -/
-theorem no_literal_lea_loop_true {mf : BeamcCore.Mach.mach.PhysMachFunction} :
+/-- **What reason 69 leaves** of a literal-pool address (`literal_lea_ok`): the target is x86-64 and
+the literal is admitted (`lit_admitted`: a pointer literal of covered kinds). -/
+def LitLeaOk (prog : BeamcCore.Mach.lower_rt.LowProgram) (target : Target)
+    (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
+  ∀ (k : Nat) d l, mf.ops.val[k]? = some (.LeaSym d (.Literal l)) →
+    target = .LinuxX86_64 ∧
+      mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16
+
+/-- `literal_op_ok` accepting a literal's `LeaSym`. -/
+theorem literal_op_ok_lit {prog : BeamcCore.Mach.lower_rt.LowProgram} {x86 : Bool} {d : U8} {l : U32}
+    (h : mach_verify.cert.literal_op_ok prog x86 (.LeaSym d (.Literal l)) = .ok true) :
+    x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16 := by
+  unfold mach_verify.cert.literal_op_ok at h
+  dsimp only at h
+  split at h
+  · rename_i hx
+    obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
+    have e := Result.ok_injective h
+    simp only [decide_eq_true_eq] at e
+    subst e
+    exact ⟨hx, hi⟩
+  · cases Result.ok_injective h
+
+/-- `literal_lea_ok`'s loop accepting: every op from `k` on that takes a literal's address is
+admitted, on x86-64. -/
+theorem literal_lea_ok_loop_true {prog : BeamcCore.Mach.lower_rt.LowProgram}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {x86 : Bool} :
     ∀ m (k : Usize) (ok1 : Bool), mf.ops.val.length - k.val = m →
-      mach_verify.cert.no_literal_lea_loop mf ok1 k = .ok true →
+      mach_verify.cert.literal_lea_ok_loop prog mf x86 ok1 k = .ok true →
       ok1 = true ∧ ∀ j (hj : j < mf.ops.val.length), k.val ≤ j →
-        ∀ d l, mf.ops.val[j] ≠ .LeaSym d (.Literal l) := by
+        ∀ d l, mf.ops.val[j] = .LeaSym d (.Literal l) →
+          x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16 := by
   intro m
   induction m with
   | zero =>
     intro k ok1 hm h
-    rw [mach_verify.cert.no_literal_lea_loop] at h
+    rw [mach_verify.cert.literal_lea_ok_loop] at h
     dsimp only at h
     split at h
     · split at h
@@ -849,7 +875,7 @@ theorem no_literal_lea_loop_true {mf : BeamcCore.Mach.mach.PhysMachFunction} :
       simp at hok
   | succ m ih =>
     intro k ok1 hm h
-    rw [mach_verify.cert.no_literal_lea_loop] at h
+    rw [mach_verify.cert.literal_lea_ok_loop] at h
     dsimp only at h
     split at h
     · rename_i hok
@@ -858,25 +884,18 @@ theorem no_literal_lea_loop_true {mf : BeamcCore.Mach.mach.PhysMachFunction} :
         have hk' : k.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
         obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, hmo'⟩ := vidx_ok _ _ _ hmo
-        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
         have hk1v := add1_ok _ _ hk1
         obtain ⟨hok2t, rest⟩ := ih k1 ok2 (by omega) h
         subst hok2t
-        have hbf : b = false := by
-          cases b
-          · rfl
-          · simp at hok2
-        subst hbf
-        refine ⟨hok, fun j hj hkj d l => ?_⟩
+        refine ⟨hok, fun j hj hkj d l hlit => ?_⟩
         rcases Nat.lt_or_ge j (k.val + 1) with lt | ge
         · have e : j = k.val := by omega
           subst e
-          intro hlit
-          rw [hmo', hlit] at hb
-          cases Result.ok_injective hb
-        · exact rest j hj (by omega) d l
+          rw [hmo', hlit] at hok2
+          exact literal_op_ok_lit hok2
+        · exact rest j hj (by omega) d l hlit
       · rename_i hk
         have : ¬ k.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
         omega
@@ -884,15 +903,20 @@ theorem no_literal_lea_loop_true {mf : BeamcCore.Mach.mach.PhysMachFunction} :
       cases Result.ok_injective h
       simp at hok
 
-/-- **`no_literal_lea` accepting** (reason 69): no op takes a literal-pool address. -/
-theorem no_literal_lea_true {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (h : mach_verify.cert.no_literal_lea mf = .ok true) :
-    ∀ (k : Nat) d l, mf.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
-  unfold mach_verify.cert.no_literal_lea at h
-  obtain ⟨-, all⟩ := no_literal_lea_loop_true _ 0#usize true rfl h
+/-- **`literal_lea_ok` accepting** (reason 69). -/
+theorem literal_lea_ok_true {prog : BeamcCore.Mach.lower_rt.LowProgram} {target : Target}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (h : mach_verify.cert.literal_lea_ok prog target mf = .ok true) : LitLeaOk prog target mf := by
+  unfold mach_verify.cert.literal_lea_ok at h
+  obtain ⟨x86, hx, h⟩ := bind_ok_iff.mp h
+  obtain ⟨-, all⟩ := literal_lea_ok_loop_true _ 0#usize true rfl h
   intro k d l hk
   obtain ⟨hkl, e⟩ := List.getElem?_eq_some_iff.mp hk
-  exact all k hkl (by simp) d l e
+  obtain ⟨hx86, adm⟩ := all k hkl (by simp) d l e
+  subst hx86
+  refine ⟨?_, adm⟩
+  unfold mach_verify.cert.is_x86_64 at hx
+  cases target <;> simp at hx <;> rfl
 
 /-- **`check_func_cert` accepting function `fi`** (the Bridge's top theorem for one function): its
 `Fx` is function `fi`'s SSA, `mf`, `cert`, the target's `Arch`, the frame and save area of `mf`,
@@ -914,7 +938,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       (∃ b0, lf.ssa.blocks.val[0]? = some b0 ∧ mf.nparams.val = b0.params.val.length ∧
         (∀ v ∈ b0.params.val, lf.ssa.val_types.val[v.val]? = some .Term) ∧
         (∀ x ∈ prog.exports.val, x.2.2.2 = lf.ssa.id → x.2.2.1.val = b0.params.val.length) ∧
-        ∀ (k : Nat) d l, mf.ops.val[k]? ≠ some (.LeaSym d (.Literal l))) ∧
+        LitLeaOk prog target mf) ∧
       mf.nparams.val ≤ x.a.c_args.val.length ∧
       (mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.csr_mask_roots_ok x = .ok true) ∧
       mach_verify.cert.pinned_safe_ok x = .ok true ∧
@@ -993,7 +1017,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
   rcases ite_eq_iff.mp h with ⟨hb4t, h⟩ | ⟨_, h⟩
   swap
   · simp at h
-  have hnolit := no_literal_lea_true (hb4t ▸ hb4)
+  have hnolit := literal_lea_ok_true (hb4t ▸ hb4)
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
   obtain ⟨block_row, n, rows_ok⟩ := st
   rcases ite_eq_iff.mp h with ⟨hrok, h⟩ | ⟨_, h⟩

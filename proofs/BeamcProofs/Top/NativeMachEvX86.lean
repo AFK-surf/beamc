@@ -66,6 +66,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     (inst : InstanceOf .LinuxX86_64 st img i) (landingRet : i.prog.entryRet = bootRet)
     (lits : i.prog.literals = literals)
     (progOf : ProgOfImage Arch.x86 obj literals bootRet i.prog (i.tbl World))
+    (litSees : LitSees st i.prog)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
         BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
@@ -116,7 +117,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
     (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land noSite
-  refine ⟨_, inst, landingRet, lits, progOf, outer, ?_, ?_, ?_⟩
+  refine ⟨_, inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
     obtain ⟨entry, found, g1⟩ := boots.boot_isa booted

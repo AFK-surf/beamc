@@ -40,6 +40,8 @@ import BeamcProofs.Top.FunIndexTable
 import BeamcProofs.Top.TailSitesF0
 import BeamcProofs.Top.LiftMakeFunRows
 import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
+import BeamcProofs.Top.LitRepr
+import BeamcProofs.Top.EnvBlock
 
 namespace BeamcProofs.Top.General
 
@@ -476,6 +478,19 @@ def Stmt.backendParts : Prop :=
   Stmt.backendPartsAt .LinuxX86_64 (fun obj => x86LTSR obj.text obj.relocs dataAddr)
     (fun obj => x86RedsBackend obj.text) x86Block
 
+/-- **B3's `litSees_of_run`, as the headline reads it** (`Stmt.nativeMachEv` / `Stmt.compose` take it; `Top/Closure.lean`'s `litSeesOfRun_all` proves it, `Top/LitSees.lean`): for every literal `LeaSym` of the
+selected program whose literal's kinds are covered, its symbol is linked at some `a`, and the
+object there represents the literal in every heap view that reads the loaded constant area. -/
+def LitSeesOfRun (st : Stages) (dataAddr : String → Option (BitVec 64)) (literals : Mem) : Prop :=
+  ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some f → ∀ (k : Nat) (d : Std.U8) (n : Std.U32),
+    f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
+    BeamcProofs.Top.LitValue.LitKindsCovered (loweredProgram st.optimized st.low) n.val →
+    ∃ a, dataAddr (Sim.symRefName st.mach (.Literal n)) = some a ∧
+      ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+        -- B3's `LitWordRepr h p n a` (`Top/LitValue.lean`), unfolded
+        ∀ v, (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable
+          (loweredProgram st.optimized st.low))[n.val]? = some (some v) → FullRepr h a v
+
 /-- Closed statement of `compose_general`, on linux-x86_64 (as `Stmt.backendParts`): the backend
 composes into a native simulation, under the headline's runtime / loader conventions
 (`LoadsImageX86`: G1 at the boot, `MarksRuntime`, the boot frame's return address). -/
@@ -489,7 +504,20 @@ def Stmt.compose : Prop :=
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
     DriverAgrees obj img → model.Coherent →
+    -- LIT-VALUE-FROM-VERIFY (1) on the headline (`litSeesOfRun_all`, B3's `litSees_of_run`)
+    LitSeesOfRun st model.link.dataAddr literals →
       BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered
+
+/-- **`LIT-SEES-RUN`**: for a certified x86-64 run whose object the driver agrees with and the
+loader loads (`LoadsImageX86`: `LinkData`, and `LitAreaLoaded` with B3's PR), what a literal's
+`LeaSym` loads represents the literal (`LitSeesOfRun`). B3's `litSees_of_run`. -/
+def Stmt.litSeesOfRun : Prop :=
+  ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img →
+    LoadsImageX86 model funs bootRet literals → LitSeesOfRun st model.link.dataAddr literals
 
 /-- `CERT-X86-ONLY`: the certified orchestration refuses every target but linux-x86_64
 (`compile_program_with` in `CERTIFIED_BUILD` mode returns `CompileError`, fail-stop), so the
@@ -532,6 +560,9 @@ structure GeneralObligations : Prop where
   exportsEntered : Stmt.exportsEntered
   /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC). -/
   compose : Stmt.compose
+  /-- `LIT-SEES-RUN` (B3's `litSees_of_run`, LIT-VALUE-FROM-VERIFY (1) on the headline; lead
+  12-20 07:45): `litSeesOfRun_all` (`Top/Closure.lean`). -/
+  litSeesOfRun : Stmt.litSeesOfRun
 
 /-- **`DECODE-PROJ` (D, F-B; `Top/DecodeProj.lean`)**, proved on the narrow build: the reference
 front end projects every program the certified build compiles (`check_narrow`'s
@@ -984,7 +1015,8 @@ theorem compose_general (G : GeneralObligations) {model : NativeModel (X86StOf o
     (env : LoadsImageX86 model funs bootRet literals) :
     DriverAgrees obj img → model.Coherent →
       BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered :=
-  G.compose World prod raw witness st img obj model funs bootRet literals run parts env
+  fun agrees coherent => G.compose World prod raw witness st img obj model funs bootRet literals run parts env
+    agrees coherent (G.litSeesOfRun World prod raw witness st img obj model funs bootRet literals run agrees env)
 
 end Fields
 

@@ -3042,6 +3042,15 @@ def mach_verify.cert.A64_CARGS : Array Std.U8 8#usize :=
 def mach_verify.cert.A64_CSRS : Array Std.U8 7#usize :=
   Array.make 7#usize [ 19#u8, 20#u8, 21#u8, 22#u8, 23#u8, 24#u8, 25#u8 ]
 
+/-- [beamc_core::mach_verify::cert::is_x86_64]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+def mach_verify.cert.is_x86_64 (t : BeamcCore.Opt.Target) : Result Bool := do
+  match t with
+  | BeamcCore.Opt.Target.LinuxX86_64 => ok true
+  | BeamcCore.Opt.Target.LinuxAArch64 => ok false
+  | BeamcCore.Opt.Target.MacOSAArch64 => ok false
+
 /-- [beamc_core::mach_verify::cert::arch_of]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
     Visibility: public -/
@@ -4100,12 +4109,324 @@ def mach_verify.cert.export_arities_ok
   let n := alloc.vec.Vec.len sb.params
   mach_verify.cert.export_arities_ok_loop prog f.id n true 0#usize
 
-/-- [beamc_core::mach_verify::cert::no_literal_lea]: loop 0:
+/-- [beamc_core::mach_verify::cert::all_below]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.all_below_loop
+  (ids : Slice Std.U32) (len : Std.Usize) (ok1 : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len ids
+  if j < i
+  then
+    let i1 ← Slice.index_usize ids j
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let ok2 ← if i2 >= len
+                then ok false
+                else ok ok1
+    let j1 ← j + 1#usize
+    mach_verify.cert.all_below_loop ids len ok2 j1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::all_below]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[reducible]
+def mach_verify.cert.all_below
+  (ids : Slice Std.U32) (len : Std.Usize) : Result Bool := do
+  mach_verify.cert.all_below_loop ids len true 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_children_in_range]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_children_in_range
+  (node : BeamcCore.Opt.ssa.LitNode) (len : Std.Usize) : Result Bool := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok true
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
+    let s := alloc.vec.Vec.deref ids
+    mach_verify.cert.all_below s len
+  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
+    let i ← lift (UScalar.cast .Usize head)
+    if i < len
+    then let i1 ← lift (UScalar.cast .Usize tail)
+         ok (i1 < len)
+    else ok false
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
+    let s := alloc.vec.Vec.deref keys
+    let b ← mach_verify.cert.all_below s len
+    if b
+    then let s1 := alloc.vec.Vec.deref values
+         mach_verify.cert.all_below s1 len
+    else ok false
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok true
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
+    let s := alloc.vec.Vec.deref values
+    mach_verify.cert.all_below s len
+
+/-- [beamc_core::mach_verify::cert::lit_push]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_push
+  (c : Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  let i ← lift (UScalar.cast .Usize c)
+  let i1 := Slice.len seen
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize c)
+    let b ← Slice.index_usize seen i2
+    if b
+    then ok (seen, work)
+    else
+      let i3 ← lift (UScalar.cast .Usize c)
+      let seen1 ← Slice.update seen i3 true
+      let work1 ← alloc.vec.Vec.push work c
+      ok (seen1, work1)
+  else ok (seen, work)
+
+/-- [beamc_core::mach_verify::cert::lit_push_all]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.lit_push_all_loop
+  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32)
+  (j : Std.Usize) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  let i := Slice.len ids
+  if j < i
+  then
+    let i1 ← Slice.index_usize ids j
+    let (seen1, work1) ← mach_verify.cert.lit_push i1 seen work
+    let j1 ← j + 1#usize
+    mach_verify.cert.lit_push_all_loop ids seen1 work1 j1
+  else ok (seen, work)
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::lit_push_all]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[reducible]
+def mach_verify.cert.lit_push_all
+  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  mach_verify.cert.lit_push_all_loop ids seen work 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_push_children]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_push_children
+  (node : BeamcCore.Opt.ssa.LitNode) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
+  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
+  := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
+    let s := alloc.vec.Vec.deref ids
+    mach_verify.cert.lit_push_all s seen work
+  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
+    let (seen1, work1) ← mach_verify.cert.lit_push head seen work
+    mach_verify.cert.lit_push tail seen1 work1
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
+    let s := alloc.vec.Vec.deref keys
+    let (seen1, work1) ← mach_verify.cert.lit_push_all s seen work
+    let s1 := alloc.vec.Vec.deref values
+    mach_verify.cert.lit_push_all s1 seen1 work1
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok (seen, work)
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
+    let s := alloc.vec.Vec.deref values
+    mach_verify.cert.lit_push_all s seen work
+
+/-- [beamc_core::mach_verify::cert::lit_kind_refused]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_kind_refused
+  (node : BeamcCore.Opt.ssa.LitNode) : Result Std.U16 := do
+  match node with
+  | BeamcCore.Opt.ssa.LitNode.Small _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Nil => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok 0#u16
+  | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok 81#u16
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok 82#u16
+  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok 83#u16
+
+/-- [beamc_core::mach_verify::cert::lit_kinds]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.lit_kinds_loop
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (seen : alloc.vec.Vec Bool)
+  (work : alloc.vec.Vec Std.U32) (why : Std.U16) (cur : Std.Usize) :
+  Result Std.U16
+  := do
+  if why = 0#u16
+  then
+    let i := alloc.vec.Vec.len work
+    if cur < i
+    then
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          work cur
+      let i2 ← lift (UScalar.cast .Usize i1)
+      let node ← Slice.index_usize lits i2
+      let why1 ← mach_verify.cert.lit_kind_refused node
+      let why2 ←
+        if why1 = 0#u16
+        then
+          do
+          let i3 := Slice.len lits
+          let b ← mach_verify.cert.lit_children_in_range node i3
+          if b
+          then ok why1
+          else ok 78#u16
+        else ok why1
+      let (seen1, work1) ←
+        if why2 = 0#u16
+        then
+          do
+          let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut seen)
+          let (s1, work2) ← mach_verify.cert.lit_push_children node s work
+          let seen2 := deref_mut_back s1
+          ok (seen2, work2)
+        else ok (seen, work)
+      let cur1 ← cur + 1#usize
+      mach_verify.cert.lit_kinds_loop lits seen1 work1 why2 cur1
+    else ok why
+  else ok why
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::lit_kinds]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_kinds
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
+  let i ← lift (UScalar.cast .Usize n)
+  let i1 := Slice.len lits
+  if i >= i1
+  then ok 78#u16
+  else
+    let i2 := Slice.len lits
+    let seen ←
+      alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i2
+        false
+    let i3 ← lift (UScalar.cast .Usize n)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) seen
+        i3
+    let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) n
+    let seen1 := index_mut_back true
+    mach_verify.cert.lit_kinds_loop lits seen1 work 0#u16 0#usize
+
+/-- [beamc_core::mach_verify::cert::lit_pointer]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_pointer
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize n)
+  let i1 := Slice.len lits
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize n)
+    let ln ← Slice.index_usize lits i2
+    let b ←
+      match ln with
+      | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
+      | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
+      | BeamcCore.Opt.ssa.LitNode.Nil => ok true
+      | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok false
+      | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
+    ok (¬ b)
+  else ok false
+
+/-- [beamc_core::mach_verify::cert::lit_admitted]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+def mach_verify.cert.lit_admitted
+  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
+  let b ← mach_verify.cert.lit_pointer lits n
+  if b
+  then mach_verify.cert.lit_kinds lits n
+  else ok 78#u16
+
+/-- [beamc_core::mach_verify::cert::literal_op_ok]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.literal_op_ok
+  (prog : BeamcCore.Mach.lower_rt.LowProgram) (x86 : Bool) (op : beamc_core.mach.MachOp) :
+  Result Bool
+  := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok true
+  | beamc_core.mach.MachOp.MovRR _ _ => ok true
+  | beamc_core.mach.MachOp.MovRI _ _ => ok true
+  | beamc_core.mach.MachOp.Load _ _ _ => ok true
+  | beamc_core.mach.MachOp.Store _ _ _ => ok true
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok true
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok true
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok true
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok true
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok true
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok true
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok true
+  | beamc_core.mach.MachOp.SetCC _ _ => ok true
+  | beamc_core.mach.MachOp.Jmp _ => ok true
+  | beamc_core.mach.MachOp.Jcc _ _ => ok true
+  | beamc_core.mach.MachOp.DivRem _ => ok true
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok true
+  | beamc_core.mach.MachOp.CallRt _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok true
+  | beamc_core.mach.MachOp.GrowStack _ => ok true
+  | beamc_core.mach.MachOp.FrameEnter _ => ok true
+  | beamc_core.mach.MachOp.FrameExit _ => ok true
+  | beamc_core.mach.MachOp.Ret => ok true
+  | beamc_core.mach.MachOp.Trap => ok true
+  | beamc_core.mach.MachOp.LeaSym _ sr =>
+    match sr with
+    | beamc_core.mach.SymRef.Literal n =>
+      if x86
+      then
+        let s := alloc.vec.Vec.deref prog.literals
+        let i ← mach_verify.cert.lit_admitted s n
+        ok (i = 0#u16)
+      else ok false
+    | beamc_core.mach.SymRef.XEntry _ => ok true
+    | beamc_core.mach.SymRef.XRet => ok true
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok true
+  | beamc_core.mach.MachOp.CallInd _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok true
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok true
+  | beamc_core.mach.MachOp.Bswap _ _ => ok true
+  | beamc_core.mach.MachOp.RorRI _ _ => ok true
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok true
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok true
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok true
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok true
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok true
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok true
+
+/-- [beamc_core::mach_verify::cert::literal_lea_ok]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
     Visibility: public -/
 @[rust_loop]
-def mach_verify.cert.no_literal_lea_loop
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) (ok1 : Bool) (k : Std.Usize) : Result Bool := do
+def mach_verify.cert.literal_lea_ok_loop
+  (prog : BeamcCore.Mach.lower_rt.LowProgram) (mf : BeamcCore.Mach.mach.PhysMachFunction) (x86 : Bool)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
   if ok1
   then
     let i := alloc.vec.Vec.len mf.ops
@@ -4114,65 +4435,22 @@ def mach_verify.cert.no_literal_lea_loop
       let mo ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
           mf.ops k
-      let b ←
-        match mo with
-        | beamc_core.mach.MachOp.Label _ => ok false
-        | beamc_core.mach.MachOp.MovRR _ _ => ok false
-        | beamc_core.mach.MachOp.MovRI _ _ => ok false
-        | beamc_core.mach.MachOp.Load _ _ _ => ok false
-        | beamc_core.mach.MachOp.Store _ _ _ => ok false
-        | beamc_core.mach.MachOp.Lea _ _ _ => ok false
-        | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
-        | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
-        | beamc_core.mach.MachOp.MulOvf _ _ => ok false
-        | beamc_core.mach.MachOp.Shift _ _ _ => ok false
-        | beamc_core.mach.MachOp.CmpRR _ _ => ok false
-        | beamc_core.mach.MachOp.CmpRI _ _ => ok false
-        | beamc_core.mach.MachOp.SetCC _ _ => ok false
-        | beamc_core.mach.MachOp.Jmp _ => ok false
-        | beamc_core.mach.MachOp.Jcc _ _ => ok false
-        | beamc_core.mach.MachOp.DivRem _ => ok false
-        | beamc_core.mach.MachOp.CallFunc _ _ => ok false
-        | beamc_core.mach.MachOp.CallRt _ _ => ok false
-        | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
-        | beamc_core.mach.MachOp.GrowStack _ => ok false
-        | beamc_core.mach.MachOp.FrameEnter _ => ok false
-        | beamc_core.mach.MachOp.FrameExit _ => ok false
-        | beamc_core.mach.MachOp.Ret => ok false
-        | beamc_core.mach.MachOp.Trap => ok false
-        | beamc_core.mach.MachOp.LeaSym _ sr =>
-          match sr with
-          | beamc_core.mach.SymRef.Literal _ => ok true
-          | beamc_core.mach.SymRef.XEntry _ => ok false
-          | beamc_core.mach.SymRef.XRet => ok false
-        | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
-        | beamc_core.mach.MachOp.CallInd _ _ => ok false
-        | beamc_core.mach.MachOp.TailJmpInd _ => ok false
-        | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
-        | beamc_core.mach.MachOp.Bswap _ _ => ok false
-        | beamc_core.mach.MachOp.RorRI _ _ => ok false
-        | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
-        | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
-        | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
-        | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
-        | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
-        | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
-      let ok2 ← if b
-                  then ok false
-                  else ok ok1
+      let ok2 ← mach_verify.cert.literal_op_ok prog x86 mo
       let k1 ← k + 1#usize
-      mach_verify.cert.no_literal_lea_loop mf ok2 k1
+      mach_verify.cert.literal_lea_ok_loop prog mf x86 ok2 k1
     else ok ok1
   else ok ok1
 partial_fixpoint
 
-/-- [beamc_core::mach_verify::cert::no_literal_lea]:
+/-- [beamc_core::mach_verify::cert::literal_lea_ok]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
     Visibility: public -/
-@[reducible]
-def mach_verify.cert.no_literal_lea
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) : Result Bool := do
-  mach_verify.cert.no_literal_lea_loop mf true 0#usize
+def mach_verify.cert.literal_lea_ok
+  (prog : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCore.Opt.Target) (mf : BeamcCore.Mach.mach.PhysMachFunction) :
+  Result Bool
+  := do
+  let x86 ← mach_verify.cert.is_x86_64 target
+  mach_verify.cert.literal_lea_ok_loop prog mf x86 true 0#usize
 
 /-- [beamc_core::mach_verify::cert::contains_val]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
@@ -13163,259 +13441,6 @@ def mach_verify.cert.uses_term_ok
     let s := alloc.vec.Vec.deref args
     mach_verify.cert.all_located fx i s
 
-/-- [beamc_core::mach_verify::cert::lit_pointer]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_pointer
-  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Bool := do
-  let i ← lift (UScalar.cast .Usize n)
-  let i1 := Slice.len lits
-  if i < i1
-  then
-    let i2 ← lift (UScalar.cast .Usize n)
-    let ln ← Slice.index_usize lits i2
-    let b ←
-      match ln with
-      | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
-      | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
-      | BeamcCore.Opt.ssa.LitNode.Nil => ok true
-      | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok false
-      | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok false
-    ok (¬ b)
-  else ok false
-
-/-- [beamc_core::mach_verify::cert::lit_kind_refused]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_kind_refused
-  (node : BeamcCore.Opt.ssa.LitNode) : Result Std.U16 := do
-  match node with
-  | BeamcCore.Opt.ssa.LitNode.Small _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Nil => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Tuple _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Cons _ _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok 0#u16
-  | BeamcCore.Opt.ssa.LitNode.Map _ _ => ok 81#u16
-  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok 82#u16
-  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok 83#u16
-
-/-- [beamc_core::mach_verify::cert::lit_push]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_push
-  (c : Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
-  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
-  := do
-  let i ← lift (UScalar.cast .Usize c)
-  let i1 := Slice.len seen
-  if i < i1
-  then
-    let i2 ← lift (UScalar.cast .Usize c)
-    let b ← Slice.index_usize seen i2
-    if b
-    then ok (seen, work)
-    else
-      let i3 ← lift (UScalar.cast .Usize c)
-      let seen1 ← Slice.update seen i3 true
-      let work1 ← alloc.vec.Vec.push work c
-      ok (seen1, work1)
-  else ok (seen, work)
-
-/-- [beamc_core::mach_verify::cert::lit_push_all]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-@[rust_loop]
-def mach_verify.cert.lit_push_all_loop
-  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32)
-  (j : Std.Usize) :
-  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
-  := do
-  let i := Slice.len ids
-  if j < i
-  then
-    let i1 ← Slice.index_usize ids j
-    let (seen1, work1) ← mach_verify.cert.lit_push i1 seen work
-    let j1 ← j + 1#usize
-    mach_verify.cert.lit_push_all_loop ids seen1 work1 j1
-  else ok (seen, work)
-partial_fixpoint
-
-/-- [beamc_core::mach_verify::cert::lit_push_all]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-@[reducible]
-def mach_verify.cert.lit_push_all
-  (ids : Slice Std.U32) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
-  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
-  := do
-  mach_verify.cert.lit_push_all_loop ids seen work 0#usize
-
-/-- [beamc_core::mach_verify::cert::lit_push_children]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_push_children
-  (node : BeamcCore.Opt.ssa.LitNode) (seen : Slice Bool) (work : alloc.vec.Vec Std.U32) :
-  Result ((Slice Bool) × (alloc.vec.Vec Std.U32))
-  := do
-  match node with
-  | BeamcCore.Opt.ssa.LitNode.Small _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.Nil => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
-    let s := alloc.vec.Vec.deref ids
-    mach_verify.cert.lit_push_all s seen work
-  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
-    let (seen1, work1) ← mach_verify.cert.lit_push head seen work
-    mach_verify.cert.lit_push tail seen1 work1
-  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
-    let s := alloc.vec.Vec.deref keys
-    let (seen1, work1) ← mach_verify.cert.lit_push_all s seen work
-    let s1 := alloc.vec.Vec.deref values
-    mach_verify.cert.lit_push_all s1 seen1 work1
-  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok (seen, work)
-  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
-    let s := alloc.vec.Vec.deref values
-    mach_verify.cert.lit_push_all s seen work
-
-/-- [beamc_core::mach_verify::cert::all_below]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-@[rust_loop]
-def mach_verify.cert.all_below_loop
-  (ids : Slice Std.U32) (len : Std.Usize) (ok1 : Bool) (j : Std.Usize) :
-  Result Bool
-  := do
-  let i := Slice.len ids
-  if j < i
-  then
-    let i1 ← Slice.index_usize ids j
-    let i2 ← lift (UScalar.cast .Usize i1)
-    let ok2 ← if i2 >= len
-                then ok false
-                else ok ok1
-    let j1 ← j + 1#usize
-    mach_verify.cert.all_below_loop ids len ok2 j1
-  else ok ok1
-partial_fixpoint
-
-/-- [beamc_core::mach_verify::cert::all_below]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-@[reducible]
-def mach_verify.cert.all_below
-  (ids : Slice Std.U32) (len : Std.Usize) : Result Bool := do
-  mach_verify.cert.all_below_loop ids len true 0#usize
-
-/-- [beamc_core::mach_verify::cert::lit_children_in_range]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_children_in_range
-  (node : BeamcCore.Opt.ssa.LitNode) (len : Std.Usize) : Result Bool := do
-  match node with
-  | BeamcCore.Opt.ssa.LitNode.Small _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.BigInt _ _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.Atom _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.Nil => ok true
-  | BeamcCore.Opt.ssa.LitNode.FloatBits _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.Tuple ids =>
-    let s := alloc.vec.Vec.deref ids
-    mach_verify.cert.all_below s len
-  | BeamcCore.Opt.ssa.LitNode.Cons head tail =>
-    let i ← lift (UScalar.cast .Usize head)
-    if i < len
-    then let i1 ← lift (UScalar.cast .Usize tail)
-         ok (i1 < len)
-    else ok false
-  | BeamcCore.Opt.ssa.LitNode.Binary _ _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.Map keys values =>
-    let s := alloc.vec.Vec.deref keys
-    let b ← mach_verify.cert.all_below s len
-    if b
-    then let s1 := alloc.vec.Vec.deref values
-         mach_verify.cert.all_below s1 len
-    else ok false
-  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok true
-  | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ values =>
-    let s := alloc.vec.Vec.deref values
-    mach_verify.cert.all_below s len
-
-/-- [beamc_core::mach_verify::cert::lit_kinds]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-@[rust_loop]
-def mach_verify.cert.lit_kinds_loop
-  (lits : Slice BeamcCore.Opt.ssa.LitNode) (seen : alloc.vec.Vec Bool)
-  (work : alloc.vec.Vec Std.U32) (why : Std.U16) (cur : Std.Usize) :
-  Result Std.U16
-  := do
-  if why = 0#u16
-  then
-    let i := alloc.vec.Vec.len work
-    if cur < i
-    then
-      let i1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          work cur
-      let i2 ← lift (UScalar.cast .Usize i1)
-      let node ← Slice.index_usize lits i2
-      let why1 ← mach_verify.cert.lit_kind_refused node
-      let why2 ←
-        if why1 = 0#u16
-        then
-          do
-          let i3 := Slice.len lits
-          let b ← mach_verify.cert.lit_children_in_range node i3
-          if b
-          then ok why1
-          else ok 78#u16
-        else ok why1
-      let (seen1, work1) ←
-        if why2 = 0#u16
-        then
-          do
-          let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut seen)
-          let (s1, work2) ← mach_verify.cert.lit_push_children node s work
-          let seen2 := deref_mut_back s1
-          ok (seen2, work2)
-        else ok (seen, work)
-      let cur1 ← cur + 1#usize
-      mach_verify.cert.lit_kinds_loop lits seen1 work1 why2 cur1
-    else ok why
-  else ok why
-partial_fixpoint
-
-/-- [beamc_core::mach_verify::cert::lit_kinds]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_kinds
-  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
-  let i ← lift (UScalar.cast .Usize n)
-  let i1 := Slice.len lits
-  if i >= i1
-  then ok 78#u16
-  else
-    let i2 := Slice.len lits
-    let seen ←
-      alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i2
-        false
-    let i3 ← lift (UScalar.cast .Usize n)
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) seen
-        i3
-    let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) n
-    let seen1 := index_mut_back true
-    mach_verify.cert.lit_kinds_loop lits seen1 work 0#u16 0#usize
-
-/-- [beamc_core::mach_verify::cert::lit_admitted]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.lit_admitted
-  (lits : Slice BeamcCore.Opt.ssa.LitNode) (n : Std.U32) : Result Std.U16 := do
-  let b ← mach_verify.cert.lit_pointer lits n
-  if b
-  then mach_verify.cert.lit_kinds lits n
-  else ok 78#u16
-
 /-- [beamc_core::mach_verify::cert::lit_loc_ok]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 def mach_verify.cert.lit_loc_ok
@@ -15997,7 +16022,7 @@ def mach_verify.cert.check_func_cert
                 let b3 ← mach_verify.cert.export_arities_ok prog lf.ssa
                 if b3
                 then
-                  let b4 ← mach_verify.cert.no_literal_lea mf
+                  let b4 ← mach_verify.cert.literal_lea_ok prog target mf
                   if b4
                   then
                     let (block_row, n, rows_ok) ←

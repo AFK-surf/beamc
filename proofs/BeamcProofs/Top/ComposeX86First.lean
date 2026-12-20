@@ -33,18 +33,19 @@ theorem compose_x86_first {World : Type} {obj : Image} {st : Stages} {prod : Pro
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (env : LoadsImageX86 model funs bootRet literals)
     (agrees : DriverAgrees obj img) (coherent : model.Coherent)
+    (litRun : LitSeesOfRun st model.link.dataAddr literals)
     (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
-      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) →
+      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) → LitSees st i.prog →
       MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) st
         model.runtime parts.lowered) :
     BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered :=
   compose_x86_narrow run parts
     (fun i => GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) env agrees coherent
     (fun booting marks => by
-      obtain ⟨i, inst, ret, -, progOf, outer, boot, local_⟩ :=
+      obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_⟩ :=
         nativeMachEv_all World obj model prod raw witness st img funs bootRet literals run agrees
-          coherent booting marks env.loads env.otpBifTableN env.interned env.thunkReturn
-      exact ⟨i, inst, ret, progOf, outer, boot, local_⟩)
+          coherent booting marks env.loads env.otpBifTableN env.interned env.thunkReturn litRun
+      exact ⟨i, inst, ret, progOf, litSees, outer, boot, local_⟩)
     mach
 
 end BeamcProofs.Top.ComposeX86

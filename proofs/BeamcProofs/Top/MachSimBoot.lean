@@ -42,7 +42,8 @@ theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
-    (table : OtpBifTableN link st.core.atom_table.val) :
+    (table : OtpBifTableN link st.core.atom_table.val)
+    (litSees : LitSees st i.prog) :
     ∃ cert : Cert,
       Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf ∧
       ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
@@ -60,7 +61,7 @@ theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table'
+  have pc := progChecked_of_compileSpec cs cert vals built table' litSees
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) built pc
   have terms := certOf_entryParamsTerm mirror (lowOf st)
@@ -115,10 +116,11 @@ theorem machSimAtBoot_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : OtpBifTableN link st.core.atom_table.val)
+    (litSees : LitSees st i.prog)
     (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
     (exportsFree : Sim.F0.ExportsApplyFree runtime lowered) :
     ComposeX86.MachSimAtBoot i (MachEv.Guard i.arch i.abi i.prog (i.tbl W)) st runtime lowered := by
-  obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
+  obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table litSees
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by rw [inst.arch]; exact .inl rfl
   have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
   refine machSimAtBoot_of_live wiring ?_

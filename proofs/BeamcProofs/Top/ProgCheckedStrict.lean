@@ -85,6 +85,64 @@ theorem lower_program_atoms {prog : ssa.SsaProgram} {target : Target} {mode : U6
       cases h
       rfl
 
+private theorem clone_literal (literal : ssa.LitNode) :
+    ssa.LitNode.Insts.CoreCloneClone.clone literal = ok literal := by
+  have bytes := BeamcProofs.Opt.FullPassSound.Fold.clone_vector core.clone.CloneU8 (fun _ => rfl)
+  have indices := BeamcProofs.Opt.FullPassSound.Fold.clone_vector core.clone.CloneU32 (fun _ => rfl)
+  cases literal <;>
+    simp only [ssa.LitNode.Insts.CoreCloneClone.clone, bytes, indices, lift, bind_ok]
+
+/-- **`lower_program` keeps its input's literal arena** (`lower_rt.rs` `lower_program_mode`:
+`literals: prog.literals.clone()`). -/
+theorem lower_program_literals {prog : ssa.SsaProgram} {target : Target} {mode : U64}
+    {low : lower_rt.LowProgram} (run : lower_rt.lower_program_mode prog target mode = ok (.Ok low)) :
+    low.literals = prog.literals := by
+  unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
+  obtain ⟨fit, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases fit
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  try simp only [↓reduceIte] at run
+  obtain ⟨all, -, run⟩ := (bind_eq_ok _ _ _).mp run
+  let I : alloc.vec.Vec lower_rt.LowFunction × Usize → Prop := fun _ => True
+  let Q : core.result.Result lower_rt.LowProgram CompileError → Prop := fun r =>
+    ∀ low', r = .Ok low' → low'.literals = prog.literals
+  refine BeamcProofs.Opt.Escape.loop_success _ I Q ?_ ?_ _ _ trivial run low rfl
+  · intro _ _ _ _
+    trivial
+  · rintro ⟨fs, k⟩ r - step
+    simp only [lower_rt.lower_program_mode_loop.body, lift, bind_ok] at step
+    split at step
+    · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        intro low' h; cases h
+      · obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨cf, hcf, step⟩ := (bind_eq_ok _ _ _).mp step
+        rcases BeamcProofs.Sim.SsaToMach.StackMapCheck.try_branch_ok hcf with
+          ⟨one, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+        · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          simp at step
+        · obtain ⟨res, hres, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+          intro low' h
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hres
+          rw [← hres] at h
+          cases h
+    · rw [BeamcProofs.Opt.FullPassSound.Fold.clone_vector _ (fun _ => rfl), bind_ok] at step
+      obtain ⟨c1, h1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨c2, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨c3, h3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨c4, h4, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      intro low' h
+      cases h
+      rw [BeamcProofs.Opt.FullPassSound.Fold.clone_vector _ clone_literal] at h2
+      cases Result.ok_injective h2
+      rfl
+
 /-- **One atom table along the certified pipeline**: the selected program's (the orchestration
 checks it against the lifted one, fail closed: `CompileSpec.atoms`), the lowered one's
 (`lower_program_atoms`), the optimized one's (the certified build does not optimize). -/

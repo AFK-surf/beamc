@@ -68,7 +68,7 @@ theorem flight_lit (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
   obtain ⟨v, step, s', ⟨s₁, e, d, run⟩, rel'⟩ :=
     const_lit (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
       ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top lok row' lowered
-      (fun v hv => words bootSp s t v at_.rel rfl hv)
+      (fun v hv => words bootSp s t v at_.rel at_.off rfl hv)
       (fun v hv => BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_literal_notRaw p hv)
   have stk' : (t.advance.withRegs (t.frame.regs.write
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot fc.entry dst) v)).stack = [] := at_.stk
@@ -93,7 +93,7 @@ theorem boundary_flight {tails : Prop}
       fr.val = prog.frameSize u.func →
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
     {s : MachEv.State W} {t : FullMachine.State W}
-    (hr : HopR arch abi prog cert bootSp runtime code s t) :
+    (hr : HopR arch abi prog cert bootSp runtime code s t) (hI : HopInv abi prog s) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   obtain ⟨fc, hfc, -⟩ := hr.1.here
@@ -112,7 +112,7 @@ theorem boundary_flight {tails : Prop}
         fun tbl' => by
           have h := chainHereF_of_rel (tbl := tbl') hr.1 (frames_nil hr.1 hr.2.1)
             (fun _ _ => rfl) (fun _ _ => rfl)
-          exact h⟩⟩
+          exact h⟩, hI.2.1⟩
     have ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank :=
       fun t' hr' lt => ihn _ (by omega) t' rfl hr'
     have wf := (ok.certWf s.func fc hfc).2
@@ -174,10 +174,10 @@ theorem init_flight {tails : Prop}
   obtain ⟨ops, moves, hops, entry⟩ := ok.entries s0.func fc hfc
   -- From `PreFrame`: the frame step and the body to the first boundary.
   have body : ∀ u : MachEv.State W, PreFrame arch abi prog s0 u →
-      EntryBodyOk arch abi prog s0.func fc ops moves u.m.pc →
+      EntryBodyOk arch abi prog s0.func fc ops moves u.m.pc → HopInv abi prog u →
       ∃ b, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
         code stop (5, b) u t0 [] := by
-    intro u pre bok
+    intro u pre bok hIu
     have hfu : u.func = s0.func := pre.func
     have hfcU : cert.funcs u.func = some fc := by rw [hfu]; exact hfc
     have hopsU : prog.funcs[u.func]? = some ops := by rw [hfu]; exact hops
@@ -186,11 +186,22 @@ theorem init_flight {tails : Prop}
         ∃ b, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
           code stop (4, b) { u with m := m', entered := ent } t0 [] := by
       intro m' ent enter
+      -- the heap-side invariant past the frame step (`HopInv`)
+      have hIe : HopInv abi prog ({ u with m := m', entered := ent } : MachEv.State W) := by
+        rcases enter with ⟨-, rfl, rfl⟩ | ⟨hf, rfl, fr, hfr, hfe, post⟩
+        · exact hIu
+        · have hop : prog.opAt u.func u.m.pc = some (.FrameEnter fr) := opAt_of hopsU hfe
+          have room : u.stackLo.toNat + fr.val ≤ (u.m.regs arch.spReg).toNat := by
+            rw [hfr]; have := pre.fits; omega
+          have top : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat := by have := pre.hi; omega
+          exact HopInv.step (tbl := tbl) (runtime := runtime)
+            (.frameEnter pre.running hop (by rw [hfr]; exact hf) room post)
+            (wkAt_enter hop room top) hIu
       obtain ⟨sb, run, rel⟩ := entry_body (tbl := tbl) (runtime := runtime) ok.archOk ok.abiOk ok.hv
         ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.world
         boot.mailbox enter
       obtain ⟨b, h⟩ := boundary_flight ok applyFree exportsFree hHalt hTrace hEnter (s := sb) (t := t0)
-        (bootSp := s0.m.regs arch.spReg) ⟨rel, rfl, safe⟩
+        (bootSp := s0.m.regs arch.spReg) ⟨rel, rfl, safe⟩ (HopInv.run run hIe)
       exact MFlight.ofRun (fun h => (h rfl).elim) run rfl h
     rcases bokU.frame with ⟨h0, -, -⟩ | ⟨hf, ⟨fr, hfr, hfe⟩, -, -⟩
     · obtain ⟨b, h⟩ := fromBoundary (m' := u.m) (ent := u.entered) (.inl ⟨h0, rfl, rfl⟩)
@@ -208,11 +219,13 @@ theorem init_flight {tails : Prop}
   · -- The stack check elided.
     have pc0 : s0.m.pc = 0 := init.2.1
     obtain ⟨b, h⟩ := body s0 (preFrame_leaf init.entry leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok)
+      (HopInv.of_init init)
     exact ⟨_, h⟩
   · -- The probe, and `cold_grow` for every grow post-state.
     rcases entry_probe runtime ok.archOk ok.pok init.entry hops probe with
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · obtain ⟨b, h⟩ := body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok)
+        (HopInv.run run (HopInv.of_init init))
       obtain ⟨b', h'⟩ := MFlight.ofRun (fun h => (h rfl).elim) run rfl h
       exact ⟨_, h'⟩
     · have running : ({ s0 with m := mg } : MachEv.State W).outcome = .running := init.2.2.2.1
@@ -223,13 +236,23 @@ theorem init_flight {tails : Prop}
         (s := t0) (owed := []) running callee site (chainHereF_grow callee) trivial noExit
         (fun h => (h rfl).elim)
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 5) (fun tr sr sat => by
+          have hIr : HopInv abi prog sr := HopInv.step (.rtCall running callee site sat)
+            (wkAt_of_callee ok.archOk callee site) (HopInv.run run (HopInv.of_init init))
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
-          obtain ⟨b, h⟩ := body u pre (by rw [pcU]; exact bok)
+          obtain ⟨b, h⟩ := body u pre (by rw [pcU]; exact bok) (HopInv.run run2 hIr)
           exact .inr (MFlight.ofRun (fun h => (h rfl).elim) run2 rfl h))
       obtain ⟨b', h'⟩ := MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
       exact ⟨_, h'⟩
 
 /-! ## Row 21: the hop -/
+
+/-- **The hop's boundary relation**: `HopR` with the heap-side invariant of the boundary
+(`HopInv`, lead 12-20 06:25: what `LitWords` reads, carried by the boundary relation and not by
+`MachRel`). Every flight from such a boundary completes at one (`MFlight.liftInv`). -/
+def HopRI (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
+    (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
+    (t : FullMachine.State W) : Prop :=
+  HopR arch abi prog cert bootSp runtime code s t ∧ HopInv abi prog s
 
 /-- **The hop's template simulation**, for any choice of permitted stops. -/
 theorem f0Template {tails : Prop}
@@ -247,19 +270,21 @@ theorem f0Template {tails : Prop}
     TemplateSim
       (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
       (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
-      (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
-      (fun m s owed => ∃ r, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime
-        code stop r m s owed) RLt
+      (FullSsa.step runtime code) (HopRI arch abi prog cert bootSp runtime code)
+      (fun m s owed => ∃ r, MFlight arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
+        runtime (FullSsa.step runtime code) (HopRI arch abi prog cert bootSp runtime code) stop
+        r m s owed) RLt
       (finRank (midEdge := MachEvStep arch abi prog
           (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (midEnds := MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
-        (low := FullSsa.step runtime code) (R := HopR arch abi prog cert bootSp runtime code)
+        (low := FullSsa.step runtime code) (R := HopRI arch abi prog cert bootSp runtime code)
         (stop := stop) (inv := fun u => MachEv.Guard arch abi prog
           (abiTable (W := W) arch thunkOf unpack exportOf) u ∧ WKAt arch abi prog u ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) u ∧
           PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) u)) :=
-  templateSim_of_flight (fun hr => let ⟨b, h⟩ := boundary_flight ok applyFree exportsFree hHalt hTrace hEnter hr;
-    ⟨(4, b), h⟩)
+  templateSim_of_flight (fun hr =>
+    match boundary_flight ok applyFree exportsFree hHalt hTrace hEnter hr.1 hr.2 with
+    | ⟨b, h⟩ => ⟨(4, b), MFlight.liftInv h hr.2⟩)
 
 /-- The hop, for any choice of permitted stops. -/
 noncomputable def f0Sim {tails : Prop}
@@ -323,8 +348,9 @@ theorem f0_hopT {tails : Prop}
   refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime (fun _ => True) applyFree exportsFree (fun _ _ => trivial)
     (fun _ => .inl trivial) (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf), ?_,
     fun related => (flight_inv related).1⟩
-  exact init_flight ok applyFree exportsFree (fun _ _ => trivial) (fun _ => .inl trivial)
+  obtain ⟨r, h⟩ := init_flight ok applyFree exportsFree (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf) init hfc boot safe
+  exact ⟨r, MFlight.liftInv h (HopInv.of_init init)⟩
 
 /-- **`f0_hopT` with `WKAt`**: the same hop, whose related states also satisfy `WKAt` (what the next
 edge writes may be written when the state is separated; `w` of `MachEv.reach_mem`). -/
@@ -352,8 +378,9 @@ theorem f0_hopT_wk {tails : Prop}
     (fun _ => .inl trivial) (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf), ?_,
     fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2.1,
       (flight_inv related).2.2.2⟩⟩
-  exact init_flight ok applyFree exportsFree (fun _ _ => trivial) (fun _ => .inl trivial)
+  obtain ⟨r, h⟩ := init_flight ok applyFree exportsFree (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf) init hfc boot safe
+  exact ⟨r, MFlight.liftInv h (HopInv.of_init init)⟩
 
 /-- `f0_hopT` for `HopOk` (no tail rows). -/
 theorem f0_hop (ok : HopOk W arch abi prog cert p funIndex code thunkOf unpack exportOf)
@@ -453,7 +480,8 @@ theorem f0_hop_liveT {tails : Prop}
       TemplateSim.deadEnd
         (f0Template ok (s0.m.regs arch.spReg) runtime stop applyFree exportsFree hHalt hTrace hEnter)
         stop (fun r nS nE nP => flight_stuckLocal r nS nE nP) related noStep noEnd noStop⟩
-  exact init_flight ok applyFree exportsFree hHalt hTrace hEnter init hfc boot safe
+  obtain ⟨r, h⟩ := init_flight ok applyFree exportsFree hHalt hTrace hEnter init hfc boot safe
+  exact ⟨r, MFlight.liftInv h (HopInv.of_init init)⟩
 
 /-- **`f0_hop_liveT` with `WKAt` and `ChainHereF`** on the related states. -/
 theorem f0_hop_live_wkT {tails : Prop}
@@ -500,12 +528,13 @@ theorem f0_hop_live_wkT {tails : Prop}
   refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime stop applyFree exportsFree hHalt hTrace hEnter, ?_,
     fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2.1,
       (flight_inv related).2.2.2⟩,
-    fun related => related,
+    fun related => match related with | ⟨r, h⟩ => ⟨r, Flight.dropInv h⟩,
     fun related noStep noEnd noStop =>
       TemplateSim.deadEnd
         (f0Template ok (s0.m.regs arch.spReg) runtime stop applyFree exportsFree hHalt hTrace hEnter)
         stop (fun r nS nE nP => flight_stuckLocal r nS nE nP) related noStep noEnd noStop⟩
-  exact init_flight ok applyFree exportsFree hHalt hTrace hEnter init hfc boot safe
+  obtain ⟨r, h⟩ := init_flight ok applyFree exportsFree hHalt hTrace hEnter init hfc boot safe
+  exact ⟨r, MFlight.liftInv h (HopInv.of_init init)⟩
 
 
 

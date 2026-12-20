@@ -93,7 +93,9 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
     (loads : model.link.names = obj.atoms)
     (bifTable : OtpBifTableN model.link model.link.names)
-    (interned : model.InternedAtomsAgree) :
+    (interned : model.InternedAtomsAgree)
+    (litSees : LitSees st
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
@@ -125,7 +127,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
   have applyFree := f0ApplyFree_of_names inst ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans names)
   have exportsFree := exportsApplyFree_of_compileSpec cs cert built
     ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans lowNames.symm)
-  have chk := progChecked_of_compileSpec cs cert inst built table
+  have chk := progChecked_of_compileSpec cs cert inst built table litSees
   have terms := certOf_entryParamsTerm mirror (lowOf st)
     (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
   obtain ⟨g, hg, init⟩ := boot.init

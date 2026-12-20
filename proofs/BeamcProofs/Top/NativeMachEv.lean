@@ -84,6 +84,9 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
     -- the instance is a program the object describes (`ProgOfImage`: its return points' rows are
     -- the object's, what the second hop's collector walk `GuardLC` reads)
     ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
+    -- what a literal's `LeaSym` loads represents the literal (LIT-VALUE-FROM-VERIFY (1), read by
+    -- the second hop's `ConstLiteral` rows)
+    LitSees st i.prog ∧
   ∃ outer : NativeHop isa reds model obj i,
     -- boot
     (∀ call process native, model.boot obj call process native →
@@ -132,6 +135,8 @@ def Stmt.nativeMachEv : Prop :=
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
+    -- LIT-VALUE-FROM-VERIFY (1) on the headline (`litSeesOfRun_all`, B3's `litSees_of_run`)
+    LitSeesOfRun st model.link.dataAddr literals →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals
 

@@ -37,6 +37,7 @@ records the frames it walks, the source the raise operand. Class and reason are 
 F0 ledger rows 21 and 22 (`proofs/F0.md`).
 -/
 import BeamcProofs.Sim.F0.FinishMach
+import BeamcProofs.Sim.F0.HopInv
 import BeamcProofs.Sim.F0.Silent
 import BeamcProofs.Sim.F0.Reds
 import BeamcProofs.Sim.F0.RedsCold
@@ -407,6 +408,9 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
     HopR arch abi prog cert bootSp runtime code m t' →
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
+  /-- The heap outside the young generation is separated (`HopInv`, carried by the hop's
+  boundary relation): what `LitWords` reads (B3's `heapView_sees_literals`). -/
+  off : OffSeparated abi prog s
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk

@@ -236,24 +236,27 @@ theorem exportArity_of_strict
   obtain rfl := Option.some.inj hb0'
   exact hexp e he hid.symm
 
-/-- **No literal address** (reason 69): no op of an accepted program takes a literal-pool
-address (`LeaSym _ (Literal _)`; SCOPE until ISA-DATA-RELOC). -/
-theorem noLiteralLea_of_strict
+/-- **Reason 69 on an accepted program** (`literal_lea_ok`): every literal-pool address
+(`LeaSym _ (Literal l)`) is on x86-64 and its literal is admitted (`lit_admitted`, a pointer
+literal of covered kinds). -/
+theorem litAdmitted_of_strict
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
     ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), mach.functions.val[g]? = some f →
-      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
+      ∀ (k : Nat) d l, f.ops.val[k]? = some (.LeaSym d (.Literal l)) →
+        target = .LinuxX86_64 ∧
+          mach_verify.cert.lit_admitted (alloc.vec.Vec.deref low.literals) l = .ok 0#u16 := by
   intro g f hf
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
   have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, -, -, hmf, -, -, -, -, -, -, -, -, -, ⟨b0, -, -, -, -, hnolit⟩, -⟩ :=
+  obtain ⟨lf, x, -, -, hmf, -, -, -, -, -, -, -, -, -, ⟨b0, -, -, -, -, hlit⟩, -⟩ :=
     check_func_cert_ok hc
   have e : mach.functions.val[i.val] = f := by
     rw [List.getElem?_eq_getElem hg] at hf; exact Option.some.inj hf
   rw [← e]
-  exact hnolit
+  exact hlit
 
 /-- **Reason 71 on an accepted function** (`R-GC-CSR` (c), the row mask the collector reads): every
 StackMap row of an accepted Mach function carries the `SavedCsrMask` entries `[saved_csr_mask]` when

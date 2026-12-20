@@ -209,7 +209,7 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
       model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
         literals obj.text.length bootRet.toNat →
       ∃ i : MachEvInst, InstanceOf .LinuxX86_64 st img i ∧ i.prog.entryRet = bootRet ∧
-        ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
+        ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧ LitSees st i.prog ∧
       ∃ outer : FirstHopI (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj i
         (guardOf i),
         (∀ call process native, model.boot obj call process native →
@@ -221,13 +221,13 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
           ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
         FirstLocal outer)
     (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
-      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) →
+      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) → LitSees st i.prog →
       MachSimAtBoot i (guardOf i) st model.runtime parts.lowered) :
     BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered := by
-  obtain ⟨i, inst, ret, progOf, outer, boot, local_⟩ := native env.booting env.marks
+  obtain ⟨i, inst, ret, progOf, litSees, outer, boot, local_⟩ := native env.booting env.marks
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>
       boot call process native booted parts.lowered point parts.lowLinks entry safe)
-    local_ (mach i inst ret progOf)
+    local_ (mach i inst ret progOf litSees)
 
 end BeamcProofs.Top.ComposeX86

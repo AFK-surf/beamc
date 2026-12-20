@@ -19,7 +19,7 @@ open BeamcProofs.Top
 
 /-- **`BACKEND-COMPOSE`** on linux-x86_64. -/
 theorem compose_all : Stmt.compose := by
-  intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent
+  intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent litRun
   -- R2c-b: the source unwraps `erlang:apply/2,3` by the runtime's names, the loaded table
   -- (`env.interned`, `env.loads`); no F0 builtin and no program export is apply there
   have rt : model.runtime.atomNames = model.link.names :=
@@ -29,9 +29,9 @@ theorem compose_all : Stmt.compose := by
   have spec := run
   obtain ⟨_, _, _, compiled, -, -⟩ := spec
   have low := lowOf_atoms_of_compileSpec compiled certified_certifiedMode
-  exact ComposeX86.compose_x86_first run parts env agrees coherent
-    (fun i inst ret pio =>
-      machSimAtBoot_glc run inst parts.lowLinks (bifTable_of_loads env run agrees) pio ret
+  exact ComposeX86.compose_x86_first run parts env agrees coherent litRun
+    (fun i inst ret pio litSees =>
+      machSimAtBoot_glc run inst parts.lowLinks (bifTable_of_loads env run agrees) litSees pio ret
         (entryNoRow_of_run run agrees env.booting.2)
         (f0ApplyFree_of_table pio.atomName (rt.trans env.loads))
         (exportsApplyFree_of_compileSpec compiled certified_certifiedMode parts.lowLinks

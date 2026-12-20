@@ -210,6 +210,15 @@ const _: () = assert!(
         && A64_CSRS[6] == A64_CSR[6]
 );
 
+/// The headline's target (`CertifiedRun … .LinuxX86_64`): Linux x86-64.
+#[allow(clippy::match_like_matches_macro)] // An explicit `match` (no macro) for the extraction.
+pub fn is_x86_64(t: Target) -> bool {
+    match t {
+        Target::LinuxX86_64 => true,
+        _ => false,
+    }
+}
+
 pub fn arch_of(t: Target) -> ArchC {
     match t {
         Target::LinuxX86_64 => ArchC {
@@ -648,6 +657,35 @@ pub fn no_literal_lea(mf: &PhysMachFunction) -> bool {
         k += 1;
     }
     ok
+}
+
+/// Reason 69 on `target`: on x86-64 (the headline's target) a literal-pool address is admitted
+/// when its literal is a pointer literal of the kinds the value proof covers (`lit_admitted`, the
+/// check its row `lit_row` makes too; per op, so the headline reads it of every `LeaSym` of a
+/// literal); elsewhere none is (`no_literal_lea`).
+pub fn literal_lea_ok(prog: &LowProgram, target: Target, mf: &PhysMachFunction) -> bool {
+    let x86 = is_x86_64(target);
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < mf.ops.len() {
+        ok = literal_op_ok(prog, x86, &mf.ops[k]);
+        k += 1;
+    }
+    ok
+}
+
+/// One op of `literal_lea_ok`.
+fn literal_op_ok(prog: &LowProgram, x86: bool, op: &MachOp) -> bool {
+    match op {
+        MachOp::LeaSym { sym: SymRef::Literal(n), .. } => {
+            if x86 {
+                lit_admitted(&prog.literals, *n) == 0
+            } else {
+                false
+            }
+        }
+        _ => true,
+    }
 }
 
 fn contains_val(vs: &[ValId], v: u32) -> bool {
@@ -1857,7 +1895,7 @@ fn all_below(ids: &[u32], len: usize) -> bool {
 
 /// The literal `ConstLiteral` / `LeaSym _ (Literal n)` may name in the certified build: a
 /// pointer literal of covered kinds (`0`), else the reason.
-pub(crate) fn lit_admitted(lits: &[LitNode], n: u32) -> u16 {
+pub fn lit_admitted(lits: &[LitNode], n: u32) -> u16 {
     if !lit_pointer(lits, n) {
         78
     } else {
@@ -2073,10 +2111,11 @@ pub fn check_func_cert(
     if !export_arities_ok(prog, f) {
         return Err(CertReject { why: 68, row: 0 });
     }
-    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`) until B3's
-    // value proof (LIT-VALUE-FROM-VERIFY (1)) is in the headline; then `lit_row` admits the
-    // pointer literals of covered kinds.
-    if !no_literal_lea(mf) {
+    // A literal-pool address (`LeaSym _ (Literal _)`) is admitted on x86-64 only, where the
+    // headline carries its value (LIT-VALUE-FROM-VERIFY: `lit_row` checks the row and refuses the
+    // kinds the value proof does not cover, 78 / 81 / 82 / 83) and its data relocation
+    // (ISA-DATA-RELOC); the other targets still refuse it.
+    if !literal_lea_ok(prog, target, mf) {
         return Err(CertReject { why: 69, row: 0 });
     }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).

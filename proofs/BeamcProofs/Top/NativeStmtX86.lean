@@ -13,6 +13,7 @@ import BeamcProofs.Top.NativeSitePlainX86
 import BeamcProofs.Top.NativePlainInstX86
 import BeamcProofs.Top.NativeLeaSymXZoneX86
 import BeamcProofs.Top.NativeLeaSymLitZoneX86
+import BeamcProofs.Top.LitSeesRun
 import BeamcProofs.Top.NativeMovesEncX86
 import BeamcProofs.Top.NativeLeaSymInstX86
 import BeamcProofs.Top.NativeStubsInstX86
@@ -58,7 +59,8 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
-        (objRows Arch.x86 obj)) :
+        (objRows Arch.x86 obj))
+    (litRun : LitSeesOfRun st model.link.dataAddr literals) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
@@ -84,6 +86,10 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
+  -- LIT-VALUE-FROM-VERIFY (1): what a literal's `LeaSym` loads represents it (`LitSeesRun`)
+  have litSees : LitSees st
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog :=
+    litSees_instX86 hstrict (lower_program_literals cs.lowered) litRun
   obtain ⟨dep, D⟩ := frameDepth_of_strict_funcs hstrict
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) rfl
   have P := pinnedSafe_of_strict_funcs hstrict
@@ -169,7 +175,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
     (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hfr_of_strict hstrict) (Sim.F0.CertBridge.hleaSym_of_strict hstrict rfl)
-    (fun g f hf k d n hk => absurd hk (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict g f hf k d n))
+    (hlinked_of_run hstrict (lower_program_literals cs.lowered) litRun)
     quietI (fun _ => rfl) P D
     (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
     (LeaSymLitZoneX86.litZone_instX86 ht hv hdj.2)
@@ -187,7 +193,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms loads bifTable interned)
+    (ahead_instX86 cs hv agrees hatoms loads bifTable interned litSees) litSees
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
@@ -211,11 +217,12 @@ theorem stmt_nativeMachEv_x86 :
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
+    LitSeesOfRun st model.link.dataAddr literals →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
-    loads bifTable interned thunks
-  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks
+    loads bifTable interned thunks litRun
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks litRun
 
 /-- **`Stmt.nativeMachEv`** (x86-64). -/
 theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86

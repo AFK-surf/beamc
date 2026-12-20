@@ -92,7 +92,8 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex = some lowered)
-    (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val) :
+    (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
+    (litSees : LitSees st i.prog) :
     ∀ g, RootsInFrame i.arch i.prog g := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
@@ -104,7 +105,7 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table'
+  have pc := progChecked_of_compileSpec cs cert vals built table' litSees
   rw [← inst.arch] at pc
   intro g
   by_cases hg : g < i.prog.funcs.length
@@ -210,6 +211,7 @@ theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
+    (litSees : LitSees st i.prog)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)
     (entryNoRow : objRows i.arch obj bootRet.toNat = none)
@@ -217,11 +219,11 @@ theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (exportsFree : Sim.F0.ExportsApplyFree runtime lowered) :
     ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
       runtime lowered := by
-  obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
+  obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table litSees
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot safe
   exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ applyFree exportsFree (certified_noCmp run inst)
-    (inFrame_of_run run inst built table) (safepointOf_machStackRoots inst) cert chk
+    (inFrame_of_run run inst built table litSees) (safepointOf_machStackRoots inst) cert chk
     s0 f fc process args init hfc boot safe
 
 end BeamcProofs.Top.General

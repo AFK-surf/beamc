@@ -35,6 +35,7 @@ soundness; it is needed only so that a raise's trace word decodes (`hTrace`, E2E
 -/
 import BeamcProofs.Top.MachEvInstFits
 import BeamcProofs.Top.General
+import BeamcProofs.Top.LitValue
 import BeamcProofs.Sim.F0.NarrowSound
 import BeamcProofs.Opt.Extracted.SroaEditWrapper
 import BeamcProofs.Top.RecheckFacts
@@ -171,8 +172,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     (hexp : ∀ m f n, F0Builtin (i.prog.atomName m) (i.prog.atomName f) n →
       code.exports m f n = .builtin)
     (noDense : ∀ f pc, i.prog.denseAt f pc = none)
-    (noLit : ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
-      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l))) :
+    (litSees : LitSees st i.prog) :
     ProgChecked (archOf target) i.prog (certOf mirror (lowOf st)) (lowOf st) code
       st.mach.atom_table.val (fnsOf st) i.thunkOf i.unpack := by
   have lenF : (fnsOf st).length = st.mach.functions.val.length := by
@@ -238,16 +238,20 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
       exact this
     · rw [certOf_none mirror _ hg] at hfc
       cases hfc
-  · -- litWords: no literal address in the program (reason 69), so no `LitRowOk`
-    intro W g fc pc dst lit _ _ lok
-    obtain ⟨ops, k, moves, d, hops, -, -, -, ⟨n, -, hlea⟩, -⟩ := lok.ops
+  · -- litWords: the literal's `LeaSym` names it; its value from `litSees` in the boundary's heap
+    -- view, which reads the constant area (B3's `heapView_sees_literals`: `Separated`, `OffSeparated`)
+    intro W g fc pc dst lit _ _ lok bootSp s t v rel offSep hg hv
+    obtain ⟨ops, k, moves, d, hops, -, -, -, ⟨n, hn, hlea⟩, -⟩ := lok.ops
+    obtain rfl : n = lit := UScalar.eq_of_val_eq hn
     rw [inst.funcs, List.getElem?_map] at hops
     cases hmf : st.mach.functions.val[g]? with
     | none => rw [hmf] at hops; cases hops
     | some mf =>
       rw [hmf] at hops
       obtain rfl := Option.some.inj hops
-      exact absurd hlea (noLit g mf hmf _ _ _)
+      obtain ⟨-, -, -, -, henv, -⟩ := rel.here
+      rw [henv, hg]
+      exact litSees g mf hmf _ d n hlea _ (BeamcProofs.Top.LitValue.heapView_sees_literals rel.sep offSep) v hv
 
 /-- **No dense table dispatch in a strictly checked program** (MACHEV-JUMP-TABLE): the strict
 check refuses every function with jump tables (`certify`), and the instance's tables are the
@@ -277,7 +281,8 @@ theorem progChecked_of_strict {target : Target} {st : Stages} {i : MachEvInst}
       st.mach.functions.val[g]? = some mf → st.low.functions.val[g]? = some lf →
       mf.mod_atom = lf.ssa.mod_atom)
     (hexp : ∀ m f n, F0Builtin (i.prog.atomName m) (i.prog.atomName f) n →
-      code.exports m f n = .builtin) :
+      code.exports m f n = .builtin)
+    (litSees : LitSees st i.prog) :
     ProgChecked (archOf target) i.prog (certOf mirror (lowOf st)) (lowOf st) code
       st.mach.atom_table.val (fnsOf st) i.thunkOf i.unpack := by
   obtain ⟨small, sameLen, -, -⟩ := CertBridge.check_program_strict_ok hstrict
@@ -288,8 +293,7 @@ theorem progChecked_of_strict {target : Target} {st : Stages} {i : MachEvInst}
       (by rw [lowOf_functions] at h; exact h)
   exact progChecked_of_run inst mirror ids sameLen selHeader
     (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp
-    (noDense_of_strict inst.denseTables hstrict)
-    (BeamcProofs.Sim.F0.CertBridge.noLiteralLea_of_strict hstrict)
+    (noDense_of_strict inst.denseTables hstrict) litSees
 
 /-- **The boot functions' entry parameters are terms** (`EntryParamsTerm`, V2's `bootOk`): every
 certificate's entry parameters have type `Term`, given that every function's entry block does
@@ -342,8 +346,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
     (exportsFree : Sim.F0.ExportsApplyFree runtime lowered)
     (noDense : ∀ f pc, i.prog.denseAt f pc = none)
-    (noLit : ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
-      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)))
+    (litSees : LitSees st i.prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init i.arch i.abi i.prog f s0) {fc : FuncCert}
     (hfc : (certOf mirror (lowOf st)).funcs s0.func = some fc) {process : Process W}
     {args : List FullVal} (boot : BootOk i.arch i.abi i.prog s0 fc process args)
@@ -366,7 +369,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     RecheckFacts.recheck_ids rechecked (by simp [fnsOf] at fnsSmall; omega) i g
       (by rw [lowOf_functions] at h; exact h)
   have pc := progChecked_of_run (code := lowered) inst.vals mirror ids sameLen selHeader
-    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp noDense noLit
+    (RecheckFacts.recheck_tail_targets rechecked) fnsSmall hexp noDense litSees
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) lowLinks pc
   rw [inst.abi] at init boot ⊢
