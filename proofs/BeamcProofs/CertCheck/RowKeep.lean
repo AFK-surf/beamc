@@ -39,7 +39,7 @@ theorem rowSat_keeps {arch : Arch} {abi : Abi} {prog : Prog} {runtime : BeamcPro
   · exact hkept r hr
 
 /-- x86-64's callee-saved GPRs are the producer's (`X86_CSR`). -/
-theorem csr_x86 {r : Std.U32} (h : SegprodClobbers.CsrX86 r) : r.val ∈ Arch.x86.csrs := by
+theorem csr_x86 {r : Aeneas.Std.U32} (h : SegprodClobbers.CsrX86 r) : r.val ∈ Arch.x86.csrs := by
   rcases h with h | h | h <;> simp [Arch.x86, h]
 
 end BeamcProofs.CertCheck.RowKeep
