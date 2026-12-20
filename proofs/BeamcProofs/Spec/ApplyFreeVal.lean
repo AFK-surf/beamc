@@ -63,9 +63,8 @@ def BifOutcome.ApplyFree (names : Nat → String) : BifOutcome → Prop
 
 /-- **No foreign fun**: no subterm is an export fun or a `.legacy` fun (local closures, which a
 program builds only with its own `MakeFun`, are allowed). Name-free: it implies `ApplyFree` over
-any atom table (`NoForeignFun.applyFree`). What a process starts with at a boot
-(`ExportBoot.entered_noForeignFun`, META-LOAD): the root process's arguments come from argv
-(binaries, atoms, lists of them), its mailbox is new. -/
+any atom table (`NoForeignFun.applyFree`). A proved fact of the root process's argv
+(`BootArgs.noForeignFun`: charlists or binaries, `exports.rs` `boot_args`), not a trusted clause. -/
 inductive FullVal.NoForeignFun : FullVal → Prop where
   | int (n : Int) : FullVal.NoForeignFun (.int n)
   | floatBits (bits : UInt64) : FullVal.NoForeignFun (.floatBits bits)

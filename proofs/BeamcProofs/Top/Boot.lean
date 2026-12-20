@@ -76,7 +76,7 @@ at most `maxEntryArgs` arguments, each a value of the program that a heap lays o
 (`BootArgsHeap.ArgFits`: a legacy term or a top-level bitstring), together at most
 `maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked:
 `peeked = none` only rules out a start that cannot exist, a peeked message with no message in the
-mailbox; every start path enters the code before any `loop_rec`, `ExportBoot.entered_fresh`).
+mailbox; every start path is at a reset receive cursor, `ExportBoot.entered_fresh`).
 Wider calls are `SCOPE` `BOOT-ARGS`. -/
 def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
     Prop :=
@@ -204,8 +204,9 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   (`CTX_X_MAX_ARGS`), so no entry state exists for a longer argument list (`prepare_apply_entry`
   truncates to `CTX_X_MAX_ARGS - 1`, the spawn path refuses more). Trusted: `META-LOAD`. -/
   entered_args : ∀ {entry args process s}, entered entry args process s → args.length ≤ maxEntryArgs
-  /-- The booted process has a new mailbox: no message peeked (`beamrt_call_xentry` runs the
-  entry before any `loop_rec`). Trusted: `META-LOAD`. -/
+  /-- The booted process has peeked no message: every path into an entry is at a reset receive
+  cursor (a new process, `MsgQueue::new`; or a receive that ended in `remove` / a timeout, both
+  `reset`; or a hibernation's `reset`), `mailbox.rs:780-790, 1063-1105`. Trusted: `META-LOAD`. -/
   entered_fresh : ∀ {entry args process s}, entered entry args process s →
     process.mailbox.peeked = none
   /-- The runtime can start a process at an entry for every call the boot promise covers
