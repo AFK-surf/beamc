@@ -1071,6 +1071,33 @@ def main():
         return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
     f1 = collections.Counter()
+    reprk = collections.Counter()
+    def repr_note(e):
+        # ROW-REPR (HELLO_VACUOUS ROW-REPR-BIFDIRECT-APPLY): the fun rows' terms are FullRepr: a
+        # makeFun result's captures, an applyFun fun's captures and its arguments x0..x(arity-1)
+        # (probe.py `fun_cell` caps_dec, `args_of`), judged by fr_allows as C9's results
+        c = e["callee"]
+        if fr is None or e["post"] is None or c not in ("rt.MakeFun", "rt.ApplyFun"):
+            return
+        pre = "c16" if c == "rt.MakeFun" else "c17"
+        def judge(tag, decs):
+            for d in decs:
+                if d is None or d.get("truncated"):
+                    stats[(c, "%s-%s-undecided" % (pre, tag))] += 1
+                    continue
+                bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
+                stats[(c, "%s-%s-%s" % (pre, tag, "no-repr" if bad else "repr"))] += 1
+                for k in bad:
+                    reprk[(c, tag, k[0])] += 1
+        if c == "rt.MakeFun":
+            f = (e["post"].get("fun_out") or {}).get("fun") or {}
+            judge("caps", f.get("caps_dec") or [])
+        else:
+            fi = e["pre"].get("fun_in") or {}
+            f = fi.get("fun") or {}
+            if f.get("kind") == "fun":
+                judge("caps", f.get("caps_dec") or [])
+            judge("args", fi.get("args_dec") or [])
     fun_ids = {}
     rt_rows = None
     if "--rt-rows" in sys.argv:
@@ -1177,6 +1204,7 @@ def main():
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
+                repr_note(e)
             if e["callee"] == "rt.RecvWait":
                 recv_wait_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), arch)
             continue
@@ -1420,6 +1448,7 @@ def main():
         # checked their facts above
         if e["callee"] in FUN_ROWS:
             fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab, exports)
+            repr_note(e)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
@@ -1459,6 +1488,9 @@ def main():
            noret["rt.RecvWait"], sum(len(v) for k, v in fails.items() if k[0] == "rt.RecvWait" and k[1].startswith("B1 "))))
     if not b1("b1-blocked-calls") or b1("b1-undecided"):
         print("B1 not observed: %s" % ("no RecvWait call that blocked was checked" if not b1("b1-blocked-calls") else "%d RecvWait calls undecided" % b1("b1-undecided")))
+    if reprk:
+        print("- ROW-REPR fun-row terms without FullRepr (row / captures or arguments / kind): " +
+              ", ".join("%s %s %s %d" % (c, t, k, v) for (c, t, k), v in sorted(reprk.items())))
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
     print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))

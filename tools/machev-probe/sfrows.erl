@@ -51,8 +51,12 @@ main() ->
 map_rows() ->
     F = maps:from_list(id([{a, 1}, {b, <<"bin">>}, {c, [x]}])),
     H = maps:from_list(id([{K, {K}} || K <- seq(40)])),
-    T = list_to_tuple(id([F, H])),
-    erlang:display({map_rows, map_size(F), map_size(H), tuple_size(T)}).
+    %% boxed keys (a binary, a sub-binary, a tuple, a float, a list, a bignum): `ks.Nodup` compared
+    %% by value (probe.py key_canon)
+    <<_, Sub:3/binary, _/binary>> = id(<<"xabdx">>),
+    B = maps:from_list(id([{<<"abc">>, 1}, {Sub, 2}, {{k, 1}, 3}, {1.5, 4}, {[a, b], 5}, {1 bsl 70, 6}])),
+    T = list_to_tuple(id([F, H, B])),
+    erlang:display({map_rows, map_size(F), map_size(H), map_size(B), tuple_size(T)}).
 seq(0) -> [];
 seq(N) -> [N | seq(N - 1)].
 loop(0, Acc) -> Acc;

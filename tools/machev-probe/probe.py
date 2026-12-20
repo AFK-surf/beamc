@@ -2,6 +2,8 @@
 External probe: breakpoints at the entries of the five MachEv rows and at each return address;
 one JSON line per call with the registers, ProcessCtx words and stack top before and after."""
 import collections, gdb, json, os, re, struct, traceback, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -252,8 +254,8 @@ def decode(w):
             # [size][c children]`, a child `q + 1` a `[K|V]` leaf or `q + 2` an inner node
             # `[hdr(1 + c)][meta bitmap<<2|1][children]` or a collision node `[hdr(1 + 2n)]
             # [meta n<<2|3][k0 v0 ..]`; keys and values are walked as nested nodes. Any other shape,
-            # a root `size` other than its leaves' count, or two equal immediate keys (`ks.Nodup`;
-            # boxed keys are not compared) is "map?"
+            # a root `size` other than its leaves' count, or two keys of equal value (`ks.Nodup`,
+            # `key_canon`) is "map?"
             m = word(p + 8)
             if m is None:
                 trunc = True; continue
@@ -313,8 +315,13 @@ def decode(w):
                 mk = "hamtmap"
             else:
                 ok = False
-            imm = [kw for kw, _ in kv if kw & 3 == 3]
-            ok = ok and len(imm) == len(set(imm))
+            if ok:
+                # `ks.Nodup`: the keys as values (key_canon); a key whose value the probe cannot
+                # name (a closure, a map key, an unreadable word) leaves the term undecided
+                nd = keycanon.keys_nodup([kw for kw, _ in kv], word, rd, DEC_LIMIT)
+                if nd is None:
+                    trunc = True; break
+                ok = nd
             kinds.add((mk if ok else "map?", nested))
             if n + len(work) + 2 * len(kv) > DEC_LIMIT:
                 trunc = True; break
@@ -799,9 +806,20 @@ def rtstate(ctx):
             st["atoms_dynamic"] = rd64(GLOBALS["atoms_table"] + bias + LAYOUT["atoms_names_len"])
     return st
 
-def args_of(ctx_hex):
+def args_of(ctx_hex, n, ctx_addr):
+    """C9 / ROW-REPR: the node kinds of x0..x(n-1), the arguments of a call of arity n (x16 on from
+    `ctx.x_extra`, as `xWord` reads them; truncated when the buffer is not there or unreadable)."""
     ctx = bytes.fromhex(ctx_hex)
-    return [decode(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) for i in range(4)]
+    n = min(n, CTX_X_MAX_ARGS)
+    extra = (rd64(ctx_addr + CTX_OFF_X_EXTRA) or 0) if n > 16 else 0
+    out = []
+    for i in range(n):
+        if i < 16:
+            w = struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]
+        else:
+            w = rd64(extra + 8 * (i - 16)) if extra else None
+        out.append({"kinds": [], "truncated": True} if w is None else decode(w))
+    return out
 
 
 # C16 / C17: a fun term's cell (`heap::make_fun_from_x`): header `1 + nfree` with subtag
@@ -826,7 +844,10 @@ def fun_cell(w):
         return {"kind": HDR.get(sub, "header?%#x" % sub)}
     ar = hw >> 6
     e = rd64(p + 8)
-    caps = [value(rd64(p + 16 + 8 * i)) for i in range(max(ar - 1, 0))]
+    cw_ = [rd64(p + 16 + 8 * i) for i in range(max(ar - 1, 0))]
+    caps = [value(w) for w in cw_]
+    # ROW-REPR: each capture's node kinds (check.py judges them with fr_allows)
+    caps_dec = [{"kinds": [], "truncated": True} if w is None else decode(w) for w in cw_]
     fe = None
     if e is not None:
         raw = rd(e, 40)
@@ -834,7 +855,7 @@ def fun_cell(w):
             code, module, name, arity, nfree, index, uniq = struct.unpack("<QQQIIII", raw)
             fe = {"addr": e, "code": code, "module": module, "name": name, "arity": arity,
                   "num_free": nfree, "index": index, "uniq": uniq, "code_sym": where(code) if code else None}
-    return {"kind": "fun", "cell": p, "header_arity": ar, "entry": fe, "caps": caps}
+    return {"kind": "fun", "cell": p, "header_arity": ar, "entry": fe, "caps": caps, "caps_dec": caps_dec}
 
 def tuple_elem(w, i, arity):
     """Word i of the boxed tuple w when w is a tuple of that arity, else None."""
@@ -1099,7 +1120,8 @@ class Entry(gdb.Breakpoint):
                 # [:n] with n from the BIF id (check.py rt_note; undecided when the id is unknown).
                 s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
             elif s["ctx"]:
-                s["args"] = args_of(s["ctx"])
+                # applyMfaPacked: the packed arity (rsi bits 32..47) names the arguments
+                s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"])
             if self.callee == "thunk.applyMfaPacked" and s["ctx"]:
                 ar = (s["regs"]["rsi"] >> 32) & 0xFFFF
                 if ar > 16:
@@ -1118,6 +1140,7 @@ class Entry(gdb.Breakpoint):
                            "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
+                s["fun_in"]["args_dec"] = args_of(s["ctx"], a2, s["regs"]["r15"])
                 s["fun_in"]["fun_value"] = value(a1)
             if self.callee == "rt.ApplyMfa":
                 s["fun_in"]["m_value"], s["fun_in"]["f_value"] = value(a1), value(a2)

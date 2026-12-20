@@ -36,6 +36,7 @@ python3 "$here/test_c18_check.py"
 python3 "$here/test_c5_check.py"
 python3 "$here/test_c24_check.py"
 python3 "$here/test_c26_check.py"
+python3 "$here/test_map_nodup_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
