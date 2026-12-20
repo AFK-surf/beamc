@@ -11,6 +11,11 @@ whose exact `HEAD^{tree}` already passed in a completed, same-repository
   3. every required test/gate step genuinely executed with
      `conclusion == "success"` (never `skipped` or `continue-on-error` failure).
 
+The Wasm path filter is also reusable when every gate was skipped and a
+complete comparison excludes Wasm changes since the previous main commit.
+That commit must have saved the cache or passed all Wasm gates on its
+exact tree. The Cargo freshness gate still applies.
+
 For `ci.yml` jobs that populate main Cargo caches keyed by commit (`check`,
 `check-aarch64`, `wasm`), skipping additionally requires that the newest
 `refs/heads/main` cache `{prefix}{RUST_CACHEKEY}-{CARGO_LOCK_HASH}-<sha>` is
@@ -246,7 +251,8 @@ def is_matching_pr_run(run: Any, repo: str, head_tree: str) -> bool:
     return True
 
 
-def job_verified(jobs: Any, job_name: str, required_steps: tuple[str, ...]) -> bool:
+def job_verified(jobs: Any, job_name: str, required_steps: tuple[str, ...],
+                 *, skipped: tuple[str, ...] = ()) -> bool:
     if not isinstance(jobs, list):
         return False
     for job in jobs:
@@ -265,11 +271,28 @@ def job_verified(jobs: Any, job_name: str, required_steps: tuple[str, ...]) -> b
                 )
         if all(
             req in step_results
-            and all(st == "completed" and conc == "success" for st, conc in step_results[req])
-            for req in required_steps
+            and all(st == "completed" and conc == ("skipped" if req in skipped else "success")
+                    for st, conc in step_results[req])
+            for req in (*required_steps, *skipped)
         ):
             return True
     return False
+
+
+WASM_PATH_STEP = "Check whether the PR needs Wasm tests"
+
+
+def outside_wasm(path: str) -> bool:
+    """Conservative subset of wasm-paths. Unknown files (including new scripts) run."""
+    return path.startswith((*WASM_IGNORED_PREFIXES, "tools/machev-probe/", "docs/", "proofs/",
+                            "tests/fixtures/f0/")) or path in {
+        ".github/workflows/machev-probe.yml", ".github/workflows/bench.yml",
+        ".github/workflows/release.yml", ".github/workflows/crater.yml",
+        "scripts/ci-main-reuse.py", "scripts/test-ci-main-reuse.py", "scripts/ci-bench.py",
+        "scripts/test-ci-cargo-mtime.py", "scripts/check-aeneas-subset.sh",
+        "scripts/check-beamrt-ssot.sh", "scripts/ci-prune-cargo-target.sh",
+        "scripts/pr-conflict-dispatch.py",
+    }
 
 
 def is_rust_input(path: str, inputs: str) -> bool:
@@ -330,9 +353,15 @@ def compare_changed_paths(compare_payload: Any) -> list[str] | None:
     for entry in files:
         if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
             return None
+        if entry.get("status") not in ("added", "modified", "removed", "renamed", "changed", "copied"):
+            return None
+        if not entry["filename"]:
+            return None
         paths.append(entry["filename"])
         previous = entry.get("previous_filename")
-        if isinstance(previous, str):
+        if entry["status"] == "renamed" or "previous_filename" in entry:
+            if not isinstance(previous, str) or not previous:
+                return None
             paths.append(previous)
     return paths
 
@@ -386,6 +415,7 @@ def plan_reuse(
     rust_cachekey: str = "",
     cargo_lock_hash: str = "",
     head_sha: str = "",
+    before_sha: str = "",
     max_runs: int = 50,
     max_matched_runs: int = 10,
 ) -> dict[str, bool]:
@@ -430,6 +460,7 @@ def plan_reuse(
     )
 
     verified_jobs: dict[str, int] = {}
+    wasm_paths_run: int | None = None
     for run in matched_runs:
         if len(verified_jobs) == len(job_specs):
             break
@@ -447,6 +478,11 @@ def plan_reuse(
                 continue
             if job_verified(jobs, spec["job_name"], spec["required_steps"]):
                 verified_jobs[out_key] = run_id
+            elif out_key == "skip_wasm" and job_verified(
+                jobs, "wasm", (EXACT_TREE_STEP, WASM_PATH_STEP),
+                skipped=tuple(step for step in spec["required_steps"] if step != EXACT_TREE_STEP),
+            ):
+                wasm_paths_run = run_id
 
     if mode != "ci":
         for out_key in job_specs:
@@ -456,6 +492,11 @@ def plan_reuse(
             else:
                 log(f"{out_key}=false (no matched run verified all required steps)")
         return outputs
+
+    # Prefer a full verification if any matched run supplied one.
+    paths_only = wasm_paths_run is not None and "skip_wasm" not in verified_jobs
+    if wasm_paths_run is not None:
+        verified_jobs.setdefault("skip_wasm", wasm_paths_run)
 
     # CI mode: the newest main Cargo cache of each cache-bearing job must already hold
     # this push's build (see cache_is_fresh); otherwise the job runs and saves one.
@@ -473,6 +514,35 @@ def plan_reuse(
             if compared[base_sha] is None:
                 log(f"no complete file list for {base_sha}...{head_sha}; fail-open")
         return compared[base_sha]
+
+    def previous_main_verified(cached_sha: str) -> bool:
+        # A fully tested PR may have advanced main without writing a new Cargo cache.
+        # Require its exact tree and real gates. Never chain two path-only skips.
+        if not _SHA1_RE.fullmatch(before_sha):
+            return False
+        # Only a main job that reached the save step can supply this cache.
+        if before_sha == cached_sha:
+            paths = changed_paths(before_sha)
+            return paths is not None and bool(paths) and all(outside_wasm(p) for p in paths)
+        try:
+            diff = get_json(f"/repos/{repo}/compare/{before_sha}...{head_sha}")
+            paths = compare_changed_paths(diff)
+            if not paths or not all(outside_wasm(p) for p in paths):
+                return False
+            base = diff["base_commit"]
+            tree = base["commit"]["tree"]["sha"]
+            if base["sha"] != before_sha or not isinstance(tree, str) or not _SHA1_RE.fullmatch(tree):
+                return False
+            for run in runs_payload["workflow_runs"]:
+                if is_matching_pr_run(run, repo, tree):
+                    jobs = fetch_run_jobs(get_json, repo, run["id"])
+                    if job_verified(jobs, "wasm", CI_JOB_SPECS["skip_wasm"]["required_steps"]):
+                        log(f"previous main {before_sha} passed Wasm in PR run {run['id']}")
+                        return True
+                    return False
+        except Exception as exc:
+            log(f"cannot verify previous main Wasm gates: {exc}; fail-open")
+        return False
 
     for out_key, spec in job_specs.items():
         if out_key not in verified_jobs:
@@ -509,7 +579,11 @@ def plan_reuse(
         if cached_sha is None:
             log(f"{out_key}=false (PR run {verified_jobs[out_key]} passed, but no main cache {key_prefix}<sha>)")
             continue
-        if cache_is_fresh(cached_sha, head_sha, changed_paths, spec["inputs"]):
+        fresh = cache_is_fresh(cached_sha, head_sha, changed_paths, spec["inputs"])
+        if fresh and out_key == "skip_wasm" and paths_only and not previous_main_verified(cached_sha):
+            log("skip_wasm=false (cannot prove unchanged inputs since a verified main tree)")
+            continue
+        if fresh:
             outputs[out_key] = True
             log(
                 f"{out_key}=true (verified by PR run {verified_jobs[out_key]}; main cache "
@@ -579,6 +653,7 @@ def main(argv: list[str] | None = None) -> int:
                 rust_cachekey=args.rust_cachekey.strip(),
                 cargo_lock_hash=args.cargo_lock_hash.strip(),
                 head_sha=args.head_sha.strip(),
+                before_sha=os.environ.get("BEFORE_SHA", ""),
             )
     except Exception as exc:
         log(f"unexpected error: {exc}; fail-open")

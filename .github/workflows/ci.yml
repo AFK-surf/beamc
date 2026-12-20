@@ -95,6 +95,7 @@ jobs:
           RUST_CACHEKEY: ${{ steps.rust.outputs.cachekey }}
           CARGO_LOCK_HASH: ${{ hashFiles('Cargo.lock') }}
           HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: python3 scripts/ci-main-reuse.py ci
 
   check:
@@ -589,12 +590,12 @@ jobs:
             fi
           ) > "$RUNNER_TEMP/wasm-apt.log" 2>&1 &
           apt=$!
-          (
-            npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
-              workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2
-            docker pull --quiet "$PLAYWRIGHT_IMAGE"
-          ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
-          fetch=$!
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
+            workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2 \
+            > "$RUNNER_TEMP/js-tools.log" 2>&1 &
+          npm_pid=$!
+          docker pull --quiet "$PLAYWRIGHT_IMAGE" > "$RUNNER_TEMP/playwright.log" 2>&1 &
+          image_pid=$!
           # The compiler (release), the runtimes (runtime, per target) and the beamc-wasm check
           # (dev, wasm32-unknown-unknown) build side by side: each profile and target has its
           # own build directory, so no build waits on another's lock. The runtimes are the
@@ -626,17 +627,23 @@ jobs:
           wait "$wasm_check" || wasm_check_status=$?
           echo "beamc-wasm check for wasm32-unknown-unknown (exit $wasm_check_status):"
           cat "$RUNNER_TEMP/beamc-wasm-check.log"
-          [[ $runtime_status -eq 0 && $compiler_status -eq 0 && $wasm_check_status -eq 0 ]]
+          apt_status=0
+          wait "$apt" || apt_status=$?
+          echo "apt (exit $apt_status):"
+          cat "$RUNNER_TEMP/wasm-apt.log"
+          npm_status=0
+          wait "$npm_pid" || npm_status=$?
+          echo "npm install (exit $npm_status):"
+          cat "$RUNNER_TEMP/js-tools.log"
+          image_status=0
+          wait "$image_pid" || image_status=$?
+          echo "docker pull (exit $image_status):"
+          cat "$RUNNER_TEMP/playwright.log"
+          [[ $runtime_status -eq 0 && $compiler_status -eq 0 && $wasm_check_status -eq 0 &&
+             $apt_status -eq 0 && $npm_status -eq 0 && $image_status -eq 0 ]]
           mkdir -p target/runtime
           ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
             || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a
-          apt_status=0
-          wait "$apt" || apt_status=$?
-          cat "$RUNNER_TEMP/wasm-apt.log"
-          fetch_status=0
-          wait "$fetch" || fetch_status=$?
-          cat "$RUNNER_TEMP/js-tools.log"
-          [[ $apt_status -eq 0 && $fetch_status -eq 0 ]]
           llvm_ar="$(command -v llvm-ar || true)"
           if [[ -z "$llvm_ar" ]]; then
             echo "::error::llvm-ar not found after Wasm toolchain setup"

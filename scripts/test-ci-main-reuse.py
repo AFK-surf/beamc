@@ -121,8 +121,9 @@ def caches_path(prefix: str) -> str:
 def compare_payload(*paths: str, status: str = "ahead", renamed_from: dict | None = None) -> dict:
     files = []
     for path in paths:
-        entry = {"filename": path}
+        entry = {"filename": path, "status": "modified"}
         if renamed_from and path in renamed_from:
+            entry["status"] = "renamed"
             entry["previous_filename"] = renamed_from[path]
         files.append(entry)
     return {"status": status, "files": files}
@@ -139,7 +140,7 @@ def green_ci_api(extra: dict[str, object]) -> "FakeGitHubAPI":
     return FakeGitHubAPI(responses)
 
 
-def plan_ci(api) -> dict:
+def plan_ci(api, *, before_sha="") -> dict:
     return mod.plan_reuse(
         "ci",
         REPO,
@@ -148,6 +149,7 @@ def plan_ci(api) -> dict:
         rust_cachekey=RUST_KEY,
         cargo_lock_hash=LOCK_HASH,
         head_sha=HEAD_SHA,
+        before_sha=before_sha,
     )
 
 
@@ -432,6 +434,77 @@ class TestLandedPR(unittest.TestCase):
 
 
 class TestCiMainReuse(unittest.TestCase):
+    def test_wasm_paths_skip_needs_exact_green_job_and_unchanged_inputs(self) -> None:
+        spec = mod.CI_JOB_SPECS["skip_wasm"]
+        steps = dict.fromkeys(spec["required_steps"], "skipped")
+        steps.update({mod.EXACT_TREE_STEP: "success", mod.WASM_PATH_STEP: "success"})
+        safe = compare_payload("tools/machev-probe/run.sh", ".github/workflows/machev-probe.yml",
+                               "scripts/test-ci-main-reuse.py")
+
+        def plan(diff=safe, *, cache=True, run=make_run(101), results=steps, before=CACHED_SHA):
+            api = FakeGitHubAPI({
+                f"/repos/{REPO}/actions/workflows/ci.yml/runs": {"workflow_runs": [run]},
+                f"/repos/{REPO}/actions/runs/101/jobs": {"jobs": [make_job("wasm", results)]},
+                caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)] if cache else []},
+                f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": diff,
+            })
+            return plan_ci(api, before_sha=before)["skip_wasm"]
+
+        self.assertTrue(plan())
+        self.assertFalse(plan(cache=False))
+        self.assertFalse(plan(before=""))
+        self.assertFalse(plan(run=make_run(101, conclusion="failure")))
+        self.assertFalse(plan(run=make_run(101, tree_id=TREE_B)))
+        for step in steps:
+            with self.subTest(step=step):
+                self.assertFalse(plan(results={k: v for k, v in steps.items() if k != step}))
+                self.assertFalse(plan(results={**steps, step: "failure"}))
+        for path in ("crates/beamrt/src/lib.rs", "scripts/test-beamc-wasm.py", "js/beamc-wasm/src/abi.ts",
+                     "Cargo.lock", ".github/workflows/ci.yml", "tests/fixtures/a.beam", "unknown"):
+            with self.subTest(path=path):
+                self.assertFalse(plan(compare_payload("docs/a", path)))
+        for diff in (compare_payload("docs/a", renamed_from={"docs/a": "crates/a"}),
+                     compare_payload(), compare_payload("docs/a", status="diverged"),
+                     compare_payload(*["docs/a"] * 300), ValueError("bad json"),
+                     {"status": "ahead", "files": [{"filename": "docs/a", "status": "renamed"}]},
+                     {"status": "ahead", "files": [{"filename": "docs/a"}]}):
+            with self.subTest(diff=str(diff)[:80]):
+                self.assertFalse(plan(diff))
+
+    def test_wasm_cache_can_predate_fully_verified_main(self) -> None:
+        # The preceding PR changed ci.yml, passed every Wasm gate, and reused
+        # the existing Rust cache. Only the MachEv probe changed on this push.
+        steps = dict.fromkeys(mod.CI_JOB_SPECS["skip_wasm"]["required_steps"], "skipped")
+        steps.update({mod.EXACT_TREE_STEP: "success", mod.WASM_PATH_STEP: "success"})
+        skipped = make_job("wasm", steps)
+        before = "f" * 40
+
+        def plan(path="tools/machev-probe/run.sh", *, base_jobs=None, old=".github/workflows/ci.yml",
+                 tree=TREE_B, base_sha=before):
+            api = FakeGitHubAPI({
+                f"/repos/{REPO}/actions/workflows/ci.yml/runs": {
+                    "workflow_runs": [make_run(101), make_run(102, tree_id=TREE_B)]},
+                f"/repos/{REPO}/actions/runs/101/jobs": {"jobs": [skipped]},
+                f"/repos/{REPO}/actions/runs/102/jobs": {
+                    "jobs": full_ci_jobs() if base_jobs is None else base_jobs},
+                caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)]},
+                f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload(old, path),
+                f"{COMPARE}{before}...{HEAD_SHA}": {
+                    **compare_payload(path),
+                    "base_commit": {"sha": base_sha, "commit": {"tree": {"sha": tree}}}},
+            })
+            return plan_ci(api, before_sha=before)["skip_wasm"]
+
+        self.assertTrue(plan())
+        self.assertFalse(plan(base_jobs=[skipped]))
+        self.assertFalse(plan(base_jobs=[skipped], old="docs/a"))
+        self.assertFalse(plan(base_jobs=[]))
+        self.assertFalse(plan(tree=None))
+        self.assertFalse(plan(base_sha=CACHED_SHA))
+        self.assertFalse(plan(old="crates/beamrt/src/lib.rs"))
+        self.assertFalse(plan("scripts/test-beamc-wasm.py"))
+        self.assertFalse(plan(".github/workflows/ci.yml"))
+
     def test_ci_all_jobs_skip_when_main_caches_hold_the_pushed_commit(self) -> None:
         api = green_ci_api(
             {
