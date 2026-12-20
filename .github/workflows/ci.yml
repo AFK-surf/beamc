@@ -682,6 +682,8 @@ jobs:
           gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
+          gate crypto python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam \
+            --defer-soft-rt "$RUNNER_TEMP/crypto-soft-rt"
           gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
           gate dist-kill python3 scripts/test-beamc-dist-kill.py --no-build
           gate on-load python3 scripts/test-beamc-on-load.py --no-build
@@ -723,9 +725,10 @@ jobs:
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
       - name: Wasm crypto subset gate
         if: steps.wasm-paths.outputs.skip != 'true'
-        env:
-          CARGO_PROFILE_RELEASE_LTO: off
-        run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
+        run: |
+          inputs="$RUNNER_TEMP/crypto-soft-rt"
+          timeout 300 node --no-warnings crates/beamrt/tests/wasm/crypto_host.mjs \
+            "$inputs/abi.mjs" soft-rt "$inputs/reactor.wasm" "$inputs/soft_rt.out"
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'
         env:

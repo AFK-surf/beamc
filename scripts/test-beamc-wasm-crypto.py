@@ -10,6 +10,7 @@ and, for gleam_crypto, gleam.
 """
 
 import argparse
+from functools import cache
 import importlib.util
 import os
 import platform
@@ -76,6 +77,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--require-gleam", action="store_true")
+    parser.add_argument("--defer-soft-rt", type=Path, metavar="DIR",
+                        help="export inputs to a new directory for a separate, idle-runner crypto_host.mjs soft-rt gate")
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location("wasm_corpus", ROOT / "scripts/test-beamc-wasm.py")
     corpus = importlib.util.module_from_spec(spec)
@@ -100,6 +103,7 @@ def main():
                              f"{out.stderr.decode(errors='replace')[-5000:]}")
         return out
 
+    @cache
     def lib_dir(app):
         return Path(run([erl, "-noshell", "-eval", f"io:format(\"~s\", [code:lib_dir({app})]), halt()."])
                     .stdout.decode()) / "ebin"
@@ -167,8 +171,16 @@ def main():
         # 5. Soft real-time over 64 MiB inputs on the reactor.
         baseline = scratch / "soft_rt.out"
         baseline.write_bytes(subset("soft_rt"))
-        out = run(["node", "--no-warnings", CRYPTO_HOST, abi, "soft-rt", programs[TARGETS[0]], baseline])
-        print(out.stdout.decode(), end="")
+        if args.defer_soft_rt:
+            # Preserve the exact guest tested above and its OTP reference for the isolated step.
+            dest = args.defer_soft_rt
+            dest.mkdir()
+            shutil.copyfile(abi, dest / "abi.mjs")
+            shutil.copyfile(programs[TARGETS[0]], dest / "reactor.wasm")
+            shutil.copyfile(baseline, dest / "soft_rt.out")
+        else:
+            out = run(["node", "--no-warnings", CRYPTO_HOST, abi, "soft-rt", programs[TARGETS[0]], baseline])
+            print(out.stdout.decode(), end="")
 
         # 6. OTP's crypto modules among the inputs are left out; crypto.app still starts.
         crypto = lib_dir("crypto")
