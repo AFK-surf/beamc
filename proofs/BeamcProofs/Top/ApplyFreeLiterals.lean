@@ -22,18 +22,18 @@ open BeamcProofs.Top.NarrowLiterals
 def coreNames (core : ssa.SsaProgram) (n : Nat) : String :=
   (alloc.vec.Vec.deref core.atom_table).val.getD n ""
 
+private theorem getD_some {l : List String} {n : Nat} {x : String} (hx : x ≠ "")
+    (h : l.getD n "" = x) : l[n]? = some x := by
+  rw [List.getD_eq_getElem?_getD] at h
+  cases e : l[n]? with
+  | none => rw [e] at h; exact absurd h.symm hx
+  | some y => rw [e] at h; simp only [Option.getD_some] at h; rw [h]
+
 theorem not_apply_of_noApplyFun {core : ssa.SsaProgram} {m f : U32} {a : U32}
     (h : NoApplyFun core (.ExternalFun m f a)) : ¬ IsApplyName (coreNames core) m.val f.val a.val := by
   rintro ⟨hm, hf, ha⟩
-  apply h m f a rfl
   unfold coreNames at hm hf
-  refine ⟨?_, ?_, ha⟩
-  · cases e : (alloc.vec.Vec.deref core.atom_table).val[m.val]? with
-    | none => simp [List.getD_eq_getElem?_getD, e] at hm
-    | some x => simp [List.getD_eq_getElem?_getD, e] at hm; rw [hm]
-  · cases e : (alloc.vec.Vec.deref core.atom_table).val[f.val]? with
-    | none => simp [List.getD_eq_getElem?_getD, e] at hf
-    | some x => simp [List.getD_eq_getElem?_getD, e] at hf; rw [hf]
+  exact h m f a rfl ⟨getD_some (by decide) hm, getD_some (by decide) hf, ha⟩
 
 theorem mem_canonPairs {p : FullVal × FullVal} :
     ∀ {entries acc : List (FullVal × FullVal)},
@@ -58,10 +58,10 @@ private theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} :
       exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
 
 theorem literalNodeSpec_applyFree (records : List ssa.SsaRecordDef) {pre : Array (Option FullVal)}
-    (hpre : ∀ j w, pre[j]?.join = some w → w.ApplyFree names) {node : ssa.LitNode}
+    (hpre : ∀ (j : Nat) (w : FullVal), pre[j]?.join = some w → w.ApplyFree names) {node : ssa.LitNode}
     (hnode : ∀ m f a, node = .ExternalFun m f a → ¬ IsApplyName names m.val f.val a.val)
     {v : FullVal} (h : literalNodeSpec records pre node = some v) : v.ApplyFree names := by
-  have child : ∀ (id : U32) w, pre[id.val]?.join = some w → w.ApplyFree names :=
+  have child : ∀ (id : U32) (w : FullVal), pre[id.val]?.join = some w → w.ApplyFree names :=
     fun id w hw => hpre _ w hw
   cases node with
   | Small n => simp only [literalNodeSpec] at h; cases h; exact .int _
