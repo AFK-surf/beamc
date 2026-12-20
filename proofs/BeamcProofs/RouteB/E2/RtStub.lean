@@ -291,4 +291,219 @@ theorem walk_float_gc {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
   obtain ⟨⟨st, h1, h2, h3⟩, sg, h4, h5⟩ := float_gc_pair hpr hps hl
   exact ⟨q1, (push_rt_clobbers_ok hpr).1, ⟨st, h1, h2, h3⟩, sg, h4, sp', roots, h5⟩
 
+/-- `link` changes no step other than `prev`. -/
+theorem link_ne {p : mach_verify.segprod.Prod} {first prev i p1 first1}
+    (h : mach_verify.segprod.link p first prev i = ok (p1, first1)) :
+    ∀ b : Nat, b ≠ prev.val → p1.steps.val[b]? = p.steps.val[b]? := by
+  intro b hb
+  unfold mach_verify.segprod.link at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    have hi1' : i1 = UScalar.cast .Usize prev := by
+      exact (Result.ok_injective hi1).symm
+    have hiv : i1.val = prev.val := by
+      subst hi1'; simp only [UScalar.cast_val_eq]
+      apply Nat.mod_eq_of_lt
+      have hp : prev.val < 4294967296 := by scalar_tac
+      have hb : 4294967296 ≤ 2 ^ UScalarTy.Usize.numBits := by
+        have h32 : (4294967296 : Nat) = 2 ^ 32 := by rfl
+        rw [h32]
+        apply Nat.pow_le_pow_right (by decide)
+        rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h]
+      omega
+    obtain ⟨-, hset⟩ := vec_index_mut_ok hm
+    have hset' := hset { ss with next := i }
+    simp only at hset'
+    show (back { ss with next := i }).val[b]? = _
+    rw [hset', List.getElem?_set_ne (by rw [hiv]; exact Ne.symm hb)]
+  · cases Result.ok_injective h
+    rfl
+
+/-- What the `jcc` stub leaves: the Float step `push_rt_clobbers` pushed (at the old length of
+`p.steps`) has `next` the returned `prev`, and that step is a `Gc` step. -/
+def StubPair (p p' : mach_verify.segprod.Prod) (prev' : Std.U32) : Prop :=
+  ∃ q : Std.U32, q.val = p.steps.val.length ∧
+    (∃ st : opt_verify.seg.SymStep, p'.steps.val[q.val]? = some st ∧
+      st.kind = .Float ∧ st.next = prev') ∧
+    ∃ sg : opt_verify.seg.SymStep, p'.steps.val[prev'.val]? = some sg ∧
+      ∃ sp roots room, sg.kind = .Gc sp roots (alloc.vec.Vec.new _) room
+
+/-- The stub branch of `jcc` from `push_rt_clobbers` on (the same text in each of its four
+copies; `heap_room` only reads `p1`): `float_gc_pair` on the `push_rt_clobbers ; push_step Gc ;
+link` sequence, and the segment end after it (`push_edge` and its `link`, which rewrites only the
+`Gc` step's `next`) or the `Goto` keep that pair. -/
+theorem stub_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {first prev : Std.U32}
+    {s1 : Slice Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64}
+    {sub : alloc.vec.Vec mach_verify.segprod.Task} {o p' ar' first' prev' sub'}
+    (h : (do
+            let (r, p1, first1, prev1) ←
+              mach_verify.segprod.push_rt_clobbers p first prev s1
+            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let room ← mach_verify.segprod.heap_room p1 mf pos stub
+              let (r1, p2) ←
+                mach_verify.segprod.push_step p1 (opt_verify.seg.StepKind.Gc
+                  stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room)
+                  (alloc.vec.Vec.new opt_verify.seg.Write)
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let (p3, first2) ←
+                  mach_verify.segprod.link p2 first1 prev1 val
+                let c ← mach_verify.segprod.cut_of p3 stub.back
+                if c != opt_verify.seg.NONE
+                then
+                  let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let (p5, first3) ←
+                      mach_verify.segprod.link p4 first2 val val1
+                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
+                      ar1, first3, val, sub)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                        residual
+                    ok (r3, p4, ar1, first2, val, sub)
+                else
+                  let «at» ← mach_verify.segprod.label_at p3 stub.back
+                  if «at» = mach_verify.segprod.NOPOS
+                  then
+                    ok (core.result.Result.Err
+                      mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
+                      val, sub)
+                  else
+                    ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
+                      «at»), p3, ar1, first2, val, sub)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r2, p2, ar1, first1, prev1, sub)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r1 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                  residual
+              ok (r1, p1, ar1, first1, prev1, sub)) =
+        ok (.Ok o, p', ar', first', prev', sub')) :
+    StubPair p p' prev' := by
+  obtain ⟨⟨r, p1, f1, q1⟩, hpr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  · cases v
+    dsimp only at h
+    obtain ⟨room, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r1, p2⟩, hps, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf1 with ⟨g, rfl, rfl⟩ | ⟨c1, rfl, rfl⟩
+    · dsimp only at h
+      obtain ⟨⟨p3, f3⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨st, h1, h2, h3⟩, sg, h4, h5⟩ := float_gc_pair hpr hps hl
+      obtain ⟨hq, -, st0, hst0, -⟩ := push_rt_clobbers_ok hpr
+      obtain ⟨-, hg, -, -⟩ := push_step_ok hps
+      have hqg : q1.val ≠ g.val := by
+        have := (List.getElem?_eq_some_iff.mp hst0).1
+        omega
+      obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨⟨r2, p4⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+        rcases branch_cases hcf2 with ⟨e, rfl, rfl⟩ | ⟨c2, rfl, rfl⟩
+        · dsimp only at h
+          obtain ⟨⟨p5, f5⟩, hl2, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, -, -, rfl, -⟩ := e
+          have pre := push_end_prefix (push_edge_ok_end hpe)
+          refine ⟨q1, hq, ⟨st, ?_, h2, h3⟩, ?_⟩
+          · rw [link_ne hl2 _ hqg]; exact pre _ _ h1
+          · obtain ⟨sg', hsg', hk'⟩ := link_kind hl2 _ _ (pre _ _ h4)
+            exact ⟨sg', hsg', _, _, _, by rw [hk', h5]⟩
+        · dsimp only at h
+          obtain ⟨r3, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨c', rfl⟩ := residual_err hr
+          simp at h
+      · obtain ⟨a, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · simp at h
+        · have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, -, -, rfl, -⟩ := e
+          exact ⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, _, _, _, h5⟩
+    · dsimp only at h
+      obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c', rfl⟩ := residual_err hr
+      simp at h
+  · dsimp only at h
+    obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr
+    simp at h
+
+/-- **RT-STUB-FLOAT-GC-PAIR, the `jcc` stub** (`segprod.rs:1941-1944`): when `jcc` jumps to an
+out-of-line stub (`stub_at` finds one) and returns `Ok`, the producer state it returns carries the
+Float step `push_rt_clobbers` pushed (at the old length of `p.steps`) with `next` the returned
+`prev`, a `Gc` step: in all four copies of the branch (collecting or not, with or without a
+safepoint), and after the segment end (`push_edge` + `link`) or the `Goto` back. -/
+theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {cond : beamc_core.mach.Cond} {label : Std.U32} {on_path : alloc.vec.Vec Std.U32}
+    {first prev : Std.U32} {sub : alloc.vec.Vec mach_verify.segprod.Task}
+    {stub : mach_verify.segprod.Stub} {o p' ar' first' prev' sub'}
+    (hst : mach_verify.segprod.stub_at p mf label = ok (some stub))
+    (h : mach_verify.segprod.jcc p mf ar pos s cond label on_path first prev sub =
+      ok (.Ok o, p', ar', first', prev', sub')) :
+    StubPair p p' prev' := by
+  unfold mach_verify.segprod.jcc at h
+  obtain ⟨o0, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hst] at ho
+  cases Result.ok_injective ho
+  dsimp only at h
+  -- `split` on `stub.sp = NONE` also decides the later `if`s on the same condition, so a branch
+  -- has either the `gc_roots NONE` shape or the `jcc_loop0 ; gc_roots ; jcc_loop1` shape.
+  split at h
+  · split at h
+    · simp at h
+    · obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      split at h
+      · simp at h
+      · first
+          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+  · split at h
+    · first
+          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+    · first
+          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+             exact stub_tail h)
+
 end BeamcProofs.RouteB.E2
