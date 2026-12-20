@@ -36,8 +36,8 @@ open BeamcProofs.CertCheck.RegFile (Sorted reg_set_spec)
 /-! ## `entry_ok` -/
 
 theorem machLoc_eq_true {a b : BeamcCore.Opt.certfmt.MachLoc}
-    (h : BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq a b = ok true) : a = b := by
-  unfold BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq at h
+    (h : BeamcCore.CertCheck.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq a b = ok true) : a = b := by
+  unfold BeamcCore.CertCheck.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq at h
   cases a <;> cases b <;>
     simp_all [read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant, core.cmp.impls.PartialEqU32.eq, core.cmp.impls.PartialEqI32.eq,
       lift]
