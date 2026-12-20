@@ -576,13 +576,14 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
     by_cases h0 : duration = some 0
     · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
     · rw [if_neg h0]
-      cases hw : runtime.wait s.process.world s.process.pid duration with
-      | mk outcome world =>
-        try dsimp only
+      have harr' := harr s.process.world s.process.pid duration
+      generalize runtime.wait s.process.world s.process.pid duration = r at harr' ⊢
+      obtain ⟨outcome, world⟩ := r
+      · try dsimp only
         cases outcome with
         | arrived msgs =>
           exact step_prepend (jump_applyFree ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2
-            (harr _ _ _ _ _ hw)⟩ runtime resume) _
+            (harr' _ _ rfl)⟩ runtime resume) _
         | timedOut =>
           by_cases hd : duration.isSome = true
           · rw [if_pos hd]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
