@@ -136,7 +136,7 @@ theorem xretTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
       ctxWord mabi ms (.xReg 0) := rfl
   rw [hvx] at last
   have ex := exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
+      (halt := a64Halt abi) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
@@ -226,7 +226,7 @@ theorem xretNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have hvx : ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg 0))) = v := rfl
   rw [hvx] at last
   have ex := exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
+      (halt := a64Halt abi) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
@@ -346,7 +346,7 @@ theorem callXretGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.
   have block : A64Block code relocs costs mabi prog ret dep start ⟨x₃, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
   have ex := exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
+      (halt := a64Halt abi) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ (.succ qp₁ step₁ (QuietN.zero (I := a64LTSR code relocs) (abi := abi)

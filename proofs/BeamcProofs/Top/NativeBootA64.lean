@@ -182,7 +182,6 @@ theorem a64FirstHopNative_bootEntered
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
@@ -215,12 +214,12 @@ theorem a64FirstHopNative_bootEntered
     (bins : BinsInMem (a64BootState mabi prog g native.cpu proc lo top) ∧
       BinsSeparated mabi (a64BootState mabi prog g native.cpu proc lo top))
     (ahead : A64Ahead mabi prog tbl runtime (a64BootState mabi prog g native.cpu proc lo top)) :
-    (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
+    (a64FirstHopNative quiet pcOf D P F hthunk growPlan leaSym land landOk
       noSite).related native (a64BootState mabi prog g native.cpu proc lo top) [] := by
   have init := a64BootState_init (prog := prog) (g := g) core limit16 landing lits bins
   obtain ⟨top0, facts⟩ := a64Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  refine a64FirstHopNative_boot quiet pcOf D P F hthunk noExit growPlan leaSym land landOk noSite
+  refine a64FirstHopNative_boot quiet pcOf D P F hthunk growPlan leaSym land landOk noSite
     (s0 := a64BootState mabi prog g native.cpu proc lo top)
     (m0 := a64PreMState native.cpu (prog.consts g)) (xW := a64BootXW mabi native.cpu) entry
     atEntry (a64PreMState_rel _ flagless) core.ctx
