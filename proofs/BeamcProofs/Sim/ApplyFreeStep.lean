@@ -237,4 +237,209 @@ theorem catchEnd_applyFree {s : State World} (h : State.ApplyFree names s) (runt
     · trivial
   · exact popHandler_applyFree h slot .catchHandler
 
+/-! ## Builtin events and the oracle premises -/
+
+variable (names) in
+/-- A builtin event names a builtin of `applyFreeBasis`. -/
+def BifEventOk : Event → Prop
+  | .evBif _ m f args _ => (names m, names f, args.length) ∈ applyFreeBasis
+  | _ => True
+
+variable (names) in
+/-- Every builtin event of a trace names a builtin of `applyFreeBasis` (in a certified run, the
+gate R-RT-BIF-GATE ends the instance before any other builtin returns). -/
+def TraceOk (tr : Trace) : Prop := ∀ e ∈ tr, BifEventOk names e
+
+/-- The trace of a step. -/
+def stepTrace : TracedStep (State World) → Trace
+  | .next tr _ | .done tr _ | .blocked tr _ => tr
+  | .stuck => []
+
+variable (names) in
+/-- `StepApplyFree` when the step's builtin events are admitted. -/
+def StepOk (x : TracedStep (State World)) : Prop := TraceOk names (stepTrace x) → StepApplyFree names x
+
+variable (names) in
+/-- A failed `send` raises an `ApplyFree` exception (an oracle fact: beamrt raises `badarg`). -/
+def SendApplyFree (runtime : Runtime World) : Prop :=
+  ∀ world pid d m e w, runtime.send world pid d m = (.raised e, w) → e.ApplyFree names
+
+variable (names) in
+/-- Messages from other processes are `ApplyFree` (an oracle fact of the single-process model; a
+closed-world multi-process invariant, `ArrivalsOk`, in step 5). -/
+def ArrivalsApplyFree (runtime : Runtime World) : Prop :=
+  ∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
+    ∀ m ∈ msgs, m.2.ApplyFree names
+
+theorem stepOk_of {x : TracedStep (State World)} (h : StepApplyFree names x) : StepOk names x :=
+  fun _ => h
+
+theorem stepOk_prepend {x : TracedStep (State World)} (h : StepOk names x) (tr : Trace) :
+    StepOk names (x.prepend tr) := by
+  intro ht
+  apply step_prepend
+  apply h
+  cases x <;> simp only [TracedStep.prepend, stepTrace] at ht ⊢
+  all_goals first | trivial | exact fun e he => ht e (List.mem_append_right _ he)
+
+theorem stepOk_prepend_of {x : TracedStep (State World)} {t : Trace}
+    (hx : TraceOk names t → StepApplyFree names x) : StepOk names (x.prepend t) := by
+  intro ht
+  cases x with
+  | stuck => trivial
+  | next tr s => exact hx (fun e he => ht e (by simp [TracedStep.prepend, stepTrace, he]))
+  | done tr fin => exact hx (fun e he => ht e (by simp [TracedStep.prepend, stepTrace, he]))
+  | blocked tr s => exact hx (fun e he => ht e (by simp [TracedStep.prepend, stepTrace, he]))
+
+theorem bifStep_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    {world : World} {callerMod m f : Nat} {args : List FullVal}
+    (ha : ∀ a ∈ args, a.ApplyFree names)
+    (htr : TraceOk names (runtime.bifStep world callerMod m f args).2.2) :
+    (runtime.bifStep world callerMod m f args).1.ApplyFree names := by
+  apply bifStep_applyFree hbif ha
+  intro hnone
+  have hn : pureBif runtime.atomNames m f args.length = none := Option.isNone_iff_eq_none.mp hnone
+  unfold Runtime.bifStep at htr
+  simp only [hn] at htr
+  exact htr _ (List.mem_singleton_self _)
+
+theorem mailbox_enqueue {mb : Mailbox} (h : mb.ApplyFree names) (prio : Bool) {v : FullVal}
+    (hv : v.ApplyFree names) : (mb.enqueue prio v).ApplyFree names := by
+  refine ⟨fun m hm => ?_, fun m hm => ?_⟩
+  · simp only [Mailbox.enqueue, List.mem_append, List.mem_singleton] at hm
+    rcases hm with hm | rfl
+    · exact h.1 m hm
+    · exact hv
+  · simp only [Mailbox.enqueue] at hm
+    split at hm
+    · cases hm
+    · exact h.2 m hm
+
+theorem mailbox_enqueueAll :
+    ∀ (msgs : List (Bool × FullVal)) {mb : Mailbox}, mb.ApplyFree names →
+      (∀ m ∈ msgs, m.2.ApplyFree names) →
+      (msgs.foldl (fun mb (priority, msg) => mb.enqueue priority msg) mb).ApplyFree names
+  | [], _, h, _ => h
+  | (p, v) :: rest, mb, h, hm => by
+    simp only [List.foldl_cons]
+    exact mailbox_enqueueAll rest (mailbox_enqueue h p (hm _ (List.mem_cons_self ..)))
+      (fun m h' => hm m (List.mem_cons_of_mem _ h'))
+
+/-! ## Calls -/
+
+theorem properList_applyFree :
+    ∀ (v : FullVal) {xs : List FullVal}, v.ApplyFree names → v.properList? = some xs →
+      ∀ x ∈ xs, x.ApplyFree names
+  | .nil, xs, _, h => by
+    simp only [FullVal.properList?, Option.some.injEq] at h; subst h; simp
+  | .cons hd tl, xs, hv, h => by
+    simp only [FullVal.properList?, Option.map_eq_some_iff] at h
+    obtain ⟨xs', h', rfl⟩ := h
+    simp only [af_cons_iff] at hv
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact hv.1
+    · exact properList_applyFree tl hv.2 h' x hx
+  | .int _, _, _, h | .floatBits _, _, _, h | .atom _, _, _, h | .tuple _, _, _, h
+  | .bitstring _, _, _, h | .map _, _, _, h | .fn _ _, _, _, h | .record _ _ _ _, _, _, h
+  | .pid _, _, _, h | .port _, _, _, h | .ref _, _, _, h | .matchCtx _, _, _, h
+  | .rawStacktrace _ _, _, _, h | .i64 _, _, _, h | .f64 _, _, _, h | .bool _, _, _, h => by
+    simp [FullVal.properList?] at h
+
+/-- The values an unwrapped `erlang:apply/2,3` carries are `ApplyFree`. -/
+def Unwrapped.ApplyFree : Unwrapped → Prop
+  | .call _ _ args _ _ => ∀ a ∈ args, a.ApplyFree names
+  | .localFun _ _ _ _ caps args _ _ => (∀ a ∈ caps, a.ApplyFree names) ∧ ∀ a ∈ args, a.ApplyFree names
+  | .raise e _ _ => e.ApplyFree names
+
+theorem unwrapped_after {u : Unwrapped} (h : Unwrapped.ApplyFree (names := names) u) (evs : Trace)
+    (cost : Nat) : Unwrapped.ApplyFree (names := names) (u.after evs cost) := by
+  cases u <;> exact h
+
+private theorem af_pair {a b : FullVal} (ha : a.ApplyFree names) (hb : b.ApplyFree names) :
+    (FullVal.tuple [a, b]).ApplyFree names := by
+  refine .tuple ?_
+  intro x hx
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl
+  · exact ha
+  · exact hb
+
+theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
+    (args : List FullVal) (ha : ∀ a ∈ args, a.ApplyFree names) :
+    Unwrapped.ApplyFree (names := names) (unwrapApply runtime modAtom funAtom args) := by
+  rw [unwrapApply.eq_def]
+  split
+  · split
+    · rename_i modVal funVal argsVal
+      have hav : argsVal.ApplyFree names := ha _ (by simp)
+      split
+      · rename_i xs hxs
+        have hxs' := properList_applyFree argsVal hav hxs
+        split
+        · split
+          · exact unwrapped_after (unwrapApply_applyFree runtime _ _ xs hxs') _ _
+          · split
+            · exact ⟨.atom _, .nil⟩
+            · exact ⟨.atom _, .nil⟩
+        · exact ⟨.atom _, .nil⟩
+      · split
+        · split
+          · exact ⟨.atom _, .nil⟩
+          · exact ⟨.atom _, .nil⟩
+        · exact ⟨.atom _, .nil⟩
+    · rename_i funVal argsVal
+      have hfv : funVal.ApplyFree names := ha _ (by simp)
+      have hav : argsVal.ApplyFree names := ha _ (by simp)
+      split
+      · rename_i xs hxs
+        have hxs' := properList_applyFree argsVal hav hxs
+        split
+        · split
+          · split
+            · exact unwrapped_after (unwrapApply_applyFree runtime _ _ xs hxs') _ _
+            · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
+          · rename_i m index arity captures
+            cases hfv with
+            | localFn hc => exact ⟨hc, hxs'⟩
+          · cases hfv
+          · exact ⟨af_pair (.atom _) hfv, .nil⟩
+        · split
+          · split
+            · exact ⟨af_pair (.atom _) (af_pair hfv hav), .nil⟩
+            · exact ⟨af_pair (.atom _) hfv, .nil⟩
+          · exact ⟨.atom _, .nil⟩
+      · split
+        · exact ⟨.atom _, .nil⟩
+        · exact ⟨.atom _, .nil⟩
+    · exact ha
+  · exact ha
+termination_by sizeOf args
+decreasing_by
+  all_goals
+    have := FullVal.properList?_sizeOf _ _ ‹_›
+    simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec]
+    omega
+
+theorem invokeResolved_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (exports : Exports) {s : State World} (h : State.ApplyFree names s) (m f : Nat)
+    {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names) (mode : CallMode) :
+    StepOk names (invokeResolved runtime exports s m f args mode) := by
+  unfold invokeResolved
+  split
+  · exact stepOk_of (enterCall_applyFree h _ ha mode)
+  · simp only [Runtime.callBif_bifStep]
+    generalize hr : runtime.bifStep s.process.world s.currentModule m f args = r
+    obtain ⟨o, w, t⟩ := r
+    dsimp only
+    apply stepOk_prepend_of
+    intro htr
+    have hb := bifStep_ok hbif ha (by rw [hr]; exact htr)
+    rw [hr] at hb
+    have h' : State.ApplyFree names { s with process := { s.process with world := w } } := h
+    cases o with
+    | returned v => exact returnCall_applyFree h' mode hb
+    | raised e => exact raise_applyFree h' hb
+  · exact stepOk_of (raise_applyFree h ⟨.atom _, .nil⟩)
+
 end BeamcProofs.Sim.ApplyFree
