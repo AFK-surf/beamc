@@ -239,7 +239,13 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
         BeamcCore.CertCheck.opt_verify.VALID
       decide)
   · obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
+    change (if bad < mach.functions.len then
+        ok (bad, BeamcCore.CertCheck.certcheck_mach.path_check.CUT_ABI)
+      else
+        BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
+          low.functions low.exports low.literals low.on_load low.records target mach.atom_table
+          mach.functions mach.exports mach.literals mach.on_load mach.records certs mach.functions.len
+          sigs 0#usize BeamcCore.CertCheck.opt_verify.VALID) = ok (fi, code) at h
     split at h
     · -- R2c-b's ABI pre-check refused (`CUT_ABI`), not this `VALID`
       have e := Result.ok_injective h
