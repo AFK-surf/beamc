@@ -75,6 +75,10 @@ jobs:
           fi
       - uses: actions/checkout@v4
         if: steps.pr-state.outputs.skip != 'true'
+        with:
+          # Both PR parents and a short history for the merge base. Fall back to full probes
+          # for older forks or pushes whose previous tip is outside this checkout.
+          fetch-depth: 32
       - name: Check whether PR head landed or matches the checkout tree
         id: same-tree-check
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && steps.pr-state.outputs.skip != 'true'
@@ -87,9 +91,36 @@ jobs:
       - name: Exact PR head tree on main
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
+      - name: Check whether only trusted assertions need testing
+        id: paths
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true')
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) range="$BASE_SHA...$HEAD_SHA" ;;
+            push) range="$BASE_SHA..$HEAD_SHA" ;;
+            *) exit 0 ;;
+          esac
+          # Keep both sides of a rename. Unknown or empty diffs need the full job.
+          [[ -n "$BASE_SHA" && -n "$HEAD_SHA" ]] || exit 0
+          git diff --name-only --no-renames -z "$range" -- > "$changed" || exit 0
+          [[ -s "$changed" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              crates/*|tools/machev-probe/*|scripts/*|Cargo.*|.github/workflows/machev-probe.yml) exit 0 ;;
+              proofs/*|docs/*|*.md|.github/workflows/*.yml|.github/workflows/*.yaml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "hv_only=true" >> "$GITHUB_OUTPUT"
       - name: Check same-tree reuse from green PR run
         id: reuse
-        if: steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.hv_only != 'true')
         continue-on-error: true
         shell: bash
         env:
@@ -108,7 +139,7 @@ jobs:
         if: steps.reuse.outputs.skip != 'true'
         run: python3 tools/machev-probe/hv_probe.py --check > /dev/null || { python3 tools/machev-probe/hv_probe.py --check | tail -3; echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"; exit 1; }
       - name: gdb (background)
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         shell: bash
         run: |
           # gdb is first needed by the probes after the builds: install it alongside them
@@ -117,14 +148,14 @@ jobs:
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
-        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
         uses: dtolnay/rust-toolchain@stable
       # beamc links the probed executables like the check job's tests (`link::select_linker`:
       # LLD when `ld.lld` is on PATH): rust-lld's `ld.lld` only, not the directory's `wasm-ld` /
       # `ld64.lld`. The Rust builds keep the system linker (no RUSTFLAGS), so the restored Cargo
       # caches stay fresh.
       - name: Configure rust-lld linker
-        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
         run: |
           rust_root="$(rustc --print sysroot)"
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -134,13 +165,14 @@ jobs:
             ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
             echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
           fi
-      # PRs only restore. main saves the cache of each commit it builds, also when it reuses a
+      # An hv-only diff has no build inputs to refresh. Otherwise PRs only restore and
+      # main saves the cache of each commit it builds, also when it reuses a
       # green PR run for the probes, so a PR restores the newest main build (cache-prune.yml keeps
       # only the newest). The path list is bench.yml's, so bench's main cache
       # (bench-v4-linux-x86_64-*: registry, target/release, target-runtime/runtime) is a fallback.
       - name: Restore Cargo registry and build artifacts
         id: cargo-cache
-        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -149,11 +181,12 @@ jobs:
             ~/.cargo/git/db
             target
             target-runtime
-          key: machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: machev-probe-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            machev-probe-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
             machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
             bench-v4-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
+            machev-probe-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
             bench-v4-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
             machev-probe-v1-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
             bench-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
@@ -161,25 +194,25 @@ jobs:
       # without this, Cargo rebuilds every workspace crate. One manifest (target/) covers the
       # three target directories, all built from this checkout before it is saved.
       - name: Restore the mtimes of sources unchanged since the cache
-        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore
       - uses: erlef/setup-beam@v1
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Build beamc, sm-dump and the runtimes
-        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: bash tools/machev-probe/run.sh --build-only
       - name: Record the source mtimes of this build (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
         # a cache problem, not the probe not running
         continue-on-error: true
         run: python3 scripts/ci-cargo-mtime.py save
       - name: Save Cargo registry and build artifacts (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -191,7 +224,7 @@ jobs:
             target-runtime
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - name: Wait for gdb
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         timeout-minutes: 5
         shell: bash
         run: |
@@ -203,7 +236,7 @@ jobs:
       # xcheck.txt; sfgc.*, gccheck.txt; xx/). Each prints its log and exits with its status in its own step below, as
       # when it ran there.
       - name: x-entry and nested-binary checks (background)
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         shell: bash
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
@@ -215,7 +248,7 @@ jobs:
             echo "$!" > "$RUNNER_TEMP/$check.pid"
           done
       - name: Probe and check
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
           MACHEV_PROBE_C18_DROP_ROOT: ${{ inputs.c18_drop_root && '1' || '' }}
@@ -232,7 +265,7 @@ jobs:
           esac
       - name: x-entry probe and check
         # also after a red row check: each probe reports on its own
-        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
+        if: steps.paths.outputs.hv_only != 'true' && !cancelled() && steps.reuse.outputs.skip != 'true'
         shell: bash
         run: |
           pid=$(cat "$RUNNER_TEMP/xrun.pid")
@@ -248,7 +281,7 @@ jobs:
       - name: applyMfaPacked past x15 probe and check (C25, sfxx)
         # U-APPLY-MFA-XEXTRA: an OTP boot calling an -on_load module with 17 and 20 arguments,
         # the only way to an ApplyMfaPacked call of packed arity past x15 (tools/machev-probe/xxrun.sh)
-        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
+        if: steps.paths.outputs.hv_only != 'true' && !cancelled() && steps.reuse.outputs.skip != 'true'
         shell: bash
         run: |
           pid=$(cat "$RUNNER_TEMP/xxrun.pid")
@@ -264,7 +297,7 @@ jobs:
             *) echo "::error title=C25 check::the probe did not run (xxrun.sh status $rc)"; exit "$rc";;
           esac
       - name: Nested-binary collection check
-        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
+        if: steps.paths.outputs.hv_only != 'true' && !cancelled() && steps.reuse.outputs.skip != 'true'
         shell: bash
         run: |
           pid=$(cat "$RUNNER_TEMP/gcrun.pid")
@@ -278,7 +311,7 @@ jobs:
             *) echo "::error title=MachEv nested-binary GC check::the check did not run (gcrun.sh status $rc)"; exit "$rc";;
           esac
       - uses: actions/upload-artifact@v4
-        if: always() && steps.reuse.outputs.skip != 'true'
+        if: always() && steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         with:
           name: machev-probe
           path: |

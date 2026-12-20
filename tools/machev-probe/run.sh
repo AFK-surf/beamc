@@ -14,7 +14,9 @@ mkdir -p "$out"
 # hold no common cargo lock and run in parallel.
 rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}
 if [ "${1:-}" != "--no-build" ]; then
-  (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump) & b1=$!
+  # Only the host tools: keep the production runtime below on its exact release pipeline.
+  (cd "$root" && CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+    cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump) & b1=$!
   (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
   # C10's Process offsets: the same runtime built with debug info, read by layout.py (type layout
   # does not depend on debug info, nor on LTO or codegen units, which only this build turns off to

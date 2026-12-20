@@ -311,6 +311,14 @@ class TestLandedPR(unittest.TestCase):
                     if name == "bench":
                         guard = "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'"
                     else:
+                        if name == "machev-probe":
+                            paths = rest.pop(0)
+                            self.assertEqual(paths["id"], "paths")
+                            self.assertIn("steps.paths.outputs.hv_only != 'true'", rest[0]["if"])
+                            self.assertIn("hv_probe --check", rest[1]["name"])
+                            self.assertEqual(rest[1]["if"], "steps.reuse.outputs.skip != 'true'")
+                            for step in rest[2:]:
+                                self.assertIn("steps.paths.outputs.hv_only != 'true'", step["if"])
                         gate = rest.pop(0)
                         if name == "machev-probe":
                             self.assertTrue(gate["if"].startswith(skip + " || "))
@@ -323,6 +331,55 @@ class TestLandedPR(unittest.TestCase):
                         cond = step["if"]
                         if not cond.startswith(("github.ref == 'refs/heads/main'", "github.event_name == 'push'")):
                             self.assertIn(guard, cond, step.get("name"))
+
+    def test_machev_paths(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        steps = yaml.safe_load((ROOT / ".github/workflows" / mod.MACHEV_WORKFLOW).read_text())["jobs"]["machev-probe"]["steps"]
+        script = next(s["run"] for s in steps if s.get("id") == "paths")
+
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                            *args], cwd=self.root, text=True).strip()
+
+        def commit(path):
+            f = self.root / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(path)
+            git("add", path)
+            git("commit", "-qm", "change")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        base = commit("crates/old.rs")
+        proof = commit("proofs/scoreboard/TCB.jsonl")
+        for event in ("pull_request", "push"):
+            def check(head, expected=False):
+                self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=head, GITHUB_EVENT_NAME=event),
+                                 ["hv_only=true"] if expected else [], (event, head))
+
+            check(proof, True)
+            check(base)
+            check("missing")
+            for path in ("docs/a", "README.md", ".github/workflows/other.yml", "crates/a.rs", "crates/a.md",
+                         "tools/machev-probe/probe.py", "scripts/a.md", "Cargo.lock", "unknown",
+                         ".github/workflows/machev-probe.yml"):
+                git("reset", "--hard", proof)
+                check(commit(path), path in ("docs/a", "README.md", ".github/workflows/other.yml"))
+            git("reset", "--hard", proof)
+            git("mv", "crates/old.rs", "proofs/old.rs")
+            git("commit", "-qm", "rename")
+            check("HEAD")
+        self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=proof, GITHUB_EVENT_NAME="workflow_dispatch"), [])
+
+    def test_machev_hv_only_cannot_supply_full_reuse(self) -> None:
+        spec = mod.MACHEV_JOB_SPECS["skip"]
+        steps = {name: "skipped" for name in spec["required_steps"]}
+        steps[mod.EXACT_TREE_STEP] = "success"
+        steps["Trusted-assertion verdicts (hv_probe --check)"] = "success"
+        self.assertFalse(mod.job_verified([make_job(spec["job_name"], steps)], spec["job_name"], spec["required_steps"]))
 
     def test_checkout_race_and_git_failures(self) -> None:
         def git(*args):
