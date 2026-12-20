@@ -31096,12 +31096,15 @@ def certcheck_mach.heap_bump_ok
         then
           if bc = st.heap0
           then
-            if kv >= kc
+            if kc >= 0#i64
             then
-              if kv <= st.room
-              then let i ← kv - kc
-                   let i1 ← i % 8#i64
-                   ok (i1 = 0#i64)
+              if kv >= kc
+              then
+                if kv <= st.room
+                then let i ← kv - kc
+                     let i1 ← i % 8#i64
+                     ok (i1 = 0#i64)
+                else ok false
               else ok false
             else ok false
           else ok false
