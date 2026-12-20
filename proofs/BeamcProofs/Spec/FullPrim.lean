@@ -2346,8 +2346,9 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
 theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : Prim) (args : List FullVal) (hop : op.ApplyFreeOp names)
     (hargs : ∀ a ∈ args, a.ApplyFree names) (hmb : process.mailbox.ApplyFree names)
-    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callBitstringSize m f) →
-      ∀ args', (∀ a ∈ args', a.ApplyFree names) →
+    (hbif : ∀ m f args', (op = .callBif m f ∧ args' = args ∨
+        op = .callBitstringSize m f ∧ args' = bitstringSizeArgs process args) →
+      (∀ a ∈ args', a.ApplyFree names) →
         (runtime.bifStep process.world caller m f args').1.ApplyFree names)
     (hsend : ∀ d m e w, runtime.send process.world process.pid d m = (.raised e, w) →
       e.ApplyFree names) :
@@ -2393,7 +2394,7 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     · exact ⟨badarg_af, hmb⟩
     · trivial
   · -- `callBif`
-    have hb := hbif _ _ (.inl rfl) args hargs
+    have hb := hbif _ _ args (.inl ⟨rfl, rfl⟩) hargs
     simp only [Runtime.callBif_bifStep]
     generalize runtime.bifStep process.world caller _ _ args = r at hb ⊢
     obtain ⟨o, w, t⟩ := r
@@ -2402,7 +2403,7 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     | returned v => exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
     | raised e => exact ⟨hb, hmb⟩
   · -- `callBitstringSize`
-    have hb := hbif _ _ (.inr rfl) _ (bitstringSizeArgs_af process hargs)
+    have hb := hbif _ _ _ (.inr ⟨rfl, rfl⟩) (bitstringSizeArgs_af process hargs)
     simp only [Runtime.callBif_bifStep]
     generalize runtime.bifStep process.world caller _ _ _ = r at hb ⊢
     obtain ⟨o, w, t⟩ := r
