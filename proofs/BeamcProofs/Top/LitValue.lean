@@ -45,8 +45,8 @@ word at the final address of `beamc_pure_literals` + 8 i, each storage word at t
 linked image, after the entry glue). It is said once, of the constant area `prog.literals`
 (`Sim/MachEv.lean` `Prog.literals`), never of a state: the model never writes it. A state's
 `heapView` reads it where the young generation and `proc.off` do not cover the address
-(`MachEv.lean:621-625`); that the literal areas are not shadowed is the premise `sees`, OPEN
-`LIT-AREA-VISIBLE` (the young half from `OffSeparated`; the `proc.off` half has no invariant yet).
+(`MachEv.lean:621-625`); that the literal areas are not shadowed is the premise `sees`
+(`LIT-AREA-VISIBLE`), which `heapView_sees_literals` gives from `Separated` and `OffSeparated`.
 That the area symbols are the only ones of their names is OPEN `LIT-SYM-UNIQUE`. It sharpens META-LOAD's sentence on the constant area (#1698: beamrt materialises the packed
 stream at program registration, `program/literals.rs` `register` → `materialize` → `restore`)
 and adds trust that sentence did not state (Fable 12-18 14:07, listed in the row): the content
@@ -146,7 +146,8 @@ areas loaded that address represents its value.
 * `fromObj` is TCB-LINK's LINK-DATA (a): the data symbols the linker places are the written
   object's (`v`'s); `linked` is `NativeModel.LinkData obj` (`Top/General.lean`) for `link`.
 * `loaded` is the trusted clause on the constant area `area`, of the written object `v.data`
-  (on the headline `prog.literals`). `sees` is OPEN `LIT-AREA-VISIBLE`.
+  (on the headline `prog.literals`). `sees` is `LIT-AREA-VISIBLE`: `heapView_sees_literals` gives it
+  for `heapView` from `Separated` and `OffSeparated`.
 * `used` and `referenced` are what the ConstLiteral row materialising `n` has at its `LeaSym`: some
   function's op is `LeaSym _ (Literal n)`, and core's output carries a relocation to the name the
   encoder gives `n` (`symRefName`; `VerifyLocalEnvX86` gives it from `verify_encoded`). From them the
@@ -364,5 +365,35 @@ theorem litWordRepr_of_check {prog : BeamcCore.Mach.mach.PhysMachProgram}
     have : q.offset.val / 8 * 8 ≤ q.offset.val ∧ q.offset.val < q.offset.val / 8 * 8 + 8 := by omega
     have hb1 : A false + 8 * (q.offset.val / 8) + 8 ≤ 2 ^ 64 := by simpa [qro'] using hb0
     omega
+
+/-! ## `LIT-AREA-VISIBLE`: the heap view reads the constant area -/
+
+/-- **The heap view sees the literals** (`LIT-AREA-VISIBLE`, discharging `litWordRepr_of_check`'s
+`sees` for `h := heapView`, `area := prog.literals`): in a state whose young generation ends at or
+below `heap_limit` (`Separated`) and whose heap outside it is separated (`OffSeparated`, with its
+literal conjunct `offLitsApart`, #2004), `heapView` reads every word of the constant area as it
+is. `heapView` reads the young generation `[youngLo, heap reg)` from memory, else `proc.off`, else
+`prog.literals`: a literal word is apart from every `off` word, so `off` has none there, and it
+ends at or below `youngLo` or starts at or above `heap_limit ≥ heap reg`, so it is not young. -/
+theorem heapView_sees_literals {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {s : MachEv.State W}
+    (sep : MachEv.Separated arch abi s) (offSep : MachEv.OffSeparated abi prog s) :
+    ∀ a x, prog.literals a = some x → (MachEv.heapView arch prog s).stable a = some x := by
+  intro a x hx
+  have hoff : s.proc.off a = none := by
+    cases e : s.proc.off a with
+    | none => rfl
+    | some y =>
+      exfalso
+      have := MachEv.OffSeparated.offLitsApart offSep a (by simp [e]) a (by simp [hx])
+      omega
+  have hor : ((s.proc.off a).orElse fun _ => prog.literals a) = some x := by simp [hoff, hx]
+  obtain ⟨-, hyoung, -⟩ := offSep a (by rw [hor]; rfl)
+  have hle := sep.1
+  unfold MachEv.heapView
+  dsimp only
+  rw [if_neg]
+  · exact hor
+  · rintro ⟨h1, h2⟩; omega
 
 end BeamcProofs.Top.LitValue
