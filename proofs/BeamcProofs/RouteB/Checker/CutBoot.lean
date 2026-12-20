@@ -56,7 +56,7 @@ structure EntryAbi (X : CutCtx World) : Prop where
   /-- The entry parameters are distinct (`verify_function`). -/
   nodup : (X.entry.map (fun e : U32 => e.val)).Nodup
   /-- The checker ABI's argument registers are the arch's. -/
-  argRegs : ∀ (j : Nat) (r : U32), X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) →
+  argRegs : ∀ (j : Nat) (r : U32), X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) →
     X.arch.cArgs[j]? = some r.val
   /-- Every argument location is a register. False for `cut_abi` past `|cArgs|` parameters (its
   `CtxWord` locations): BOOT-ARGS-CTXWORDS (OPEN, G7), so `bootAt_cut` covers functions with at
@@ -163,7 +163,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have nd : (fc.entry.map (fun e : U32 => e.val)).Nodup := by
     rw [hent]; exact ea.nodup
   have harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32,
-      X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) := by
+      X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) := by
     rw [hent]; exact ea.hasLoc
   have hP := BeamcProofs.CertCheck.BootGlue.boot_hP (lit := X.link.literal)
     (names := X.names.names) boot nd ea.argRegs harg

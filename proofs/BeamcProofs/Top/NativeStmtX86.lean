@@ -64,7 +64,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
-  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
+  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode cutSwitch_certifiedMode
   have params256 : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ 256 := fun g fn hg => by
     obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
@@ -156,7 +156,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
     (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
+    (regLt_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv) rfl
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by
@@ -187,7 +187,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
-      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
+      cs certified_certifiedMode cutSwitch_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite params256 csrRows (fun e => e.limitLo)
     (ahead_instX86 cs hv agrees hatoms loads bifTable interned litSees) litSees
 

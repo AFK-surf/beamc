@@ -55,7 +55,7 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     gc_epochs := alloc.vec.Vec.new Std.U32 }
 
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
     (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =

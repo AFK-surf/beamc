@@ -16,7 +16,7 @@ namespace BeamcCore.CertCheck
 
 /-- `src_row` after `syms` / `has_none`, for instruction `ins` with argument symbols `args`. -/
 def certcheck_mach.path_check.srcTail
-  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
   (ps : certcheck_mach.path_check.P) (ins : BeamcCore.Opt.ssa.SsaInstr) (args : alloc.vec.Vec Std.U32)
   (takes : Bool) (work : Std.U64) :
   Result (certcheck_mach.path_check.RowOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
@@ -206,7 +206,7 @@ def certcheck_mach.path_check.srcTail
 /-- The `Send dst _ msg _` arm of `src_row` after `syms` / `has_none` (its effect arm binds the
 message's own symbol). -/
 def certcheck_mach.path_check.srcTailSend
-  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
   (ps : certcheck_mach.path_check.P) (ins : BeamcCore.Opt.ssa.SsaInstr) (dst msg : BeamcCore.Opt.ssa.ValId)
   (args : alloc.vec.Vec Std.U32) (takes : Bool) (work : Std.U64) :
   Result (certcheck_mach.path_check.RowOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
@@ -426,7 +426,7 @@ def certcheck_mach.path_check.srcTailSend
 /-- The `Goto cond edges` arm of `src_term` (every terminator arm repeats it), after `syms` /
 `has_none` / `term_sym`. -/
 def certcheck_mach.path_check.srcGoto
-  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (px : certfmt.PathExt) (ps : certcheck_mach.path_check.P)
+  (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (px : BeamcCore.Opt.certfmt.PathExt) (ps : certcheck_mach.path_check.P)
   (cond : Std.U32) (edges : alloc.vec.Vec (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32)))
   (arm : Std.U32) (work : Std.U64) :
   Result (certcheck_mach.path_check.SrcOut × BeamcCore.Opt.ssa_sym.sym.Arena ×

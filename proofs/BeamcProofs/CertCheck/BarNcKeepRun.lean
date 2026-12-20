@@ -29,7 +29,7 @@ def InRoles (abi : certcheck_mach.path_check.Abi) (r : Nat) : Prop :=
 is a register role. -/
 theorem regsIn_checkMach {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (hcm : certcheck_mach.path_check.check_mach arA f vals segs cert abi =
       ok (opt_verify.VALID, arA'))
@@ -50,7 +50,7 @@ theorem regsIn_checkMach {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-- `SIn` at the start of a walk of an accepted `check_mach` whose ABI is `cut_abi`'s. -/
 theorem sIn_start {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (hcm : certcheck_mach.path_check.check_mach arA f vals segs cert abi =
       ok (opt_verify.VALID, arA'))

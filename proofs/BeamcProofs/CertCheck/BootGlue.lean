@@ -58,10 +58,10 @@ variable {W : Type}
 
 /-- **`boot_run`'s `hw`**: a parameter in register `r` has the word `paramW`. -/
 theorem boot_hw {entry : List BeamcCore.Opt.ssa.ValId} {cArgs : List Nat}
-    {al : List certfmt.MachLoc} {regs : Nat → BitVec 64}
+    {al : List BeamcCore.Opt.certfmt.MachLoc} {regs : Nat → BitVec 64}
     (nd : (entry.map (fun e : U32 => e.val)).Nodup)
-    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (certfmt.MachLoc.Reg r) → cArgs[j]? = some r.val) :
-    ∀ (u : U32) (j : Nat) (r : U32), entry[j]? = some u → al[j]? = some (certfmt.MachLoc.Reg r) →
+    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) → cArgs[j]? = some r.val) :
+    ∀ (u : U32) (j : Nat) (r : U32), entry[j]? = some u → al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) →
       regs r.val = paramW entry cArgs regs u.val :=
   fun _ _ _ hj hr => (paramW_at nd hj (hal _ _ hr)).symm
 
@@ -69,11 +69,11 @@ theorem boot_hw {entry : List BeamcCore.Opt.ssa.ValId} {cArgs : List Nat}
 theorem boot_hP {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
     {prog : BeamcProofs.Sim.MachEv.Prog} {s0 : BeamcProofs.Sim.MachEv.State W}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
-    {al : List certfmt.MachLoc} {lit : Nat → Option FullVal} {names : List String}
+    {al : List BeamcCore.Opt.certfmt.MachLoc} {lit : Nat → Option FullVal} {names : List String}
     (ok : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
     (nd : (fc.entry.map (fun e : U32 => e.val)).Nodup)
-    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (certfmt.MachLoc.Reg r) → arch.cArgs[j]? = some r.val)
-    (harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32, al[j]? = some (certfmt.MachLoc.Reg r)) :
+    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) → arch.cArgs[j]? = some r.val)
+    (harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32, al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r)) :
     ∀ u, IsParam fc.entry u → ∃ t x, fc.fn.val_types.val[u]? = some t ∧
       (bootEs (fun n => args[n]?) fc.entry lit names).val u = some x ∧
       BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView arch prog s0) t
@@ -95,10 +95,10 @@ word represents in the parameter's lane; no other slot holds anything. -/
 theorem boot_hty {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
     {prog : BeamcProofs.Sim.MachEv.Prog} {s0 : BeamcProofs.Sim.MachEv.State W}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
-    {al : List certfmt.MachLoc}
+    {al : List BeamcCore.Opt.certfmt.MachLoc}
     (ok : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
-    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (certfmt.MachLoc.Reg r) → arch.cArgs[j]? = some r.val)
-    (harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32, al[j]? = some (certfmt.MachLoc.Reg r)) :
+    (hal : ∀ (j : Nat) (r : U32), al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) → arch.cArgs[j]? = some r.val)
+    (harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32, al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r)) :
     ∀ (v : BeamcCore.Opt.ssa.ValId) t x, fc.fn.val_types.val[v.val]? = some t →
       (fun n => args[n]?) (slot fc.entry v) = some x → BeamcProofs.SsaSym.LaneValue t x := by
   intro v t x ht hx

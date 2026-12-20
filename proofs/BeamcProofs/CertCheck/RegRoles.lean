@@ -603,15 +603,15 @@ theorem find_contract_eq :
   rfl
 
 /-- A contract location that is a register names a register of `roles`. -/
-def LocOk (roles : Slice Std.U32) (p : certfmt.MachLoc × certfmt.LocMeaning) : Prop :=
+def LocOk (roles : Slice Std.U32) (p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) : Prop :=
   ∀ r, p.1 = .Reg r → r ∈ roles.val
 
 /-- Every register a contract names (`mach_locs`) is of `roles`. -/
-def ContractOk (roles : Slice Std.U32) (ce : certfmt.ContractExt) : Prop :=
-  ∀ (i : Nat) (p : certfmt.MachLoc × certfmt.LocMeaning), ce.mach_locs.val[i]? = some p →
+def ContractOk (roles : Slice Std.U32) (ce : BeamcCore.Opt.certfmt.ContractExt) : Prop :=
+  ∀ (i : Nat) (p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning), ce.mach_locs.val[i]? = some p →
     LocOk roles p
 
-theorem locs_body {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32}
+theorem locs_body {v : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {roles : Slice Std.U32}
     {c i : Std.Usize} {f : Bool} {y' : Bool × Std.Usize}
     (h : certcheck_mach.contract_regs_ok_loop0_loop0.body v roles c f i = ok (cont y')) :
     y'.2.val = i.val + 1 ∧ ∃ ce p, v.val[c.val]? = some ce ∧ ce.mach_locs.val[i.val]? = some p ∧
@@ -658,7 +658,7 @@ theorem locs_body {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32
   · rw [if_neg hc] at h
     cases Result.ok_injective h
 
-theorem locs_done {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32}
+theorem locs_done {v : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {roles : Slice Std.U32}
     {c i : Std.Usize} {f b : Bool}
     (h : certcheck_mach.contract_regs_ok_loop0_loop0.body v roles c f i = ok (done b)) :
     b = f ∧ ∃ ce, v.val[c.val]? = some ce ∧ ce.mach_locs.val.length ≤ i.val := by
@@ -689,7 +689,7 @@ theorem locs_done {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32
     simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
     omega
 
-theorem locs_loop {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32}
+theorem locs_loop {v : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {roles : Slice Std.U32}
     {c : Std.Usize} {f b : Bool}
     (h : certcheck_mach.contract_regs_ok_loop0_loop0 v roles f c 0#usize = ok b) :
     b = true → f = true ∧ ∀ ce, v.val[c.val]? = some ce → ContractOk roles ce := by
@@ -697,7 +697,7 @@ theorem locs_loop {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32
   refine loop_success
     (fun (y : Bool × Std.Usize) => certcheck_mach.contract_regs_ok_loop0_loop0.body v roles c y.1 y.2)
     (fun y => y.1 = true → f = true ∧ ∀ ce, v.val[c.val]? = some ce →
-      ∀ (i : Nat) (p : certfmt.MachLoc × certfmt.LocMeaning), i < y.2.val →
+      ∀ (i : Nat) (p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning), i < y.2.val →
       ce.mach_locs.val[i]? = some p → LocOk roles p)
     (fun b => b = true → f = true ∧ ∀ ce, v.val[c.val]? = some ce → ContractOk roles ce)
     ?_ ?_ (f, 0#usize) b ?_ h
@@ -726,7 +726,7 @@ theorem locs_loop {v : alloc.vec.Vec certfmt.ContractExt} {roles : Slice Std.U32
   · intro hf
     exact ⟨hf, fun _ _ _ _ hi => by simp at hi⟩
 
-theorem contracts_body {cert : certfmt.Cert} {roles : Slice Std.U32}
+theorem contracts_body {cert : BeamcCore.Opt.certfmt.Cert} {roles : Slice Std.U32}
     {c : Std.Usize} {f : Bool} {y' : Bool × Std.Usize}
     (h : certcheck_mach.contract_regs_ok_loop0.body cert roles f c = ok (cont y')) :
     y'.2.val = c.val + 1 ∧ (y'.1 = true → f = true ∧
@@ -743,7 +743,7 @@ theorem contracts_body {cert : certfmt.Cert} {roles : Slice Std.U32}
   · rw [if_neg hc] at h
     cases Result.ok_injective h
 
-theorem contracts_done {cert : certfmt.Cert} {roles : Slice Std.U32}
+theorem contracts_done {cert : BeamcCore.Opt.certfmt.Cert} {roles : Slice Std.U32}
     {c : Std.Usize} {f b : Bool}
     (h : certcheck_mach.contract_regs_ok_loop0.body cert roles f c = ok (done b)) :
     b = f ∧ cert.contracts.val.length ≤ c.val := by
@@ -763,16 +763,16 @@ theorem contracts_done {cert : certfmt.Cert} {roles : Slice Std.U32}
 
 /-- **`contract_regs_ok` passes only when every register a cut contract names is a register
 role** (the walk's register file at a cut starts with role registers only; reviewer B, #2039). -/
-theorem contract_regs_ok_sound {cert : certfmt.Cert} {roles : Slice Std.U32}
+theorem contract_regs_ok_sound {cert : BeamcCore.Opt.certfmt.Cert} {roles : Slice Std.U32}
     (h : certcheck_mach.contract_regs_ok cert roles = ok true) :
-    ∀ (c : Nat) (ce : certfmt.ContractExt), cert.contracts.val[c]? = some ce →
+    ∀ (c : Nat) (ce : BeamcCore.Opt.certfmt.ContractExt), cert.contracts.val[c]? = some ce →
       ContractOk roles ce := by
   unfold certcheck_mach.contract_regs_ok certcheck_mach.contract_regs_ok_loop0 at h
   refine (loop_success
     (fun (y : Bool × Std.Usize) => certcheck_mach.contract_regs_ok_loop0.body cert roles y.1 y.2)
-    (fun y => y.1 = true → ∀ (c : Nat) (ce : certfmt.ContractExt), c < y.2.val →
+    (fun y => y.1 = true → ∀ (c : Nat) (ce : BeamcCore.Opt.certfmt.ContractExt), c < y.2.val →
       cert.contracts.val[c]? = some ce → ContractOk roles ce)
-    (fun b => b = true → ∀ (c : Nat) (ce : certfmt.ContractExt),
+    (fun b => b = true → ∀ (c : Nat) (ce : BeamcCore.Opt.certfmt.ContractExt),
       cert.contracts.val[c]? = some ce → ContractOk roles ce)
     ?_ ?_ (true, 0#usize) true ?_ h) rfl
   · intro y y' hy hb ht c ce hc hcc
@@ -803,7 +803,7 @@ theorem rej {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
 and the ABI's `reg_roles` (with `arena_facts_ok` and an accepted `check_mach_listed`). -/
 theorem checkMach_roles {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
     certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi = ok (opt_verify.VALID, ar') ∧
@@ -851,14 +851,14 @@ every register read leaf of its final arena, every register a segment step write
 register a cut contract names is of `abi.reg_roles`. -/
 theorem checkMach_roles_sound {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
     (∀ (k : Nat) (n : Node), ar'.nodes.val[k]? = some n →
       LeafOk (alloc.vec.Vec.deref abi.reg_roles) n) ∧
     (∀ (s : Nat) (seg : opt_verify.seg.Segment), segs.val[s]? = some seg →
       SegOk (alloc.vec.Vec.deref abi.reg_roles) seg) ∧
-    (∀ (c : Nat) (ce : certfmt.ContractExt), cert.contracts.val[c]? = some ce →
+    (∀ (c : Nat) (ce : BeamcCore.Opt.certfmt.ContractExt), cert.contracts.val[c]? = some ce →
       ContractOk (alloc.vec.Vec.deref abi.reg_roles) ce) := by
   obtain ⟨-, -, h1, h2, h3⟩ := checkMach_roles h
   exact ⟨reg_leaves_ok_sound h1, seg_writes_ok_sound h2, contract_regs_ok_sound h3⟩
@@ -906,7 +906,7 @@ theorem leaf_reg_role {roles : Slice Std.U32} {n : Node} {r : Std.U32} (hok : Le
 /-- **The final arena's leaves, from an accepted `check_mach`**, in `RegsIn.LeavesIn`'s form. -/
 theorem checkMach_leaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
     ∀ (i : Nat) (n : Node) (r : Std.U32), ar'.nodes.val[i]? = some n →
@@ -916,7 +916,7 @@ theorem checkMach_leaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-- **Every write of a segment of an accepted `check_mach`**, in `RegsIn.SegWritesIn`'s form. -/
 theorem checkMach_segWrites {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar'))
     {i : Nat} {s : opt_verify.seg.Segment} (hs : segs.val[i]? = some s) :

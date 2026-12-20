@@ -37,7 +37,7 @@ open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The tgt walk loop returns the path certificate it was given. -/
 theorem path_loop1_pc {ar work pc seg st code ps cur e running}
-    {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × opt_verify.cut.PathCert ×
+    {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × BeamcCore.Opt.opt_verify.cut.PathCert ×
       certcheck_mach.MState × Std.U8 × certcheck_mach.path_check.P × certcheck_mach.Cursor ×
       Option opt_verify.seg.SegEnd}
     (h : certcheck_mach.path_check.path_loop1 ar work pc seg st code ps cur e running = ok r) :
@@ -91,7 +91,7 @@ theorem valid_ne_rank : opt_verify.VALID ≠ certcheck.CC_RANK := by
   unfold opt_verify.VALID certcheck.CC_RANK; decide
 
 /-- The start-contract loop returns the contract's own fields. -/
-theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st code i r}
+theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt} {ar work st code i r}
     (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) :
     ∃ ar' w' st' c', r = (ar', w', k.copies, k.claims, k.pending, k.avail, k.live, k.mach,
       k.mach_locs, st', c') := by
@@ -123,7 +123,7 @@ conditions, the paired barrier results `br` from `paired_results`, cursors at 0)
 consuming every arm; and the src walk on `f`, the certificate's own path, from the tgt walk's `P`
 with its epoch, memory and heap words. -/
 theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
     (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =
