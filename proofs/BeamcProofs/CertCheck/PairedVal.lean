@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutStartOb
 import BeamcProofs.CertCheck.LoopSamples
+import BeamcProofs.CertCheck.ArenaOk
 
 /-! # Paired results are fresh `Val` leaves (CUT-PAIR-STALE, `paired_results`)
 
@@ -189,7 +190,8 @@ theorem pair_results_loop_fresh {seen0 : List Std.U32} {defs : alloc.vec.Vec Bea
           obtain ⟨rfl, rfl, rfl, -⟩ := hm
           have hbf' : b = false := by simpa using hbf
           rw [hbf'] at hb
-          have hni : vi ∉ sn.val := contains_u32_false hb
+          have hni0 := contains_u32_false hb
+          have hni : vi ∉ sn.val := hni0
           have gi : Grows a a2 := intern_grows hval
           obtain ⟨-, hnode, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hval
           refine ⟨grows_tr hg gi, fun u hu => ?_, fun t ht => ?_⟩
