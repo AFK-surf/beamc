@@ -134,7 +134,10 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
     ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' := by
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' ∧
+      -- CMPMEM-COH (P1 12-16): the new environment and valuation are the extension `Ex` / `ρx`.
+      ∃ fv flv, E' = Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv ∧
+        ρ' = ρx (wArena ar') ar.nodes.val.length E ρ φ fv flv := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -241,7 +244,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk

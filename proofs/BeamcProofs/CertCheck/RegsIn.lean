@@ -837,15 +837,15 @@ theorem loc_clone' (l : opt_verify.seg.Loc) : opt_verify.seg.Loc.Insts.CoreClone
 set_option maxHeartbeats 3000000 in
 /-- `finish_barrier`'s writes are the step's write locations (with the paired results). -/
 theorem fbLoop0_locs {results : Slice U32} {stp : opt_verify.seg.SymStep} {r}
-    (h : certcheck_mach.finish_barrier_loop0 results stp (alloc.vec.Vec.new opt_verify.seg.Write)
-      0#usize 0#usize true = ok r) :
-    ∀ w ∈ r.2.2.1.val, ∃ j, ∃ hj : j < stp.writes.val.length, stp.writes.val[j].loc = w.loc := by
+    (h : certcheck_mach.finish_barrier_loop0 results stp.writes
+      (alloc.vec.Vec.new opt_verify.seg.Write) 0#usize 0#usize true = ok r) :
+    ∀ w ∈ r.1.val, ∃ j, ∃ hj : j < stp.writes.val.length, stp.writes.val[j].loc = w.loc := by
   unfold certcheck_mach.finish_barrier_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x : alloc.vec.Vec opt_verify.seg.Write × Usize × Usize × Bool =>
       ∀ w ∈ x.1.val, ∃ j, ∃ hj : j < stp.writes.val.length, stp.writes.val[j].loc = w.loc)
-    (fun r : opt_verify.seg.StepKind × U32 × alloc.vec.Vec opt_verify.seg.Write × Usize × Bool =>
-      ∀ w ∈ r.2.2.1.val, ∃ j, ∃ hj : j < stp.writes.val.length, stp.writes.val[j].loc = w.loc)
+    (fun r : alloc.vec.Vec opt_verify.seg.Write × Usize × Bool =>
+      ∀ w ∈ r.1.val, ∃ j, ∃ hj : j < stp.writes.val.length, stp.writes.val[j].loc = w.loc)
     ?cont ?done _ _ (fun w hw => by simp at hw) h
   case done =>
     rintro ⟨ws, k, i, o⟩ y hinv step
@@ -1007,7 +1007,17 @@ theorem ks_finishBarrier (P : Nat → Prop) (R : Reads) {ar ar' : Arena}
   unfold certcheck_mach.finish_barrier at h
   obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨sk, i1, ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨bw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases bw with
+  | false =>
+    have e := Result.ok_injective h
+    simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    exact ks_refl P _
+  | true =>
+  try simp only [↓reduceIte] at h
+  obtain ⟨⟨ws, k, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   have locs := fbLoop0_locs h0
   obtain ⟨hlt, hse⟩ := vidx_ok _ _ _ hstp

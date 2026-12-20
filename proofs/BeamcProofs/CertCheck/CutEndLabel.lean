@@ -5,8 +5,6 @@ import BeamcProofs.CertCheck.CutWalk
 
 Pieces for tying `path_loop1`'s end label to the path's arm trace:
 
-* `finishBarrierLoop0_next`: `finish_barrier`'s first loop hands back the barrier step's kind and
-  `next`;
 * `finishBarrier_cur`: an accepted barrier moves the cursor to the barrier step's `next`;
 * `tgtEvent_cur`: `tgt_event` with `VALID` and no end moves the cursor only at a barrier (to the
   step's `next`); every other event keeps it.
@@ -18,26 +16,6 @@ namespace BeamcProofs.CertCheck.CutEndLabel
 
 open BeamcCore.CertCheck
 
-theorem finishBarrierLoop0_next {results : Slice Std.U32} {stp : opt_verify.seg.SymStep}
-    {ws : alloc.vec.Vec opt_verify.seg.Write} {k i : Std.Usize} {ok1 : Bool} {r}
-    (h : certcheck_mach.finish_barrier_loop0 results stp ws k i ok1 = ok r) :
-    r.1 = stp.kind ∧ r.2.1 = stp.next := by
-  unfold certcheck_mach.finish_barrier_loop0 at h
-  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-    (fun r => r.1 = stp.kind ∧ r.2.1 = stp.next)
-    (fun _ _ _ _ => trivial) ?_ _ _ trivial h
-  rintro ⟨ws1, k1, i1, o1⟩ y - step
-  unfold certcheck_mach.finish_barrier_loop0.body at step
-  dsimp only at step
-  split at step
-  · split at step
-    · peel_bind step
-      peel_bind step
-      peel_bind step
-      simp at step
-    · ok_inj step; subst step; exact ⟨rfl, rfl⟩
-  · ok_inj step; subst step; exact ⟨rfl, rfl⟩
-
 /-- **An accepted barrier moves the cursor to the step's `next`.** -/
 theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Segment}
     {st st' : certcheck_mach.MState} {step : Std.U32} {results terms : Slice Std.U32}
@@ -48,29 +26,31 @@ theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_ve
   peel_bind h as i with hi
   peel_bind h as stp with hstp
   obtain ⟨hl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
-  peel_bind h as ⟨sk, i1, ws, k, ok1⟩ with h0
-  obtain ⟨-, hnext⟩ := finishBarrierLoop0_next h0
-  simp only at hnext
   have hi' := Result.ok_injective hi
   have hcv : i.val = step.val := by
     rw [← hi']; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   refine ⟨_, by rw [← hcv]; exact List.getElem?_eq_getElem hl, ?_⟩
-  change (if ok1 = true then _ else _) = _ at h
+  peel_bind h as bw
+  change (if bw = true then _ else _) = _ at h
   split at h
-  · change (if k = Slice.len results then _ else _) = _ at h
+  · peel_bind h as ⟨ws, k, ok1⟩ with h0
+    change (if ok1 = true then _ else _) = _ at h
     split at h
-    · peel_bind h as ⟨o, ar1, st1⟩
-      cases o with
-      | none => first | simp_all | (ok_inj h <;> simp_all) | simp at h
-      | some c =>
-        try simp only at h
-        peel_bind h
-        peel_bind h
-        peel_bind h as ⟨ar2, st3, ok2⟩
-        peel_bind h
-        ok_inj h
-        obtain ⟨-, -, -, rfl⟩ := h
-        rw [hnext]
+    · change (if k = Slice.len results then _ else _) = _ at h
+      split at h
+      · peel_bind h as ⟨o, ar1, st1⟩
+        cases o with
+        | none => first | simp_all | (ok_inj h <;> simp_all) | simp at h
+        | some c =>
+          try simp only at h
+          peel_bind h
+          peel_bind h
+          peel_bind h as ⟨ar2, st3, ok2⟩
+          peel_bind h
+          ok_inj h
+          obtain ⟨-, -, -, rfl⟩ := h
+          rfl
+      · ok_inj h <;> simp_all
     · ok_inj h <;> simp_all
   · ok_inj h <;> simp_all
 

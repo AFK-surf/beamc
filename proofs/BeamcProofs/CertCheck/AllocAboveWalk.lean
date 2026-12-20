@@ -336,8 +336,14 @@ theorem finishBarrier_heap0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_
     st'.heap0 = ssa_sym.sym.NONE := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h
-  peel_bind h
-  peel_bind h as ⟨sk, i1, ws, k, ok1⟩
+  peel_bind h as stp
+  try dsimp only at h
+  peel_bind h as bw
+  change (if bw = true then _ else _) = _ at h
+  split at h
+  swap
+  · ok_inj h <;> simp_all
+  peel_bind h as ⟨ws, k, ok1⟩
   change (if ok1 = true then _ else _) = _ at h
   split at h
   · change (if k = Slice.len results then _ else _) = _ at h

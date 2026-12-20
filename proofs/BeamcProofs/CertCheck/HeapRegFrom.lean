@@ -552,8 +552,14 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
     HeapRegFrom ar' st' ∧ st'.heap_reg = st.heap_reg := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h
-  peel_bind h
-  peel_bind h as ⟨sk, i1, ws, k, ok1⟩
+  peel_bind h as stp
+  try dsimp only at h
+  peel_bind h as bw
+  change (if bw = true then _ else _) = _ at h
+  split at h
+  swap
+  · ok_inj h <;> simp_all
+  peel_bind h as ⟨ws, k, ok1⟩
   change (if ok1 = true then _ else _) = _ at h
   split at h
   · change (if k = Slice.len results then _ else _) = _ at h
@@ -573,6 +579,7 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
         have sa := finishBarrierLoop2_sameAlloc hl2
         have hb1 : st1.heap_reg = st.heap_reg := by
           unfold certcheck_mach.barrier_gc_step at hbg
+          generalize stp.kind = sk at hbg
           cases sk with
           | Barrier op imm args roots =>
             try dsimp only at hbg

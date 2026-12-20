@@ -1705,7 +1705,8 @@ what compiled code reads back) and its machine fields. `abiTable` reads its rows
 table to Rust (`mach_verify::linear::table::RT_ENTRIES`) with this as its checked mirror. -/
 
 /-- The legal row kinds (no product of independent axes: every kind has one interpretation).
-`specValue`, `specBool` and `resolver` have no row yet; `specSign` is `BifCmp`'s (`RowSem.termCmp`). -/
+`specValue` and `specBool` have no row yet; `specSign` is `BifCmp`'s (`RowSem.termCmp`), `resolver`
+is `MakeFun` / `ApplyFun`'s. -/
 inductive RtKind where
   /-- A BIF through `CallBifDirect`: `bifStep`, the result in `retReg` or an exception. -/
   | oracleValue
