@@ -246,8 +246,12 @@ theorem pool_done {p : mach_verify.segprod.Prod} {keep : Slice U32}
   unfold mach_verify.segprod.push_caller_saved_none_loop0.body at h
   by_cases hc : j < alloc.vec.Vec.len p.ri.pool
   · rw [if_pos hc] at h
-    have hb := h
-    done_absurd
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
   · rw [if_neg hc] at h
     have e := Result.ok_injective h
     simp only [ControlFlow.done.injEq] at e
@@ -328,8 +332,12 @@ theorem f_done {v : alloc.vec.Vec U8} {keep : Slice U32}
   unfold mach_verify.segprod.push_caller_saved_none_loop1.body at h
   by_cases hc : k < alloc.vec.Vec.len v
   · rw [if_pos hc] at h
-    have hb := h
-    done_absurd
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
   · rw [if_neg hc] at h
     have e := Result.ok_injective h
     simp only [ControlFlow.done.injEq] at e
@@ -376,7 +384,7 @@ theorem Covers.mono {p : mach_verify.segprod.Prod} {keep : List U32} {pk : Bool}
     fun x hx => (h.falloc x hx).mono q, h.fs0.mono q, h.fs1.mono q,
     fun hp => (h.heap hp).mono q, fun hp => (h.reds hp).mono q⟩
 
-theorem mem_idx {α : Type} {l : List α} {x : α} (h : x ∈ l) : ∃ k, l[k]? = some x := by
+theorem mem_idx {α : Type} {l : List α} {x : α} (h : x ∈ l) : ∃ k : Nat, l[k]? = some x := by
   obtain ⟨k, hk, e⟩ := List.getElem_of_mem h
   exact ⟨k, by rw [List.getElem?_eq_getElem hk, e]⟩
 
@@ -433,7 +441,7 @@ theorem push_caller_saved_none_covers {p : mach_verify.segprod.Prod}
   · rw [if_pos hpk] at h
     cases Result.ok_injective h
     exact ⟨pre6, base, c2.mono q26, c3.mono q36, fa, c5.mono p6, c6,
-      fun hf => by rw [hpk] at hf; cases hf, fun hf => by rw [hpk] at hf; cases hf⟩
+      (fun hf => by subst hpk; cases hf), (fun hf => by subst hpk; cases hf)⟩
   · rw [if_neg hpk] at h
     obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective hi6
@@ -447,7 +455,9 @@ theorem push_caller_saved_none_covers {p : mach_verify.segprod.Prod}
     have q68 := q7.trans q8
     refine ⟨pre6.trans q68, fun x hx hn => (base x hx hn).mono q68, (c2.mono q26).mono q68,
       (c3.mono q36).mono q68, fun x hx => (fa x hx).mono q68, ((c5.mono p6)).mono q68,
-      c6.mono q68, fun _ => .inr ⟨_, ?_, rfl⟩, fun _ => .inr ⟨_, ?_, rfl⟩⟩
+      c6.mono q68,
+      fun _ => .inr ⟨{ loc := .Reg (UScalar.cast .U32 p.ri.heap), val := opt_verify.seg.NONE }, ?_, rfl⟩,
+      fun _ => .inr ⟨{ loc := .Reg (UScalar.cast .U32 p.ri.reds), val := opt_verify.seg.NONE }, ?_, rfl⟩⟩
     · exact q8.subset (by rw [e7]; exact List.mem_append_right _ (List.mem_singleton_self _))
     · rw [e8]; exact List.mem_append_right _ (List.mem_singleton_self _)
 
