@@ -327,6 +327,19 @@ theorem mailbox_enqueueAll :
 
 /-! ## Calls -/
 
+theorem forall₂_mem_right' {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ b ∈ l2, ∃ a ∈ l1, R a b
+  | _, _, .nil, _, hb => by cases hb
+  | _, _, .cons hr rest, b, hb => by
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact ⟨_, List.mem_cons_self .., hr⟩
+    · obtain ⟨a, ha, r⟩ := forall₂_mem_right' rest b hb
+      exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
+
+theorem af_ofBool' (boxed b : Bool) : (FullVal.ofBool boxed b).ApplyFree names := by
+  cases boxed <;> cases b <;> simp [FullVal.ofBool]
+
+
 theorem af_list_cons {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names) :
     (args.foldr FullVal.cons .nil).ApplyFree names := by
   induction args with
@@ -584,5 +597,207 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
         · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
         · exact h
       · exact h
+
+/-! ## The program's static operands -/
+
+variable (names) in
+/-- A constant operand is `ApplyFree`. -/
+def Operand.ApplyFree : Operand → Prop
+  | .constant v => v.ApplyFree names
+  | .param _ => True
+
+variable (names) in
+def Edge.ApplyFree (edge : Edge) : Prop := ∀ p ∈ edge.arguments, Operand.ApplyFree names p.2
+
+variable (names) in
+def Operands.ApplyFree (ops : List Operand) : Prop := ∀ o ∈ ops, Operand.ApplyFree names o
+
+variable (names) in
+def Term.ApplyFree : Term → Prop
+  | .condBr c yes no => Operand.ApplyFree names c ∧ Edge.ApplyFree names yes ∧ Edge.ApplyFree names no
+  | .raiseTryClause o => Operand.ApplyFree names o
+  | .throwException _ r t => Operand.ApplyFree names r ∧ Operand.ApplyFree names t
+  | .callDirect _ args _ | .reenterLocal _ args | .callWorker _ _ args _ | .callImport _ _ args _ =>
+    Operands.ApplyFree names args
+  | .callClosure f args _ => Operand.ApplyFree names f ∧ Operands.ApplyFree names args
+  | .callApply m f args _ =>
+    Operand.ApplyFree names m ∧ Operand.ApplyFree names f ∧ Operands.ApplyFree names args
+  | .recvWait _ t => Operand.ApplyFree names t
+  | .ret o => Operand.ApplyFree names o
+  | .retMany os => Operands.ApplyFree names os
+  | _ => True
+
+variable (names) in
+def ExtPrim.ApplyFreeOp : ExtPrim → Prop
+  | .reference op | .test op _ => op.ApplyFreeOp names
+  | .boxBool inner => ExtPrim.ApplyFreeOp inner
+  | _ => True
+
+variable (names) in
+def ExtBlock.ApplyFree : ExtBlock → Prop
+  | .primitive op args _ _ | .caughtPrimitive op args _ _ =>
+    ExtPrim.ApplyFreeOp names op ∧ Operands.ApplyFree names args
+  | .caughtCall call _ => Term.ApplyFree names call
+  | .select _ v cases fallback =>
+    Operand.ApplyFree names v ∧ Edge.ApplyFree names fallback ∧ ∀ c ∈ cases, Edge.ApplyFree names c.2
+  | .recvWait d _ resume => Operand.ApplyFree names d ∧ Edge.ApplyFree names resume
+  | .recvWaitForever resume => Edge.ApplyFree names resume
+  | .nifStart m f a args _ _ => Operand.ApplyFree names m ∧ Operand.ApplyFree names f ∧
+    Operand.ApplyFree names a ∧ Operands.ApplyFree names args
+  | _ => True
+
+variable (names) in
+def Block.ApplyFree : Block → Prop
+  | .prim b => Operands.ApplyFree names b.args ∧ b.op.ApplyFreeOp names
+  | .control t => Term.ApplyFree names t
+  | .ext e => ExtBlock.ApplyFree names e
+
+variable (names) in
+/-- **The program's static operands are `ApplyFree`**: every constant operand, `makeFun` target
+and record default (from the certified build's literal checks, step 4). -/
+def Program.ApplyFree (p : Program) : Prop :=
+  ∀ m pc b, (p.blocks m)[pc]? = some b → Block.ApplyFree names b
+
+theorem read_applyFree {regs : RegFile} (h : RegFile.ApplyFree names regs) {o : Operand}
+    (ho : Operand.ApplyFree names o) {v : FullVal} (hr : o.read regs = some v) : v.ApplyFree names := by
+  cases o with
+  | constant c => simp only [Operand.read, Option.some.injEq] at hr; subst hr; exact ho
+  | param n =>
+    cases n with
+    | zero => simp [Operand.read] at hr
+    | succ k => exact h k v hr
+
+theorem reads_applyFree {regs : RegFile} (h : RegFile.ApplyFree names regs) :
+    ∀ {os : List Operand} {vs : List FullVal}, Operands.ApplyFree names os →
+      os.mapM (Operand.read regs) = some vs → ∀ v ∈ vs, v.ApplyFree names := by
+  intro os vs ho hr v hv
+  obtain ⟨o, mem, ho'⟩ := forall₂_mem_right' (List.mapM_eq_some_iff_forall₂.mp hr) v hv
+  exact read_applyFree h (ho o mem) ho'
+
+theorem bindResults_applyFree {params : RegFile} (h : RegFile.ApplyFree names params)
+    {reps : List Nat} {defs : List FullVal} (hd : ∀ v ∈ defs, v.ApplyFree names) {out : RegFile}
+    (hb : bindResults params reps defs = some out) : RegFile.ApplyFree names out := by
+  unfold bindResults at hb
+  split at hb
+  · cases hb
+    have : ∀ (l : List (Nat × FullVal)) (r : RegFile), RegFile.ApplyFree names r →
+        (∀ p ∈ l, p.2.ApplyFree names) →
+        RegFile.ApplyFree names (l.foldl (fun vector (slot, value) => vector.write slot value) r) := by
+      intro l
+      induction l with
+      | nil => intro r hr _; exact hr
+      | cons p rest ih =>
+        intro r hr hp
+        exact ih _ (regs_write hr (hp p (List.mem_cons_self ..)))
+          (fun q hq => hp q (List.mem_cons_of_mem _ hq))
+    exact this _ _ h (fun p hp => hd _ (List.of_mem_zip hp).2)
+  · cases hb
+
+/-- The trace of a primitive outcome. -/
+def primTrace : PrimOutcome World → Trace
+  | .values _ _ tr | .failed _ _ tr => tr
+  | .malformed => []
+
+theorem prim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) (caller : Nat) {process : Process World} {op : Prim}
+    {args : List FullVal} (hop : op.ApplyFreeOp names) (ha : ∀ a ∈ args, a.ApplyFree names)
+    (hmb : process.mailbox.ApplyFree names)
+    (htr : TraceOk names (primTrace (op.eval runtime caller process args))) :
+    (op.eval runtime caller process args).ApplyFree names := by
+  refine Prim.eval_applyFree runtime caller process op args hop ha hmb ?_
+    (fun d m e w h => hsend _ _ d m e w h)
+  intro m f args' hcall ha'
+  apply bifStep_ok hbif ha'
+  rcases hcall with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals
+    simp only [Prim.eval, Runtime.callBif_bifStep] at htr
+    revert htr
+    generalize runtime.bifStep _ _ _ _ _ = r
+    obtain ⟨o, w, t⟩ := r
+    cases o <;> exact id
+
+theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    (hsend : SendApplyFree names runtime) (caller : Nat) {process : Process World} :
+    ∀ {op : ExtPrim} {args : List FullVal}, ExtPrim.ApplyFreeOp names op →
+      (∀ a ∈ args, a.ApplyFree names) → process.mailbox.ApplyFree names →
+      TraceOk names (primTrace (op.eval runtime caller process args)) →
+      (op.eval runtime caller process args).ApplyFree names
+  | .reference p, args, hop, ha, hmb, htr => prim_ok hbif hsend caller hop ha hmb htr
+  | .test p boxed, args, hop, ha, hmb, htr => by
+    simp only [ExtPrim.eval] at htr ⊢
+    have hp := prim_ok hbif hsend caller (process := process) (args := args) hop ha hmb
+    revert hp htr
+    cases p.eval runtime caller process args with
+    | values defs next ev =>
+      intro htr hp
+      refine ⟨?_, (hp htr).2⟩
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      split <;> simp
+    | failed e next ev =>
+      intro _ _
+      refine ⟨?_, hmb⟩
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      split <;> simp
+    | malformed => intro _ _; trivial
+  | .boxBool inner, args, hop, ha, hmb, htr => by
+    have hi := extPrim_ok hbif hsend caller (op := inner) (args := args) hop ha hmb
+    simp only [ExtPrim.eval] at htr ⊢
+    revert hi htr
+    cases inner.eval runtime caller process args with
+    | values vs next ev =>
+      intro htr hi
+      have hi' := hi htr
+      split
+      · exact ⟨by simp [af_ofBool'], hi'.2⟩
+      · exact hi'
+    | failed e next ev => intro htr hi; exact hi htr
+    | malformed => intro _ _; trivial
+  | .comparison _ _, args, _, ha, hmb, _ => by
+    unfold ExtPrim.eval; split <;> first | trivial | (split <;> first | trivial | exact ⟨by simp, hmb⟩)
+  | .isAtom, args, _, ha, hmb, _ | .isTuple, args, _, ha, hmb, _ | .isMap, args, _, ha, hmb, _
+  | .isCons, args, _, ha, hmb, _ | .isNil, args, _, ha, hmb, _ | .tupleArity _, args, _, ha, hmb, _ => by
+    unfold ExtPrim.eval; split <;> first | trivial | exact ⟨by simp, hmb⟩
+  | .makeCons, args, _, ha, hmb, _ => by
+    unfold ExtPrim.eval
+    split
+    all_goals first
+      | trivial
+      | (refine ⟨?_, hmb⟩
+         intro v hv; simp only [List.mem_singleton] at hv; subst hv
+         exact .cons (ha _ (by simp)) (ha _ (by simp)))
+  | .bsSkipInteger u, args, _, ha, hmb, htr => by
+    unfold ExtPrim.eval at htr ⊢
+    split
+    all_goals first
+      | trivial
+      | exact ⟨⟨.atom _, .nil⟩, hmb⟩
+      | exact prim_ok hbif hsend caller (op := .bsSkip u) trivial
+          (fun a hm => by simp at hm; rcases hm with rfl | rfl <;> simp_all) hmb htr
+  | .bsTestTail w, args, _, ha, hmb, htr => by
+    unfold ExtPrim.eval at htr ⊢
+    split
+    all_goals first
+      | trivial
+      | exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
+  | .checkTimeout, args, _, ha, hmb, _ => by
+    unfold ExtPrim.eval
+    split
+    all_goals first
+      | trivial
+      | (split
+         · exact ⟨fun _ h => by cases h, hmb⟩
+         · exact ⟨⟨.tuple (by intro x hx; simp at hx; rcases hx with rfl | rfl
+                            · exact .atom _
+                            · exact ha _ (by simp)), .nil⟩, hmb⟩)
+  | .raise _, args, _, ha, hmb, _ => by
+    unfold ExtPrim.eval
+    split
+    all_goals first
+      | trivial
+      | exact ⟨⟨ha _ (by simp), .nil⟩, hmb⟩
 
 end BeamcProofs.Sim.ApplyFree
