@@ -753,7 +753,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     show native.cpu.mem.read64 (proc.ctxAddr + _) = native.cpu.mem.read64 (xAddr Sim.F0.AbiWitness.abiReal (native.cpu.r Arch.x86.ctxReg) _ i)
     rw [xAddr_lt hi16, core.ctx]
   intro y ypc yrel
-  refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,
+  refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨by rw [init.2.1]; exact ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,
     facts, rfl, ?_⟩⟩
   · exact init.2.2.2.2.2.2.2.2.2.2.1
   · exact Nat.le_trans (Nat.le_add_right _ _) init.2.2.2.2.2.2.2.2.2.2.2.1
