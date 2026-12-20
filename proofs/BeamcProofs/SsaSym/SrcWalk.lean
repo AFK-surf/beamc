@@ -1756,6 +1756,32 @@ theorem join_cond_some {ar arJ : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ps ps
     simp only [Prod.mk.injEq] at e3
     exact absurd (ec.symm.trans (ec2.symm.trans e3.2.2.2.2.symm)) hc
 
+/-- **`branch_join_step` joined** (not after a justified decision): the true successor gave the
+join condition `c2` (`join_cond`), and the decision justified `c2 = false`. -/
+theorem branch_join_step_join {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : BeamcCore.CertCheck.certfmt.Decision}
+    {b : Usize} {edges : Slice (ssa.BlockId × alloc.vec.Vec U32)} {arm : U32} {w w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.branch_join_step ar f px ps d b edges arm false w = ok (true, ar', ps', w')) :
+    ∃ c2 arJ, BeamcCore.CertCheck.certcheck_mach.path_check.join_cond ar f ps b edges = ok (c2, arJ, ps') ∧ c2 ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.justifies arJ ps' px d c2 false w = ok (true, ar', w') := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.branch_join_step at h
+  replace h := iteB_f (c := false) rfl h
+  cases ha : (arm != 1#u32)
+  · replace h := iteB_f ha h
+    cases hl : (Slice.len edges != 2#usize)
+    · replace h := iteB_f hl h
+      bindv h as ⟨c2, ar1, ps1⟩ with hjc
+      by_cases hc : c2 = BeamcCore.CertCheck.ssa_sym.sym.NONE
+      · have e := Result.ok_injective (iteP_t hc h); simp at e
+      replace h := iteP_f hc h
+      bindv h as ⟨b1, ar2, w1⟩ with hj
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      exact ⟨c2, ar1, hjc, hc, hj⟩
+    · have e := Result.ok_injective (iteB_t hl h); simp at e
+  · have e := Result.ok_injective (iteB_t ha h); simp at e
+
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
