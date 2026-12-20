@@ -363,22 +363,6 @@ structure certcheck_mach.MState where
   csr_homes : alloc.vec.Vec (Std.U32 × Std.U32)
   mem_facts : Std.Usize
 
-/-- [beamc_core::opt_verify::seg::Loc]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive opt_verify.seg.Loc where
-| Reg : Std.U32 → opt_verify.seg.Loc
-| Mem : Std.U32 → Std.U8 → opt_verify.seg.Loc
-| Flags : opt_verify.seg.Loc
-
-/-- [beamc_core::opt_verify::seg::Write]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
-    Visibility: public -/
-structure opt_verify.seg.Write where
-  loc : opt_verify.seg.Loc
-  val : Std.U32
-
 /-- [beamc_core::opt_verify::seg::Callee]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -403,29 +387,14 @@ inductive opt_verify.seg.SegEnd where
 | Raise : Std.U32 → Std.U32 → opt_verify.seg.SegEnd
 | Unreachable : opt_verify.seg.SegEnd
 
-/-- [beamc_core::certcheck_mach::Ev]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+/-- [beamc_core::opt_verify::seg::Loc]
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 @[discriminant isize]
-inductive certcheck_mach.Ev where
-| Barrier :
-  Std.U32 →
-  Std.U32 →
-  alloc.vec.Vec Std.U64 →
-  alloc.vec.Vec Std.U32 →
-  certcheck_mach.Ev
-| Branch : Std.U32 → Std.U32 → Bool → certcheck_mach.Ev
-| Fails : Std.U32 → Std.U32 → Bool → certcheck_mach.Ev
-| Gc : Std.U32 → certcheck_mach.Ev
-| End : Std.U32 → opt_verify.seg.SegEnd → certcheck_mach.Ev
-| Bad : Std.U8 → certcheck_mach.Ev
-
-/-- [beamc_core::certcheck_mach::Cursor]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs'
-    Visibility: public -/
-structure certcheck_mach.Cursor where
-  step : Std.U32
-  choice : Std.U32
+inductive opt_verify.seg.Loc where
+| Reg : Std.U32 → opt_verify.seg.Loc
+| Mem : Std.U32 → Std.U8 → opt_verify.seg.Loc
+| Flags : opt_verify.seg.Loc
 
 /-- [beamc_core::opt_verify::seg::StepKind]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -450,6 +419,13 @@ inductive opt_verify.seg.StepKind where
 | Join : opt_verify.seg.StepKind
 | End : opt_verify.seg.StepKind
 
+/-- [beamc_core::opt_verify::seg::Write]
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
+    Visibility: public -/
+structure opt_verify.seg.Write where
+  loc : opt_verify.seg.Loc
+  val : Std.U32
+
 /-- [beamc_core::opt_verify::seg::SymStep]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -466,6 +442,30 @@ structure opt_verify.seg.SymStep where
 structure opt_verify.seg.Segment where
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
+
+/-- [beamc_core::certcheck_mach::Ev]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive certcheck_mach.Ev where
+| Barrier :
+  Std.U32 →
+  Std.U32 →
+  alloc.vec.Vec Std.U64 →
+  alloc.vec.Vec Std.U32 →
+  certcheck_mach.Ev
+| Branch : Std.U32 → Std.U32 → Bool → certcheck_mach.Ev
+| Fails : Std.U32 → Std.U32 → Bool → certcheck_mach.Ev
+| Gc : Std.U32 → certcheck_mach.Ev
+| End : Std.U32 → opt_verify.seg.SegEnd → certcheck_mach.Ev
+| Bad : Std.U8 → certcheck_mach.Ev
+
+/-- [beamc_core::certcheck_mach::Cursor]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+structure certcheck_mach.Cursor where
+  step : Std.U32
+  choice : Std.U32
 
 /-- [beamc_core::mach_verify::linear::table::PrimResult]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -493,6 +493,7 @@ structure certcheck_mach.path_check.Abi where
   stack_lo : Std.I64
   stack_hi : Std.I64
   csr_slots : alloc.vec.Vec (Std.U32 × Std.I64)
+  reg_roles : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::certcheck_mach::path_check::Bar]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/

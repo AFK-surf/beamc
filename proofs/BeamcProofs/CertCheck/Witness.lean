@@ -98,6 +98,7 @@ def abi : certcheck_mach.path_check.Abi where
   stack_lo := 0#i64
   stack_hi := 0#i64
   csr_slots := vec []
+  reg_roles := vec [0#u32, 1#u32, 2#u32, 3#u32, 5#u32, 6#u32, 7#u32, 8#u32, 9#u32, 12#u32, 32#u32, 33#u32, 34#u32, 35#u32, 36#u32, 37#u32, 38#u32, 39#u32, 40#u32, 41#u32, 42#u32, 43#u32, 44#u32, 45#u32, 10#u32, 11#u32, 46#u32, 47#u32, 13#u32, 14#u32, 4#u32, 15#u32]
 
 def step (kind : opt_verify.seg.StepKind) (writes : alloc.vec.Vec opt_verify.seg.Write)
     (next : Std.U32) : opt_verify.seg.SymStep :=

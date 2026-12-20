@@ -97,6 +97,11 @@ pub const ERR_FRAME: u16 = 23;
 /// the constant MFA): an export's callee runs at the `CallInd`, under its own safepoint, which
 /// the folded barrier does not describe (E2-APPLYMFA-RESTATE, Fable 12-18 01:31); refused.
 pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
+/// An op writes a register outside the target's register roles (`RegInfo`: the allocatable and
+/// scratch GPRs / FP registers, `heap`, `reds`): a register the call clobbers (`call_clobbers`)
+/// and the runtime row (`MachEv.RowSat`) do not account for. On x86-64 the roles cover every GPR and
+/// XMM register, so selection never emits one (BAR-NC-KEEP, lead 12-20 14:25).
+pub const ERR_REG_ROLE: u16 = 25;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -123,6 +128,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
         ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail-export",
+        ERR_REG_ROLE => "write-outside-reg-roles",
         _ => "op",
     }
 }
@@ -480,7 +486,72 @@ fn reg_write(p: &Prod, r: u8, v: u32) -> Result<Write, u16> {
     if r == p.ri.sp || r == p.ri.ctx {
         return Err(ERR_WRITE_SP_CTX);
     }
+    if !is_role_reg(p, r) {
+        return Err(ERR_REG_ROLE);
+    }
     Ok(Write { loc: Loc::Reg(r as u32), val: v })
+}
+
+/// The registers a segment may read or write on `target` (`certcheck_mach::Abi::reg_roles`, the
+/// checker's `reg_leaves_ok`): the register roles `is_role_reg` admits, and `sp` / `ctx`. One
+/// source with `is_role_reg`: `regs_of(reg_info(target))` copies these fields of `reg_info(target)`.
+pub fn reg_roles(target: Target) -> Vec<u32> {
+    let ri = reg_info(target);
+    let gprs: &[u8] = ri.alloc;
+    let falloc: &[u8] = ri.falloc;
+    let mut out: Vec<u32> = Vec::new();
+    let n = gprs.len();
+    let mut j = 0;
+    while j < n {
+        out.push(gprs[j] as u32);
+        j += 1;
+    }
+    let m = falloc.len();
+    let mut k = 0;
+    while k < m {
+        out.push(falloc[k] as u32);
+        k += 1;
+    }
+    out.push(ri.s0 as u32);
+    out.push(ri.s1 as u32);
+    out.push(ri.fs0 as u32);
+    out.push(ri.fs1 as u32);
+    out.push(ri.heap as u32);
+    out.push(ri.reds as u32);
+    out.push(ri.sp as u32);
+    out.push(ri.ctx as u32);
+    out
+}
+
+/// A register of the target's roles that a step may write: an allocatable GPR or FP register,
+/// a scratch one (`s0` / `s1`, `fs0` / `fs1`), `heap` or `reds` (`push_caller_saved_none` clobbers
+/// each of them but the callee-saved GPRs).
+fn is_role_reg(p: &Prod, r: u8) -> bool {
+    let mut found = false;
+    if r == p.ri.s0 || r == p.ri.s1 {
+        found = true;
+    }
+    if r == p.ri.fs0 || r == p.ri.fs1 {
+        found = true;
+    }
+    if r == p.ri.heap || r == p.ri.reds {
+        found = true;
+    }
+    let mut j = 0;
+    while j < p.ri.pool.len() {
+        if p.ri.pool[j] == r {
+            found = true;
+        }
+        j += 1;
+    }
+    let mut k = 0;
+    while k < p.ri.falloc.len() {
+        if p.ri.falloc[k] == r {
+            found = true;
+        }
+        k += 1;
+    }
+    found
 }
 
 fn flags_none() -> Write {

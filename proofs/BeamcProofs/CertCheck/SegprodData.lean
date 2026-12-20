@@ -26,8 +26,132 @@ theorem reg_write_ok {p : mach_verify.segprod.Prod} {r : U8} {v : U32} {w : opt_
   · simp [hs] at h
   · by_cases hc : r = p.ri.ctx
     · simp [hs, hc] at h
-    · simp only [hs, hc, ↓reduceIte, lift, bind_ok] at h
-      exact ⟨hs, hc, (core.result.Result.Ok.inj (Result.ok_injective h)).symm⟩
+    · simp only [hs, hc, ↓reduceIte] at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hb : b = true
+      · simp only [hb, ↓reduceIte, lift, bind_ok] at h
+        exact ⟨hs, hc, (core.result.Result.Ok.inj (Result.ok_injective h)).symm⟩
+      · simp [hb] at h
+
+/-- The target's register roles a step may write (`segprod::is_role_reg`): a scratch GPR or FP
+register, `heap`, `reds`, an allocatable GPR or FP register. -/
+def RoleReg (p : mach_verify.segprod.Prod) (r : U8) : Prop :=
+  r = p.ri.s0 ∨ r = p.ri.s1 ∨ r = p.ri.fs0 ∨ r = p.ri.fs1 ∨ r = p.ri.heap ∨ r = p.ri.reds ∨
+    r ∈ p.ri.pool.val ∨ r ∈ p.ri.falloc.val
+
+theorem role_loop_body {v : alloc.vec.Vec U8} {r : U8} {init f : Bool} {j : Usize}
+    {y' : Bool × Usize} (inv : f = true → init = true ∨ r ∈ v.val)
+    (h : mach_verify.segprod.is_role_reg_loop0.body v r f j = ok (cont y')) :
+    y'.1 = true → init = true ∨ r ∈ v.val := by
+  unfold mach_verify.segprod.is_role_reg_loop0.body at h
+  by_cases hc : j < alloc.vec.Vec.len v
+  · rw [if_pos hc] at h
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨f1, hf1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨j1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq] at e
+    subst e
+    intro ht
+    by_cases hx : i1 = r
+    · obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi1
+      right
+      rw [← hx, he]
+      exact List.getElem_mem hlt
+    · rw [if_neg hx] at hf1
+      cases Result.ok_injective hf1
+      exact inv ht
+  · rw [if_neg hc] at h
+    cases Result.ok_injective h
+
+theorem role_loop_done {v : alloc.vec.Vec U8} {r : U8} {init f : Bool} {j : Usize} {b : Bool}
+    (inv : f = true → init = true ∨ r ∈ v.val)
+    (h : mach_verify.segprod.is_role_reg_loop0.body v r f j = ok (done b)) :
+    b = true → init = true ∨ r ∈ v.val := by
+  unfold mach_verify.segprod.is_role_reg_loop0.body at h
+  by_cases hc : j < alloc.vec.Vec.len v
+  · rw [if_pos hc] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  · rw [if_neg hc] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.done.injEq] at e
+    subst e
+    exact inv
+
+/-- `is_role_reg`'s search loop: found only from its start value or a member. -/
+theorem role_loop {v : alloc.vec.Vec U8} {r : U8} {init b : Bool}
+    (h : mach_verify.segprod.is_role_reg_loop0 v r init 0#usize = ok b) :
+    b = true → init = true ∨ r ∈ v.val := by
+  unfold mach_verify.segprod.is_role_reg_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : Bool × Usize) => mach_verify.segprod.is_role_reg_loop0.body v r y.1 y.2)
+    (fun y => y.1 = true → init = true ∨ r ∈ v.val) (fun b => b = true → init = true ∨ r ∈ v.val)
+    ?_ ?_ (init, 0#usize) b (fun hi => .inl hi) h
+  · intro y y' hy hb
+    exact role_loop_body hy hb
+  · intro y b' hy hb
+    exact role_loop_done hy hb
+
+theorem role_loop1_eq :
+    mach_verify.segprod.is_role_reg_loop1 = mach_verify.segprod.is_role_reg_loop0 := by
+  funext v r f k
+  unfold mach_verify.segprod.is_role_reg_loop1 mach_verify.segprod.is_role_reg_loop0
+    mach_verify.segprod.is_role_reg_loop1.body mach_verify.segprod.is_role_reg_loop0.body
+  rfl
+
+/-- **`is_role_reg` holds only of the target's register roles.** -/
+theorem is_role_reg_true {p : mach_verify.segprod.Prod} {r : U8} {b : Bool}
+    (h : mach_verify.segprod.is_role_reg p r = ok b) : b = true → RoleReg p r := by
+  unfold mach_verify.segprod.is_role_reg at h
+  rw [role_loop1_eq] at h
+  obtain ⟨f0, hf0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨f1, hf1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨f2, hf2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨f3, hf3, h⟩ := (bind_eq_ok _ _ _).mp h
+  intro hb
+  unfold RoleReg
+  rcases role_loop h hb with h3 | hfa
+  · rcases role_loop hf3 h3 with h2 | hpo
+    · -- the scalar checks
+      by_cases e1 : r = p.ri.heap
+      · exact .inr (.inr (.inr (.inr (.inl e1))))
+      by_cases e2 : r = p.ri.reds
+      · exact .inr (.inr (.inr (.inr (.inr (.inl e2)))))
+      simp only [e1, e2, ↓reduceIte] at hf2
+      cases Result.ok_injective hf2
+      by_cases e3 : r = p.ri.fs0
+      · exact .inr (.inr (.inl e3))
+      by_cases e4 : r = p.ri.fs1
+      · exact .inr (.inr (.inr (.inl e4)))
+      simp only [e3, e4, ↓reduceIte] at hf1
+      cases Result.ok_injective hf1
+      by_cases e5 : r = p.ri.s0
+      · exact .inl e5
+      by_cases e6 : r = p.ri.s1
+      · exact .inr (.inl e6)
+      simp only [e5, e6, ↓reduceIte] at hf0
+      cases Result.ok_injective hf0
+      cases h2
+    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl hpo))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hfa))))))
+
+/-- **`reg_write` writes only a register role** (BAR-NC-KEEP: the registers a segment step writes
+are the ones `call_clobbers` and the runtime row account for). -/
+theorem reg_write_role {p : mach_verify.segprod.Prod} {r : U8} {v : U32} {w : opt_verify.seg.Write}
+    (h : mach_verify.segprod.reg_write p r v = ok (.Ok w)) : RoleReg p r := by
+  unfold mach_verify.segprod.reg_write at h
+  by_cases hs : r = p.ri.sp
+  · simp [hs] at h
+  · by_cases hc : r = p.ri.ctx
+    · simp [hs, hc] at h
+    · simp only [hs, hc, ↓reduceIte] at h
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hbt : b = true
+      · exact is_role_reg_true hb hbt
+      · simp [hbt] at h
 
 /-- `one`: a one-element vector. -/
 theorem one_ok {T : Type} {a : T} {v : alloc.vec.Vec T} (h : mach_verify.segprod.one a = ok v) :

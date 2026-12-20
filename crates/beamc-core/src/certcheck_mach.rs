@@ -837,6 +837,97 @@ pub fn arena_facts_ok(ar: &Arena) -> bool {
     ok
 }
 
+/// Every register read leaf (`in_reg`: `Opaque(OPQ_IN_REG + r, NONE, NONE)`) of the arena names a
+/// register of `roles` (BAR-NC-KEEP, lead 12-20 17:20): a read of a register outside the target's
+/// roles would put it in the walk's register file (`reg_get`), where a barrier's clobbers
+/// (`segprod::call_clobbers`) and the runtime row (`MachEv.RowSat`) do not account for it.
+pub fn reg_leaves_ok(ar: &Arena, roles: &[u32]) -> bool {
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() {
+        if let Node::Opaque(c, a, b) = ar.nodes[i] {
+            if c >= OPQ_IN_REG && c < OPQ_IN_REG + IN_REG_LIMIT && a == NONE && b == NONE {
+                let r = c - OPQ_IN_REG;
+                let mut found = false;
+                let mut j = 0;
+                while j < roles.len() {
+                    if roles[j] == r {
+                        found = true;
+                    }
+                    j += 1;
+                }
+                if !found {
+                    ok = false;
+                }
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Every register a segment step writes is of `roles` (BAR-NC-KEEP, with `reg_leaves_ok`): the
+/// walk's register file only ever holds role registers, the ones a barrier's clobbers and the
+/// runtime row account for.
+pub fn seg_writes_ok(segs: &[Segment], roles: &[u32]) -> bool {
+    let mut ok = true;
+    let mut s = 0;
+    while s < segs.len() {
+        let mut j = 0;
+        while j < segs[s].steps.len() {
+            let mut k = 0;
+            while k < segs[s].steps[j].writes.len() {
+                if let Loc::Reg(r) = segs[s].steps[j].writes[k].loc {
+                    let mut found = false;
+                    let mut i = 0;
+                    while i < roles.len() {
+                        if roles[i] == r {
+                            found = true;
+                        }
+                        i += 1;
+                    }
+                    if !found {
+                        ok = false;
+                    }
+                }
+                k += 1;
+            }
+            j += 1;
+        }
+        s += 1;
+    }
+    ok
+}
+
+/// Every register a cut contract names (`MachLoc::Reg`, bound by `start_loc` / read by
+/// `end_loc`) is of `roles` (BAR-NC-KEEP, with `reg_leaves_ok` / `seg_writes_ok`: the walk's
+/// register file starts with role registers only; reviewer B on #2039).
+pub fn contract_regs_ok(cert: &crate::certfmt::Cert, roles: &[u32]) -> bool {
+    let mut ok = true;
+    let mut c = 0;
+    while c < cert.contracts.len() {
+        let mut i = 0;
+        while i < cert.contracts[c].mach_locs.len() {
+            if let crate::certfmt::MachLoc::Reg(r) = cert.contracts[c].mach_locs[i].0 {
+                let mut found = false;
+                let mut j = 0;
+                while j < roles.len() {
+                    if roles[j] == r {
+                        found = true;
+                    }
+                    j += 1;
+                }
+                if !found {
+                    ok = false;
+                }
+            }
+            i += 1;
+        }
+        c += 1;
+    }
+    ok
+}
+
 /// No node at index `>= n0` is a source-value node (`Val`, the constants, `Op`, `Fails`): a
 /// target step interns machine-side nodes only, so the source vocabulary a walk compares
 /// against is exactly what existed before the step (LV). Checked after every target step of
@@ -3948,6 +4039,9 @@ mod path_check {
         /// data, as the frame size: from `saved_csr_mask` by `csr_slots_of`, beamrt
         /// `csr_save_slot_offset`; RULES.md). Empty: no CSR is saved.
         pub csr_slots: Vec<(u32, i64)>,
+        /// The registers a read leaf may name (trusted ABI data, `segprod::reg_roles`: the
+        /// target's register roles and `sp` / `ctx`), for `reg_leaves_ok` (BAR-NC-KEEP).
+        pub reg_roles: Vec<u32>,
     }
 
     /// The save slots of the CSRs in `mask` (bit k: `mach::X86_CSR[k]`), as the x86-64 prologue
@@ -4372,9 +4466,12 @@ mod path_check {
         let code = check_mach_listed(ar, f, vals, segs, cert, abi);
         if code != VALID {
             code
-        } else if arena_facts_ok(ar) {
+        } else if arena_facts_ok(ar) && reg_leaves_ok(ar, &abi.reg_roles) && seg_writes_ok(segs, &abi.reg_roles)
+            && contract_regs_ok(cert, &abi.reg_roles)
+        {
             // The arena facts the verdict relies on (LV, StartOb `faEnd`): kids below their
-            // node, distinct `Fresh` keys, `len <= MAX_NODES`, on the final arena, once (not in
+            // node, distinct `Fresh` keys, `len <= MAX_NODES`, every register read leaf of a
+            // register role (`reg_leaves_ok`), on the final arena, once (not in
             // `check_mach_listed`, which a producer calls per candidate on one growing arena).
             tgt_cover(segs, cert)
         } else {
@@ -4442,6 +4539,7 @@ mod path_check {
             stack_lo: frame_size as i64 + ri.stack_slack as i64,
             stack_hi: 8,
             csr_slots: csr_slots_of(saved_csr_mask),
+            reg_roles: crate::mach_verify::segprod::reg_roles(target),
         }
     }
 
@@ -7287,7 +7385,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) }
         }
 
         /// C1: a `Return` / `TailCall` exit needs every CSR to hold its entry word `Csr(r)`.
@@ -7511,7 +7609,7 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             };
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let mut ar = Arena::new();
             let plain = seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[plain], &cert, &one), VALID);
@@ -7734,7 +7832,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -7783,7 +7881,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -7823,7 +7921,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -7955,7 +8053,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -7989,7 +8087,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -8060,7 +8158,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -8242,7 +8340,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
@@ -8339,7 +8437,7 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             cert.paths = alloc::vec![px(Vec::new())];
-            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
@@ -8440,7 +8538,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_boxed_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8477,7 +8575,7 @@ mod path_check {
         /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
         #[test]
         fn cut_facts_are_refused() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8520,7 +8618,7 @@ mod path_check {
         /// at another block (or stutters at another block) is refused, not walked from there.
         #[test]
         fn src_walk_starts_at_the_start_cut() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -8755,7 +8853,7 @@ mod path_check {
         #[test]
         fn header_word_decides_test_arity() {
             use crate::abi::{make_header, HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = tuple_test_fn(crate::ssa::PrimOp::TestArity(2));
             let check = |k: u64, shifted: bool| {
                 let mut ar = Arena::new();
@@ -8844,7 +8942,7 @@ mod path_check {
         #[test]
         fn header_and_field_decide_tagged_tuples() {
             use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = tuple_test_fn(crate::ssa::PrimOp::IsTaggedTuple { arity: 3, tag_atom: 7 });
             let check = |hdr: u64, atom: u64, premises: u32| {
                 let mut ar = Arena::new();
@@ -8917,7 +9015,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_lists_by_either_test() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = atom_test_fn(crate::ssa::TypeTest::List);
             let mut ar = Arena::new();
             let seg = list_test_seg(&mut ar);
@@ -8935,7 +9033,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_immediate_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);

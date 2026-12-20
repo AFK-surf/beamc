@@ -30662,6 +30662,447 @@ def certcheck_mach.arena_facts_ok (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : Resul
         0#u64
     certcheck_mach.arena_facts_ok_loop0 i ar.nodes len bits true 0#usize
 
+/-- [beamc_core::certcheck_mach::reg_leaves_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.reg_leaves_ok_loop0_loop0.body
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len roles
+  if j < i
+  then
+    let i1 ← Slice.index_usize roles j
+    let found1 ← if i1 = r
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::reg_leaves_ok]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.reg_leaves_ok_loop0_loop0
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => certcheck_mach.reg_leaves_ok_loop0_loop0.body roles r
+      found1 j1)
+    (found, j)
+
+/-- [beamc_core::certcheck_mach::reg_leaves_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.reg_leaves_ok_loop0.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roles : Slice Std.U32) (ok1 : Bool) (i : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ar.nodes
+  if i < i1
+  then
+    let n ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Opt.ssa_sym.sym.Node) ar.nodes i
+    match n with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => let i2 ← i + 1#usize
+                                              ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => let i2 ← i + 1#usize
+                                              ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC => let i2 ← i + 1#usize
+                                             ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => let i2 ← i + 1#usize
+                                                 ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => let i2 ← i + 1#usize
+                                               ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => let i2 ← i + 1#usize
+                                               ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => let i2 ← i + 1#usize
+                                               ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => let i2 ← i + 1#usize
+                                                 ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+      let i2 ← i + 1#usize
+      ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => let i2 ← i + 1#usize
+                                              ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => let i2 ← i + 1#usize
+                                            ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => let i2 ← i + 1#usize
+                                              ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+      let i2 ← i + 1#usize
+      ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => let i2 ← i + 1#usize
+                                                  ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => let i2 ← i + 1#usize
+                                               ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => let i2 ← i + 1#usize
+                                                ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+      let i2 ← i + 1#usize
+      ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => let i2 ← i + 1#usize
+                                                 ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+      let i2 ← i + 1#usize
+      ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => let i2 ← i + 1#usize
+                                                  ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => let i2 ← i + 1#usize
+                                                 ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet => let i2 ← i + 1#usize
+                                             ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => let i2 ← i + 1#usize
+                                                   ok (cont (ok1, i2))
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque c a b =>
+      if c >= certcheck_mach.OPQ_IN_REG
+      then
+        let i2 ← certcheck_mach.OPQ_IN_REG + certcheck_mach.IN_REG_LIMIT
+        if c < i2
+        then
+          if a = ssa_sym.sym.NONE
+          then
+            if b = ssa_sym.sym.NONE
+            then
+              let r ← c - certcheck_mach.OPQ_IN_REG
+              let found ←
+                certcheck_mach.reg_leaves_ok_loop0_loop0 roles r false 0#usize
+              let ok2 ← if found
+                          then ok ok1
+                          else ok false
+              let i3 ← i + 1#usize
+              ok (cont (ok2, i3))
+            else let i3 ← i + 1#usize
+                 ok (cont (ok1, i3))
+          else let i3 ← i + 1#usize
+               ok (cont (ok1, i3))
+        else let i3 ← i + 1#usize
+             ok (cont (ok1, i3))
+      else let i2 ← i + 1#usize
+           ok (cont (ok1, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::reg_leaves_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.reg_leaves_ok_loop0
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roles : Slice Std.U32) (ok1 : Bool) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.reg_leaves_ok_loop0.body ar roles ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::reg_leaves_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[reducible]
+def certcheck_mach.reg_leaves_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roles : Slice Std.U32) : Result Bool := do
+  certcheck_mach.reg_leaves_ok_loop0 ar roles true 0#usize
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop body 3:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.seg_writes_ok_loop0_loop0_loop0_loop0.body
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len roles
+  if i < i1
+  then
+    let i2 ← Slice.index_usize roles i
+    let found1 ← if i2 = r
+                   then ok true
+                   else ok found
+    let i3 ← i + 1#usize
+    ok (cont (found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop 3:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.seg_writes_ok_loop0_loop0_loop0_loop0
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) =>
+      certcheck_mach.seg_writes_ok_loop0_loop0_loop0_loop0.body roles r found1
+      i1)
+    (found, i)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop body 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.seg_writes_ok_loop0_loop0_loop0.body
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (s : Std.Usize)
+  (j : Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let s1 ← Slice.index_usize segs s
+  let ss ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      opt_verify.seg.SymStep) s1.steps j
+  let i := alloc.vec.Vec.len ss.writes
+  if k < i
+  then
+    let ss1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.seg.SymStep) s1.steps j
+    let w ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.seg.Write) ss1.writes k
+    match w.loc with
+    | opt_verify.seg.Loc.Reg r =>
+      let found ←
+        certcheck_mach.seg_writes_ok_loop0_loop0_loop0_loop0 roles r false
+          0#usize
+      let ok2 ← if found
+                  then ok ok1
+                  else ok false
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    | opt_verify.seg.Loc.Mem _ _ => let k1 ← k + 1#usize
+                                    ok (cont (ok1, k1))
+    | opt_verify.seg.Loc.Flags => let k1 ← k + 1#usize
+                                  ok (cont (ok1, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.seg_writes_ok_loop0_loop0_loop0
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (ok1 : Bool)
+  (s : Std.Usize) (j : Std.Usize) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => certcheck_mach.seg_writes_ok_loop0_loop0_loop0.body segs
+      roles s j ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.seg_writes_ok_loop0_loop0.body
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (s : Std.Usize)
+  (ok1 : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let s1 ← Slice.index_usize segs s
+  let i := alloc.vec.Vec.len s1.steps
+  if j < i
+  then
+    let ok2 ←
+      certcheck_mach.seg_writes_ok_loop0_loop0_loop0 segs roles ok1 s j 0#usize
+    let j1 ← j + 1#usize
+    ok (cont (ok2, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.seg_writes_ok_loop0_loop0
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (ok1 : Bool)
+  (s : Std.Usize) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, j1) => certcheck_mach.seg_writes_ok_loop0_loop0.body segs roles
+      s ok2 j1)
+    (ok1, j)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.seg_writes_ok_loop0.body
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (ok1 : Bool)
+  (s : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len segs
+  if s < i
+  then
+    let ok2 ←
+      certcheck_mach.seg_writes_ok_loop0_loop0 segs roles ok1 s 0#usize
+    let s1 ← s + 1#usize
+    ok (cont (ok2, s1))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.seg_writes_ok_loop0
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) (ok1 : Bool)
+  (s : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, s1) => certcheck_mach.seg_writes_ok_loop0.body segs roles ok2
+      s1)
+    (ok1, s)
+
+/-- [beamc_core::certcheck_mach::seg_writes_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[reducible]
+def certcheck_mach.seg_writes_ok
+  (segs : Slice opt_verify.seg.Segment) (roles : Slice Std.U32) :
+  Result Bool
+  := do
+  certcheck_mach.seg_writes_ok_loop0 segs roles true 0#usize
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop body 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.contract_regs_ok_loop0_loop0_loop0.body
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len roles
+  if j < i
+  then
+    let i1 ← Slice.index_usize roles j
+    let found1 ← if i1 = r
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop 2:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.contract_regs_ok_loop0_loop0_loop0
+  (roles : Slice Std.U32) (r : Std.U32) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => certcheck_mach.contract_regs_ok_loop0_loop0_loop0.body
+      roles r found1 j1)
+    (found, j)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.contract_regs_ok_loop0_loop0.body
+  (v : alloc.vec.Vec certfmt.ContractExt) (roles : Slice Std.U32)
+  (c : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let ce ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      certfmt.ContractExt) v c
+  let i1 := alloc.vec.Vec.len ce.mach_locs
+  if i < i1
+  then
+    let (ml, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        (certfmt.MachLoc × certfmt.LocMeaning)) ce.mach_locs i
+    match ml with
+    | certfmt.MachLoc.Reg r =>
+      let found ←
+        certcheck_mach.contract_regs_ok_loop0_loop0_loop0 roles r false 0#usize
+      let ok2 ← if found
+                  then ok ok1
+                  else ok false
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    | certfmt.MachLoc.Slot _ => let i2 ← i + 1#usize
+                                ok (cont (ok1, i2))
+    | certfmt.MachLoc.CtxWord _ => let i2 ← i + 1#usize
+                                   ok (cont (ok1, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.contract_regs_ok_loop0_loop0
+  (v : alloc.vec.Vec certfmt.ContractExt) (roles : Slice Std.U32) (ok1 : Bool)
+  (c : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.contract_regs_ok_loop0_loop0.body v roles
+      c ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.contract_regs_ok_loop0.body
+  (cert : certfmt.Cert) (roles : Slice Std.U32) (ok1 : Bool) (c : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len cert.contracts
+  if c < i
+  then
+    let ok2 ←
+      certcheck_mach.contract_regs_ok_loop0_loop0 cert.contracts roles ok1 c
+        0#usize
+    let c1 ← c + 1#usize
+    ok (cont (ok2, c1))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.contract_regs_ok_loop0
+  (cert : certfmt.Cert) (roles : Slice Std.U32) (ok1 : Bool) (c : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, c1) => certcheck_mach.contract_regs_ok_loop0.body cert roles ok2
+      c1)
+    (ok1, c)
+
+/-- [beamc_core::certcheck_mach::contract_regs_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[reducible]
+def certcheck_mach.contract_regs_ok
+  (cert : certfmt.Cert) (roles : Slice Std.U32) : Result Bool := do
+  certcheck_mach.contract_regs_ok_loop0 cert roles true 0#usize
+
 /-- [beamc_core::certcheck_mach::no_value_since]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -56779,8 +57220,23 @@ def certcheck_mach.path_check.check_mach
     let b ← certcheck_mach.arena_facts_ok ar1
     if b
     then
-      let code1 ← certcheck_mach.path_check.tgt_cover segs cert
-      ok (code1, ar1)
+      let s := alloc.vec.Vec.deref abi.reg_roles
+      let b1 ← certcheck_mach.reg_leaves_ok ar1 s
+      if b1
+      then
+        let s1 := alloc.vec.Vec.deref abi.reg_roles
+        let b2 ← certcheck_mach.seg_writes_ok segs s1
+        if b2
+        then
+          let s2 := alloc.vec.Vec.deref abi.reg_roles
+          let b3 ← certcheck_mach.contract_regs_ok cert s2
+          if b3
+          then
+            let code1 ← certcheck_mach.path_check.tgt_cover segs cert
+            ok (code1, ar1)
+          else ok (opt_verify.REJECT_SIZE, ar1)
+        else ok (opt_verify.REJECT_SIZE, ar1)
+      else ok (opt_verify.REJECT_SIZE, ar1)
     else ok (opt_verify.REJECT_SIZE, ar1)
 
 /-- [beamc_core::certcheck_mach::path_check::CUT_NO_SEGMENTS]
@@ -56816,6 +57272,100 @@ def certcheck_mach.path_check.cut_args_fit
   let i := Slice.len ri.args
   let i1 ← i + abi.CTX_X_REG_COUNT
   ok (nparams <= i1)
+
+/-- [beamc_core::mach_verify::segprod::reg_roles]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.segprod.reg_roles_loop0.body
+  (gprs : Slice Std.U8) (n : Std.Usize) (out : alloc.vec.Vec Std.U32)
+  (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if j < n
+  then
+    let i ← Slice.index_usize gprs j
+    let i1 ← lift (UScalar.cast .U32 i)
+    let out1 ← alloc.vec.Vec.push out i1
+    let j1 ← j + 1#usize
+    ok (cont (out1, j1))
+  else ok (done out)
+
+/-- [beamc_core::mach_verify::segprod::reg_roles]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.segprod.reg_roles_loop0
+  (gprs : Slice Std.U8) (out : alloc.vec.Vec Std.U32) (n : Std.Usize)
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out1, j1) => mach_verify.segprod.reg_roles_loop0.body gprs n out1 j1)
+    (out, j)
+
+/-- [beamc_core::mach_verify::segprod::reg_roles]: loop body 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.segprod.reg_roles_loop1.body
+  (falloc : Slice Std.U8) (m : Std.Usize) (out : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if k < m
+  then
+    let i ← Slice.index_usize falloc k
+    let i1 ← lift (UScalar.cast .U32 i)
+    let out1 ← alloc.vec.Vec.push out i1
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::mach_verify::segprod::reg_roles]: loop 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.segprod.reg_roles_loop1
+  (falloc : Slice Std.U8) (out : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out1, k1) => mach_verify.segprod.reg_roles_loop1.body falloc m out1
+      k1)
+    (out, k)
+
+/-- [beamc_core::mach_verify::segprod::reg_roles]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+def mach_verify.segprod.reg_roles
+  (target : BeamcCore.Opt.Target) : Result (alloc.vec.Vec Std.U32) := do
+  let ri ← mach.reg_info target
+  let n := Slice.len ri.alloc
+  let out ←
+    mach_verify.segprod.reg_roles_loop0 ri.alloc (alloc.vec.Vec.new Std.U32) n
+      0#usize
+  let m := Slice.len ri.falloc
+  let out1 ← mach_verify.segprod.reg_roles_loop1 ri.falloc out m 0#usize
+  let i ← lift (UScalar.cast .U32 ri.s0)
+  let out2 ← alloc.vec.Vec.push out1 i
+  let i1 ← lift (UScalar.cast .U32 ri.s1)
+  let out3 ← alloc.vec.Vec.push out2 i1
+  let i2 ← lift (UScalar.cast .U32 ri.fs0)
+  let out4 ← alloc.vec.Vec.push out3 i2
+  let i3 ← lift (UScalar.cast .U32 ri.fs1)
+  let out5 ← alloc.vec.Vec.push out4 i3
+  let i4 ← lift (UScalar.cast .U32 ri.heap)
+  let out6 ← alloc.vec.Vec.push out5 i4
+  let i5 ← lift (UScalar.cast .U32 ri.reds)
+  let out7 ← alloc.vec.Vec.push out6 i5
+  let i6 ← lift (UScalar.cast .U32 ri.sp)
+  let out8 ← alloc.vec.Vec.push out7 i6
+  let i7 ← lift (UScalar.cast .U32 ri.ctx)
+  alloc.vec.Vec.push out8 i7
 
 /-- [beamc_core::certcheck_mach::path_check::cut_abi]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -56882,6 +57432,7 @@ def certcheck_mach.path_check.cut_abi
   let i2 ← lift (IScalar.cast .I64 ri.stack_slack)
   let i3 ← i1 + i2
   let v1 ← certcheck_mach.path_check.csr_slots_of saved_csr_mask
+  let v2 ← mach_verify.segprod.reg_roles target
   ok
     {
       arg_locs,
@@ -56889,7 +57440,8 @@ def certcheck_mach.path_check.cut_abi
       heap_reg := i,
       stack_lo := i3,
       stack_hi := 8#i64,
-      csr_slots := v1
+      csr_slots := v1,
+      reg_roles := v2
     }
 
 /-- [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::ValFact}::clone]:
@@ -61297,6 +61849,100 @@ def mach_verify.segprod.one
   {T : Type _} (a : T) : Result (alloc.vec.Vec T) := do
   alloc.vec.Vec.push (alloc.vec.Vec.new T) a
 
+/-- [beamc_core::mach_verify::segprod::is_role_reg]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.is_role_reg_loop0.body
+  (v : alloc.vec.Vec Std.U8) (r : Std.U8) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if j < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v j
+    let found1 ← if i1 = r
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::mach_verify::segprod::is_role_reg]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.is_role_reg_loop0
+  (v : alloc.vec.Vec Std.U8) (r : Std.U8) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => mach_verify.segprod.is_role_reg_loop0.body v r found1
+      j1)
+    (found, j)
+
+/-- [beamc_core::mach_verify::segprod::is_role_reg]: loop body 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.is_role_reg_loop1.body
+  (v : alloc.vec.Vec Std.U8) (r : Std.U8) (found : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v k
+    let found1 ← if i1 = r
+                   then ok true
+                   else ok found
+    let k1 ← k + 1#usize
+    ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::mach_verify::segprod::is_role_reg]: loop 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.is_role_reg_loop1
+  (v : alloc.vec.Vec Std.U8) (r : Std.U8) (found : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, k1) => mach_verify.segprod.is_role_reg_loop1.body v r found1
+      k1)
+    (found, k)
+
+/-- [beamc_core::mach_verify::segprod::is_role_reg]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.is_role_reg
+  (p : mach_verify.segprod.Prod) (r : Std.U8) : Result Bool := do
+  let found ←
+    if r = p.ri.s0
+    then ok true
+    else if r = p.ri.s1
+         then ok true
+         else ok false
+  let found1 ←
+    if r = p.ri.fs0
+    then ok true
+    else if r = p.ri.fs1
+         then ok true
+         else ok found
+  let found2 ←
+    if r = p.ri.heap
+    then ok true
+    else if r = p.ri.reds
+         then ok true
+         else ok found1
+  let found3 ←
+    mach_verify.segprod.is_role_reg_loop0 p.ri.pool r found2 0#usize
+  mach_verify.segprod.is_role_reg_loop1 p.ri.falloc r found3 0#usize
+
+/-- [beamc_core::mach_verify::segprod::ERR_REG_ROLE]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_REG_ROLE : Std.U16 := 25#u16
+
 /-- [beamc_core::mach_verify::segprod::ERR_WRITE_SP_CTX]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -61315,9 +61961,13 @@ def mach_verify.segprod.reg_write
     if r = p.ri.ctx
     then ok (core.result.Result.Err mach_verify.segprod.ERR_WRITE_SP_CTX)
     else
-      let i ← lift (UScalar.cast .U32 r)
-      ok (core.result.Result.Ok
-        { loc := (opt_verify.seg.Loc.Reg i), val := v })
+      let b ← mach_verify.segprod.is_role_reg p r
+      if b
+      then
+        let i ← lift (UScalar.cast .U32 r)
+        ok (core.result.Result.Ok
+          { loc := (opt_verify.seg.Loc.Reg i), val := v })
+      else ok (core.result.Result.Err mach_verify.segprod.ERR_REG_ROLE)
 
 /-- [beamc_core::mach_verify::segprod::float_un]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
