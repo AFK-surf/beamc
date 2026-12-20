@@ -88,7 +88,7 @@ theorem cut_abi_stack_x86 {names : Slice String} {fs : Std.U32} {np : Std.Usize}
 
 /-- **Rule 12 at `X_g`** (x86-64): the boot state of function `g` enters `X_g`'s entry cut. -/
 theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low .LinuxX86_64 mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)

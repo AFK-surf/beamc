@@ -56,7 +56,7 @@ theorem argLoc_ctx_xReg {cArgs : List Nat} {j : Nat} (hj : cArgs.length ≤ j) :
   simp [argLoc, Nat.not_lt.mpr hj]
 
 /-- A checker location is the argument location `a`. -/
-def ArgLoc.Is : ArgLoc → certfmt.MachLoc → Prop
+def ArgLoc.Is : ArgLoc → BeamcCore.Opt.certfmt.MachLoc → Prop
   | .reg r, .Reg u => u.val = r
   | .ctx o, .CtxWord u => u.val = o
   | _, _ => False
@@ -139,10 +139,10 @@ theorem cut_abi_arg_locs {target : BeamcCore.Opt.Target} {names : Slice String}
     rw [← hargs]; simp
   unfold certcheck_mach.path_check.cut_abi_loop at hlocs
   refine loop_success _
-    (fun x : alloc.vec.Vec certfmt.MachLoc × Std.Usize =>
+    (fun x : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc × Std.Usize =>
       x.1.val.length = x.2.val ∧ x.2.val ≤ nparams.val ∧
         ∀ j (hj : j < x.1.val.length), (argLoc (regArgs target) j).Is (x.1.val[j]))
-    (fun r : alloc.vec.Vec certfmt.MachLoc => r.val.length = nparams.val ∧
+    (fun r : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc => r.val.length = nparams.val ∧
         ∀ j (hj : j < r.val.length), (argLoc (regArgs target) j).Is (r.val[j]))
     ?_ ?_ _ _ ⟨by simp, by simp, fun j hj => by simp at hj⟩ hlocs
   · rintro ⟨v, i⟩ ⟨v', i'⟩ ⟨hlen, hle, hall⟩ step

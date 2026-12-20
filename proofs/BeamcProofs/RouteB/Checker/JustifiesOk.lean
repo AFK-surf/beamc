@@ -75,7 +75,7 @@ arena after it is `Fin` (`KidsIn ∧ ArenaWF`). -/
 theorem justOk_of
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
-    {px : certfmt.PathExt} {d : certfmt.Decision} {node : Std.U32} {holds b : Bool} {w w' : Std.U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {d : BeamcCore.Opt.certfmt.Decision} {node : Std.U32} {holds b : Bool} {w w' : Std.U64}
     (h : certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w'))
     (kids : KidsIn ar') (wf : ArenaWF ar') (hok : Ok f V ar ps) : Ok f V ar' ps := by
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h

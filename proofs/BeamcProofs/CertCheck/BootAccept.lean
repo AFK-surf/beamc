@@ -105,8 +105,8 @@ theorem loop0_facts {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pt rt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {blocks : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {vt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {segs : Slice opt_verify.seg.Segment}
-    {cs : alloc.vec.Vec certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
-    {inv : alloc.vec.Vec opt_verify.cut.CutInv} {n : Std.Usize}
+    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {n : Std.Usize}
     (hn : inv.val.length = n.val)
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar fi m0 f0 ar0 cc pt rt blocks vt segs cs
       cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
@@ -141,7 +141,7 @@ theorem loop0_facts {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         have tail : ∀ k : Result Std.U8,
             (do
               let ci ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                opt_verify.cut.CutInv) inv i
+                BeamcCore.Opt.opt_verify.cut.CutInv) inv i
               let b ← alloc.vec.Vec.is_empty ci.facts
               if b then k else ok certcheck.CC_FORMAT) = ok opt_verify.VALID →
             (inv.val[i.val]'(by omega)).facts.val = [] := by
@@ -205,7 +205,7 @@ cut invariant has no facts, and there is an entry cut `e` at tgt position `0` an
 whose contract passes `entry_ok`. -/
 theorem checkMach_entry {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar')) :

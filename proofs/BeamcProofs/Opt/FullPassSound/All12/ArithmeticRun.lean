@@ -87,6 +87,7 @@ def emptyProgramWitness : witness.ProgramWitness where
   value_facts := alloc.vec.Vec.new _
   sroa_returns := alloc.vec.Vec.new _
   noescape_params := alloc.vec.Vec.new _
+  cut_certs := alloc.vec.Vec.new _
 
 /-- Real ill-formed `ssa.SsaProgram`: exports `(25, 26, 2, 99)` referring to an
 out-of-range function id `99` (with `functions := []`), rejected directly by the

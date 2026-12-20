@@ -34,7 +34,7 @@ open BeamcProofs.SsaSym (EnvTyped Env)
 variable {World : Type}
 
 /-- **The walk preamble is a function of its inputs.** -/
-theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)}
     {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w w1 w1' : Std.U64} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
