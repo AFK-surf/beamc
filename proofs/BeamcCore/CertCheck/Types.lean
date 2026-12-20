@@ -4,6 +4,7 @@ module
 public import BeamcCore.Abi.Funs
 public import BeamcCore.Encode.Types
 public import BeamcCore.Mach.Funs
+public import BeamcCore.MachVerify.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Verify.Funs
 @[expose] public section
@@ -640,19 +641,6 @@ structure mach_verify.segprod.Task where
   on_path : alloc.vec.Vec Std.U32
   fix_step : Std.U32
   fix_then : Bool
-
-/-- [beamc_core::mach_verify::linear::table::Admitted]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-structure mach_verify.linear.table.Admitted where
-  module : Str
-  function : Str
-  arity : Std.Usize
-  footprint : Std.U8
-  collects : Bool
-  suspends : Bool
-  may_exit : Bool
-  fetch_local : Bool
 
 /-- [beamc_core::mach_verify::segprod::SegOut]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
