@@ -435,7 +435,7 @@ theorem push_caller_saved_none_covers {p : mach_verify.segprod.Prod}
     exact (cov0 k x (List.getElem?_eq_some_iff.mp hk).1 hk hn).mono q16
   have fa : ∀ x ∈ p.ri.falloc.val, Cov keep.val ws6.val (UScalar.cast .U32 x) := fun x hx => by
     obtain ⟨k, hk⟩ := mem_idx hx
-    exact (c4.2 k x (List.getElem?_eq_some_iff.mp hk).1 hk).mono q46
+    exact (c4 k x (List.getElem?_eq_some_iff.mp hk).1 hk).mono q46
   have pre6 : ws.val <+: ws6.val := pre0.trans q16
   by_cases hpk : pk = true
   · rw [if_pos hpk] at h
