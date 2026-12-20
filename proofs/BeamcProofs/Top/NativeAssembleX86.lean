@@ -20,7 +20,8 @@ its owner (12-13 ruling table):
   `PrefixX86.nativeMachEvConcl_prefix` moves the conclusion to the object's text `code ++ pad`;
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `ahead`: V2 `guardAhead_of_machSim`; the landing's heap in memory is in the guard (`InMem`, second hop);
-* `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
+* `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep`, kept by the x-entry's shift
+  (`x86BootState_init`);
 * `exports`: Front B `exports_of_finish` with `paramsFit` (main's strict checker);
 * `D` / `P` / `leaSym` / `noSite`: the engine's
   per-program facts.
@@ -134,14 +135,16 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         (BitVec.ofNat 64 e) = some g ∧
       (BitVec.ofNat 64 e).toNat = e ∧
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog.nparams g = a ∧
-      a ≤ Arch.x86.cArgs.length := by
+      a ≤ 256 := by
     intro m f a e he
     rw [hent] at he
     obtain ⟨g, h1, h2, h3, h4⟩ := FinishExports.exports_of_finish _ _ _ _ _ _ hfin hfun m f a e he
     refine ⟨g, h1, h2, h3, h4, ?_⟩
     cases hg : st.mach.functions.val[g]? with
     | none => rw [hg] at h4; simp at h4; subst h4; decide
-    | some fn => rw [hg] at h4; simp at h4; rw [← h4]; exact paramsFit g fn hg
+    | some fn =>
+      rw [hg] at h4; simp at h4; rw [← h4]
+      have := paramsFit g fn hg; simp [Arch.x86] at this; omega
   have hcode : (Image.ofProgram final).text.length ≤ obj.text.length := by rw [hpad]; simp
   have hlen : ((Image.ofProgram final).text ++ pad).length ≤ 2 ^ 64 := by
     rw [← hpad]; exact Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt)
@@ -152,7 +155,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
     rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
-    noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
+    noSite exports limit16 ahead
   rw [hpad] at inner
   have outer := PrefixX86.nativeMachEvConcl_prefix (dataAddr := model.link.dataAddr) (relocs := (Image.ofProgram final).relocs)
     hextra inner
