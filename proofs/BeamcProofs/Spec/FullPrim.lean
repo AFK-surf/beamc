@@ -2303,9 +2303,9 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
     | (exact mapGetMany_af _ proc hmb args hargs)
     | (simp only [List.mem_cons, forall_eq_or_imp, af_map_iff] at hargs
        exact mapPutMany_af _ proc hmb _ _ (fun e he => ⟨hargs.1.1 e he, hargs.1.2 e he⟩) hargs.2)
-    | (simp only [PrimOutcome.ApplyFree, Exception.ApplyFree, taggedError, badarg, recordFieldError,
-          bsCreateBinFailure] at hargs ⊢
-       repeat' split
+    | (repeat' split
+       all_goals simp only [PrimOutcome.ApplyFree, Exception.ApplyFree, taggedError, badarg,
+          recordFieldError, bsCreateBinFailure] at hargs ⊢
        all_goals first
          | trivial
          | (simp_all [List.forall_mem_cons, af_ofBool, unpackStacktrace_af]; done)
