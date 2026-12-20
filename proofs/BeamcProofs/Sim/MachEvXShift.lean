@@ -225,4 +225,50 @@ theorem xentryPost_of_shift (arch : Arch) (abi : Abi) (c : ShiftCfg) (ctxA xeA :
     · rw [imem, m0mem, xentryMem_eq_shiftMem, ← hreg]
       exact shiftMem_congr _ _ _ _ _ _ (fun j hj => hW _ (by omega))
 
+/-- **The x86-64 shift loop's registers and offsets** (`encode_xentry`, `encode/x86_64.rs:1494-1510`):
+base `r15`, value `r10`, pointer `r11`, `ctx.x_regs[i]` at `104 + 8 i`, `ctx.x_extra` at `232`,
+buffer word `k` at `8 k` (the same configuration as the encoder lemmas' `VerifyLocalX86.x86Cfg`). -/
+def x86ShiftCfg : ShiftCfg where
+  b := 15
+  s0 := 10
+  s1 := 11
+  nreg := 6
+  xRegs := 16
+  offX := fun i => ⟨BitVec.ofInt 32 (104 + 8 * (i : Int))⟩
+  offXE := ⟨BitVec.ofInt 32 232⟩
+  offE := fun k => ⟨BitVec.ofInt 32 (8 * (k : Int))⟩
+
+/-- **The x86-64 x-entry stub's post-state** (`encode_xentry`): the argument loads into `cArgs`
+(`xentryState`), then the shift loop over the remaining `n - 6` parameters (`shiftRun`). With at
+most six parameters it is `xentryState` (`xentryOutX86_le`). -/
+def xentryOutX86 (xWords : Nat → BitVec 64) (n : Nat) (m : MState) : MState :=
+  shiftRun x86ShiftCfg (n - 6) (xentryState Arch.x86 xWords n m)
+
+theorem xentryOutX86_le {xWords : Nat → BitVec 64} {n : Nat} (h : n ≤ 6) (m : MState) :
+    xentryOutX86 xWords n m = xentryState Arch.x86 xWords n m := by
+  simp [xentryOutX86, Nat.sub_eq_zero_of_le h, shiftRun]
+
+/-- The shift loop writes only its scratch registers. -/
+theorem shiftRun_regs (c : ShiftCfg) {r : Nat} (h0 : r ≠ c.s0) (h1 : r ≠ c.s1) :
+    ∀ k (m : MState), (shiftRun c k m).regs r = m.regs r
+  | 0, _ => rfl
+  | k + 1, m => by
+    have hrun : shiftRun c (k + 1) m = shiftStep c (c.nreg + k) (shiftRun c k m) := by
+      simp [shiftRun, List.range_succ, List.foldl_append]
+    rw [hrun, ← shiftRun_regs c h0 h1 k m]
+    generalize shiftRun c k m = m'
+    simp only [shiftStep]
+    split_ifs <;>
+      simp [MState.load64, MState.store64, MState.set, Function.update_of_ne h0,
+        Function.update_of_ne h1]
+
+/-- The x86-64 stub keeps every register outside `cArgs` but `r10` / `r11`. -/
+theorem xentryOutX86_regs {xWords : Nat → BitVec 64} {n : Nat} {m : MState} {r : Nat}
+    (hr : r ∉ Arch.x86.cArgs) (h10 : r ≠ 10) (h11 : r ≠ 11) :
+    (xentryOutX86 xWords n m).regs r = m.regs r := by
+  unfold xentryOutX86
+  rw [shiftRun_regs x86ShiftCfg h10 h11]
+  simp only [xentryState]
+  rw [if_neg (fun h => hr (List.mem_of_mem_take h))]
+
 end BeamcProofs.Sim.MachEv

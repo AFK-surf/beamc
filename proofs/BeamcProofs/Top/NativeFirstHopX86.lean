@@ -153,6 +153,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     {native : EventState X86St W} {s0 : State W} {a : BitVec 64} {m0 : MState}
     {xW : Nat → BitVec 64}
     (entry : prog.funcAt a = some s0.func) (atEntry : native.cpu.pc = a.toNat)
+    (hn6 : prog.nparams s0.func ≤ 6)
     (pre : RegsRelX86 m0 native.cpu) (r15 : m0.regs 15 = s0.proc.ctxAddr)
     (xw : ∀ i < prog.nparams s0.func,
       m0.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i)
@@ -165,7 +166,8 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
   obtain ⟨cpu, world⟩ := native
   simp only at atEntry pre block
   obtain ⟨y, ypc, yrel, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
-    (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r15 xw
+    (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r15 (fun i hi => xw i (by omega))
+  rw [MachEv.xentryOutX86_le hn6] at yrel
   have blk := block y ypc yrel
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)

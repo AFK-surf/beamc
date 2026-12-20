@@ -239,10 +239,10 @@ theorem restartBlockX86 {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind
   obtain ⟨hres, hout, -, -, henv, -⟩ := rs
   rw [hR] at hres
   obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
-  have hmem : s'.m.mem = m₀.mem := by rw [hs']; rfl
   obtain ⟨y, hi, ypc, yrel, zone, run⟩ := xentry_within (x₁ := v.cpu)
     (by rw [vpc]; exact F.funcEntry a s'.func hfa) regs0 ctx0
-    (xWords := fun i => ctxWord mabi s' (.xReg i)) (fun i _ => by simp only [ctxWord]; rw [hmem])
+    (xWords := fun i => m₀.mem.read64 (s'.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))))
+    (fun i _ => rfl)
   rw [← hs'] at yrel
   have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
   have top'' := top'
@@ -250,9 +250,7 @@ theorem restartBlockX86 {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind
   rw [hframes, hd0] at hsp0
   simp only [Bool.false_eq_true, ↓reduceIte, actSp] at hsp0
   have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by
-    rw [hs']
-    simp only [xentryState]
-    rw [if_neg (fun h => by have := List.mem_of_mem_take h; simp [Arch.x86] at this)]
+    rw [hs', xentryOutX86_regs (by simp [Arch.x86]) (by decide) (by decide)]
     exact ctx0
   refine ⟨rfl, Or.inr (Or.inr (Or.inr ⟨hout, pending', top'',
     ⟨henv, (fun h => by rw [hd0] at h; cases h), al'⟩, allStart _ _, hvw, hi, y, zone, run,
@@ -405,7 +403,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     exact callIndGen_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hfun inb
       (by simpa [Arch.x86] using room) (D.callInd _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
-      (D.entry _) hb hd zone next (F.funcEntry _ _ hfun)
+      (D.entry _) hb hd zone next (F.funcEntry _ _ hfun) (Or.inr guard.2.2.2.2)
   | tailFunc _ hop hth inb _ =>
     obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone
@@ -415,7 +413,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
     rw [← rel.match_.1] at hb zone
     exact tailIndGen_plan quiet pcOf running pending hw rel top hop hr16 hfun inb (F.funcEntry _ _ hfun)
-      (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts hb hd zone
+      (Or.inr ⟨guard.2.2.2.2, F.xretStub.1⟩) (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts
+      hb hd zone
   | xretTop _ hop hx frames ra =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
     obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub

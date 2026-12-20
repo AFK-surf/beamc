@@ -72,40 +72,97 @@ theorem heapLimit_of_guard {ms : State W} {ops : List mach.MachOp} {op : mach.Ma
         (fun r b off h => isStore ⟨r, b, off, Option.some.inj (hop.symm.trans h)⟩)
         (fun rem h => isDiv ⟨rem, Option.some.inj (hop.symm.trans h)⟩)]
 
-/-- **The x-entry stub of function `f` at `a`** (`encode_xentry`, `nparams f ≤ 6`): `nparams f`
-loads `mov cArgs[i], [r15 + off i]` of the `ctx` x registers, then `jmp rel32` to op 0, all plain. -/
+/-- **The x-entry stub of function `f` at `a`** (`encode_xentry`, `x86_64.rs:1484-1517`): the
+argument loads `mov cArgs[i], [r15 + off i]` of the first `min (nparams f) 6` `ctx` x registers,
+the shift loop's blocks (`sb`, ops `shiftOps x86ShiftCfg`: parameters `6 ≤ i < nparams f` moved
+down to x register `i - 6` through `r10` / `r11`; none with at most six parameters), then
+`jmp rel32` to op 0, all plain. -/
 def XEntryStub (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat) (mabi : Abi)
     (prog : Prog) (a f : Nat) : Prop :=
-  prog.nparams f ≤ 6 ∧ prog.nparams f ≤ mabi.xRegs ∧
-  ∃ (regOf : Nat → Std.U8) (off : Nat → Std.I32) (bss : Nat → List Std.U8) (de : BitVec 32),
-    (∀ i < prog.nparams f, (regOf i).val = Arch.x86.cArgs.getD i 0 ∧
+  min (prog.nparams f) 6 ≤ mabi.xRegs ∧
+  ∃ (regOf : Nat → Std.U8) (off : Nat → Std.I32) (bss : Nat → List Std.U8)
+    (sb : List (List Std.U8 × mach.MachOp)) (de : BitVec 32),
+    (∀ i < min (prog.nparams f) 6, (regOf i).val = Arch.x86.cArgs.getD i 0 ∧
       (off i).bv.signExtend 64 = BitVec.ofNat 64 (mabi.ctxOff (.xReg i)) ∧ 0 < (bss i).length ∧
       decodeX86 ((bss i).map (·.bv)) =
         some ⟨0, true, [0x8B], (regOf i).bv.setWidth 4, some (.mem ((15#u8).bv.setWidth 4) (off i).bv), []⟩) ∧
-    X86BytesAt code a ((List.range (prog.nparams f)).flatMap bss ++ jmp32Bytes de) ∧
-    x86Target (a + ((List.range (prog.nparams f)).flatMap bss).length) 5 de = some (opAddrOf prog f 0) ∧
-    X86PlainZone code relocs costs a (a + ((List.range (prog.nparams f)).flatMap bss).length + 5)
+    (∀ e ∈ sb, BlockInX86 e.1 (effOp e.2)) ∧
+    sb.map (·.2) = MachEv.shiftOps MachEv.x86ShiftCfg 15#u8 10#u8 11#u8 (prog.nparams f - 6) ∧
+    X86BytesAt code a
+      ((List.range (min (prog.nparams f) 6)).flatMap bss ++ sb.flatMap (·.1) ++ jmp32Bytes de) ∧
+    x86Target (a + ((List.range (min (prog.nparams f) 6)).flatMap bss).length +
+      (sb.flatMap (·.1)).length) 5 de = some (opAddrOf prog f 0) ∧
+    X86PlainZone code relocs costs a (a + ((List.range (min (prog.nparams f) 6)).flatMap bss).length +
+      (sb.flatMap (·.1)).length + 5)
 
 theorem x86_cArgs_lt16 (i : Nat) : Arch.x86.cArgs.getD i 0 < 16 := by
   simp only [Arch.x86]
   rcases i with _ | _ | _ | _ | _ | _ | i <;> simp
 
+/-- **`beamc_xret` is no x-entry stub**: its first instruction loads `rax`, an x-entry stub's first
+loads `cArgs[0] = rdi`, and a stub with no parameter starts with a `jmp`, not a load. -/
+theorem xentryStub_not_xret {a f : Nat} (stub : XEntryStub code relocs costs mabi prog a f)
+    (hx : X86BytesAt code a xretLoadBytes) : False := by
+  obtain ⟨-, regOf, off, bss, sb, de, hst, -, hops, bytes, -, -⟩ := stub
+  have dload : X86.decodeX86 (xretLoadBytes.map (·.bv)) =
+      some ⟨0, true, [0x8B], 0, some (.mem 15 104#32), []⟩ := by decide
+  rcases Nat.eq_zero_or_pos (prog.nparams f) with h0 | h0
+  · have hsb : sb = [] := by
+      have : sb.map (·.2) = [] := by rw [hops, h0]; simp [MachEv.shiftOps]
+      simpa using this
+    have hj : X86BytesAt code a (jmp32Bytes de) := by
+      have : (List.range (min (prog.nparams f) 6)).flatMap bss = [] := by rw [h0]; simp
+      simpa [this, hsb] using bytes
+    obtain ⟨-, he⟩ := x86_decode_boundary hx dload hj (decode_jmp32 de)
+    simp at he
+  · have hk : 0 < min (prog.nparams f) 6 := by omega
+    obtain ⟨hr, -, -, hd⟩ := hst 0 hk
+    have hb0 : X86BytesAt code a (bss 0) := by
+      obtain ⟨m, hm⟩ : ∃ m, min (prog.nparams f) 6 = m + 1 := ⟨min (prog.nparams f) 6 - 1, by omega⟩
+      obtain ⟨pre, post, he, hp⟩ := bytes
+      refine ⟨pre, (List.range m).flatMap (fun k => bss (k + 1)) ++ sb.flatMap (·.1) ++
+        jmp32Bytes de ++ post, ?_, hp⟩
+      rw [he, hm, List.range_succ_eq_map]
+      simp [List.flatMap_cons, List.flatMap_map, List.append_assoc]
+    obtain ⟨-, he⟩ := x86_decode_boundary hx dload hb0 hd
+    have h7 : (regOf 0).bv.toNat = 7 := by
+      show (regOf 0).val = 7
+      rw [hr]; simp [Arch.x86]
+    have hreg := congrArg X86.Inst.reg he
+    change (0 : BitVec 4) = (regOf 0).bv.setWidth 4 at hreg
+    have hv : (regOf 0).bv.setWidth 4 = 7#4 := by
+      apply BitVec.eq_of_toNat_eq
+      simp [BitVec.toNat_setWidth, h7]
+    rw [hv] at hreg
+    exact absurd hreg (by decide)
+
+open BeamcProofs.Sim.MachEv in
+/-- The loads of the first `min n 6` parameters are `xentryState` of all `n` (it loads `cArgs`
+only). -/
+theorem xentryState_min (xWords : Nat → BitVec 64) (n : Nat) (m : MState) :
+    xentryState Arch.x86 xWords (min n 6) m = xentryState Arch.x86 xWords n m := by
+  by_cases hn : n ≤ 6
+  · rw [Nat.min_eq_left hn]
+  · rw [Nat.min_eq_right (by omega),
+      xentryState_of_ge Arch.x86 xWords (n := n) (by simp [Arch.x86]; omega) m]
+    rfl
+
 open BeamcProofs.Sim.MachEv in
 /-- **The x-entry stub runs within its bytes** (x86-64): from `x₁` at the stub of `f`, related to
-`m₁` (`r15` the `ctx` base, whose x-register words are `xWords`), to op 0 of `f` related to
-`xentryState`, inside a plain zone. -/
+`m₁` (`r15` the `ctx` base, whose first x-register words are `xWords`), to op 0 of `f` related to
+the stub's post-state `xentryOutX86` (loads, then the shift loop), inside a plain zone. -/
 theorem xentry_within {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
     {xWords : Nat → BitVec 64}
     (stub : XEntryStub code relocs costs mabi prog x₁.pc f) (regs : RegsRelX86 m₁ x₁)
     (r15 : m₁.regs 15 = ctx)
-    (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
-      xWords i) :
+    (xw : ∀ i < min (prog.nparams f) 6,
+      m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xWords i) :
     ∃ y hi, y.pc = opAddrOf prog f 0 ∧
-      RegsRelX86 (xentryState Arch.x86 xWords (prog.nparams f) m₁) y ∧
+      RegsRelX86 (xentryOutX86 xWords (prog.nparams f) m₁) y ∧
       X86PlainZone code relocs costs x₁.pc hi ∧ RunWithin (x86LTS (code.take hi)) X86St.pc x₁.pc hi x₁ y := by
-  obtain ⟨hn6, -, regOf, off, bss, de, hst, bytes, tgt, zone⟩ := stub
-  let stubL := (List.range (prog.nparams f)).map (fun i => (bss i, regOf i, off i))
-  have hfm : stubL.flatMap (·.1) = (List.range (prog.nparams f)).flatMap bss := by
+  obtain ⟨-, regOf, off, bss, sb, de, hst, hsb, hops, bytes, tgt, zone⟩ := stub
+  let stubL := (List.range (min (prog.nparams f) 6)).map (fun i => (bss i, regOf i, off i))
+  have hfm : stubL.flatMap (·.1) = (List.range (min (prog.nparams f) 6)).flatMap bss := by
     simp [stubL, List.flatMap_map]
   have hs : ∀ e ∈ stubL, e.2.1.val < 16 ∧ 0 < e.1.length ∧ decodeX86 (e.1.map (·.bv)) = some
       ⟨0, true, [0x8B], e.2.1.bv.setWidth 4, some (.mem ((15#u8).bv.setWidth 4) e.2.2.bv), []⟩ := by
@@ -114,31 +171,34 @@ theorem xentry_within {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
     have hi' := List.mem_range.mp hi
     obtain ⟨hr, -, hl, hd⟩ := hst i hi'
     exact ⟨by rw [hr]; exact x86_cArgs_lt16 i, hl, hd⟩
-  obtain ⟨y, run, hpc, hrel⟩ := xentry_run
-    (code := code.take (x₁.pc + (stubL.flatMap (·.1)).length + 5)) stubL de (opAddrOf prog f 0) x₁ m₁ hs
+  obtain ⟨y, run, hpc, hrel⟩ := xentry_run_shift
+    (code := code.take (x₁.pc + (stubL.flatMap (·.1)).length + (sb.flatMap (·.1)).length + 5))
+    stubL sb x86ShiftCfg (prog.nparams f - 6) de (opAddrOf prog f 0) x₁ m₁ hs hsb hops
+    ⟨rfl, rfl, rfl⟩
     (X86BytesAt.take (by rw [hfm]; exact bytes) (by simp [jmp32Bytes_length]; omega))
     (by rw [hfm]; exact tgt) regs
   have hfold : stubL.foldl (fun m e => effOp (.Load e.2.1 15#u8 e.2.2) m) m₁ =
       xentryState Arch.x86 xWords (prog.nparams f) m₁ := by
     simp only [stubL, List.foldl_map]
-    exact loads_xentryState regOf off xWords _ hn6 (fun i hi => (hst i hi).1) m₁
-      (fun i hi => by rw [r15, (hst i hi).2.1]; exact xw i hi)
+    exact (loads_xentryState regOf off xWords _ (Nat.min_le_right _ _) (fun i hi => (hst i hi).1) m₁
+      (fun i hi => by rw [r15, (hst i hi).2.1]; exact xw i hi)).trans (xentryState_min xWords _ m₁)
   rw [hfold] at hrel
   rw [hfm] at run
   exact ⟨y, _, hpc, hrel, zone, run⟩
 
 open BeamcProofs.Sim.MachEv in
 /-- **Through the x-entry stub**: from `x₁` at the stub of `f`, related to `m₁` (`r15` the `ctx`
-base, whose x-register words are `xWords`), the stub runs within its bytes to op 0 of `f`, related
-to `xentryState` (`XEntryPost`'s post-state); the run is quiet, or empty. -/
+base, whose first x-register words are `xWords`), the stub runs within its bytes to op 0 of `f`,
+related to its post-state `xentryOutX86` (`xentryState` with at most six parameters,
+`xentryOutX86_le`); the run is quiet, or empty. -/
 theorem xentry_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64} {xWords : Nat → BitVec 64}
     (stub : XEntryStub code relocs costs mabi prog x₁.pc f) (regs : RegsRelX86 m₁ x₁)
     (r15 : m₁.regs 15 = ctx)
-    (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
-      xWords i) :
+    (xw : ∀ i < min (prog.nparams f) 6,
+      m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xWords i) :
     ∃ y, y.pc = opAddrOf prog f 0 ∧
-      RegsRelX86 (xentryState Arch.x86 xWords (prog.nparams f) m₁) y ∧
+      RegsRelX86 (xentryOutX86 xWords (prog.nparams f) m₁) y ∧
       (x₁ = y ∨ ∃ k u, QuietN (x86LTSR code relocs dataAddr) abi reds costs k x₁ u ∧
         QuietPoint (x86LTSR code relocs dataAddr) abi reds costs u ∧ (x86LTSR code relocs dataAddr).step u none y) := by
   obtain ⟨y, hi, hpc, hrel, zone, run⟩ := xentry_within stub regs r15 xw
@@ -817,7 +877,8 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩)
     (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1))
     (next : opAddrOf prog ms.func (ms.m.pc + 1) = t.cpu.pc + bs.length)
-    (stub : XEntryStub code relocs costs mabi prog (ms.m.regs r.val).toNat f) :
+    (stub : XEntryStub code relocs costs mabi prog (ms.m.regs r.val).toNat f)
+    (small : prog.nparams f ≤ 6 ∨ NoIndirect prog ms) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b0, lo, hi, ch, roomT, hsp⟩ := top
@@ -846,12 +907,15 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     refine ⟨by simp [m₁, callMState, Arch.x86], by simp [m₁, callMState, Arch.x86], fun r _ h4 _ => ?_,
       rfl, rfl, rfl, rfl, rfl⟩
     simp [m₁, callMState, Function.update_of_ne (show r ≠ 4 from h4)]
+  -- past six parameters the x-entry's post-state moves memory; the narrow build has no `CallInd`
+  have hn6 : prog.nparams f ≤ 6 := small.elim id fun h => absurd hop ((h running).1 r n)
+  have hxr : prog.nparams f ≤ mabi.xRegs := by have := stub.1; omega
   let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
   let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
   have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
       (prog.nparams f) m₁ m' :=
     MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
-      (by simp [Arch.x86]; exact stub.1) stub.2.1 m₁
+      (by simp [Arch.x86]; exact hn6) hxr m₁
   have room' : ms.stackLo.toNat + Arch.x86.raPush ≤ (ms.m.regs Arch.x86.spReg).toNat := room
   have edge := MachEvStep.callInd (arch := Arch.x86) (abi := mabi) (tbl := tbl) (runtime := runtime)
     running hop hfun inb room' post xpost
@@ -881,15 +945,16 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i := by
     intro i hi
     have hfar' : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) (ms.m.regs 4 - 8) :=
-      Far.symm (apart_ctx rel.sep (show i < mabi.xRegs by have := stub.2.1; omega)
+      Far.symm (apart_ctx rel.sep (show i < mabi.xRegs by omega)
         (by rw [sp8]; omega) (by rw [sp8]; omega))
     simp only [m₁, callMState, xW]
-    rw [MachEv.xWord_lt (show i < mabi.xRegs by have := stub.2.1; omega)]
+    rw [MachEv.xWord_lt (show i < mabi.xRegs by omega)]
     exact read64_write64_far _ _ _ _ hfar'
   have r15 : m₁.regs 15 = ms.proc.ctxAddr := by
     simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
-    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15 xw
+    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15 (fun i hi => xw i (by omega))
+  rw [MachEv.xentryOutX86_le hn6] at regs2
   let ms2 : State W := { ms with m := m', func := f, entered := false, frames := ⟨ms.func, ms.m.pc + 1, m'.regs Arch.x86.spReg⟩ :: ms.frames }
   have rel2 : IsaMachEvRelX86 mabi prog ms2 y := by
     refine ⟨⟨ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
@@ -955,6 +1020,8 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
     (hlt : f < prog.funcs.length)
     (stub : XEntryStub code relocs costs mabi prog (ms.m.regs r.val).toNat f)
+    (small : prog.nparams f ≤ 6 ∨
+      (NoIndirect prog ms ∧ X86BytesAt code prog.xret.toNat xretLoadBytes))
     (flat : dep ms.func ms.m.pc = false) (flat0 : dep f 0 = false) (start0 : start f 0 = true)
     (facts : TopFacts dep prog ms) (hb : X86BytesAt code t.cpu.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
@@ -981,12 +1048,17 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have qp₀ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
     (Nat.lt_succ_self _) hb hd (notNan rfl)
   let m₁ := x86TailState ms.m (prog.consts f)
+  -- the narrow build's `TailJmpInd` holds `beamc_xret`, whose bytes are no x-entry stub
+  have hn6 : prog.nparams f ≤ 6 := small.elim id fun ⟨h, hx⟩ => by
+    rw [(h running).2.1 r hop] at stub
+    exact (xentryStub_not_xret stub hx).elim
+  have hxr : prog.nparams f ≤ mabi.xRegs := by have := stub.1; omega
   let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
   let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
   have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
       (prog.nparams f) m₁ m' :=
     MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
-      (by simp [Arch.x86]; exact stub.1) stub.2.1 m₁
+      (by simp [Arch.x86]; exact hn6) hxr m₁
   have keepM : ∀ q, q ∉ Arch.x86.cArgs → m'.regs q = ms.m.regs q := fun q hq => by
     simp only [m', MachEv.xentryState]; rw [if_neg (fun h => hq (List.mem_of_mem_take h))]; rfl
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
@@ -996,7 +1068,8 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have r15 : m₁.regs 15 = ms.proc.ctxAddr := rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (dataAddr := dataAddr) (reds := reds) (abi := abi) quiet pcOf
     (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15
-    (fun i hi => (MachEv.xWord_lt (show i < mabi.xRegs by have := stub.2.1; omega)).symm)
+    (fun i hi => (MachEv.xWord_lt (show i < mabi.xRegs by omega)).symm)
+  rw [MachEv.xentryOutX86_le hn6] at regs2
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false } y := by
     refine ⟨⟨ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
     · show m'.regs 15 = _; rw [keepM 15 (by simp [Arch.x86])]; exact rel.ctx

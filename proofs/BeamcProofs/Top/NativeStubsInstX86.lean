@@ -1,4 +1,4 @@
-import BeamcProofs.Top.NativeXEntryX86Cert
+import BeamcProofs.Top.NativeXEntryX86CertShift
 import BeamcProofs.Top.NativeExportsX86Cert
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsOpsX86
@@ -79,15 +79,16 @@ theorem site_in_func {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
   · have := hmono _ _ hf' (j' + 1) _ (by omega) (le_refl _); omega
 
 /-- **`nativeMachEv_x86`'s `funcEntry` input at `instX86`** (x86-64, certified build): the function `funcAt a` names has
-its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the strict check's
-parameter bound (`CertBridge.nparams_le_cArgs_of_strict`). -/
+its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the parameter bound
+`encode_xentry`'s stub is proved for (`CTX_X_MAX_ARGS`, 256; the strict check's
+`CertBridge.nparams_le_cArgs_of_strict` gives `≤ cArgs`, below it). -/
 theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hparams : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
-      fn.nparams.val ≤ Arch.x86.cArgs.length)
+      fn.nparams.val ≤ 256)
     (hout : XEntryOutsideFuncs st.mach out) :
     ∀ a f, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcAt a = some f →
       XEntryStub out.text.val out.relocs.val (siteCost reds) Sim.F0.AbiWitness.abiReal
@@ -103,8 +104,7 @@ theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProg
   have hxe : out.funcs.val[g].xentry ≠ 0#u32 := by
     have := ExportsX86Cert.xentry_ne_zero_of_certified h g hg
     intro hz; apply this; simp [x86XEntryOf, hcf, hz]
-  have hn : st.mach.functions.val[g].nparams.val ≤ 6 := by
-    have := hparams g _ hf; simpa [Arch.x86] using this
+  have hn : st.mach.functions.val[g].nparams.val ≤ 256 := hparams g _ hf
   have hnp : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.nparams g =
       st.mach.functions.val[g].nparams.val := by
     simp [instX86, hf]

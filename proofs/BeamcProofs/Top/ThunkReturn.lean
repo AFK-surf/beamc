@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 import BeamcProofs.Sim.MachToIsa.X86CallEmit
 import BeamcProofs.Sim.MachEvXEntry
+import BeamcProofs.Sim.MachEvXShift
 import BeamcProofs.Sim.MachEvFrameChain
 
 /-!
@@ -55,12 +56,38 @@ def X86RtEnter (prog : Prog) (scratch : List Nat) (ms1 : State W) (t : X86St) : 
 
 /-- A restart's landing (lead ruling 12-12 13:30): the runtime re-enters through `call_xentry`, so
 the native state stands at the x-entry `a` of the restarted function, with the arguments in
-`ctx.x_regs` and the other registers arbitrary: related to some `m₀` (`ctx` in `r15`) whose x-entry
-post-state is `s'`. The stub's loads and jump are compiled code, run by the engine. -/
+`ctx.x_regs` (and `ctx.x_extra`) and the other registers arbitrary: related to some `m₀` (`ctx` in
+`r15`) whose x-entry post-state is `s'`: the whole stub (`encode_xentry`) run from `m₀`, its loads
+reading `m₀`'s `ctx.x_regs` and its shift loop moving parameters `6 ≤ i < nparams` down
+(`xentryOutX86`). With at most six parameters the stub writes no memory, and this is the earlier
+`xentryState` form over `s'`'s own words (`x86RtRestartAt_iff_le`). The stub's loads, shift and
+jump are compiled code, run by the engine. -/
 def X86RtRestartAt (mabi : Abi) (prog : Prog) (s' : State W) (x : X86St) : Prop :=
   ∃ a m₀, prog.funcAt a = some s'.func ∧ x.pc = a.toNat ∧ RegsRelX86 m₀ x ∧
     m₀.regs 15 = s'.proc.ctxAddr ∧
-    s'.m = xentryState Arch.x86 (fun i => ctxWord mabi s' (.xReg i)) (prog.nparams s'.func) m₀
+    s'.m = xentryOutX86
+      (fun i => m₀.mem.read64 (s'.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))))
+      (prog.nparams s'.func) m₀
+
+/-- **With at most six parameters the restart landing is the `xentryState` form** over `s'`'s own
+`ctx.x_regs` words (the stub then only loads registers). -/
+theorem x86RtRestartAt_iff_le {mabi : Abi} {prog : Prog} {s' : State W} {x : X86St}
+    (hn : prog.nparams s'.func ≤ 6) :
+    X86RtRestartAt mabi prog s' x ↔
+      ∃ a m₀, prog.funcAt a = some s'.func ∧ x.pc = a.toNat ∧ RegsRelX86 m₀ x ∧
+        m₀.regs 15 = s'.proc.ctxAddr ∧
+        s'.m = xentryState Arch.x86 (fun i => ctxWord mabi s' (.xReg i)) (prog.nparams s'.func) m₀ := by
+  unfold X86RtRestartAt
+  simp only [xentryOutX86_le hn]
+  constructor
+  · rintro ⟨a, m₀, h1, h2, h3, h4, h5⟩
+    refine ⟨a, m₀, h1, h2, h3, h4, ?_⟩
+    have hmem : s'.m.mem = m₀.mem := by rw [h5]; rfl
+    rw [h5]; congr 1; funext i; simp only [ctxWord]; rw [hmem]
+  · rintro ⟨a, m₀, h1, h2, h3, h4, h5⟩
+    refine ⟨a, m₀, h1, h2, h3, h4, ?_⟩
+    have hmem : s'.m.mem = m₀.mem := by rw [h5]; rfl
+    rw [h5]; congr 1; funext i; simp only [ctxWord]; rw [hmem]
 
 /-- A return to compiled code from the thunk of `c` entered at `ms1`: a `RowSat` successor of
 `ms1` under `c`'s row represents it, at its op (a row resuming at the next op) or at the restarted

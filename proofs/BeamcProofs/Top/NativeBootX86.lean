@@ -208,6 +208,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (landing : prog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg))
     (lits : prog.literals = literals)
     (entry : prog.funcAt a = some g) (atEntry : native.cpu.pc = a.toNat)
+    (hn6 : prog.nparams g ≤ 6)
     (world : native.world = process.world)
     (bins : BinsInMem (x86BootState mabi prog g native.cpu proc lo top) ∧
       BinsSeparated mabi (x86BootState mabi prog g native.cpu proc lo top))
@@ -219,7 +220,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   refine x86FirstHopNative_boot quiet pcOf hreds D P F hthunk noExit leaSym land noSite
     (s0 := x86BootState mabi prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
-    (xW := x86BootXW mabi native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
+    (xW := x86BootXW mabi native.cpu) entry atEntry hn6 (x86PreMState_rel _ _) core.ctx
     (fun i _ => by simp only [x86PreMState, x86BootXW, x86BootState]; rw [core.ctx]) ?_ ahead
   intro y ypc yrel
   refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,

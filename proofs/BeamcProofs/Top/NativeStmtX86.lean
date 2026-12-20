@@ -70,6 +70,9 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
     rw [hfn] at this
     exact this
+  have params256 : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
+      fn.nparams.val ≤ 256 := fun g fn hg => by
+    have := paramsFit g fn hg; simp [Arch.x86] at this; omega
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := by
     intro g f hf
     have hmask : ProgOfImageX86.isCsrMask = Sim.F0.CertBridge.isCsrMask := by
@@ -151,7 +154,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
     (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
+    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by

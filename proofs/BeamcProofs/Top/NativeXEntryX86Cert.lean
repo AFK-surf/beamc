@@ -183,15 +183,16 @@ theorem i32_sext_small (d : Std.I32) (n : Nat) (hn : n < 2 ^ 31) (hd : d.val = n
   rw [hb]
   exact sext_ofNat_small n hn
 
-private theorem x86_args_cArgs (k : Nat) (r : Std.U8) (hk : encode.X86_ARGS.val[k]? = some r) :
+theorem x86_args_cArgs (k : Nat) (r : Std.U8) (hk : encode.X86_ARGS.val[k]? = some r) :
     r.val = Arch.x86.cArgs.getD k 0 := by
   rcases k with _ | _ | _ | _ | _ | _ | k <;>
     simp [encode.X86_ARGS, Array.make, Arch.x86] at hk ⊢ <;> (try subst hk) <;> (try rfl)
 
-/-- **`XEntryStub` at function `i`'s x-entry** (x86-64, narrow witness): for any `MachEv.Prog`
-`P` whose parameter count of `i` is `f`'s (at most 6) and whose op 0 of `i` is at `text_offset`,
-given that no byte of the stub's `L` bytes is a reduction site. -/
-theorem xentryStub_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+/-- **`XEntryStub` at function `i`'s x-entry, at most six parameters** (x86-64, narrow witness): for
+any `MachEv.Prog` `P` whose parameter count of `i` is `f`'s (at most 6) and whose op 0 of `i` is at
+`text_offset`, given that no byte of the stub's `L` bytes is a reduction site; the stub has no shift
+blocks. `xentryStub_of_layout` (`NativeXEntryX86CertShift`) covers up to `CTX_X_MAX_ARGS`. -/
+theorem xentryStub_of_layout_le {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {wit : encode.EncodeWitness} {reds addrs rets} {P : Prog} {costs : Nat → Option Nat}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
@@ -216,17 +217,20 @@ theorem xentryStub_of_layout {prog : mach.PhysMachProgram} {out : encode.Compile
   unfold VerifyLocalX86.XEntryLoad at hloads
   choose regOf off hr hd hpos hdec using hloads
   unfold XEntryStub
-  rw [hnp]
-  refine ⟨hn, by simp [F0.AbiWitness.abiReal]; omega,
+  rw [hnp, Nat.min_eq_left hn, Nat.sub_eq_zero_of_le hn]
+  refine ⟨by simp [F0.AbiWitness.abiReal]; omega,
     fun k => if hk : k < f.nparams.val then regOf k hk else 0#u8,
-    fun k => if hk : k < f.nparams.val then off k hk else 0#i32, bss, de,
-    fun k hk => ?_, hbytes, ?_, ?_⟩
+    fun k => if hk : k < f.nparams.val then off k hk else 0#i32, bss, [], de,
+    fun k hk => ?_, by simp, by simp [MachEv.shiftOps],
+    by simpa only [List.flatMap_nil, List.append_nil] using hbytes, ?_, ?_⟩
   · simp only [hk, _root_.dite_true]
     refine ⟨x86_args_cArgs k _ (hr k hk), ?_, hpos k hk, hdec k hk⟩
     rw [i32_sext_small _ (104 + 8 * k) (by omega) (hd k hk)]
     simp [F0.AbiWitness.abiReal]
-  · rw [hop0]; exact htgt
-  · refine plainZone_of_noRelocIn (by omega) (by omega) (noRelocIn_sub hnr le_rfl (by omega)) ?_
+  · simp only [List.flatMap_nil, List.length_nil, Nat.add_zero]
+    rw [hop0]; exact htgt
+  · simp only [List.flatMap_nil, List.length_nil, Nat.add_zero]
+    refine plainZone_of_noRelocIn (by omega) (by omega) (noRelocIn_sub hnr le_rfl (by omega)) ?_
       (fun p h1 h2 => noSite p h1 (by omega))
     intro bs ins hb hdc
     rcases Nat.eq_zero_or_pos f.nparams.val with h0 | h0

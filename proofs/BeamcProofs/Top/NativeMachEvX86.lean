@@ -142,7 +142,8 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land
-        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
+        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat])
+        (by rw [hpar]; simpa [Arch.x86] using hfit) world (bootBins g core) ?_
       exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
