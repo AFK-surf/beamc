@@ -229,8 +229,8 @@ theorem vals_nodup {s : opt_verify.seg.Segment} {ch : Slice U32}
     {tr : alloc.vec.Vec U32}
     (w : BeamcProofs.CertCheck.CutWalk.WalkRun s ch x0
       (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr) n y ps)
-    {ar ar4 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
-    {px : certfmt.PathExt} {rd' : Slice Bool}
+    {ar ar4 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {px : BeamcCore.Opt.certfmt.PathExt} {rd' : Slice Bool}
     (hp : certcheck_mach.path_check.paired_results ar f pc px rd' = ok (some br, ar4))
     (ho : ar4.overflow = false) {step : U32} {vals : alloc.vec.Vec U32}
     (hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) : vals.val.Nodup := by

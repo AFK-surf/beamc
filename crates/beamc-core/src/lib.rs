@@ -177,12 +177,24 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         &extra_external,
         mode & build_mode::CERTIFIED != 0,
     )?;
-    // Certified build: every function must be accepted by the strict linear checker
+    // Certified build, CUT-SWITCH on: every function must be accepted by Route B (E2's segments
+    // of the selected code, made here, and `check_mach` on the witness's certificate).
+    // Otherwise every function must be accepted by the strict linear checker
     // (`mach_verify::linear`), whose acceptance the F0 template lemmas assume (`Cert.WellFormed`,
     // the `*RowOk` mirrors; scoreboard SCOPE-VERIFY-LINEAR / VERIFY-LINEAR-ROWS).
     if mode & build_mode::CERTIFIED != 0 {
-        let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
-        mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+        if mode & build_mode::CUT_SWITCH != 0 {
+            let verdict = certcheck_mach::check_program_cut(&low_ssa, target, &mach_prog, &program_witness.cut_certs);
+            if verdict.1 != opt_verify::VALID {
+                return Err(CompileError::new(
+                    "cut_check",
+                    String::from("a function is refused by the Route B check (certcheck_mach::check_program_cut)"),
+                ));
+            }
+        } else {
+            let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
+            mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+        }
     }
     // The selected program's atom table is the lifted program's, name by name (fail closed):
     // the validator checks the encoding's atoms against `mach_prog`'s, this ties those to
@@ -484,6 +496,28 @@ pub fn compile_program_certified(
     }
 }
 
+/// The certified build with CUT-SWITCH on (`CERTIFIED_BUILD | CUT_SWITCH`): selection is
+/// accepted by Route B (`certcheck_mach::check_program_cut` on `program_witness.cut_certs`)
+/// instead of the strict linear checker. A feature switch until the Lean composition states the
+/// top theorems at this mode (CUT-SWITCH page §1); then it becomes `compile_program_certified`.
+/// Test-only until #1651(b) (the driver's `--cut-switch`, behind its own gates): no
+/// production build calls it.
+#[cfg(test)]
+pub(crate) fn compile_program_certified_cut(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
+    compile_program_with(
+        &SliceModules(raw_modules),
+        target,
+        program_witness,
+        build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD),
+        &mut ends,
+    )
+}
+
 /// The certified build after selection, for tools that run the earlier stages themselves (the
 /// headline census, the F0 data): `finish_checked` in the certified mode at the certified ends
 /// (the plain encoding, `verify_encoded_layout_certified`, the reflection table linked), the
@@ -496,6 +530,41 @@ pub fn finish_certified(
 ) -> Result<encode::CompiledProgram, CompileError> {
     let mut ends = ProductionEnds { reflection, plain: true };
     finish_checked(&mut ends, mach_prog, target, true)
+}
+
+/// The certified build up to selection, for the oracle's Route B certificate producer
+/// (`beamc-oracle::cut_cert`, CUT-SWITCH): the lowered program and the selected program exactly as
+/// `compile_program_with` makes them in mode `CERTIFIED_BUILD` (the same stage calls, in order,
+/// with the production ends' extra externals). Untrusted use only: a certificate made from a
+/// different selection is refused by `check_program_cut`, never trusted.
+#[doc(hidden)]
+pub fn certified_selection(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<(lower_rt::LowProgram, mach::PhysMachProgram), CompileError> {
+    let mode = build_mode::CERTIFIED_BUILD;
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
+    certified_target(mode, target)?;
+    let mut modules = Vec::with_capacity(raw_modules.len());
+    for raw in raw_modules {
+        let mut module = beam::decode_module(raw)?;
+        let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+        ends.record(&module, attributes, compile, raw);
+        modules.push(module);
+    }
+    beam::check_fragment(&modules, true)?;
+    certified_no_on_load(&modules, mode)?;
+    let beam_prog = beam::BeamProgram { modules };
+    let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    ssa::program::check_narrow(&beam_prog, &core_ssa, true)?;
+    opt::wf::check_program(&core_ssa)?;
+    let low_ssa = lower_rt::lower_program_mode(&core_ssa, target, mode)?;
+    recheck_lowered(&low_ssa)?;
+    let extra_external = ends.extra_external(&low_ssa);
+    let mach_prog =
+        mach::select_and_validate_mode(&low_ssa, target, &program_witness.regalloc, &extra_external, true)?;
+    Ok((low_ssa, mach_prog))
 }
 
 pub mod abi_names;
@@ -596,6 +665,65 @@ mod certified_build_tests {
         ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
             unreachable!("encode stops the pipeline")
         }
+    }
+
+    /// The production ends, keeping the selected machine program and stopping before encoding.
+    struct SelEnds {
+        inner: ProductionEnds,
+        mach: Option<mach::PhysMachProgram>,
+    }
+
+    impl PipelineEnds for SelEnds {
+        fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
+            self.inner.record(module, attributes, compile, raw)
+        }
+        fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+            self.inner.extra_external(low)
+        }
+        fn encode(
+            &mut self,
+            mach: &mach::PhysMachProgram,
+            _: Target,
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.mach = Some(mach.clone());
+            Err(CompileError::new("test", String::from("stop after selection")))
+        }
+        fn reflection(
+            &mut self,
+            _: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            unreachable!("encode stops the pipeline")
+        }
+    }
+
+    /// `certified_selection` (the selection the oracle makes Route B certificates for) is the
+    /// selection `compile_program_with` makes in mode `CERTIFIED_BUILD` with the production ends,
+    /// so the two cannot drift apart unnoticed (V1b, #1977 P2-2).
+    #[test]
+    fn certified_selection_is_the_pipelines() {
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let w = witness::ProgramWitness::default();
+        let (_, selected) = certified_selection(&raws, Target::LinuxX86_64, &w).expect("certified selection");
+        let mut ends = SelEnds { inner: ProductionEnds { reflection: Vec::new(), plain: true }, mach: None };
+        let stopped =
+            compile_program_with(&SliceModules(&raws), Target::LinuxX86_64, &w, build_mode::CERTIFIED_BUILD, &mut ends);
+        assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
+        assert_eq!(ends.mach.expect("certified build selects"), selected);
+    }
+
+    /// CUT-SWITCH (#1651c-(a)): the production certified mode never has the bit; only the
+    /// test-only `with_cut_switch` sets it, and then the selection must be accepted by Route B:
+    /// with no certificates (the default witness) it is refused at `cut_check`, fail closed,
+    /// where the strict route accepts the same program.
+    #[test]
+    fn cut_switch_is_test_only_and_fails_closed() {
+        assert_eq!(build_mode::CERTIFIED_BUILD & build_mode::CUT_SWITCH, 0);
+        assert_ne!(build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD) & build_mode::CUT_SWITCH, 0);
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let w = witness::ProgramWitness::default();
+        let cut = compile_program_certified_cut(&raws, Target::LinuxX86_64, &w);
+        assert_eq!(cut.map(|_| ()).map_err(|e| e.stage), Err("cut_check"));
+        assert!(compile_program_certified(&raws, Target::LinuxX86_64, &w).is_ok());
     }
 
     /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`

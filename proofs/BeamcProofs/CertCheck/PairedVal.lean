@@ -225,7 +225,7 @@ set_option maxHeartbeats 2000000 in
 /-- **`pair_results`**: an `Ok (some vs)` answer's results are fresh `Val` leaves; `seen` keeps
 `seen0`. -/
 theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {pc : opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32}
     {seen0 : List Std.U32} {r}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r)
     (hs : ∀ u ∈ seen0, u ∈ seen.val) :
@@ -266,7 +266,7 @@ set_option maxHeartbeats 3000000 in
 paired result is a `Val k` leaf (or the arena overflowed) whose `k` the start contract does not
 name (`readable[k]` is not `true`). -/
 theorem paired_results_fresh {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar')) :
     Grows ar ar' ∧ ∀ e ∈ out.val, ∀ t ∈ e.2.val, ar'.overflow = true ∨
@@ -442,7 +442,7 @@ theorem pair_results_loop_nodup {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
 set_option maxHeartbeats 2000000 in
 /-- **`pair_results`' results are distinct** (no overflow). -/
 theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {pc : opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) :
     ∀ vs, r.1 = core.result.Result.Ok (some vs) → r.2.1.overflow = false → vs.val.Nodup := by
   unfold certcheck_mach.path_check.pair_results at h
@@ -477,7 +477,7 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
 set_option maxHeartbeats 3000000 in
 /-- **`paired_results`' entries are distinct lists** (no overflow at the end). -/
 theorem paired_results_nodup {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar'))
     (ho : ar'.overflow = false) : ∀ e ∈ out.val, e.2.val.Nodup := by

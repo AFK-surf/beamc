@@ -26,7 +26,7 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 /-- `src_term` on a `Switch` block: the terminator's uses symbolised (no `NONE`), then
 `src_switch`. -/
 theorem src_term_switch {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {px : certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P} {b : Std.Usize} {arm : Std.U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P} {b : Std.Usize} {arm : Std.U32}
     {w w' : Std.U64} {tb : Std.U32} {ea : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
     {val : BeamcCore.Opt.ssa.ValId} {kind : BeamcCore.Opt.ssa.SwitchKind}
     {cases : alloc.vec.Vec BeamcCore.Opt.ssa.SwitchCase} {dflt : BeamcCore.Opt.ssa.BlockId}
@@ -123,7 +123,7 @@ forward in `Ok`: one step of the lowered select row to row 0 of block `t`, the p
 the edge's symbols, `Ok ar ps` before and `Ok ar' ps''` after. -/
 theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
-    {link : Link} {px : certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
+    {link : Link} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' ps'' : certcheck_mach.path_check.P}
     {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32} {E : Env} {s : State World}
     {blk : BeamcCore.Opt.ssa.SsaBlock}

@@ -945,8 +945,8 @@ theorem gt_word_rule {ar : Arena} {ps : certcheck_mach.path_check.P} {pre : cert
 
 set_option maxHeartbeats 3000000 in
 /-- **`justifies`' frame** (every result), given `derive_decision`'s. -/
-theorem gt_justifies {ar : Arena} {ps : certcheck_mach.path_check.P} {px : certfmt.PathExt}
-    {d : certfmt.Decision} {cond : U32} {holds : Bool} {work : U64}
+theorem gt_justifies {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {d : BeamcCore.Opt.certfmt.Decision} {cond : U32} {holds : Bool} {work : U64}
     (hD : ∀ step first count, GT ar (certcheck_mach.path_check.derive_decision ar ps px step first count
       cond holds work) (fun x => x.2.1)) :
     GT ar (certcheck_mach.path_check.justifies ar ps px d cond holds work) (fun x => x.2.1) := by
@@ -2123,8 +2123,8 @@ theorem gtw_word_rule {ar : Arena} {ps : certcheck_mach.path_check.P} {pre : cer
 
 set_option maxHeartbeats 3000000 in
 /-- **`justifies`' word-only frame** (every result), given `derive_decision`'s. -/
-theorem gtw_justifies {ar : Arena} {ps : certcheck_mach.path_check.P} {px : certfmt.PathExt}
-    {d : certfmt.Decision} {cond : U32} {holds : Bool} {work : U64}
+theorem gtw_justifies {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {d : BeamcCore.Opt.certfmt.Decision} {cond : U32} {holds : Bool} {work : U64}
     (hD : ∀ step first count, GTW ar (certcheck_mach.path_check.derive_decision ar ps px step first count
       cond holds work) (fun x => x.2.1)) :
     GTW ar (certcheck_mach.path_check.justifies ar ps px d cond holds work) (fun x => x.2.1) := by
@@ -2140,7 +2140,7 @@ theorem wordGrow_justifies
     (hD : ∀ ar ps px step first count cond holds work,
       GTW ar (certcheck_mach.path_check.derive_decision ar ps px step first count cond holds work)
         (fun x => x.2.1))
-    {ar ar' : Arena} {ps : certcheck_mach.path_check.P} {px : certfmt.PathExt} {d : certfmt.Decision}
+    {ar ar' : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt} {d : BeamcCore.Opt.certfmt.Decision}
     {node : U32} {holds b : Bool} {w w' : U64}
     (h : certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w')) :
     FrW ar ar' :=

@@ -5,6 +5,7 @@ public import BeamcCore.Lift.Funs
 public import BeamcCore.LowerRt.StackMap
 public import BeamcCore.Mach.Funs
 public import BeamcCore.MachVerify.Funs
+public import BeamcCore.CertCheck.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Beam.Funs
 public import BeamcCore.Verify.Funs
@@ -115,6 +116,12 @@ def mach.match_read.facts.compute_match_ctx_params_with_external :=
 linear check of every selected function. -/
 def mach_verify.linear.check_program_strict :=
   BeamcCore.MachVerify.mach_verify.linear.check_program_strict
+
+/-- `certcheck_mach::check_program_cut` (CertCheck slice): CUT-SWITCH, the certified build's
+Route B check of every selected function (E2 segments made in process + `check_mach` on the
+witness's certificate). -/
+def certcheck_mach.path_check.check_program_cut :=
+  BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut
 
 /-- `encode::verify::verify_encoded_layout`, the encoding validator (Verify slice). -/
 def encode.verify.verify_encoded_layout := BeamcCore.Verify.encode.verify.verify_encoded_layout

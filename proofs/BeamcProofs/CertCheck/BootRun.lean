@@ -122,7 +122,7 @@ theorem csr_home_nodes_grows {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · ok_inj step; subst step; exact inv
 
 /-- **What the entry preamble builds.** -/
-structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
+structure EntryStart (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc) (hr : U32)
     (ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
     (lits : certcheck_word.Lits) : Prop where
   grows : Grows ar0 ar
@@ -145,7 +145,7 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
 /-- **The entry preamble** (`StartRun` at the entry cut): its locations are `EntryLocR`
 (`entry_ok_spec` with `ArgsInRegs`), its invariant has no facts (#1694). Every start term is a
 `Term`-lane parameter's `Val` node (`start_term`, R3 `37a234b7`). -/
-theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
     {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
@@ -234,7 +234,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
       (hn (sticky (g3.trans g4) ov))⟩
 
 
-theorem startRun_entry {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startRun_entry {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
     {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
