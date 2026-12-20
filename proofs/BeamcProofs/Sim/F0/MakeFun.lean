@@ -294,7 +294,7 @@ theorem make_fun_hop (runtime : Runtime W)
   refine ⟨sc, runC, callee', siteOk, chainHereF_of_rel rel top pin2 unt2, pre, ?_⟩
   intro tr sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ h => h) (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) .makeFun) sc tr sy from sat)
   obtain ⟨htr, hw₁, f', index', caps', hf', hidx, hlen', -, capsRep', closure⟩ := holds
   refine ⟨htr, ?_⟩

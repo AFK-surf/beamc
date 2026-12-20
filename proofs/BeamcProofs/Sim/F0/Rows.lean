@@ -154,6 +154,47 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
     · exact .inr h
   · rw [pend]; cases s.proc.pendingExit <;> rfl
 
+/-- A collecting OSBODY row that writes the overflow buffer (`bufWrites`, `ApplyFun`): as
+`osBody_collect`, its guarded clauses (`AbiRow.TouchesBuf`) taken under `XExtraSep` at the call. -/
+theorem osBody_collect_buf {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
+    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem} {xw : Nat → Bool}
+    {s s' : MachEv.State W} {tr : Trace}
+    {bw : Nat → Bool}
+    -- The buffer's separation at the call (`XExtraSep`, the joint invariant beside THUNK-RETURN).
+    (xsep : XExtraSep abi prog s)
+    (sat : RowSat arch abi prog runtime signals
+      { osBodyRow true true writes liveX sem xw with bufWrites := bw } s tr s') :
+    CollectRow arch abi prog writes liveX s s' xw ∧
+      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
+  obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
+    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -, -, align⟩ := sat
+  have g : ({ osBodyRow true true writes liveX sem xw with bufWrites := bw } : AbiRow).TouchesBuf
+      abi s.m → XExtraSep abi prog s := fun _ => xsep
+  obtain ⟨msgs, exit, sig, args, -, pend, -⟩ := signal
+  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
+  refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
+    ?_, ?_, relocated g, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off g, bins g, align⟩, w₁, holds, hw⟩
+  · intro f notW notX h1 h2 h3 h4 h5 h6 h7
+    have hw : ({ osBodyRow true true writes liveX sem xw with bufWrites := bw } : AbiRow).ctxWrites
+        f = false := by
+      cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
+        exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl (notX _) |
+        simpa [osBodyRow, osBodyWrites] using notW
+    rcases ctxFrame f (ctxReal_of_notX notX) hw with h | ⟨-, h⟩
+    · exact h
+    · rcases h with h | h | ⟨i, h⟩
+      · exact absurd h h6
+      · exact absurd h h7
+      · exact absurd h (notX i)
+  · intro a inStack aligned
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨-, h⟩
+    · simp [osBodyRow] at hmem
+    · exact .inl h
+    · exact .inr h
+  · rw [pend]; cases s.proc.pendingExit <;> rfl
+
 /-- The facts of a `GrowStack` row step from `s` to `s'` (R-GROW). -/
 structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W) : Prop where
   pc : s'.m.pc = s.m.pc + 1
