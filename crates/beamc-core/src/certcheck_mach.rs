@@ -1182,7 +1182,11 @@ fn heap_reg_rises(ar: &Arena, st: &MState, v: u32, w: &Write) -> bool {
 /// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`,
 /// and `k - kc` a multiple of 8 (HEAP-BUMP-8: compiled code moves the heap register by whole
 /// words, so it stays 8-aligned from an aligned `heap0`). So the register neither falls nor
-/// passes the room the heap check gave (`Separated`, `vle`).
+/// passes the room the heap check gave (`Separated`, `vle`). The current offset `kc` must be
+/// non-negative too (CUT-HEAP-BUMP, fail-closed): the heap check sets the register to `heap0`
+/// itself and it only rises, so a register below `heap0` is never a compiled state; with
+/// `0 <= kc <= k <= room` the new word `heap0 + k` is in `[heap0, heap0 + room]` as integers, with
+/// no signed offset wrapping mod 2^64, and `k - kc` cannot overflow.
 fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     if st.heap0 == NONE || st.room <= 0 {
         return false;
@@ -1193,7 +1197,7 @@ fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     }
     let (bv, kv) = base_off(ar, v);
     let (bc, kc) = base_off(ar, cur);
-    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room && (kv - kc) % 8 == 0
+    bv == st.heap0 && bc == st.heap0 && kc >= 0 && kv >= kc && kv <= st.room && (kv - kc) % 8 == 0
 }
 
 /// Is `w`, a write at the resolved address `a`, a stack write at or above the entry stack
@@ -2887,6 +2891,41 @@ mod tests {
         // From 16, a 4-byte step to 20 is refused too (the step, not the offset, is checked).
         let mut st3 = st1.clone();
         assert!(!apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Reg(13), val: b20 }]));
+    }
+
+    /// CUT-HEAP-BUMP: a heap register below `heap0` (negative offset) is never bumped, even
+    /// upwards by whole words within the room: the new word would be `heap0 + k` with `k < 0`,
+    /// which wraps mod 2^64 below `heap0`.
+    #[test]
+    fn heap_register_below_heap0_is_not_bumped() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let off = |ar: &mut Arena, k: i64| {
+            let kk = ar.imm(k as u64);
+            ar.intern(Node::Add(h, kk))
+        };
+        let m16 = off(&mut ar, -16);
+        let m8 = off(&mut ar, -8);
+        let p8 = off(&mut ar, 8);
+        let mut below = st.clone();
+        reg_set(&mut below, 13, m16);
+        let mut st1 = below.clone();
+        assert!(!apply_writes(&mut ar, &mut st1, &[Write { loc: Loc::Reg(13), val: m8 }]));
+        let mut st2 = below.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Reg(13), val: p8 }]));
+        // From `heap0` itself the same bump to `heap0 + 8` is accepted.
+        let mut st3 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Reg(13), val: p8 }]));
+        // An offset of `i64::MIN` (a `Sub` of 2^63) does not overflow `k - kc`.
+        let big = ar.imm(1u64 << 63);
+        let min = ar.intern(Node::Sub(h, big));
+        let mut far = st.clone();
+        reg_set(&mut far, 13, min);
+        let mut st4 = far.clone();
+        assert!(!apply_writes(&mut ar, &mut st4, &[Write { loc: Loc::Reg(13), val: p8 }]));
     }
 
     /// TermFactsRooted (#1733): a term fact survives a collection only about a root-held `Val`;
