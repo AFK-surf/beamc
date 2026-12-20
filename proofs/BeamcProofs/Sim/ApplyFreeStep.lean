@@ -371,7 +371,7 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
   rw [unwrapApply.eq_def]
   split
   · split
-    · rename_i modVal funVal argsVal
+    · rename_i modVal funVal argsVal _
       have hav : argsVal.ApplyFree names := ha _ (by simp)
       split
       · rename_i xs hxs
@@ -388,7 +388,7 @@ theorem unwrapApply_applyFree (runtime : Runtime World) (modAtom funAtom : Nat)
           · exact ⟨.atom _, .nil⟩
           · exact ⟨.atom _, .nil⟩
         · exact ⟨.atom _, .nil⟩
-    · rename_i funVal argsVal
+    · rename_i funVal argsVal _
       have hfv : funVal.ApplyFree names := ha _ (by simp)
       have hav : argsVal.ApplyFree names := ha _ (by simp)
       split
