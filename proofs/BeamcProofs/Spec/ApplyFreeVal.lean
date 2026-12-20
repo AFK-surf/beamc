@@ -61,6 +61,62 @@ def BifOutcome.ApplyFree (names : Nat → String) : BifOutcome → Prop
   | .returned v => v.ApplyFree names
   | .raised e => e.ApplyFree names
 
+/-- **No foreign fun**: no subterm is an export fun or a `.legacy` fun (local closures, which a
+program builds only with its own `MakeFun`, are allowed). Name-free: it implies `ApplyFree` over
+any atom table (`NoForeignFun.applyFree`). What a process starts with at a boot
+(`ExportBoot.entered_noForeignFun`, META-LOAD): the root process's arguments come from argv
+(binaries, atoms, lists of them), its mailbox is new. -/
+inductive FullVal.NoForeignFun : FullVal → Prop where
+  | int (n : Int) : FullVal.NoForeignFun (.int n)
+  | floatBits (bits : UInt64) : FullVal.NoForeignFun (.floatBits bits)
+  | atom (id : Nat) : FullVal.NoForeignFun (.atom id)
+  | nil : FullVal.NoForeignFun .nil
+  | cons {head tail : FullVal} : FullVal.NoForeignFun head → FullVal.NoForeignFun tail →
+      FullVal.NoForeignFun (.cons head tail)
+  | tuple {elems : List FullVal} : (∀ value ∈ elems, FullVal.NoForeignFun value) →
+      FullVal.NoForeignFun (.tuple elems)
+  | bitstring (slice : BitSlice) : FullVal.NoForeignFun (.bitstring slice)
+  | map {entries : List (FullVal × FullVal)} :
+      (∀ entry ∈ entries, FullVal.NoForeignFun entry.1) →
+      (∀ entry ∈ entries, FullVal.NoForeignFun entry.2) →
+      FullVal.NoForeignFun (.map entries)
+  | localFn {modAtom index arity : Nat} {env : List FullVal} :
+      (∀ value ∈ env, FullVal.NoForeignFun value) →
+      FullVal.NoForeignFun (.fn (.local modAtom index arity) env)
+  | record {modAtom nameAtom : Nat} {visibility : RecordVisibility}
+      {fields : List (Nat × FullVal)} : (∀ field ∈ fields, FullVal.NoForeignFun field.2) →
+      FullVal.NoForeignFun (.record modAtom nameAtom visibility fields)
+  | pid (identity : EntityId) : FullVal.NoForeignFun (.pid identity)
+  | port (identity : EntityId) : FullVal.NoForeignFun (.port identity)
+  | ref (identity : EntityId) : FullVal.NoForeignFun (.ref identity)
+  | matchCtx (address : Nat) : FullVal.NoForeignFun (.matchCtx address)
+  | rawStacktrace {cls : ExcClass} {stacktrace : FullVal} :
+      FullVal.NoForeignFun stacktrace → FullVal.NoForeignFun (.rawStacktrace cls stacktrace)
+  | i64 (value : Int64) : FullVal.NoForeignFun (.i64 value)
+  | f64 (bits : UInt64) : FullVal.NoForeignFun (.f64 bits)
+  | bool (value : Bool) : FullVal.NoForeignFun (.bool value)
+
+theorem FullVal.NoForeignFun.applyFree {names : Nat → String} :
+    ∀ {v : FullVal}, v.NoForeignFun → v.ApplyFree names
+  | _, .int n => .int n
+  | _, .floatBits b => .floatBits b
+  | _, .atom a => .atom a
+  | _, .nil => .nil
+  | _, .cons h t => .cons h.applyFree t.applyFree
+  | _, .tuple h => .tuple fun x hx => (h x hx).applyFree
+  | _, .bitstring s => .bitstring s
+  | _, .map h1 h2 => .map (fun e he => (h1 e he).applyFree) (fun e he => (h2 e he).applyFree)
+  | _, .localFn h => .localFn fun x hx => (h x hx).applyFree
+  | _, .record h => .record fun f hf => (h f hf).applyFree
+  | _, .pid e => .pid e
+  | _, .port e => .port e
+  | _, .ref e => .ref e
+  | _, .matchCtx a => .matchCtx a
+  | _, .rawStacktrace h => .rawStacktrace h.applyFree
+  | _, .i64 v => .i64 v
+  | _, .f64 v => .f64 v
+  | _, .bool v => .bool v
+
 section
 variable {names : Nat → String}
 
