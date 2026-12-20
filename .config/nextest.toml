@@ -42,18 +42,18 @@ filter = 'binary_id(beamc-driver::verify_switch_tests)'
 threads-required = "num-test-threads"
 priority = 25
 
-# Multi-threaded corpus replay (`available_parallelism().min(8)` threads): like the gate above,
-# all test-thread slots.
+# These oracle walks start with parallel module work but spend a long tail on
+# individual large modules. Let another walk or ordinary tests use the other
+# slots (about 2-3 cores used per walk on the four-core runners). Timing tests
+# still require every slot.
 [[profile.default.overrides]]
 filter = 'binary_id(beamc-oracle::opt_hints_corpus) & test(=derived_hints_are_complete_on_the_repo_corpus)'
-threads-required = "num-test-threads"
+threads-required = 2
 priority = 24
 
-# Multi-threaded corpus walks (`available_parallelism().min(8)` threads, modules largest first):
-# all test-thread slots, right after the replay above.
 [[profile.default.overrides]]
 filter = 'binary_id(beamc-oracle::opt_cut_sim)'
-threads-required = "num-test-threads"
+threads-required = 2
 priority = 23
 
 # Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
