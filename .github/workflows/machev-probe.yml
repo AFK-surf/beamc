@@ -16,6 +16,10 @@ on:
       - 'crates/beamc-bench/src/bin/sm-dump.rs'
       - 'tools/machev-probe/**'
       - '.github/workflows/machev-probe.yml'
+      # hv_probe.py reads the trusted assertions from these
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Top/General.lean'
+      - 'proofs/scoreboard/*.jsonl'
   push:
     branches: [main]
     paths:
@@ -26,6 +30,10 @@ on:
       - 'crates/beamc-bench/src/bin/sm-dump.rs'
       - 'tools/machev-probe/**'
       - '.github/workflows/machev-probe.yml'
+      # hv_probe.py reads the trusted assertions from these
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Top/General.lean'
+      - 'proofs/scoreboard/*.jsonl'
   workflow_dispatch:
     inputs:
       c18_drop_root:
@@ -93,6 +101,12 @@ jobs:
           else
             python3 scripts/ci-main-reuse.py machev
           fi
+      # hv_probe.py --check (pure Python, no Lean): every trusted assertion of LoadsImage / RowSem /
+      # RowSat / TCB has a verdict pinned to its text and every cited HELLO_VACUOUS / TCB_UNTESTED id
+      # exists; a new or changed assertion without one is red (it would leave hv's count unaudited).
+      - name: Trusted-assertion verdicts (hv_probe --check)
+        if: steps.pr-state.outputs.skip != 'true'
+        run: python3 tools/machev-probe/hv_probe.py --check > /dev/null || { python3 tools/machev-probe/hv_probe.py --check | tail -3; echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"; exit 1; }
       - name: gdb (background)
         if: steps.reuse.outputs.skip != 'true'
         shell: bash

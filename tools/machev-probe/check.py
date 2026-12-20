@@ -284,6 +284,18 @@ def sep_check(e, stats, add_fail):
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
+def pid_check(e, stats, add_fail):
+    """C27 (RowSat's `s'.proc.pid = s.proc.pid`): the Process id (layout.py `id`, read through the
+    context register at the entry and at the return) is the same at the return of every probed call
+    that returns. Undecided without the layout's `id`."""
+    a, b = (e.get("pre") or {}).get("pid"), (e.get("post") or {}).get("pid")
+    if a is None or b is None:
+        stats[(e["callee"], "c27-undecided")] += 1
+        return
+    stats[(e["callee"], "c27")] += 1
+    if a != b:
+        add_fail("C27 RowSat pid", "Process id %#x at the entry, %#x at the return" % (a, b))
+
 def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
@@ -888,6 +900,7 @@ def main():
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            pid_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
@@ -909,6 +922,7 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
+        pid_check(e, stats, fail)
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
@@ -1136,6 +1150,7 @@ def main():
     cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C22 x_extra pin and buffer frame checked at %d calls (undecided %d); C23 gcAlloc room checked at %d returns (undecided %d)" %
           (cs("c22"), cs("c22-undecided"), cs("c23"), cs("c23-undecided")))
+    print("- C27 RowSat pid kept checked at %d returns (undecided %d: no layout id)" % (cs("c27"), cs("c27-undecided")))
     print("- C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls %d (undecided %d; arity 17 %d, arity 20 %d), export arm %d (args equal %d, undecided %d), entered error_handler:undefined_function (module not loaded yet, outside the certified scope) %d, other arm %d; rooted buffer words kept %d, moved by a collection %d, undecided %d" %
           (cs("c25"), cs("c25-undecided"), cs("c25-arity-17"), cs("c25-arity-20"), cs("c25-export"), cs("c25-x-equal"), cs("c25-x-undecided"),
            cs("c25-undefined-function"), cs("c25-not-export"), cs("c25-root-kept"), cs("c25-root-moved"), cs("c25-root-undecided")))
