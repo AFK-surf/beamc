@@ -290,6 +290,36 @@ def abi_names.is_closed_world_override
               else ok false
             else ok false
 
+/-- [beamc_core::abi_names::prim_tty_override_shadowed]:
+    Source: 'crates/beamc-core/src/abi_names.rs' -/
+def abi_names.prim_tty_override_shadowed
+  (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "isatty")
+  if b
+  then match arity with
+       | 1#uscalar => ok true
+       | _ => ok false
+  else ok false
+
+/-- [beamc_core::abi_names::erlang_override_shadowed]:
+    Source: 'crates/beamc-core/src/abi_names.rs' -/
+def abi_names.erlang_override_shadowed
+  (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "garbage_collect")
+  if b
+  then
+    match arity with
+    | 1#uscalar => ok true
+    | 2#uscalar => ok true
+    | _ => ok false
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq function (toStr "hibernate")
+    if b1
+    then match arity with
+         | 0#uscalar => ok true
+         | _ => ok false
+    else ok false
+
 /-- [beamc_core::abi_names::is_override_shadowed]:
     Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
@@ -300,25 +330,17 @@ def abi_names.is_override_shadowed
   then
     let b1 ← abi_names.is_closed_world_override module function arity
     if b1
-    then
-      let b2 ←
-        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "garbage_collect")
-      if b2
-      then
-        match arity with
-        | 1#uscalar => ok true
-        | 2#uscalar => ok true
-        | _ => ok false
-      else
-        let b3 ←
-          Str.Insts.CoreCmpPartialEqStr.eq function (toStr "hibernate")
-        if b3
-        then match arity with
-             | 0#uscalar => ok true
-             | _ => ok false
-        else ok false
+    then abi_names.erlang_override_shadowed function arity
     else ok false
-  else ok false
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "prim_tty")
+    if b1
+    then
+      let b2 ← abi_names.is_closed_world_override module function arity
+      if b2
+      then abi_names.prim_tty_override_shadowed function arity
+      else ok false
+    else ok false
 
 /-- [beamc_core::beam::opcodes::OP_RETURN]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'

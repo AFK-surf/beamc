@@ -997,7 +997,7 @@ fn export_rows(
 
 /// The program's exports: `rows` without the shadowed names (`export_shadowed`): those calls resolve
 /// BIF first (`resolves_to_bif`: OTP's BIFs and the direct-BIF overrides of OTP library wrappers) and
-/// the three closed-world overrides beamrt never resolves to the export (`is_override_shadowed`).
+/// the closed-world overrides beamrt never resolves to the export (`is_override_shadowed`).
 /// OTP's loader replaces a
 /// module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
 /// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
@@ -1918,7 +1918,7 @@ fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
 }
 
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
-/// the export's function atom and arity) other than the three `visible_exports` drops
+/// the export's function atom and arity) other than the ones `visible_exports` drops
 /// (`is_override_shadowed`: beamrt never resolves them to the export), or an export whose function
 /// atom is out of range. The other override names stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
 /// narrowing): beamrt may run the program's export for them (a builtin's fallback, the OTP boot's
@@ -3420,11 +3420,13 @@ mod local_bif_call_tests {
         assert!(!override_unshadowed("erlang", "garbage_collect", 1));
         assert!(!override_unshadowed("erlang", "garbage_collect", 2));
         assert!(!override_unshadowed("erlang", "hibernate", 0));
+        assert!(!override_unshadowed("prim_tty", "isatty", 1));
         assert!(override_unshadowed("code", "which", 1));
         assert!(override_unshadowed("prim_inet", "send", 2));
         assert!(override_unshadowed("init", "get_argument", 1));
         assert!(!override_unshadowed("erlang", "hibernate", 3));
         assert!(export_shadowed("erlang", "hibernate", 0));
+        assert!(export_shadowed("prim_tty", "isatty", 1));
         assert!(export_shadowed("lists", "reverse", 2));
         assert!(!export_shadowed("code", "which", 1));
         assert!(!export_shadowed("m", "f", 1));

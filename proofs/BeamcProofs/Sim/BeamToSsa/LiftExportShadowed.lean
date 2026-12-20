@@ -4,9 +4,10 @@ import BeamcProofs.Ssa.VerifyCommon
 /-!
 # The lifter's shadowed names (`ssa::bifs::export_shadowed`)
 
-`export_shadowed` is `is_override_shadowed ∨ resolves_to_bif`; `is_override_shadowed` (the three
-closed-world overrides `erlang:garbage_collect/1,2`, `erlang:hibernate/0`, `abi_names::OVERRIDE_SHADOWED`)
-reads `is_closed_world_override` (once the module is `erlang`), so every shadowed name is BIF first to beamrt
+`export_shadowed` is `is_override_shadowed ∨ resolves_to_bif`; `is_override_shadowed` (the
+closed-world overrides `erlang:garbage_collect/1,2`, `erlang:hibernate/0`, `prim_tty:isatty/1`,
+`abi_names::OVERRIDE_SHADOWED`) reads `is_closed_world_override` (once the module is `erlang` or
+`prim_tty`), so every shadowed name is BIF first to beamrt
 (`bifFirst_of_export_shadowed`, `ssa::bifs::bif_first`).
 -/
 
@@ -45,22 +46,65 @@ theorem override_total (m f : Str) (a : U32) :
     | apply isBool_ite
     | (unfold IsBool; split <;> simp)
 
-/-- `is_override_shadowed` answers on every name. -/
-theorem override_shadowed_total (m f : Str) (a : U32) :
-    ∃ b, BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok b := by
-  obtain ⟨c, hc⟩ := override_total m f a
+theorem isBool_ok (b : Bool) : IsBool (ok b) := by
+  cases b
+  · exact isBool_false
+  · exact isBool_true
+
+/-- The `erlang` entries of `is_override_shadowed` answer on every name. -/
+theorem erlang_shadowed_total (f : Str) (a : U32) :
+    ∃ b, BeamcCore.Lift.abi_names.erlang_override_shadowed f a = ok b := by
   apply exists_of_isBool
-  unfold BeamcCore.Lift.abi_names.is_override_shadowed
+  unfold BeamcCore.Lift.abi_names.erlang_override_shadowed
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
-  rw [hc, bind_ok]
   repeat' first
     | exact isBool_true
     | exact isBool_false
     | apply isBool_ite
     | (unfold IsBool; split <;> simp)
 
-/-- **The three shadowed overrides are closed-world overrides**: `is_override_shadowed` reads
-`is_closed_world_override` (after comparing the module with `erlang`). -/
+/-- The `prim_tty` entry of `is_override_shadowed` answers on every name. -/
+theorem prim_tty_shadowed_total (f : Str) (a : U32) :
+    ∃ b, BeamcCore.Lift.abi_names.prim_tty_override_shadowed f a = ok b := by
+  apply exists_of_isBool
+  unfold BeamcCore.Lift.abi_names.prim_tty_override_shadowed
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
+  repeat' first
+    | exact isBool_true
+    | exact isBool_false
+    | apply isBool_ite
+    | (unfold IsBool; split <;> simp)
+
+/-- `is_override_shadowed` answers on every name. -/
+theorem override_shadowed_total (m f : Str) (a : U32) :
+    ∃ b, BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok b := by
+  obtain ⟨c, hc⟩ := override_total m f a
+  obtain ⟨e, he⟩ := erlang_shadowed_total f a
+  obtain ⟨p, hp⟩ := prim_tty_shadowed_total f a
+  apply exists_of_isBool
+  unfold BeamcCore.Lift.abi_names.is_override_shadowed
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, hc, he, hp]
+  repeat' first
+    | exact isBool_ok _
+    | exact isBool_true
+    | exact isBool_false
+    | apply isBool_ite
+
+/-- The `then` arm of each module test of `is_override_shadowed`: it is `false` unless
+`is_closed_world_override` holds. -/
+theorem override_of_gate {m f : Str} {a : U32} {r : Result Bool}
+    (h : (do
+      let b1 ← BeamcCore.Lift.abi_names.is_closed_world_override m f a
+      if b1 then r else ok false) = ok true) :
+    BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true := by
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases Result.ok_injective h
+  · exact hb1
+
+/-- **The shadowed overrides are closed-world overrides**: `is_override_shadowed` reads
+`is_closed_world_override` (after comparing the module with `erlang`, then `prim_tty`). -/
 theorem override_of_override_shadowed {m f : Str} {a : U32}
     (h : BeamcCore.Lift.abi_names.is_override_shadowed m f a = ok true) :
     BeamcCore.Lift.abi_names.is_closed_world_override m f a = ok true := by
@@ -68,13 +112,14 @@ theorem override_of_override_shadowed {m f : Str} {a : U32}
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    cases Result.ok_injective h
-  · simp only [↓reduceIte] at h
-    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b1
+    obtain ⟨b', -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b'
     · simp only [Bool.false_eq_true, ↓reduceIte] at h
       cases Result.ok_injective h
-    · exact hb1
+    · simp only [↓reduceIte] at h
+      exact override_of_gate h
+  · simp only [↓reduceIte] at h
+    exact override_of_gate h
 
 /-- An `is_override_shadowed` name is shadowed (`export_shadowed`). -/
 theorem export_shadowed_of_override {m f : Str} {a : U32}

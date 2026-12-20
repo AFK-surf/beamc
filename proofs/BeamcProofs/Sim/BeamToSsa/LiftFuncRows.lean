@@ -624,7 +624,7 @@ theorem function_ranges_ok_true {m : beam.BeamModule}
         intro _ f' hf'
         exact held f' hf' (by omega)
 
-/-- No export of the module is a closed-world override name other than the three the lifter
+/-- No export of the module is a closed-world override name other than the ones the lifter
 shadows (`override_unshadowed` on its module atom, the export's function atom and its arity:
 `is_closed_world_override` and not `is_override_shadowed`). -/
 def NoOverrideExport (m : beam.BeamModule) : Prop :=

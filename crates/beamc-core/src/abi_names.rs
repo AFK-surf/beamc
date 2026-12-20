@@ -141,31 +141,53 @@ macro_rules! closed_world_overrides {
 /// program's export, on neither of its two export fallbacks: (a) a builtin's `Exc::fallback()`
 /// (`exports.rs` `run_bif_xregs`; only `net/prim_inet.rs` builds one) and (b) the OTP boot's
 /// export-first names (`BOOT_EXPORT_FIRST`, `init` / `code` only) or `code:ensure_loaded/1`
-/// (`exports.rs` `resolve_call`). `erlang:garbage_collect/1,2` (`process_request::garbage_collect`)
-/// and `erlang:hibernate/0` (`exports::hibernate_wait`) meet it; the tests
-/// `override_shadowed_*` (here) and `beamrt` `override_shadowed_never_fall_back` check the criterion
-/// for every entry. Every other override name still refuses its module (`exports_override`).
-/// OTP runs these three as `erlang.erl` code; beamc runs its builtin on both sides (TCB `META-LOAD`).
-pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 3] =
-    [("erlang", "garbage_collect", 1), ("erlang", "garbage_collect", 2), ("erlang", "hibernate", 0)];
+/// (`exports.rs` `resolve_call`). `erlang:garbage_collect/1,2` (`process_request::garbage_collect`),
+/// `erlang:hibernate/0` (`exports::hibernate_wait`) and `prim_tty:isatty/1` (`bif_apps::isatty`) meet
+/// it; the tests `override_shadowed_*` (here) and `beamrt` `override_shadowed_never_fall_back` check
+/// the criterion for every entry. Every other override name still refuses its module
+/// (`exports_override`). OTP runs the first three as `erlang.erl` code and `prim_tty:isatty/1` as
+/// `prim_tty`'s NIF (its Erlang body is the `nif_error` stub); beamc runs its builtin on both sides
+/// (TCB `META-LOAD`).
+pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 4] = [
+    ("erlang", "garbage_collect", 1),
+    ("erlang", "garbage_collect", 2),
+    ("erlang", "hibernate", 0),
+    ("prim_tty", "isatty", 1),
+];
 
 /// `m:f/a` is in `OVERRIDE_SHADOWED`. Read through `is_closed_world_override`, so that the set is a
 /// subset of the overrides by construction (the proofs read that off this function). The module is
-/// compared first: for any other module the answer does not unfold `is_closed_world_override`, which
-/// the proofs' kernel evaluation of concrete programs (`cbv`) cannot unfold.
+/// compared first (`erlang`, then `prim_tty`): for any other module the answer does not unfold
+/// `is_closed_world_override`, which the proofs' kernel evaluation of concrete programs (`cbv`)
+/// cannot unfold.
 pub fn is_override_shadowed(module: &str, function: &str, arity: u32) -> bool {
     if module == "erlang" {
         if is_closed_world_override(module, function, arity) {
-            matches!(
-                (function, arity),
-                ("garbage_collect", 1) | ("garbage_collect", 2) | ("hibernate", 0)
-            )
+            erlang_override_shadowed(function, arity)
+        } else {
+            false
+        }
+    } else if module == "prim_tty" {
+        if is_closed_world_override(module, function, arity) {
+            prim_tty_override_shadowed(function, arity)
         } else {
             false
         }
     } else {
         false
     }
+}
+
+/// The `erlang` entries of `OVERRIDE_SHADOWED`, by function and arity. A function of its own so that
+/// `is_override_shadowed` holds no `match` on the arity (Lean's equation generator, which the proofs'
+/// `cbv` of concrete programs needs, fails on two such matches in one body).
+fn erlang_override_shadowed(function: &str, arity: u32) -> bool {
+    matches!((function, arity), ("garbage_collect", 1) | ("garbage_collect", 2) | ("hibernate", 0))
+}
+
+/// The `prim_tty` entry of `OVERRIDE_SHADOWED`, by function and arity (see `erlang_override_shadowed`).
+fn prim_tty_override_shadowed(function: &str, arity: u32) -> bool {
+    matches!((function, arity), ("isatty", 1))
 }
 
 pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> bool {
@@ -185,7 +207,7 @@ pub const PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS: u64 = u64::from_le_bytes(*b"beamc
 mod override_shadowed_tests {
     use super::*;
 
-    /// The table and the predicate name the same three entries, each a closed-world override.
+    /// The table and the predicate name the same entries, each a closed-world override.
     #[test]
     fn override_shadowed_table_is_the_predicate() {
         for &(m, f, a) in OVERRIDE_SHADOWED.iter() {
@@ -202,6 +224,8 @@ mod override_shadowed_tests {
         assert_eq!(n, OVERRIDE_SHADOWED.len());
         assert!(!is_override_shadowed("erlang", "hibernate", 3));
         assert!(!is_override_shadowed("prim_inet", "send", 2));
+        assert!(!is_override_shadowed("prim_tty", "isatty", 2));
+        assert!(!is_override_shadowed("erlang", "isatty", 1));
     }
 
     /// Fallback (b): no entry is an OTP boot export-first name, nor `code:ensure_loaded/1`, nor in

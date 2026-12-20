@@ -105,7 +105,7 @@ theorem resolveRecords_of_not_pending (table : Nat → Nat → Option RecordLayo
 
 /-- **The lifter's shadowed names on linked names** (`ssa::bifs::export_shadowed`, the same
 extracted function the lifter's `visible_exports` reads, `LiftVisibleExports.ShadowedN`): the
-module and function atoms `m` / `f` name an OTP BIF, a direct-BIF override, or one of the three
+module and function atoms `m` / `f` name an OTP BIF, a direct-BIF override, or one of the
 closed-world overrides beamrt never resolves to the export (`is_override_shadowed`), arity `a`. For an
 OTP BIF, OTP's loader replaces a module's stub for the name with the BIF (`erlang:get_module_info/1,2`,
 `erlang:apply/2,3`, ...), so the module's own export of the name is never a call or spawn target. The

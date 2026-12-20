@@ -150,7 +150,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   have uaE : ua = e.arity := UScalar.eq_of_val_eq (by rw [uaEq, arity])
   subst uaE
   -- a BIF-first name is shadowed; so is an override the narrow check lets the module export
-  -- (`override_unshadowed` false: one of the three `is_override_shadowed` names)
+  -- (`override_unshadowed` false: one of the `is_override_shadowed` names)
   apply notShadowed
   refine ⟨sm, sf, dm, df, ?_, ?_, dmRun, dfRun, ?_⟩
   · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hm]; exact smAt

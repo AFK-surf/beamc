@@ -11,8 +11,8 @@ import BeamcProofs.Top.F0.External
 of the modules, without a row whose module and function name `ssa::bifs::export_shadowed` accepts:
 a name the compiler's BIF-first predicate `ssa::bifs::resolves_to_bif` accepts, an OTP BIF
 (`is_otp_bif`) or a direct-BIF override of an OTP library wrapper (`is_direct_fast_bif`,
-`maps:get/3`, ...), or one of the three closed-world overrides beamrt never resolves to the export
-(`abi_names::is_override_shadowed`: `erlang:garbage_collect/1,2`, `erlang:hibernate/0`). OTP's
+`maps:get/3`, ...), or one of the closed-world overrides beamrt never resolves to the export
+(`abi_names::is_override_shadowed`: `erlang:garbage_collect/1,2`, `erlang:hibernate/0`, `prim_tty:isatty/1`). OTP's
 loader replaces a module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the
 BIF, and calls resolve every such name BIF first (`resolve_import` in the lifter, `lookup_target_miss`
 in beamrt through `bif_first`), so the stub is never a call target.
@@ -31,7 +31,7 @@ open BeamcProofs.Opt.Extracted (loop_partial)
 abbrev Row := U32 × U32 × U32 × ssa.FuncId
 
 /-- A row whose module and function names (`names`) the lifter shadows (`export_shadowed`: a
-BIF-first name, `resolves_to_bif`, or one of the three closed-world overrides beamrt never resolves
+BIF-first name, `resolves_to_bif`, or one of the closed-world overrides beamrt never resolves
 to the export, `is_override_shadowed`). -/
 def Shadowed (names : Slice String) (r : Row) : Prop :=
   ∃ sm sf dm df, names.val[r.1.val]? = some sm ∧ names.val[r.2.1.val]? = some sf ∧
@@ -179,10 +179,10 @@ def ApplyName (names : Slice String) (r : Row) : Prop :=
 /-- **The dependency on the BIF table, as a named fact.** The runtime registers as a builtin every
 name the lifter shadows (`export_shadowed`, over the program's atom names): the union of the OTP
 BIFs (`is_otp_bif`, table `BIFS`), the direct-BIF overrides of OTP library wrappers
-(`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`) and the three `OVERRIDE_SHADOWED` overrides, what
+(`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`) and the `OVERRIDE_SHADOWED` overrides, what
 beamrt's `bif::lookup` resolves BIF first, except `erlang:apply/2,3` (`ApplyName`), which the
 resolver unwraps itself. A runtime assumption (README `R-RT-BIFTABLE`), checked for every row of
-both tables, with the same exception, by `crates/beamrt/tests/bif_registry.rs`, and for the three
+both tables, with the same exception, by `crates/beamrt/tests/bif_registry.rs`, and for the
 overrides by beamrt's `override_shadowed_never_fall_back`; it follows from `BifFirstExactN`
 (`otpBifTableN_of_exact`). -/
 def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
