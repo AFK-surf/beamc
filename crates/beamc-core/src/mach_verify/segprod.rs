@@ -1092,7 +1092,9 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
     let op = mf.ops[sc.i].clone();
     match op {
         MachOp::Store { src, base, off } => {
-            let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame;
+            // A save slot is a whole word of the frame (8-aligned: the collector's stack scan, and
+            // `RowSat`'s stack clause, are per aligned word).
+            let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame && (off as i64) % 8 == 0;
             // A save after an argument move would save the argument, not the value it restores;
             // `sp` and `ctx` are pinned across the collection, so a stub saves neither.
             if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx {
