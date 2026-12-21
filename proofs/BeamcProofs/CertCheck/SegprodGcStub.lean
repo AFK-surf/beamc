@@ -757,7 +757,8 @@ structure ScanKeep (sc sc' : mach_verify.segprod.StubScan) : Prop where
 /-- **What one accepted op of the stub scan is** (`segprod.rs` `stub_scan_op`), `sc → sc'`: before the
 runtime call (`called = false`) a non-cut `Label`, a move into an argument register (`MovRI` into
 the second one records the words a `GcAlloc` asks for; either sets `moved`), or a save
-`Store r, [sp + off]` with the slot inside the frame and no argument move before it (`moved = false`); the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
+`Store r, [sp + off]` with the slot inside the frame, no argument move before it (`moved = false`)
+and `r` neither `sp` nor `ctx`; the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
 (`NONE`); after it a non-cut `Label`, a restore `Load r, [sp + off]`, or `Jmp`: into another stub's
 shared restore tail once (no restore yet, a non-cut label with a position: the scan goes on after
 that label) or back to `label` (`back`). Every other op is refused. -/
@@ -781,7 +782,7 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
       sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
       sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
-      sc.moved = false ∧ sc'.moved = sc.moved
+      sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx
   | .Load dst base off => sc.called = true ∧ base = p.ri.sp ∧
       sc'.loads.val = sc.loads.val ++ [(UScalar.cast .U32 dst, off)] ∧
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
@@ -941,33 +942,39 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
             split at hb6
             · rename_i hin
               subst hin
-              obtain ⟨i7, hi7, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
-              obtain ⟨v3, hv3, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
-              have e := Result.ok_injective hb6
-              simp only [Prod.mk.injEq] at e
-              obtain ⟨-, rfl⟩ := e
-              have e7 : i7 = UScalar.cast .U32 src := by simpa [lift] using hi7.symm
-              subst e7
-              split at hinf
-              · rename_i hge
-                obtain ⟨i8, hi8, hinf1⟩ := (bind_eq_ok _ _ _).mp hinf
-                obtain ⟨i9, hi9, hinf2⟩ := (bind_eq_ok _ _ _).mp hinf1
-                have hle : i9.val ≤ frame.val := by simpa using hinf2
-                have e8 : i8 = IScalar.cast .I64 off := by simpa [lift] using hi8.symm
-                subst e8
-                have c0 := cast_i64_val' off
-                have a9 := IScalar.add_equiv (IScalar.cast .I64 off) 8#i64
-                rw [hi9] at a9
-                try simp only at a9
-                refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
-                  push_ok _ _ _ hv3,
-                  rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl⟩
-                · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
-                  omega
-                · have : i9.val = (IScalar.cast .I64 off).val + 8 := by
-                    have := a9.2.1; simpa using this
-                  omega
-              · simp at hinf
+              split at hb6
+              · simp at hb6
+              · rename_i hsp
+                split at hb6
+                · simp at hb6
+                · rename_i hctx
+                  obtain ⟨i7, hi7, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+                  obtain ⟨v3, hv3, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+                  have e := Result.ok_injective hb6
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨-, rfl⟩ := e
+                  have e7 : i7 = UScalar.cast .U32 src := by simpa [lift] using hi7.symm
+                  subst e7
+                  split at hinf
+                  · rename_i hge
+                    obtain ⟨i8, hi8, hinf1⟩ := (bind_eq_ok _ _ _).mp hinf
+                    obtain ⟨i9, hi9, hinf2⟩ := (bind_eq_ok _ _ _).mp hinf1
+                    have hle : i9.val ≤ frame.val := by simpa using hinf2
+                    have e8 : i8 = IScalar.cast .I64 off := by simpa [lift] using hi8.symm
+                    subst e8
+                    have c0 := cast_i64_val' off
+                    have a9 := IScalar.add_equiv (IScalar.cast .I64 off) 8#i64
+                    rw [hi9] at a9
+                    try simp only at a9
+                    refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
+                      push_ok _ _ _ hv3,
+                      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl, hsp, hctx⟩
+                    · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
+                      omega
+                    · have : i9.val = (IScalar.cast .I64 off).val + 8 := by
+                        have := a9.2.1; simpa using this
+                      omega
+                  · simp at hinf
             · simp at hb6
     | CallRt sym safepoint =>
       obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
@@ -1395,10 +1402,14 @@ theorem slot_overlaps_false {a b : Std.I64} (h : mach_verify.segprod.slot_overla
     have : ¬ i.val < 8 := fun hc => hge (by scalar_tac)
     omega
 
-/-- Two saves `a < b` of the stub are apart: their slots do not overlap (`slot_overlaps` is false). -/
+/-- Two saves are apart: their 8-byte slots do not overlap (`slot_overlaps` is false), and they
+save different registers. -/
+def PairApart (x y : Std.U32 × Std.I32) : Prop :=
+  mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false ∧ x.1 ≠ y.1
+
 def SavesApart (saves : alloc.vec.Vec (Std.U32 × Std.I32)) : Prop :=
   ∀ (a b : Nat) (x y : Std.U32 × Std.I32), a < b → saves.val[a]? = some x → saves.val[b]? = some y →
-    mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false
+    PairApart x y
 
 /-- `stub_at`'s pairwise loop for save `a` (from `b = a + 1`, accepting): it ends accepting only if
 save `a` is apart from every later save. -/
@@ -1406,15 +1417,15 @@ theorem stub_at_loop1_loop0_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {a
     {r : Bool} (h : mach_verify.segprod.stub_at_loop1_loop0 true saves a b = ok r) (hr : r = true) :
     ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' → saves.val[a.val]? = some x →
       saves.val[b']? = some y →
-      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false := by
+      PairApart x y := by
   unfold mach_verify.segprod.stub_at_loop1_loop0 at h
   refine loop_ind _ (fun z => saves.val.length - z.2.val)
     (fun z => z.1 = true → b.val ≤ z.2.val ∧ ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' →
       b' < z.2.val → saves.val[a.val]? = some x → saves.val[b']? = some y →
-      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+      PairApart x y)
     (fun z => z = true → ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' →
       saves.val[a.val]? = some x → saves.val[b']? = some y →
-      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+      PairApart x y)
     ?_ _ _ (fun _ => ⟨le_refl _, fun b' x y h1 h2 => absurd h2 (by dsimp only; omega)⟩) h hr
   rintro ⟨o, c⟩ hI
   dsimp only at hI ⊢
@@ -1462,22 +1473,27 @@ theorem stub_at_loop1_loop0_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {a
       subst e2 e4
       refine ⟨fun ho => ?_, by simp only; omega⟩
       dsimp only at ho ⊢
-      have hb1f : b1 = false := by
-        cases b1 <;> simp_all
-      have hok : o = true := by
-        cases b1 <;> simp_all
-      obtain ⟨hbc, hall⟩ := hI hok
-      refine ⟨by omega, fun b' x y hb' hlt2 hx hy => ?_⟩
-      by_cases hbe : b' = c.val
-      · subst hbe
-        rw [List.getElem?_eq_getElem hpa] at hx
-        rw [List.getElem?_eq_getElem hlt'] at hy
-        have ex := Option.some.inj hx
-        have ey := Option.some.inj hy
-        rw [← ex, ← ey, ← hpe, ← hqe]
-        simp only
-        rw [← hb1f]; exact hb1
-      · exact hall b' x y hb' (by omega) hx hy
+      subst ho
+      split at ho2
+      · cases Result.ok_injective ho2
+      · rename_i hb1f
+        split at ho2
+        · cases Result.ok_injective ho2
+        · rename_i hne
+          cases Result.ok_injective ho2
+          obtain ⟨hbc, hall⟩ := hI rfl
+          refine ⟨by omega, fun b' x y hb' hlt2 hx hy => ?_⟩
+          by_cases hbe : b' = c.val
+          · subst hbe
+            rw [List.getElem?_eq_getElem hpa] at hx
+            rw [List.getElem?_eq_getElem hlt'] at hy
+            have ex := Option.some.inj hx
+            have ey := Option.some.inj hy
+            rw [← ex, ← ey, ← hpe, ← hqe]
+            refine ⟨?_, hne⟩
+            have hbf : b1 = false := by simpa using hb1f
+            rw [← hbf]; exact hb1
+          · exact hall b' x y hb' (by omega) hx hy
     · simp at hz
 
 /-- `stub_at`'s pairwise loop (from `a = 0`, accepting): when it ends accepting, the saves are
@@ -1489,7 +1505,7 @@ theorem stub_at_loop1_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {r : Boo
   refine loop_ind _ (fun z => saves.val.length - z.2.val)
     (fun z => z.1 = true → ∀ (a b : Nat) (x y : Std.U32 × Std.I32), a < z.2.val → a < b →
       saves.val[a]? = some x → saves.val[b]? = some y →
-      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+      PairApart x y)
     (fun z => z = true → SavesApart saves) ?_ _ _
     (fun _ a b x y ha => absurd ha (by simp)) h hr
   rintro ⟨o, c⟩ hI

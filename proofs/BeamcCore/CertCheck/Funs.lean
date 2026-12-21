@@ -58646,10 +58646,16 @@ def mach_verify.segprod.stub_scan_op
             else
               if in_frame
               then
-                do
-                let i6 ← lift (UScalar.cast .U32 src)
-                let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
-                ok (sc.ok, v3)
+                if src = p.ri.sp
+                then ok (false, sc.saves)
+                else
+                  if src = p.ri.ctx
+                  then ok (false, sc.saves)
+                  else
+                    do
+                    let i6 ← lift (UScalar.cast .U32 src)
+                    let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
+                    ok (sc.ok, v3)
               else ok (false, sc.saves)
       ok (sc.i, sc.hopped, b7, sc.called, sc.moved, sc.gc_alloc, sc.collects,
         sc.has_words, sc.words, sc.sp, sc.back, v2, sc.loads)
@@ -58929,18 +58935,20 @@ def mach_verify.segprod.stub_at_loop1_loop0.body
   let i := alloc.vec.Vec.len saves
   if b < i
   then
-    let (_, i1) ←
+    let (i1, i2) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
         Std.I32)) saves a
-    let i2 ← lift (IScalar.cast .I64 i1)
-    let (_, i3) ←
+    let i3 ← lift (IScalar.cast .I64 i2)
+    let (i4, i5) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
         Std.I32)) saves b
-    let i4 ← lift (IScalar.cast .I64 i3)
-    let b1 ← mach_verify.segprod.slot_overlaps i2 i4
+    let i6 ← lift (IScalar.cast .I64 i5)
+    let b1 ← mach_verify.segprod.slot_overlaps i3 i6
     let ok2 ← if b1
                 then ok false
-                else ok ok1
+                else if i1 = i4
+                     then ok false
+                     else ok ok1
     let b2 ← b + 1#usize
     ok (cont (ok2, b2))
   else ok (done ok1)
