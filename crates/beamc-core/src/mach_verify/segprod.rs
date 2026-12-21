@@ -1319,6 +1319,64 @@ fn row_has_slot(mf: &PhysMachFunction, sp: u32, off: i32) -> bool {
     hit
 }
 
+/// A stub's saved registers at its safepoint (T6, STUB-SLOT): a register whose save slot is a
+/// stack-slot root of the row is a root (the collector relocates the slot, the stub restores the
+/// register from it); any other (an unboxed scalar, a constant) is `kept`, so the boundary keeps a
+/// GC-stable word and rebinds any other. A stack growth (`NONE`) has neither.
+fn stub_reg_split(mf: &PhysMachFunction, stub: &Stub) -> (Vec<Loc>, Vec<Loc>) {
+    let mut roots: Vec<Loc> = Vec::new();
+    let mut kept: Vec<Loc> = Vec::new();
+    if stub.sp != NONE {
+        let mut i = 0;
+        while i < stub.regs.len() {
+            if i < stub.slots.len() && row_has_slot(mf, stub.sp, stub.slots[i]) {
+                roots.push(Loc::Reg(stub.regs[i]));
+            } else {
+                kept.push(Loc::Reg(stub.regs[i]));
+            }
+            i += 1;
+        }
+    }
+    (roots, kept)
+}
+
+/// A stub's `Gc` roots at a safepoint: its root registers (`stub_reg_split`), then the safepoint's
+/// own roots in their order, without the stub's registers, without the save slots' own addresses
+/// (the stub overwrites them, so no word is carried there) and without duplicates.
+fn stub_gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &Stub, reg_roots: Vec<Loc>) -> Vec<Loc> {
+    let mut rs = reg_roots;
+    let more = gc_roots(p, mf, ar, stub.sp, s);
+    let mut slot_addrs: Vec<u32> = Vec::new();
+    let mut q = 0;
+    while q < stub.slots.len() {
+        slot_addrs.push(sp_node(ar, s + stub.slots[q] as i64));
+        q += 1;
+    }
+    let mut j = 0;
+    while j < more.len() {
+        let skip = match &more[j] {
+            Loc::Reg(r) => has_u32(&stub.regs, *r),
+            Loc::Mem { addr, .. } => has_u32(&slot_addrs, *addr),
+            _ => false,
+        };
+        if !skip {
+            let mut dup = false;
+            let mut k = 0;
+            while k < rs.len() {
+                if rs[k] == more[j] {
+                    dup = true;
+                }
+                k += 1;
+            }
+            if !dup {
+                rs.push(more[j].clone());
+            }
+        }
+        j += 1;
+    }
+    rs
+}
+
 /// The heap room a `GcAlloc` stub's `Gc` step guarantees (T6): the inline heap check before the
 /// `Jcc Ugt stub` at `pos` is exactly `Lea t, [heap + n]; Load l, [ctx + HEAP_LIMIT];
 /// CmpRR t, l`, and the stub asks `GcAlloc` for `n / 8` words. Then on either path, after the
@@ -2109,70 +2167,11 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         }
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
-        let roots = if stub.sp == NONE {
-            gc_roots(p, mf, ar, NONE, s)
-        } else {
-            // A saved register is a root only when its save slot is a stack-slot root of the
-            // safepoint row: the collector relocates the row's slots, and the stub restores the
-            // register from its slot. Any other saved register is bound fresh by the boundary.
-            let mut rs: Vec<Loc> = Vec::new();
-            let mut i = 0;
-            while i < stub.regs.len() {
-                if i < stub.slots.len() && row_has_slot(mf, stub.sp, stub.slots[i]) {
-                    rs.push(Loc::Reg(stub.regs[i]));
-                }
-                i += 1;
-            }
-            // The safepoint's own roots after the stub's registers, in their order: its
-            // registers not already listed, and its frame slots (a slot root must reach the
-            // `Gc` step, or the collection drops the word the code reloads after it).
-            let more = gc_roots(p, mf, ar, stub.sp, s);
-            // The save slots' own addresses: the stub overwrites them, so no word is carried there.
-            let mut slot_addrs: Vec<u32> = Vec::new();
-            let mut q = 0;
-            while q < stub.slots.len() {
-                slot_addrs.push(sp_node(ar, s + stub.slots[q] as i64));
-                q += 1;
-            }
-            let mut j = 0;
-            while j < more.len() {
-                let skip = match &more[j] {
-                    Loc::Reg(r) => has_u32(&stub.regs, *r),
-                    Loc::Mem { addr, .. } => has_u32(&slot_addrs, *addr),
-                    _ => false,
-                };
-                if !skip {
-                    let mut dup = false;
-                    let mut k = 0;
-                    while k < rs.len() {
-                        if rs[k] == more[j] {
-                            dup = true;
-                        }
-                        k += 1;
-                    }
-                    if !dup {
-                        rs.push(more[j].clone());
-                    }
-                }
-                j += 1;
-            }
-            rs
-        };
+        let (reg_roots, kept) = stub_reg_split(mf, &stub);
+        let roots = if stub.sp == NONE { gc_roots(p, mf, ar, NONE, s) } else { stub_gc_roots(p, mf, ar, s, &stub, reg_roots) };
         let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
         push_rt_clobbers(p, first, prev, &keep)?;
         let room = heap_room(p, mf, pos, &stub);
-        // A saved register whose save slot is no root of the row (an unboxed scalar, a constant)
-        // is restored unchanged: `kept`, so the boundary keeps a GC-stable word and drops any other.
-        let mut kept: Vec<Loc> = Vec::new();
-        if stub.sp != NONE {
-            let mut i = 0;
-            while i < stub.regs.len() {
-                if !(i < stub.slots.len() && row_has_slot(mf, stub.sp, stub.slots[i])) {
-                    kept.push(Loc::Reg(stub.regs[i]));
-                }
-                i += 1;
-            }
-        }
         let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept, room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
