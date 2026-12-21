@@ -148,22 +148,47 @@ noncomputable def Ex (A : WArena) (n0 : Nat) (E : WEnv) (_ρ : Nat → BitVec 64
 
 end
 
+/-- **The run's constants a step keeps** (EFF-ENV-FIXED): the comparison's word function, the
+uninterpreted operations, `xret`, and every known literal, entry and descriptor word. `Coh` fixes
+none of them, and the words a step writes read them. -/
+def KeepsSyms (E E' : WEnv) : Prop :=
+  E'.termCmpWord = E.termCmpWord ∧ E'.opaqueOp = E.opaqueOp ∧ E'.xret = E.xret ∧
+    (∀ n w, E.literal n = some w → E'.literal n = some w) ∧
+    (∀ n w, E.xentry n = some w → E'.xentry n = some w) ∧
+    ∀ n w, E.primDesc n = some w → E'.primDesc n = some w
+
+theorem KeepsSyms.refl (E : WEnv) : KeepsSyms E E :=
+  ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+
+theorem KeepsSyms.trans {E E' E'' : WEnv} (h1 : KeepsSyms E E') (h2 : KeepsSyms E' E'') :
+    KeepsSyms E E'' :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1,
+    fun n w h => h2.2.2.2.1 n w (h1.2.2.2.1 n w h),
+    fun n w h => h2.2.2.2.2.1 n w (h1.2.2.2.2.1 n w h),
+    fun n w h => h2.2.2.2.2.2 n w (h1.2.2.2.2.2 n w h)⟩
+
+theorem keepsSyms_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+    (fv : Nat → BitVec 64) (flv : Nat → FlagState) : KeepsSyms E (Ex A n0 E ρ φ fv flv) :=
+  ⟨rfl, rfl, rfl, fun _ _ h => by simp [Ex, h], fun _ _ h => by simp [Ex, h],
+    fun _ _ h => by simp [Ex, h]⟩
+
 /-- **What a non-collecting walk step keeps of the environment** (LV, CutWalk `Inv` step): the
-value layer's meanings (`valNode`, the global `V`), the heap view, the entry sp / ctx, and every
-known CSR word. -/
+value layer's meanings (`valNode`, the global `V`), the heap view, the entry sp / ctx, every
+known CSR word, and the run's constants (`KeepsSyms`). -/
 def Keeps (E E' : WEnv) : Prop :=
   E'.valNode = E.valNode ∧ E'.view = E.view ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-    ∀ k v, E.csr k = some v → E'.csr k = some v
+    (∀ k v, E.csr k = some v → E'.csr k = some v) ∧ KeepsSyms E E'
 
-theorem Keeps.refl (E : WEnv) : Keeps E E := ⟨rfl, rfl, rfl, rfl, fun _ _ h => h⟩
+theorem Keeps.refl (E : WEnv) : Keeps E E :=
+  ⟨rfl, rfl, rfl, rfl, fun _ _ h => h, KeepsSyms.refl E⟩
 
 theorem Keeps.trans {E E' E'' : WEnv} (h1 : Keeps E E') (h2 : Keeps E' E'') : Keeps E E'' :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
-    fun k v h => h2.2.2.2.2 k v (h1.2.2.2.2 k v h)⟩
+    fun k v h => h2.2.2.2.2.1 k v (h1.2.2.2.2.1 k v h), h1.2.2.2.2.2.trans h2.2.2.2.2.2⟩
 
 theorem keeps_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
     (fv : Nat → BitVec 64) (flv : Nat → FlagState) : Keeps E (Ex A n0 E ρ φ fv flv) :=
-  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h]⟩
+  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h], keepsSyms_Ex A n0 E ρ φ fv flv⟩
 
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}

@@ -133,7 +133,7 @@ theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R { Rs j with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
     (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
     (kept : ∀ a A0 S0 A S carry,

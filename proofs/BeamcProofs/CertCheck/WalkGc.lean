@@ -85,7 +85,7 @@ theorem cov_collect {ar ar' : Arena} {st' : MState} {live' : Nat → Prop} {ep :
 /-- `EnvAgree` keeps the frame fields. -/
 theorem _root_.BeamcProofs.CertCheck.Walk.FrameAgree.of_envAgree {A : WArena} {ep : Nat} {E E' : WEnv} (h : EnvAgree A ep E E') :
     FrameAgree E E' :=
-  ⟨h.spEntry, h.ctx, h.csr⟩
+  ⟨h.spEntry, h.ctx, h.csr, h.termCmpWord, h.opaqueOp, h.xret, h.literal, h.xentry, h.primDesc⟩
 
 /-- **A collection keeps `CohAtP P` with pins `pin'` true of the collected valuation** (`cohAtP_collect`
 with no pin; `cohAtP_collect_keepPend`) (`P` of the environment before, `FrameStable`: the frame
@@ -138,7 +138,8 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
     hpin,
     hP _ _ ((FrameAgree.of_envAgree ag).trans
       (show FrameAgree E0 (collectEnv (wArena ar') E0 ρ φ fv live') from
-        ⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [hk]; rfl⟩)) hp⟩
+        ⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [hk]; rfl,
+          BeamcProofs.CertCheck.Extend.keepsSyms_Ex (wArena ar') 0 E0 ρ φ fv φ⟩)) hp⟩
 
 /-- **A collection keeps `CohAtP P`** (`P` of the environment before, `FrameStable`: the frame
 fields reach `collectEnv` through `EnvAgree` and `Ex`): `cohCollect`'s premises, the new state's

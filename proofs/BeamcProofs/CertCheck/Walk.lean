@@ -326,16 +326,20 @@ def CohAt (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProof
 def Frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (E : WEnv) : Prop :=
   E.csr = (fun k => some (entryCsr k)) ∧ E.spEntry = sp ∧ E.ctx = ctx
 
-/-- The frame fields an environment step keeps: `spEntry`, `ctx`, every known CSR word
+/-- The fields an environment step keeps: `spEntry`, `ctx`, every known CSR word, the run's
+constants (`KeepsSyms`)
 (`Extend.Keeps`, `Extend.Ex`, `Collect.EnvAgree` each give it). -/
 def FrameAgree (E E' : WEnv) : Prop :=
-  E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ ∀ k w, E.csr k = some w → E'.csr k = some w
+  E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ (∀ k w, E.csr k = some w → E'.csr k = some w) ∧
+    BeamcProofs.CertCheck.Extend.KeepsSyms E E'
 
-theorem FrameAgree.refl (E : WEnv) : FrameAgree E E := ⟨rfl, rfl, fun _ _ h => h⟩
+theorem FrameAgree.refl (E : WEnv) : FrameAgree E E :=
+  ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩
 
 theorem FrameAgree.trans {E E' E'' : WEnv} (h1 : FrameAgree E E') (h2 : FrameAgree E' E'') :
     FrameAgree E E'' :=
-  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, fun k w h => h2.2.2 k w (h1.2.2 k w h)⟩
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, fun k w h => h2.2.2.1 k w (h1.2.2.1 k w h),
+    h1.2.2.2.trans h2.2.2.2⟩
 
 theorem FrameAgree.of_keeps {E E' : WEnv} (h : BeamcProofs.CertCheck.Extend.Keeps E E') :
     FrameAgree E E' :=
@@ -347,7 +351,7 @@ theorem FrameAgree.ex {E : WEnv} {A : WArena} {n0 : Nat} {ρ : Nat → BitVec 64
     FrameAgree E (BeamcProofs.CertCheck.Extend.Ex A n0 E ρ φ fv flv) :=
   ⟨rfl, rfl, fun k w h => by
     show some ((E.csr k).getD 0) = some w
-    rw [h]; rfl⟩
+    rw [h]; rfl, BeamcProofs.CertCheck.Extend.keepsSyms_Ex A n0 E ρ φ fv flv⟩
 
 /-- A predicate on environments kept by every step's environment change (`FrameAgree`). -/
 def FrameStable (P : WEnv → Prop) : Prop := ∀ E E', FrameAgree E E' → P E → P E'
@@ -357,7 +361,45 @@ theorem frameStable_true : FrameStable (fun _ => True) := fun _ _ _ _ => trivial
 /-- `Frame` is kept: every entry CSR word is known, so a kept known word is the same word. -/
 theorem frameStable_frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) :
     FrameStable (Frame entryCsr sp ctx) := fun E E' h f =>
-  ⟨funext fun k => h.2.2 k _ (by rw [f.1]), h.1.trans f.2.1, h.2.1.trans f.2.2⟩
+  ⟨funext fun k => h.2.2.1 k _ (by rw [f.1]), h.1.trans f.2.1, h.2.1.trans f.2.2⟩
+
+/-- **The run's constants fixed** (EFF-ENV-FIXED): the words `Coh` leaves free that a step's writes
+read, each the run's own: the comparison's function (the runtime's, TERMCMP-ENV-WORD), the
+uninterpreted operations, `xret`, and every literal, entry and descriptor word. Three more leaves a
+machine tree may hold are not fixed here: `CallRet`, `CallExc`, and a `Fresh` a register write reads.
+`check_segment` does not refuse them; the producer (`segprod.rs`) writes none. -/
+structure Syms where
+  termCmpWord : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
+  opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
+  xret : BitVec 64
+  literal : Nat → BitVec 64
+  xentry : Nat → BitVec 64
+  primDesc : Nat → BitVec 64
+
+/-- `E` has the constants `Y`, every symbol word known. -/
+def Syms.Of (Y : Syms) (E : WEnv) : Prop :=
+  E.termCmpWord = Y.termCmpWord ∧ E.opaqueOp = Y.opaqueOp ∧ E.xret = Y.xret ∧
+    E.literal = (fun n => some (Y.literal n)) ∧ E.xentry = (fun n => some (Y.xentry n)) ∧
+    E.primDesc = fun n => some (Y.primDesc n)
+
+/-- The constants are kept: every word is known, so a kept known word is the same word. -/
+theorem frameStable_syms (Y : Syms) : FrameStable Y.Of := fun E E' h f => by
+  obtain ⟨-, -, -, k1, k2, k3, k4, k5, k6⟩ := h
+  obtain ⟨f1, f2, f3, f4, f5, f6⟩ := f
+  exact ⟨k1.trans f1, k2.trans f2, k3.trans f3, funext fun n => k4 n _ (by rw [f4]),
+    funext fun n => k5 n _ (by rw [f5]), funext fun n => k6 n _ (by rw [f6])⟩
+
+theorem FrameStable.and {P Q : WEnv → Prop} (hP : FrameStable P) (hQ : FrameStable Q) :
+    FrameStable (fun E => P E ∧ Q E) := fun E E' h p => ⟨hP E E' h p.1, hQ E E' h p.2⟩
+
+/-- **The walk's environment** (EFF-ENV-FIXED): the entry frame (`Frame`) and the run's constants
+(`Syms.Of`). The predicate the step effects `eff` are asked at. -/
+def WalkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) (E : WEnv) : Prop :=
+  Frame entryCsr sp ctx E ∧ Y.Of E
+
+theorem frameStable_walkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) :
+    FrameStable (WalkEnv entryCsr sp ctx Y) :=
+  (frameStable_frame entryCsr sp ctx).and (frameStable_syms Y)
 
 /-- **`CohAt` with a predicate `P` on its environment**: the steps keep `P` when it is
 `FrameStable` (`cohAtP_*`), so one proof serves `CohAt` (`P := True`) and `CohAtF`. -/
@@ -400,6 +442,36 @@ theorem CohAt.toP {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     (c : CohAt Zn R hv cm ma vn pin lits a) : CohAtP (fun _ => True) Zn R hv cm ma vn pin lits a :=
   let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
   ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, trivial⟩
+
+/-- **`CohAt` at the walk's whole environment** (EFF-ENV-FIXED): `CohAtF` with the run's constants
+`Y` fixed too. What a step's `eff` can be discharged at; the steps keep it by the `cohAtP_*` lemmas
+with `frameStable_walkEnv`. The cut walk moves to it from `CohAtF` (LV). -/
+def CohAtW (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
+    (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) (a : Arena × MState) : Prop :=
+  CohAtP (WalkEnv entryCsr sp ctx Y) Zn R hv cm ma vn pin lits a
+
+theorem CohAtP.imp {P Q : WEnv → Prop} (h : ∀ E, P E → Q E)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAtP P Zn R hv cm ma vn pin lits a) : CohAtP Q Zn R hv cm ma vn pin lits a :=
+  let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
+  ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h E hp⟩
+
+theorem CohAtW.toCohAtF {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
+    {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64} {Y : Syms} {a : Arena × MState}
+    (c : CohAtW Zn R hv cm ma vn pin lits entryCsr sp ctx Y a) :
+    CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx a :=
+  CohAtP.imp (fun _ h => h.1) c
 
 theorem CohAtF.toCohAt {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
@@ -624,7 +696,7 @@ for every coherent environment (P1 12-14 23:40). -/
 theorem cohAtP_write {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
       MachTree (wArena ar) ws.val[k].val.val)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
@@ -638,7 +710,7 @@ theorem cohAtP_write {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, fv, flv, rfl, rfl⟩ :=
-    segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
+    segStep R R' hc ba bm rb h (eff E ρ φ hc hp) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, _, _, φ',
     hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
@@ -663,7 +735,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia eff mtv nfv mta nfr).toCohAt
+  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) mtv nfv mta nfr).toCohAt
 
 set_option maxHeartbeats 2000000 in
 /-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
@@ -940,7 +1012,7 @@ theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : S
 theorem cohAtP_write' {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → StepEffect (wArena ar) E R R' ws.val)
     (swf : SegWF (wArena ar) ws) : CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
   exact cohAtP_write hP R R' h c fa nnv sia eff m1 m2 m3 m4
@@ -951,7 +1023,7 @@ theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia eff swf).toCohAt
+  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) swf).toCohAt
 
 set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk keeps `CohAtP P`** (`cohAt_step` at `True`) (LV's `Obligations.step`). The step at the
@@ -968,7 +1040,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     (nnv : NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
@@ -1044,7 +1116,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
           have nv := nnv.split (wArena_prefix (substS R hs).1.1.1.1)
             (wArena_prefix (applyWrites_grows R hw).1)
           have c1 := (chain_subst R hs).2.2 fa1 nv.1 hP c
-          exact cohAtP_write' hP R R' hw c1 fa nv.2 sia (fun E ρ φ hc => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc)
+          exact cohAtP_write' hP R R' hw c1 fa nv.2 sia (fun E ρ φ hc hp => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc hp)
             (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1054,7 +1126,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
+        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -1065,7 +1137,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -1124,7 +1196,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc => eff ar st (.inl rfl) E ρ φ hc) swf
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -1175,7 +1247,8 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
       pin x = some w ∨ Forced Zn' R' (ar', st') x w)
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAt Zn' R' hv' cm ma vn pin' lits (ar', st') :=
-  (cohAtP_step frameStable_true R R' s choices stp h hstp c.toP fa sia nnv nobad eff swf keep failR
+  (cohAtP_step frameStable_true R R' s choices stp h hstp c.toP fa sia nnv nobad
+    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf keep failR
     branch (fun k ro ke rm hk => (gc k ro ke rm hk).toP)
     (fun imm args ro hk => (bifcmp imm args ro hk).toP) zn vle pins bmt).toCohAt
 
