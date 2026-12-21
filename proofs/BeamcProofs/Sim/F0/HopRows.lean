@@ -410,12 +410,16 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
     HopR arch abi prog cert bootSp runtime code m t' →
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
-  /-- The heap outside the young generation is separated (`HopInv`, carried by the hop's
-  boundary relation): what `LitWords` reads (B3's `heapView_sees_literals`). -/
-  off : OffSeparated abi prog s
+  /-- The hop's boundary invariant (`HopInv`, carried by the hop's boundary relation): the heap
+  outside the young generation is in memory (what `cons_get` reads) and separated (what
+  `LitWords` reads, B3's `heapView_sees_literals`). -/
+  inv : HopInv abi prog s
   /-- SIGNAL-FETCH-COMMUTE, message half (named premise of the hop): no exit signal arrives
   (`NO-EXIT-SIGNAL`) and the admitted BIFs answer the same after an early drain (`FETCH-LOCAL`). -/
   one : runtime.ArrivalsOk prog.f0Adm
+
+theorem At.off (h : At arch abi prog cert bootSp runtime code s t fc) : OffSeparated abi prog s :=
+  h.inv.2.1
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk

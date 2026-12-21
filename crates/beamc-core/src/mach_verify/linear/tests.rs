@@ -359,7 +359,8 @@ fn every_template_is_exercised() {
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
         // `make_fun` / `tail_fun`: reachable once their rows are admitted (`U-RT-FUN-ROWS`);
         // `const_lit` by `pointer_literals_are_walked` (a literal program).
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" {
+        // `cons_get` by `cons_cells_are_read` (a cons program).
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -2107,4 +2108,70 @@ fn boot_export_first_matches_the_lean_list() {
     for (i, (m, f, a)) in lean.iter().enumerate() {
         assert_eq!((m.as_str(), f.as_str(), *a), rust[i], "entry {i}");
     }
+}
+
+/// `ConsHead` / `ConsTail` of a parameter: `hd(L)`, `tl(L)`, and both (`[hd(L) | ...]` read twice).
+fn cons_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let l = ValId(0);
+    let shapes: Vec<(Vec<SsaInstr>, ValId, usize)> = vec![
+        (vec![reds.clone(), SsaInstr::ConsHead { dst: ValId(1), list: l }], ValId(1), 2),
+        (vec![reds.clone(), SsaInstr::ConsTail { dst: ValId(1), list: l }], ValId(1), 2),
+        (
+            vec![
+                reds.clone(),
+                SsaInstr::ConsTail { dst: ValId(1), list: l },
+                SsaInstr::ConsHead { dst: ValId(2), list: ValId(1) },
+            ],
+            ValId(2),
+            3,
+        ),
+    ];
+    let mut functions = Vec::new();
+    for (i, (instrs, ret, n)) in shapes.into_iter().enumerate() {
+        let f = func(i as u32, vec![l], n, vec![block(0, vec![l], instrs, SsaTerm::Return(vec![ret]))]);
+        functions.push(lower_function(&f).expect("lower cons function"));
+    }
+    LowProgram { atom_table: atoms(), functions, exports: vec![], literals: vec![], on_load: vec![], records: vec![] }
+}
+
+#[test]
+fn cons_cells_are_read() {
+    use super::table::{form_index, Form};
+    let prog = cons_program();
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            assert!(mf.ops.iter().any(|op| matches!(op, MachOp::Load { .. })), "{i} {t:?}: {:#?}", mf.ops);
+            match linear_check(&prog, i, t, &mf, &no_mctx(&prog)) {
+                LinearVerdict::Accepted(st) => assert!(st.uses[form_index(Form::ConsGet)] >= 1, "{i} {t:?}"),
+                other => panic!("{i} {t:?}: {other:?}\n{:#?}", mf.ops),
+            }
+            let c = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
+            assert!(c.accepted(), "{i} {t:?}: {c:?}");
+        }
+    }
+}
+
+#[test]
+fn cons_load_mutants_are_rejected() {
+    let prog = cons_program();
+    let mut tried = 0;
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        let k = mf.ops.iter().position(|op| matches!(op, MachOp::Load { .. })).expect("the cons load");
+        // the tail's offset for the head; another base register
+        let mut a = mf.clone();
+        if let MachOp::Load { off, .. } = &mut a.ops[k] {
+            *off += 8;
+        }
+        assert!(!super::linear_check_certified(&prog, 0, t, &a, &no_mctx(&prog)).accepted(), "offset {t:?}");
+        let mut b = mf.clone();
+        if let MachOp::Load { base, .. } = &mut b.ops[k] {
+            *base = if *base == 0 { 1 } else { 0 };
+        }
+        assert!(!super::linear_check_certified(&prog, 0, t, &b, &no_mctx(&prog)).accepted(), "base {t:?}");
+        tried += 1;
+    }
+    assert!(tried > 0);
 }
