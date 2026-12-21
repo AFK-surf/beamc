@@ -115,7 +115,7 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
-fn inflate(input: &[u8], output: &mut [u8]) -> Option<usize> {
+pub(crate) fn inflate(input: &[u8], output: &mut [u8]) -> Option<usize> {
     let mut inflater = zlib_rs::Inflate::new(true, 15);
     let status = inflater
         .decompress(input, output, zlib_rs::InflateFlush::Finish)

@@ -121,7 +121,7 @@ fn block(payload: &'static [u8], entry: &ReflectionBlock) -> Option<Cow<'static,
 }
 
 #[cold]
-fn decode(input: &[u8], len: usize) -> Option<Vec<u8>> {
+pub(super) fn decode(input: &[u8], len: usize) -> Option<Vec<u8>> {
     let mut output = vec![0; len + 1];
     let mut inflater = zlib_rs::Inflate::new(true, 15);
     let status = inflater

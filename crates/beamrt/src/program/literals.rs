@@ -360,6 +360,33 @@ impl PackedInput for Inflated<'_> {
     }
 }
 
+impl<'a> Inflated<'a> {
+    fn new(encoded: &'a [u8]) -> Self {
+        Inflated {
+            compressed: encoded,
+            decoder: zlib_rs::Inflate::new(true, 15),
+            chunk: [0; INFLATE_CHUNK],
+            pos: 0,
+            end: 0,
+            finished: false,
+            discard: StreamingDiscard::new(encoded),
+        }
+    }
+}
+
+/// The whole stream through the literal decoder's chunks (`inflate_sites`: the differential test).
+pub(super) fn inflate_all(encoded: &[u8]) -> Option<Vec<u8>> {
+    let mut input = Inflated::new(encoded);
+    let mut out = Vec::new();
+    loop {
+        input.refill()?;
+        out.extend_from_slice(&input.chunk[..input.end]);
+        if input.finished {
+            return Some(out);
+        }
+    }
+}
+
 #[inline(never)]
 fn restore_deflate(
     encoded: &[u8],
@@ -369,15 +396,7 @@ fn restore_deflate(
     storage: u64,
     columns: bool,
 ) -> Option<()> {
-    let input = Inflated {
-        compressed: encoded,
-        decoder: zlib_rs::Inflate::new(true, 15),
-        chunk: [0; INFLATE_CHUNK],
-        pos: 0,
-        end: 0,
-        finished: false,
-        discard: StreamingDiscard::new(encoded),
-    };
+    let input = Inflated::new(encoded);
     if columns {
         restore_columns(input, words, readonly, ro_len, storage)
     } else {

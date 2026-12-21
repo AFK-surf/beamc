@@ -151,7 +151,7 @@ VERDICTS = {
     "TCB.TCB-REFSEM": ("the reference semantics", "probe:refsem-check", "scripts/refsem-check.sh (SpecFuzz Prim.eval and diff_beam 3-way against OTP 29.1.2 with their known lists), run by the gate's main backstop on every new main (V5's duty loop before 12-17 22:10); first green run main 35de4c77 on tha-1"),
     "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
-    "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "untested:U-RT-INFLATE", ""),
+    "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "probe:inflate_differential_tests", "crates/beamc-driver/tests: each of beamrt's four decoding sites answers the core decoder's bytes on every zlib stream of the objects written for the test's programs (CI) and of the hello88 executable (BEAMC_INFLATE_IMAGE, run by hand)"),
     "TCB.N-CLOSED": ("in a process of a certified image", "untested:U-N-CLOSED", "no probe runs a certified hello88 (b1 no(binary))"),
     "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "probe:twin", "twin.sh twinlit on a certified image (12-21): gate pass, both areas word for word, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
 }
