@@ -867,6 +867,60 @@ fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp:
     roots
 }
 
+/// Is `o` one of the save slots' offsets?
+fn has_off(slots: &Vec<i32>, o: i64) -> bool {
+    let mut found = false;
+    let mut k = 0;
+    while k < slots.len() {
+        if slots[k] as i64 == o {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// `gc_roots` at a stub's safepoint without the row's stack slots at a save slot's offset (the
+/// stub overwrites them, so no word is carried there): compared by offset, so the roots left are
+/// apart from every save slot (`stub_slots_ok`).
+fn stub_row_roots(mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64, slots: &Vec<i32>) -> Vec<Loc> {
+    let mut roots = Vec::new();
+    if !collects_where_framed(mf, safepoint, sp) {
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
+    if safepoint == NONE || safepoint as usize >= mf.safepoints.len() {
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
+    let rs = &mf.safepoints[safepoint as usize].roots;
+    let mut i = 0;
+    while i < rs.len() {
+        let r = &rs[i];
+        match r.loc_kind {
+            GcLocKind::PhysReg => {
+                let idx = r.reg_or_slot as i64;
+                if idx >= 0 && (idx as usize) < X86_CSR.len() {
+                    roots.push(Loc::Reg(X86_CSR[idx as usize] as u32));
+                } else {
+                    roots.push(Loc::Reg(NONE));
+                }
+            }
+            GcLocKind::StackSlot => {
+                if (r.reg_or_slot as i64) < 0 {
+                    roots.push(Loc::Reg(NONE));
+                } else if !has_off(slots, r.reg_or_slot as i64) {
+                    let a = sp_node(ar, sp + r.reg_or_slot as i64);
+                    roots.push(Loc::Mem { addr: a, width: 8 });
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    roots
+}
+
 /// Looking back from a call for the op that set `r`: may `op` write `r`, or end the straight-line
 /// run? Fail-closed: only the ops known to leave every general register alone (`Store`, the
 /// compares, `Jcc`) and the single-destination ops whose `dst` is not `r` let the look-back pass;
@@ -1366,27 +1420,20 @@ fn stub_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &St
     if stub.sp == NONE {
         gc_roots(p, mf, ar, NONE, s)
     } else {
-        stub_gc_roots(p, mf, ar, s, stub, reg_roots)
+        stub_gc_roots(mf, ar, s, stub, reg_roots)
     }
 }
 
 /// A stub's `Gc` roots at a safepoint: its root registers (`stub_reg_split`), then the safepoint's
-/// own roots in their order, without the stub's registers, without the save slots' own addresses
-/// (the stub overwrites them, so no word is carried there) and without duplicates.
-fn stub_gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &Stub, reg_roots: Vec<Loc>) -> Vec<Loc> {
+/// own roots in their order (`stub_row_roots`: without the row's slots at a save slot's offset),
+/// without the stub's registers and without duplicates.
+fn stub_gc_roots(mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &Stub, reg_roots: Vec<Loc>) -> Vec<Loc> {
     let mut rs = reg_roots;
-    let more = gc_roots(p, mf, ar, stub.sp, s);
-    let mut slot_addrs: Vec<u32> = Vec::new();
-    let mut q = 0;
-    while q < stub.slots.len() {
-        slot_addrs.push(sp_node(ar, s + stub.slots[q] as i64));
-        q += 1;
-    }
+    let more = stub_row_roots(mf, ar, stub.sp, s, &stub.slots);
     let mut j = 0;
     while j < more.len() {
         let skip = match &more[j] {
             Loc::Reg(r) => has_u32(&stub.regs, *r),
-            Loc::Mem { addr, .. } => has_u32(&slot_addrs, *addr),
             _ => false,
         };
         if !skip {

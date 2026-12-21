@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.SegprodTrace
+import BeamcProofs.CertCheck.SegprodGcStub
 
 /-!
 # E2 `SegSound`, layer 1b: the producer's arena only grows (P4)
@@ -86,55 +87,17 @@ theorem loop_grows {σ τ : Type} {body : XA × σ → Result (ControlFlow (XA �
     (fun a a' ha hb => ha.trans (hc a a' hb)) (fun a b ha hb => ha.trans (hd a b hb)) x y
     (Grows.refl _) h
 
-/-- `stub_gc_roots`' save-slot address loop (STUB-SLOT) only grows the arena (`sp_node` per slot). -/
-theorem stub_gc_roots_loop0_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
-    {sa sa' : alloc.vec.Vec U32} {q : Usize}
-    (h : mach_verify.segprod.stub_gc_roots_loop0 ar s v sa q = ok (ar', sa')) : Grows ar ar' := by
-  unfold mach_verify.segprod.stub_gc_roots_loop0 at h
-  refine loop_grows (x := (ar, sa, q)) (y := (ar', sa')) ?_ ?_ h
-  · rintro ⟨a0, sa0, q0⟩ x' hx
-    unfold mach_verify.segprod.stub_gc_roots_loop0.body at hx
-    dsimp only at hx
-    split at hx
-    · obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨⟨_, ar1⟩, hsp, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      have e := Result.ok_injective hx
-      simp only [ControlFlow.cont.injEq] at e
-      subst e
-      exact sp_node_grows hsp
-    · simp at hx
-  · rintro ⟨a0, sa0, q0⟩ y hy
-    unfold mach_verify.segprod.stub_gc_roots_loop0.body at hy
-    dsimp only at hy
-    split at hy
-    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      simp at hy
-    · have e := Result.ok_injective hy
-      simp only [ControlFlow.done.injEq] at e
-      subst e
-      exact Grows.refl _
-
 /-- **`stub_gc_roots`** (a cold stub's `Gc` roots) only grows the arena. -/
-theorem stub_gc_roots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem stub_gc_roots_grows {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : XA} {s : I64} {stub : mach_verify.segprod.Stub} {rr roots : alloc.vec.Vec opt_verify.seg.Loc}
-    (h : mach_verify.segprod.stub_gc_roots p mf ar s stub rr = ok (roots, ar')) : Grows ar ar' := by
+    (h : mach_verify.segprod.stub_gc_roots mf ar s stub rr = ok (roots, ar')) : Grows ar ar' := by
   unfold mach_verify.segprod.stub_gc_roots at h
   obtain ⟨⟨more, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ar2, sa⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl⟩ := e
-  exact (gc_roots_grows h1).trans (stub_gc_roots_loop0_grows h2)
+  exact (BeamcProofs.CertCheck.SegprodGcStub.stub_row_roots_spec h1).1
 
 /-- **`stub_roots`** (a cold stub's `Gc` roots, `NONE` or a safepoint) only grows the arena. -/
 theorem stub_roots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
