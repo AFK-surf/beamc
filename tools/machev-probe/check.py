@@ -287,6 +287,28 @@ def sep_check(e, stats, add_fail):
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
+def c30_check(lit, regions, off, stats, add_fail, callee):
+    """C30 (U-RT-SEPARATED-LITERALS, `MachEv.OffSeparated`'s constant-area conjuncts): every word
+    of the literal areas (`lit`: `ro` = `beamc_pure_literals`, `storage` = `beamc_literal_storage`,
+    [lo, hi) at run time) lies apart from the young block [young start, max(young end,
+    heap_limit)), the process stack reservation and the ctx words, does not wrap, and every block of
+    `proc.off` (`off`: the old block and every fragment chunk, probe.py `off_chunks`) lies apart from
+    every literal word. Undecided when the regions or `proc.off` were not read."""
+    if not lit or not regions or "young" not in regions or "stack" not in regions or off is None:
+        stats[(callee, "c30-undecided")] += 1
+        return
+    stats[(callee, "c30")] += 1
+    y = [regions["young"][0], max(regions["young"][1], regions.get("young_limit", regions["young"][1]))]
+    parts = [("young", y), ("stack", regions["stack"]), ("ctx", regions["ctx"])] + [(k, [lo, hi]) for k, lo, hi in off]
+    stats[(callee, "c30-off-blocks")] += len(off)
+    for k, (lo, hi) in sorted(lit.items()):
+        if not lo < hi <= 1 << 64:
+            add_fail("C30 GATE literal area wraps", "%s [%#x, %#x)" % (k, lo, hi))
+            continue
+        for name, (b0, b1) in parts:
+            if b0 < b1 and not (hi <= b0 or b1 <= lo):
+                add_fail("C30 GATE literal area apart", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (k, lo, hi, name, b0, b1))
+
 def pid_check(e, stats, add_fail):
     """C27 (RowSat's `s'.proc.pid = s.proc.pid`): the Process id (layout.py `id`, read through the
     context register at the entry and at the return) is the same at the return of every probed call
@@ -1177,6 +1199,7 @@ def main():
     sigfuns = next((e["meta_signals"] for e in evs if "meta_signals" in e), None)
     c12_sets = [e["c12"] for e in evs if "c12" in e]
     c12_between = [e["c12between"] for e in evs if "c12between" in e]
+    c30e = next((e["c30entry"] for e in evs if "c30entry" in e), None)
     evs = [e for e in evs if "callee" in e]
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
@@ -1395,6 +1418,9 @@ def main():
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            if c30e is not None:
+                c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats,
+                          lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), e["callee"])
             pid_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             # rt.ApplyMfa roots x_extra[0..Arity-16) (liveX = Arity, `rowOf`), like applyMfaPacked; an
             # erlang:apply/2,3 it unwraps writes the target's arguments (C22's apply_unwrap)
@@ -1430,6 +1456,8 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
+        if c30e is not None:
+            c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats, fail, e["callee"])
         pid_check(e, stats, fail)
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
@@ -1851,6 +1879,30 @@ def main():
             stats[(c, "c28-words")], stats[(c, "c28-bins")], stats[(c, "c28-bin-bytes")], stats[(c, "c28-msg-chunks")],
             stats[(c, "c28-mso-heap")], stats[(c, "c28-mso-old")], stats[(c, "c28-mso-chunk")], stats[(c, "c28-mso-chunk_many")],
             len(fails.get((c, "C28 GATE nc-view"), []))))
+    # C30 (U-RT-SEPARATED-LITERALS): the literal areas at the first beamrt_call_xentry (measured
+    # words, apart) and at every probed return; with --litareas a run that measured no literal word,
+    # or left the entry or a return undecided, is a probe error (run.sh / twin.sh)
+    if c30e is not None:
+        c30_check(c30e["lit"], c30e["regions"], c30e["off"], stats,
+                  lambda cl, msg: fails[("c30-entry", cl)].append((0, "beamrt_call_xentry", msg)), "c30-entry")
+        n30 = sum(v for k, v in stats.items() if k[1] == "c30" and k[0] != "c30-entry")
+        u30 = sum(v for k, v in stats.items() if k[1] == "c30-undecided")
+        w = c30e["words"]
+        print("- C30 literal areas %s: words read %d (differ %d, unread %d); apart at the first beamrt_call_xentry %s, at %d returns (undecided %d), proc.off blocks compared %d; failures %d" % (
+            ", ".join("%s [%#x, %#x)" % (k, v[0], v[1]) for k, v in sorted(c30e["lit"].items())), w[0], w[1], w[2],
+            "checked" if stats[("c30-entry", "c30")] else "undecided", n30, u30,
+            sum(v for k, v in stats.items() if k[1] == "c30-off-blocks"),
+            sum(len(v) for k, v in fails.items() if k[1].startswith("C30"))))
+        if w[1]:
+            fails[("c30-entry", "C30 GATE literal words")].append((0, "beamrt_call_xentry", "%d words of the literal areas differ from the decoded areas" % w[1]))
+    if "--litareas" in sys.argv:
+        if c30e is None:
+            print("C30 not observed: probe error (no beamrt_call_xentry record)")
+        elif not c30e["words"][0] or c30e["words"][2] or not stats[("c30-entry", "c30")] or \
+                sum(v for k, v in stats.items() if k[1] == "c30-undecided"):
+            print("C30 not observed: probe error (words read %d, unread %d, entry %s, undecided returns %d)" % (
+                c30e["words"][0], c30e["words"][2], "checked" if stats[("c30-entry", "c30")] else "undecided",
+                sum(v for k, v in stats.items() if k[1] == "c30-undecided" and k[0] != "c30-entry")))
     # C29 (U-RT-BIFCMP): every BifCmp call decided against compareTerm / exactEq where the model
     # defines it; the run must decide each answer (lt, eq, gt; equal, not equal) on both paths of
     # the thunk, or C29 is a probe error (run.sh), never an empty green

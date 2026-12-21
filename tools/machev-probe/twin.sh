@@ -20,7 +20,9 @@
 #
 # usage: tools/machev-probe/twin.sh [hello88|f0|twinlit]   (from the repository root; needs clang,
 #        ld.lld, gdb, erl / erlc, nm, readelf)
-# exit: 0 both rows measured, all agree; 3 a disagreement; 4 unreached (the certified build
+# Also C30 (U-RT-SEPARATED-LITERALS): probe.py on the twin image keeps the literal areas apart from
+# the process's regions and proc.off at the first beamrt_call_xentry and at every probed return.
+# exit: 0 both rows measured, all agree; 3 a disagreement (or a C30 failure); 4 unreached (the certified build
 #       refuses the program, or the image has no literal symbol / an empty area); 1 the gate
 #       failed; 2 the probe could not run.
 set -uo pipefail
@@ -124,4 +126,19 @@ if grep -q "nothing measured\|an empty literal area" "$out/linkdata.txt"; then
   echo "#TWIN unreached: $(grep -m1 'nothing measured\|an empty literal area' "$out/linkdata.txt")"
   exit 4
 fi
+# C30 (U-RT-SEPARATED-LITERALS) on the certified image: probe.py runs the twin image (gdb reads the
+# symbol file's symbols) with the literal areas of program.o; layout.py reads the Process offsets
+# from the same runtime built with debug info, linked into a production build of the same inputs
+(cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+  cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") || die "debug-info runtime build failed"
+"$out/beamc-cert" --target x86_64-linux --emit exe --keep-symbols --runtime "$target/machev-dw/runtime/libbeamrt.a" "${args[@]}" \
+  -o "$out/dw.exe" "${ins[@]}" > "$out/dw-build.log" 2>&1 || { tail -5 "$out/dw-build.log"; die "debug-info build failed"; }
+LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
+(cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
+  PROBE_LITAREAS="$out/areas.json" PROBE_CERT_IMAGE=1 gdb -q -batch -ex "symbol-file $out/cap/symfile" -x "$here/probe.py" --args "$out/twin.exe" > "$out/c30-gdb.log" 2>&1)
+grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }
+python3 "$here/check.py" "$here/rows.json" "$out/c30-events.jsonl" --litareas > "$out/c30-check.txt" 2>&1
+grep -E '^- C30|C30 not observed|C30 GATE' "$out/c30-check.txt" | sed 's/^/#TWIN /'
+grep -q "C30 not observed" "$out/c30-check.txt" && exit 2
+grep -q "C30 GATE" "$out/c30-check.txt" && exit 3
 exit $status

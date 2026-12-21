@@ -935,6 +935,86 @@ def nc_rehash(pre):
         return None if d is None else c28_sha(d, b[2])
     return {"ranges": [c28_sha(r[1], r[2]) for r in pre["ranges"]], "bins": [bin_again(b) for b in pre["bins"]]}
 
+# C30 (U-RT-SEPARATED-LITERALS, `MachEv.OffSeparated` over the constant area): the program's literal
+# areas `beamc_pure_literals` (.rodata) and `beamc_literal_storage` (.bss), each as many words as
+# obj-lit-areas decoded from beamc's object as linked (PROBE_LITAREAS: its JSON, `ro` / `storage`),
+# at the run-time address gdb resolves for the symbol. At the first `beamrt_call_xentry` the probe
+# reads both areas and compares them with the decoded words (`imm` as it is, a reference as its
+# area's address + offset): the measured literal words; then the areas, and at every probed return,
+# check.py keeps them apart from the young block, the stack, ctx and `proc.off` (`off_chunks`).
+LITAREAS = json.load(open(os.environ["PROBE_LITAREAS"])) if os.environ.get("PROBE_LITAREAS") else None
+LIT = [None]
+
+def lit_ranges():
+    """{"ro": [lo, hi], "storage": [lo, hi]} at run time (an empty area has none); raises when a
+    non-empty area's symbol does not resolve."""
+    out = {}
+    for k, sym in (("ro", "beamc_pure_literals"), ("storage", "beamc_literal_storage")):
+        n = len(LITAREAS[k])
+        if n:
+            lo = int(gdb.parse_and_eval("(unsigned long)&'%s'" % sym))
+            out[k] = [lo, lo + 8 * n]
+    return out
+
+def lit_words(rg):
+    """[words read, words that differ from the decoded areas, unreadable] for both areas."""
+    n = bad = unread = 0
+    for k, (lo, hi) in rg.items():
+        for i, e in enumerate(LITAREAS[k]):
+            w = rd64(lo + 8 * i)
+            if w is None:
+                unread += 1
+                continue
+            n += 1
+            want = e if k == "ro" else e["imm"] if "imm" in e else rg["ro" if e["readonly"] else "storage"][0] + e["offset"]
+            if w != want % (1 << 64):
+                bad += 1
+    return [n, bad, unread]
+
+def off_chunks(ctx):
+    """`proc.off`'s blocks as the runtime lists them (gc.rs apart assertion, as C28's walk): the
+    old block, the chunks of `frags`, `overflow`, every `survivors` fragment and every queued
+    message's fragment, [kind, lo, hi]; None when any part is unreadable."""
+    if LAYOUT is None or "mbox_nodes_ptr" not in LAYOUT:
+        return None
+    out = []
+    hb = heap_bounds(ctx)
+    if hb is None:
+        return None
+    if hb[1] is not None:
+        out.append(["old", hb[1][0], hb[1][1]])
+    sv = c28_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
+    mt = mbox_frag_tails(ctx)
+    if sv is None or mt is None:
+        return None
+    sp = rd64(ctx + LAYOUT["survivors_ptr"])
+    tails = [("frags", ctx + LAYOUT["frags"]), ("overflow", ctx + LAYOUT["overflow"])] + \
+        [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt]
+    for kind, t in tails:
+        ch = c28_chain(t)
+        if ch is None:
+            return None
+        out += [[kind, lo, lo + n] for lo, n in ch[0] if n]
+    return out
+
+class XEntry(gdb.Breakpoint):
+    """C30 at the first `beamrt_call_xentry(ctx, entry)`: the literal areas resolved and read, and
+    the entered process's regions and `proc.off`."""
+    def stop(self):
+        try:
+            ctx = int(gdb.parse_and_eval("$rdi")) & MASK
+            rg = lit_ranges()
+            LIT[0] = rg
+            reg = fun_regions(ctx)
+            hl = rd64(ctx + CTXOFF["heapLimit"])
+            if hl is not None:
+                reg["young_limit"] = hl
+            OUT.write(json.dumps({"c30entry": {"lit": rg, "words": lit_words(rg), "regions": reg, "off": off_chunks(ctx)}}) + "\n")
+        except Exception:
+            ERR.write("c30 xentry\n" + traceback.format_exc()); ERR.flush()
+        self.enabled = False
+        return False
+
 # C11 / rt-rows (rt-row family §6): Process words and global counters at a result-row call's entry
 # and return (offsets from layout.py; global addresses from run.sh's PROBE_GLOBALS, nm of the
 # probed executable), and the signals this thread sent: calls of every `beamrt::scheduler::send*`
@@ -1158,6 +1238,8 @@ class Ret(gdb.Breakpoint):
                 s["regions"] = fun_regions(s["regs"]["r15"])
                 if s["ctx"]:
                     s["regions"]["young_limit"] = struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]
+                if LIT[0] is not None:
+                    s["off"] = off_chunks(s["regs"]["r15"])
                 ob = s["regions"].get("old")
                 if ob is not None:
                     # OffInMem for the old block: its first and last words are readable
@@ -1495,7 +1577,24 @@ inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
 CODE_START = code_start
 OUT.write(json.dumps({"meta": {"code_start": code_start}}) + "\n")
-_entries = [Entry(name) for name in SYMS]
+# PROBE_CERT_IMAGE (twin.sh, C30 on a certified image): the link drops every runtime entry the
+# program never calls, so an entry symbol that does not resolve is left out (listed in
+# `meta_cert_absent`), not an error; elsewhere a missing entry stays a probe error
+CERT_IMAGE = bool(os.environ.get("PROBE_CERT_IMAGE"))
+def _entry(name):
+    try:
+        return Entry(name)
+    except gdb.error:
+        if not CERT_IMAGE:
+            raise
+        return None
+_entries = [_e for _e in (_entry(n) for n in SYMS) if _e is not None]
+if CERT_IMAGE:
+    _absent = sorted(n for n in SYMS if not any(b.location.lstrip("*") == n and not b.pending and b.locations for b in _entries))
+    OUT.write(json.dumps({"meta_cert_absent": _absent}) + "\n")
+    _entries = [b for b in _entries if not b.pending and b.locations]
+if LITAREAS is not None:
+    XEntry("*beamrt_call_xentry", internal=True)  # first instruction: rdi is still ctx
 # every row's entry symbol must resolve (after `starti` the static executable's symbols are loaded:
 # a pending breakpoint means the symbol is gone; a row silently unprobed would read as clean)
 _missing = [b.location for b in _entries if b.pending or not b.locations]

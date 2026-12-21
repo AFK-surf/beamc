@@ -40,6 +40,7 @@ python3 "$here/test_map_nodup_check.py"
 python3 "$here/test_c28_check.py"
 python3 "$here/test_c29_check.py"
 python3 "$here/test_argrow_check.py"
+python3 "$here/test_c30_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -56,8 +57,12 @@ if "$beamc" --target x86_64-linux --emit exe --entry sfrows:main/0 --runtime "$r
   echo "run.sh: beamc compiled a module whose Attr holds a refused ETF tag"; exit 2
 fi
 grep -q "beam_etf" "$out/refused.log" || { echo "run.sh: beamc refused the module for another reason:"; cat "$out/refused.log"; exit 2; }
-"$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$rt" \
+# C30 (U-RT-SEPARATED-LITERALS): the literal areas as the checker's decoder reads them
+# (BEAMC_DUMP_LITERAL_AREAS, a production build's dump), for probe.py
+rm -f "$out/litareas.json"
+BEAMC_DUMP_LITERAL_AREAS="$out/litareas.json" "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$rt" \
   -o "$out/sfrows.exe" "$out/sfrows.beam"
+[ -s "$out/litareas.json" ] || { echo "run.sh: beamc wrote no BEAMC_DUMP_LITERAL_AREAS for sfrows"; exit 2; }
 (cd "$out" && ./sfrows.exe) | tee "$out/sfrows.out"
 # the attribute as beamrt decoded it against OTP's decoding of the same chunk (erlang:display on
 # both sides): a decoder that yields another value for one of the tags is a finding (exit 4, as C11)
@@ -79,11 +84,11 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 # PROBE_DECODE_LIMIT: sfrows passes a 200,000-element list to erlang:nif_error/1
 # (ROW-UNPROBED-NIF-ERROR-1), whose C9 argument check needs the whole term decoded
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
-  PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
+  PROBE_LITAREAS="$out/litareas.json" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows > "$out/check.txt" || status=$?
+  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows --litareas > "$out/check.txt" || status=$?
 cat "$out/check.txt"
 # C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
 if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
@@ -134,6 +139,11 @@ fi
 # both paths of the thunk, every operand, stack and ctx read; else a probe failure
 if grep -q "C29 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C29 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
+# C30 (U-RT-SEPARATED-LITERALS): literal words measured, the entry and every return decided
+if grep -q "C30 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C30 not observed: .*' "$out/check.txt")"
   exit 2
 fi
 # argument rows (K2 ARG_ADMITTED): sfrows must reach every row, every call decided; else a probe failure
