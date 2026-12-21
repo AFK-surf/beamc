@@ -265,7 +265,7 @@ and fail-stops at the gate otherwise. The extracted `ARG_ADMITTED` is this list 
 What "matches" means is `F0ArgPat.Admits` below, beamrt's `arg_matches` (`certified.rs:64-76`) case
 for case on atoms of the linked atom table (its comment has the scope);
 `arg_matches` itself is not extracted and is trusted under R-RT-BIF-GATE. The interface
-`RowSem` consumes (owner K2, `ARG-ROW-NOT-IN-ROWSEM`) is `F0ArgCall`.
+`RowSem` consumes is `F0ArgCall`, through `MachEv.F0BifCall` (`Sim/MachEv.lean`).
 
 Rows that subscribe the caller to later messages (F0's concrete table admits no arrival,
 `MachEv.AbiTable.signals`):
@@ -353,7 +353,7 @@ def F0ArgPat.AdmitsAll (atomName : Nat → String) (self : EntityId) :
 
 /-- **The call `m:f(vals)` by `self` is admitted by an argument row** (beamrt `arg_admitted`,
 `certified.rs:89-91`: some row of `m:f/length vals` admits every argument). The interface for
-`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (K2, `ARG-ROW-NOT-IN-ROWSEM`): a BIF call has a
+`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (`MachEv.F0BifCall`, ARG-ROW-NOT-IN-ROWSEM closed): a BIF call has a
 behaviour when `F0Builtin m f n ∨ F0ArgCall atomName self m f vals`, and fail-stops otherwise. -/
 def F0ArgCall (atomName : Nat → String) (self : EntityId) (m f : String) (vals : List FullVal) :
     Prop :=

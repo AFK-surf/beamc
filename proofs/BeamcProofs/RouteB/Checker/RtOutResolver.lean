@@ -547,10 +547,10 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
       cases key'
       rw [if_pos small] at hh
       obtain ⟨-, -, hh⟩ := hh
-      rw [if_pos adm] at hh
-      obtain ⟨us, outcome, repr, step, -⟩ := hh
+      rw [if_pos (Or.inl adm)] at hh
+      obtain ⟨us, outcome, repr, call, step, -⟩ := hh
       exact effect_of_call pk called
-        ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩ hmod same BL.atoms
+        ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩ adm hmod same BL.atoms
     exact a1.keep rfl rfl rfl (by rw [PP.proc]) (by rw [PP.proc]) (by rw [PP.proc])
       (by rw [view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
   · rw [fn']
@@ -798,8 +798,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have sat := (BeamcProofs.Sim.F0.step_call' atR.1 (R.T.step i (hin'.le hik))).2
     rw [hsi] at sat atR
     obtain ⟨w₁, -, -, hh⟩ := resolver_holds sat K.sem key small
-    rw [if_pos adm] at hh
-    obtain ⟨us, outcome, repr, hstep, ans⟩ := hh
+    rw [if_pos (Or.inl adm)] at hh
+    obtain ⟨us, outcome, repr, -, hstep, ans⟩ := hh
     cases outcome with
     | returned v => exact absurd (ans.1.symm.trans hz) BL.xret0
     | raised e =>
