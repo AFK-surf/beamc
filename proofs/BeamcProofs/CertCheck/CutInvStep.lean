@@ -9,19 +9,19 @@ accepted path with the choices `π`) give `Inv … (i + 1) σs' σt'`.
 
 A running walk state at index `i + 1` (`WalkRun.succ_inv`) is either
 
-* **silent**: one continuing iteration from the running state at `i` (`Stutter`, `Join`, `Float`,
-  `Branch`, `Gc` that keeps running). The src does not move (`σs' = σs`, `silent`); the tgt
-  valuation follows `cohAtK_iter` with the frame of the environment kept (`Extend.Keeps`: the value
-  meanings, so `ValLink` stays; the entry CSRs, sp, ctx; the view, below the machine's next heap
-  view, `hop.view`), or for a collection the premise `hop.gc`; or
-* **an event restart**: the iteration stops at a barrier or an end and `tgt_event` restarts the
-  walk. The src walk moves to the next pairing (rule 6 / rule 8: `src_*_sound`, the barrier's
+* **silent**: one continuing iteration from the running state at `i`: a write step (`Stutter`,
+  `Join`, a `Float` that does not fail; `CovIter.iter_run_kind`). The src does not move (`σs' = σs`,
+  `silent`); the tgt valuation moves with the frame of the environment, the value meanings (so
+  `ValLink` stays) and the pending results' pins kept (`hop.coh`); or
+* **an event restart**: the iteration stops at an event (a barrier, `B_BIFCMP` included, a
+  collection, a branch, a taken failure, an end) and `tgt_event` restarts the walk. The src walk moves to the next pairing (rule 6 / rule 8: `src_*_sound`, the barrier's
   `u1raised_of_barrier` / `pair_barrier_args`); here the premise `event`.
 
-Named premises (owner LV unless said): `hop` (the machine hop realizes the step: E2's
-`StepEffect` etc., the `StepPrem` fields; the composition layer), `hop.gc` (**GC-KEEPS**:
-`Collect.cohCollect` with the frame but the view kept), `event` (**EVENT-STEP**: the src side of
-barrier / end pairing; the `u1raised` layer), `gcG` (V2 `applyGc_grow`).
+Named premises (owner LV unless said): `hop` (the machine hop realizes the step: `prem`'s
+static facts, `coh` (E2's `StepEffect` enters only there, through the `CohAtF` step lemmas), both of a
+silent step only; the composition layer), `event` (**EVENT-STEP**: the whole `InvBody` after an
+event: the tgt valuation across the barrier, the `B_BIFCMP` boundary (BIFCMP-WALK) or the collection
+(**GC-KEEPS**), and the src side of the pairing, the `u1raised` layer), `gcG` (V2 `applyGc_grow`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -33,8 +33,9 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.Extend (Keeps)
+open BeamcProofs.CertCheck.EvalStable (MachTree)
 open BeamcProofs.RouteB.Checker.MachInv
-open BeamcProofs.RouteB.Checker.Walk (Iter StepPrem iter_running)
+open BeamcProofs.RouteB.Checker.Walk (Iter iter_running)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.SsaSym (Env)
 open BeamcProofs.CertCheck.CutShape (choiceAt)
@@ -78,41 +79,45 @@ theorem WalkRun.succ_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     exact .inr ⟨y, ar, st, cur, ev, ps, hwy, hi, ar2, st2, cur2, ht, rfl⟩
 
 /-- **What the hop `σt → σt'` gives for one accepted path's walk step `i`** (the composition
-layer: the machine runs the segment step at the cursor). For a coherent tgt valuation at the state
-before the step, the step's premises (`StepPrem`, with the reads of `σt` and `σt'`); a step that is
-not a collection only grows the machine's heap view; a collection keeps the frame of the valuation
-but its view, which lies below `σt'`'s (**GC-KEEPS**, carried by `coh`). `prem`'s `ma` / `pin` /
-`pin'` are chosen per hop. `cm` / `ma` are this traversal's prophecies of the path (`cm k0 pi` /
-`ma k0 pi`, from `Inv`; reviewer B on #1994: a collection or a `B_BIFCMP` boundary opens an epoch
-whose memory `ma` must predict, `memOpen`, which no arbitrary `ma` does). -/
+layer: the machine runs the segment step at the cursor). `prem`, `coh` and `tgt` are owed for a
+**silent step only** (`y'` running; Fable P1 on #2125). At an event `y'` is the state the iteration
+stopped in: its registers are read before the call while `σt'` is the machine after it, a collecting
+barrier moves the young generation (no `heapView σt ≤ heapView σt'`), and `B_BIFCMP` writes a
+`TermCmp` node, no machine tree; the obligation there is `StepSrc`'s `event`, the whole `InvBody` at
+the restarted state. `cm` / `ma` are this traversal's
+prophecies of the path (`cm k0 pi` / `ma k0 pi`, from `Inv`; reviewer B on #1994: a collection or a
+`B_BIFCMP` boundary opens an epoch whose memory `ma` must predict, `memOpen`, which no arbitrary `ma` does). -/
 structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (psT : certcheck_mach.path_check.P)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
-  prem : ∃ Zn' stp ma pin pin', StepPrem Zn Zn' (Reads.ofState σt.m) (Reads.ofState σt'.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-      ma pin pin' lits s y y' stp ∧
-    ((∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) →
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
-  /-- **The hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
-  for the run's prophecies and the frame's entry words, a coherent valuation before the hop gives
+  /-- **A silent step's static facts** (`check_segment`'s, at the walk's cursor): the step `stp`, its
+  writes well formed (`swf`), a branch's condition a machine tree (`bmt`): all the cut walk reads of
+  the step (`PendFreeIter.pendFree_iter`). Not the whole `StepPrem`: its machine-effect field `eff`
+  is asked for every coherent environment (EFF-ENV-FIXED, owner P1), and what a hop does to the
+  valuation is `coh` below. A silent step is no collection: the machine's heap view only grows
+  (VIEW-PIN). -/
+  prem : y'.2.2.2.2 = true → ∃ stp, s.steps.val[y.2.2.1.step.val]? = some stp ∧
+    SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes) ∧
+    (∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena y.1) cond.val) ∧
+    (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+  /-- **A silent hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
+  for the run's prophecies and the frame's entry words, those of the activation (`TgtPc`: the machine's
+  SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
+  writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
-  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas,
-  `*_keepPend` on a collection: BAR-RES-REPR, on the StepHop side). Only `psT`, not any record
-  (reviewer B P1 on #1989, round 3): `*_keepPend` needs `PendOK` of the pending results (`Val`
-  leaves no state point names and no literal reaches), which holds for the walk's own pairing
-  (BAR-RES-NEW, owner LV, RULES.md; the StepHop prover has `psT` from `TgtAt`) and not for an
-  arbitrary record. -/
-  coh : ∀ vn npin entryCsr sp ctx,
+  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas), not of
+  any record (reviewer B P1 on #1989, round 3). -/
+  coh : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
     BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr sp ctx
-      (y.1, y.2.1) →
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr
+      pin.sp pin.ctx (y.1, y.2.1) →
     ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr sp ctx
-      (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr
+      pin.sp pin.ctx (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from
   the producing call of `y`'s step to that of `y'`'s, over the absorbed ops in between. Required for
   a **silent step only** (`y'` running): at an event (a barrier, an end) the cursor stays while the
@@ -131,7 +136,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
       X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
 /-- **A silent walk step keeps `PendFree`** (LV's `pendFree_iter`, from the step's `Iter` and the
-hop's `StepPrem`: the cover lemmas read the checker's step only). Stated for **this run's** walk
+hop's `prem`, the step's static facts: the cover lemmas read the checker's step only). Stated for **this run's** walk
 record only (reviewer B P1 on #1989): `psT` is the record `TgtAt` gives for an accepted path at walk
 step `i`, so its pending results are the `Val` leaves the pairing interned at the path start, not an
 arbitrary set (for an arbitrary `psT` a silent `MovRI` can hash-share a pending node). A named premise
@@ -169,7 +174,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh _ _ _ _ _ hco
+  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco
   refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' hco.toCohAt.1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩

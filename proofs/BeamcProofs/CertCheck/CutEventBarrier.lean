@@ -5,8 +5,9 @@ import BeamcProofs.CertCheck.EventBarrier
 
 `CutInvStep.inv_step`'s premise `event`, for an event that is a `Barrier`: the tgt half is
 `EventBarrier.cohAtF_event_barrier_nc` / `_c` (`CohAtF`, the frame kept), from `CohAtF` at the
-stopped walk state (the hop's, `Hop.coh` over the iteration that stopped at the event) to the state
-`tgt_event` restarts the walk in.
+stopped walk state under the reads of the machine **before** the call (from `InvBody` before the
+event, over the iteration that stopped at it, which only resolves the barrier's operands; not
+`Hop.coh`, which is a silent step's) to the state `tgt_event` restarts the walk in.
 
 Named premises: the barrier's own (`EventBarrier.NcPrem` / `CPrem`, rows of `RULES.md`), the round's
 `NoNewVal` (NO-NEW-VALUE), and the two halves the barrier composition does not own:
