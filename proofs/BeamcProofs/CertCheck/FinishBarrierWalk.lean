@@ -304,8 +304,10 @@ set_option maxHeartbeats 3000000 in
   unconstrained there, which made the premise unsatisfiable. The barrier makes these nodes live: the paired `Val` was interned at path start,
   so after an earlier collection it is not live (`WEnv.live`), though its source value is defined
   from this barrier on (LV 04:30). The view after the barrier is `hv'`;
-* `region` and `vle`: the new state's region facts and the view's growth (as at a write step). -/
-theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+* `region` and `vle`: the new state's region facts and the view's growth (as at a write step).
+  `region` is asked of the walk's own valuation only: it agrees with the pins and the value layer
+  `vn`, covers the state, its view lies below the machine's, and `P` holds (EFF-ENV-FIXED (d)). -/
+theorem cohAtP_finishBarrier_ncW {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
@@ -320,7 +322,8 @@ theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
+    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → Pinned pin ar.nodes.val.length ρ → E.valNode = vn →
+      E.memAt = ma → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar st → E.view.Le hv → P E →
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
           (fun _ => (none, none)))
@@ -367,7 +370,7 @@ theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     · exact (pn y _ hp).2
   have hc' := cohBar_ex R R' hc pre newFresh wf fu opq no sm
     (fun r x hx => sia.1.2.1 r x hx) fl' mem' facts'
-    (by rw [ema, epoch']; exact memOpen) regsO freshOne (region E ρ φ hc ema)
+    (by rw [ema, epoch']; exact memOpen) regsO freshOne (region E ρ φ hc pn evn ema cv vw hp)
   have ρold : ∀ x, x < ar.nodes.val.length →
       ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
         (fun _ => (none, none)) x = ρ x := fun x hx => ρx_old hx
@@ -442,7 +445,39 @@ theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     ecm, ema, evn, pn.mono pre.length_le ρold,
     hP E _ ((FrameAgree.ex (A := wArena ar') (n0 := ar.nodes.val.length) (ρ := ρ) (φ := φ)
       (fv := moveWord R' ar.nodes.val.length st') (flv := fun _ => (none, none))).trans
-      ⟨rfl, rfl, fun _ _ h => h⟩) hp⟩
+      ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl _⟩) hp⟩
+
+/-- `cohAtP_finishBarrier_ncW` with `region` for every coherent environment (the older, stronger
+premise; EFF-ENV-FIXED (d): `Coh` does not fix a paired result's word). The event layer moves to
+`cohAtP_finishBarrier_ncW` (LV, `EventBarrier.NcPrem`). -/
+theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
+    (memOpen : ma (st.epoch.val + 1) = some R'.mem)
+    (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length →
+      (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
+      (pin y = some (R'.reg r) ∧ ((∃ k, ar.nodes.val[y]? = some (.Fresh k)) ∨
+        ∃ k, ar.nodes.val[y]? = some (.Val k))))
+    (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
+    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn'
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none)))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))) st')
+    (vle : hv.Le hv')
+    (pairRepr : ∀ (y : Nat) k, ar.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
+      ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
+    CohAtP P Zn' R' hv' cm ma vn pin lits (ar', st') :=
+  cohAtP_finishBarrier_ncW hP R R' h c fa sia nc memOpen regsOld freshOne termsRes
+    (fun E ρ φ hc _ _ hm _ _ _ => region E ρ φ hc hm) vle pairRepr
 
 /-- `cohAtP_finishBarrier_nc` at `True`. -/
 theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}

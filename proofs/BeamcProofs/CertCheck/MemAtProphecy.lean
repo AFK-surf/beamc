@@ -78,7 +78,7 @@ theorem envAgree_startEnvP (A : WArena) (ep : Nat) (E : WEnv) (cm : Nat → Nat 
     (mA : Nat → Option Memory) (hearly : ∀ e, e < ep → mA e = E.memAt e) :
     EnvAgree A ep E (startEnvP E cm mA) :=
   ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ _ _ hlt => hearly _ hlt⟩
+    fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ hlt => hearly _ hlt⟩
 
 /-- **`CohAt` at the path start with both prophecies** (`cm`, `mA`): `cohAt_start_prophecy` with
 the start's epoch memory checked against the prophecy (`hmA`) instead of set. -/

@@ -49,15 +49,17 @@ decision the value it represented at the call. The chain is one walk's `StepPrem
 event ends it (the walk's `Barrier` step only resolves the arguments; the call, and a collection,
 is `finish_barrier` at `tgt_event`, outside `StepPrem`). Carrying past an event needs that event's
 `Le`, which a collecting barrier does not give, so no carry crosses a collection, as the Rust
-floor counts collecting barriers (reviewer B 12-19). -/
+floor counts collecting barriers (reviewer B 12-19). For any walk predicate `Q`: only `vle` is read,
+so it applies at `WalkEnv`, where the premises can be met (EFF-ENV-FIXED). -/
 theorem epochCarry_walk {Zn : Nat → BeamcProofs.CertCheck.Region.Zones}
     {R : Nat → BeamcProofs.SsaSym.W.Reads} {H : Nat → HeapView}
     {ma : Nat → Option Memory} {P : Nat → Nat → Option (BitVec 64)}
     {lits : BeamcCore.CertCheck.certcheck_word.Lits} {s : BeamcCore.CertCheck.opt_verify.seg.Segment}
     {xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState}
-    {stps : Nat → BeamcCore.CertCheck.opt_verify.seg.SymStep} {i j : Nat} (hij : i ≤ j)
+    {stps : Nat → BeamcCore.CertCheck.opt_verify.seg.SymStep}
+    {Q : BeamcProofs.SsaSym.W.WEnv → Prop} {i j : Nat} (hij : i ≤ j)
     (p : ∀ k, i ≤ k → k < j → BeamcProofs.RouteB.Checker.Walk.StepPrem (Zn k) (Zn (k + 1)) (R k)
-      (R (k + 1)) (H k) (H (k + 1)) ma (P k) (P (k + 1)) lits s (xs k) (xs (k + 1)) (stps k))
+      (R (k + 1)) (H k) (H (k + 1)) ma (P k) (P (k + 1)) lits s (xs k) (xs (k + 1)) (stps k) Q)
     (noGc : ∀ k, i ≤ k → k < j → ∀ kk ro ke rm, (stps k).kind ≠ .Gc kk ro ke rm)
     {w : BitVec 64} {v v' : BeamcProofs.Spec.FullVal}
     (r : FullRepr (H i) w v) (r' : FullRepr (H j) w v') : v = v' :=

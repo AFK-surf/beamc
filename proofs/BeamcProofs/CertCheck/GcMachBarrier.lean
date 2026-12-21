@@ -344,7 +344,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       exact resOne E ρ φ hc _ hm e he heq' (hy' ▸ hy) (by rw [heq]; exact ht)
   have ag : EnvAgree (wArena arB) st'.epoch.val E E0 := by
     refine ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-      fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ _ _ _ => rfl⟩
+      fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ _ => rfl⟩
   have notResV : ∀ {i : Nat} {w : WNode}, (wArena arB)[i]? = some w → isValueNode w = false →
       ¬ ResT (wArena arB) E results st' i := by
     rintro i w hw hnv ⟨⟨hv, -⟩, -⟩

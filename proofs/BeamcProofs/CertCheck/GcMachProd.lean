@@ -222,7 +222,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     fun hi => if_pos hi
   have ag : EnvAgree (wArena ar1) ep.val E E0 := by
     refine ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-      fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ _ _ _ => rfl⟩
+      fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ _ => rfl⟩
   have hle : st1.epoch.val ≤ ep.val := by omega
   have hfv : ∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i := by
     intro i w hw hnv
