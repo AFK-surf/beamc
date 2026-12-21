@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.FinishBarrier
 import BeamcProofs.CertCheck.MemLeaf
+import BeamcProofs.CertCheck.BarrierRow
 
 /-!
 # BIFCMP-WALK: the walk across the `B_BIFCMP` boundary (P1, 12-19)
@@ -123,6 +124,10 @@ theorem frameKept_spec {ar : Arena} {st : MState} {i : Usize} {a : U32} {w : U8}
     · simp at h
     split at h
     · simp at h
+    -- CarryAligned: `k % 8 != 0` is refused
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · simp at h
     obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
@@ -204,6 +209,116 @@ theorem frameCarry_spec {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
     obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     (try dsimp only at h) <;> split at h
     · exact frameCarry_loop h (fun e he => by simp at he)
+    · cases Result.ok_injective h; intro e he; simp at he
+  · cases Result.ok_injective h; intro e he; simp at he
+
+/-- **CarryAligned, one write**: a write `frame_write_kept` carries is at an 8-aligned offset from
+its base (`k % 8 != 0` is refused). -/
+theorem frameKept_aligned {ar : Arena} {st : MState} {i : Usize} {a : U32} {w : U8} {v : U32}
+    {sk : I64} (h : certcheck_mach.frame_write_kept ar st i a w v sk = ok true) :
+    ∀ b k, certcheck_mach.base_off ar a = ok (b, k) → k.val % 8 = 0 := by
+  intro b0 k0 hbo
+  unfold certcheck_mach.frame_write_kept at h
+  split at h
+  · simp at h
+  obtain ⟨⟨b, k⟩, hbk, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hbo] at hbk
+  obtain ⟨rfl, rfl⟩ : b0 = b ∧ k0 = k := by
+    have := Result.ok_injective hbk; simp only [Prod.mk.injEq] at this; exact this
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨r, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · simp at h
+    split at h
+    · simp at h
+    obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · simp at h
+    rename_i hm0
+    have sp := IScalar.rem_spec k0 (y := 8#i64) (by decide)
+    rw [hm, WP.spec_ok] at sp
+    have h8 : (8#i64 : Std.I64).val = 8 := by decide
+    rw [h8] at sp
+    have m0 : m.val = 0 := by
+      first
+      | simpa using hm0
+      | (have : m = 0#i64 := by simpa using hm0
+         rw [this]; simp)
+    have t0 : k0.val.tmod 8 = 0 := by rw [← sp, m0]
+    exact Int.emod_eq_zero_of_dvd (Int.dvd_of_tmod_eq_zero t0)
+  · simp at h
+
+/-- `noncollect_frame_carry`'s loop keeps any property of the writes `frame_write_kept` accepts. -/
+theorem frameCarry_loop_of {ar : Arena} {st : MState} {sk : I64} (Q : U32 × U8 × U32 → Prop)
+    (hq : ∀ i a w v, certcheck_mach.frame_write_kept ar st i a w v sk = ok true → Q (a, w, v))
+    {out res : alloc.vec.Vec (U32 × U8 × U32)} {i : Usize}
+    (h : certcheck_mach.noncollect_frame_carry_loop ar st out sk i = ok res)
+    (hout : ∀ e ∈ out.val, Q e) : ∀ e ∈ res.val, Q e := by
+  unfold certcheck_mach.noncollect_frame_carry_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
+      certcheck_mach.noncollect_frame_carry_loop.body ar st sk x.1 x.2)
+    (fun x => ∀ e ∈ x.1.val, Q e)
+    (fun y => ∀ e ∈ y.val, Q e) ?_ ?_ (out, i) res hout h
+  · rintro ⟨o1, i1⟩ ⟨o2, i2⟩ I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.noncollect_frame_carry_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · obtain ⟨⟨a, w, v⟩, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      intro e he
+      split at ho3
+      · rename_i hbt
+        subst hbt
+        rw [BeamcProofs.Ssa.push_ok _ _ _ ho3] at he
+        rcases List.mem_append.mp he with he | he
+        · exact I e he
+        · simp at he
+          subst he
+          exact hq _ _ _ _ hb
+      · cases Result.ok_injective ho3
+        exact I e he
+    · have e := Result.ok_injective step
+      simp at e
+  · rintro ⟨o1, i1⟩ y I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.noncollect_frame_carry_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp at e
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact I
+
+/-- **CarryAligned** (#2105, P1): every write `noncollect_frame_carry` carries is at an 8-aligned
+offset from its base. -/
+theorem frameCarry_aligned {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
+    {carry : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry) :
+    ∀ e ∈ carry.val, ∀ b k, certcheck_mach.base_off ar e.1 = ok (b, k) → k.val % 8 = 0 := by
+  unfold certcheck_mach.noncollect_frame_carry at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  (try dsimp only at h) <;> split at h
+  · (try dsimp only at h) <;> split at h
+    · cases Result.ok_injective h; intro e he; simp at he
+    obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨sb, sk⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    (try dsimp only at h) <;> split at h
+    · exact frameCarry_loop_of (sk := sk)
+        (fun (e : U32 × U8 × U32) => ∀ b k, certcheck_mach.base_off ar e.1 = ok (b, k) → k.val % 8 = 0)
+        (fun _ _ _ _ hk => frameKept_aligned hk) h (fun e he => by simp at he)
     · cases Result.ok_injective h; intro e he; simp at he
   · cases Result.ok_injective h; intro e he; simp at he
 
@@ -381,6 +496,8 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est, hk] at h
   simp only [↓reduceIte] at h
+  rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+  simp only [decide_eq_true_eq, ↓reduceIte] at h
   obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h

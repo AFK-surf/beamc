@@ -33634,12 +33634,6 @@ def certcheck_mach.end_of
   := do
   certcheck_mach.end_of_loop s step none 0#usize
 
-/-- [beamc_core::mach_verify::segprod::B_BIFCMP]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.B_BIFCMP : Std.U32 := 16#u32
-
 /-- [beamc_core::certcheck_mach::is_sp_entry]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.is_sp_entry
@@ -33735,29 +33729,509 @@ def certcheck_mach.frame_write_kept
         if k < sk
         then ok false
         else
-          let i2 ← lift (UScalar.hcast .I64 w)
-          let i3 ← lift (core.num.I64.saturating_add k i2)
-          if i3 > 8#i64
+          let i2 ← k % 8#i64
+          if i2 != 0#i64
           then ok false
           else
-            let j ← i + 1#usize
-            certcheck_mach.frame_write_kept_loop ar st a w true j
+            let i3 ← lift (UScalar.hcast .I64 w)
+            let i4 ← lift (core.num.I64.saturating_add k i3)
+            if i4 > 8#i64
+            then ok false
+            else
+              let j ← i + 1#usize
+              certcheck_mach.frame_write_kept_loop ar st a w true j
     else ok false
 
-/-- [beamc_core::certcheck_mach::barrier_collects]:
+/-- [beamc_core::mach_verify::linear::table::{impl core::cmp::PartialEq<beamc_core::mach_verify::linear::table::RtKind> for beamc_core::mach_verify::linear::table::RtKind}::eq]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq
+  (self : BeamcCore.Verify.mach_verify.linear.table.RtKind)
+  (other : BeamcCore.Verify.mach_verify.linear.table.RtKind) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [beamc_core::mach_verify::linear::table::{impl core::cmp::PartialEq<beamc_core::mach_verify::linear::table::RtKind> for beamc_core::mach_verify::linear::table::RtKind}]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[reducible]
+impl_def mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind :
+  core.cmp.PartialEq BeamcCore.Verify.mach_verify.linear.table.RtKind
+  BeamcCore.Verify.mach_verify.linear.table.RtKind := {
+  eq := mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind
+}
+
+/-- [beamc_core::certcheck_mach::row_is_boundary]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.row_is_boundary
+  (e : BeamcCore.Verify.mach_verify.linear.table.RtEntry) : Result Bool := do
+  let b ←
+    core.cmp.PartialEq.ne.trait_default
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind e.kind
+      BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign
+  if b
+  then ok false
+  else
+    if e.collects
+    then ok false
+    else
+      if e.suspends
+      then ok false
+      else
+        if e.may_exit
+        then ok false
+        else if e.writes_heap
+             then ok false
+             else ok (e.footprint = 0#u8)
+
+/-- [beamc_core::mach_verify::segprod::B_BIFCMP]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_BIFCMP : Std.U32 := 16#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_APPLY]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_APPLY : Std.U32 := 3#u32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_TRACE : Result Std.U16 := 1#u16 <<< 8#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_REASON]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_REASON : Result Std.U16 := 1#u16 <<< 7#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_CLASS]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_CLASS : Result Std.U16 := 1#u16 <<< 6#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC : Result Std.U16 := do
+  let i ← mach_verify.linear.table.CTX_EXC_CLASS
+  let i1 ← mach_verify.linear.table.CTX_EXC_REASON
+  let i2 ← lift (i ||| i1)
+  let i3 ← mach_verify.linear.table.CTX_EXC_TRACE
+  ok (i2 ||| i3)
+
+/-- [beamc_core::mach_verify::linear::table::CTX_STACK_LIMIT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
+  1#u16 <<< 4#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_SAVED_SP]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
+
+/-- [beamc_core::mach_verify::linear::table::FP_MAILBOX]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
+
+/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
+
+/-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.RT_ENTRIES
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
+  let i ← mach_verify.linear.table.CTX_EXC
+  let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
+  let i2 ← mach_verify.linear.table.CTX_SAVED_SP
+  let i3 ← lift (i1 ||| i2)
+  let i4 ←
+    lift (mach_verify.linear.table.FP_WORLD |||
+      mach_verify.linear.table.FP_MAILBOX)
+  ok
+    (Array.make 16#usize [
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := true,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGcAlloc,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRaise,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleValue,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleXRet,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGrow,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i3,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_MAKE_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.PrimDispatch,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_PRIM
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtSend,
+        footprint := i4,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_APPLY
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      }
+      ])
+
+/-- [beamc_core::mach_verify::linear::table::rt_entry_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.rt_entry_at
+  (i : Std.Usize) : Result BeamcCore.Verify.mach_verify.linear.table.RtEntry := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  Array.index_usize a i
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[rust_loop_body]
+def mach_verify.linear.table.rt_row_loop.body
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry))
+  := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  let s ← lift (Array.to_slice a)
+  let i1 := Slice.len s
+  if i >= i1
+  then ok (done none)
+  else
+    let e ← mach_verify.linear.table.rt_entry_at i
+    let b ←
+      abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
+        e.key k
+    if b
+    then ok (done (some e))
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[rust_loop]
+def mach_verify.linear.table.rt_row_loop
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.rt_row_loop.body k i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[reducible]
+def mach_verify.linear.table.rt_row
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  mach_verify.linear.table.rt_row_loop k 0#usize
+
+/-- [beamc_core::certcheck_mach::barrier_rt_row]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.barrier_rt_row
+  (op : Std.U32) : Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry) := do
+  if op = mach_verify.segprod.B_BIFCMP
+  then
+    mach_verify.linear.table.rt_row BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp
+  else ok none
+
+/-- [beamc_core::certcheck_mach::barrier_is_boundary]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
-def certcheck_mach.barrier_collects (op : Std.U32) : Result Bool := do
-  ok (op != mach_verify.segprod.B_BIFCMP)
+def certcheck_mach.barrier_is_boundary (op : Std.U32) : Result Bool := do
+  let o ← certcheck_mach.barrier_rt_row op
+  match o with
+  | none => ok false
+  | some e => certcheck_mach.row_is_boundary e
 
 /-- [beamc_core::certcheck_mach::barrier_keeps_frame]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 def certcheck_mach.barrier_keeps_frame (op : Std.U32) : Result Bool := do
-  let b ← certcheck_mach.barrier_collects op
-  if b
-  then ok false
-  else ok (op = mach_verify.segprod.B_BIFCMP)
+  certcheck_mach.barrier_is_boundary op
 
 /-- [beamc_core::certcheck_mach::noncollect_frame_carry]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -33929,20 +34403,21 @@ def certcheck_mach.next_event_loop.body
             ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
               certcheck_mach.CM_ALIAS, false))
         | opt_verify.seg.StepKind.Barrier op imm args _ =>
-          if op = mach_verify.segprod.B_BIFCMP
+          let b ← certcheck_mach.barrier_is_boundary op
+          if b
           then
             let s1 := alloc.vec.Vec.deref args
             let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
             let s2 := alloc.vec.Vec.deref a
-            let b ← certcheck_mach.any_holds_bitmap_base ar1 s2
-            if b
+            let b1 ← certcheck_mach.any_holds_bitmap_base ar1 s2
+            if b1
             then
               ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                 certcheck_mach.CM_ALIAS, false))
             else
               let s3 := alloc.vec.Vec.deref stp.writes
-              let (b1, ar2, st2) ← certcheck_mach.apply_writes ar1 st1 s3
-              if b1
+              let (b2, ar2, st2) ← certcheck_mach.apply_writes ar1 st1 s3
+              if b2
               then
                 let s4 := alloc.vec.Vec.deref args
                 let carry ←
@@ -33962,15 +34437,15 @@ def certcheck_mach.next_event_loop.body
             let s1 := alloc.vec.Vec.deref args
             let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
             let s2 := alloc.vec.Vec.deref a
-            let b ← certcheck_mach.any_none s2
-            if b
+            let b1 ← certcheck_mach.any_none s2
+            if b1
             then
               ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                 certcheck_mach.CM_ALIAS, false))
             else
               let s3 := alloc.vec.Vec.deref a
-              let b1 ← certcheck_mach.any_holds_bitmap_base ar1 s3
-              if b1
+              let b2 ← certcheck_mach.any_holds_bitmap_base ar1 s3
+              if b2
               then
                 ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                   certcheck_mach.CM_ALIAS, false))
@@ -34083,6 +34558,15 @@ def certcheck_mach.next_event
   := do
   certcheck_mach.next_event_loop ar s st choices cur (certcheck_mach.Ev.Bad
     certcheck_mach.CM_SEGMENT) true
+
+/-- [beamc_core::certcheck_mach::barrier_collects]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.barrier_collects (op : Std.U32) : Result Bool := do
+  let o ← certcheck_mach.barrier_rt_row op
+  match o with
+  | none => ok true
+  | some e => ok e.collects
 
 /-- [beamc_core::certcheck_mach::write_is_at]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -54809,7 +55293,7 @@ def certcheck_mach.path_check.bifcmp_step
     | opt_verify.seg.StepKind.Float => ok false
     | opt_verify.seg.StepKind.Stutter => ok false
     | opt_verify.seg.StepKind.Barrier op _ _ _ =>
-      ok (op = mach_verify.segprod.B_BIFCMP)
+      certcheck_mach.barrier_is_boundary op
     | opt_verify.seg.StepKind.Gc _ _ _ _ => ok false
     | opt_verify.seg.StepKind.Branch _ _ _ => ok false
     | opt_verify.seg.StepKind.Join => ok false
@@ -59380,421 +59864,6 @@ def mach_verify.segprod.prim_exc_value
       let o2 ← mach_verify.linear.table.prim_fail_sentinel r
       core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
         o2 (some k)
-
-/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
-
-/-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
-
-/-- [beamc_core::mach_verify::linear::table::BAR_CALL_FUN]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
-
-/-- [beamc_core::mach_verify::linear::table::BAR_CALL_APPLY]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.BAR_CALL_APPLY : Std.U32 := 3#u32
-
-/-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_EXC_TRACE : Result Std.U16 := 1#u16 <<< 8#i32
-
-/-- [beamc_core::mach_verify::linear::table::CTX_EXC_REASON]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_EXC_REASON : Result Std.U16 := 1#u16 <<< 7#i32
-
-/-- [beamc_core::mach_verify::linear::table::CTX_EXC_CLASS]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_EXC_CLASS : Result Std.U16 := 1#u16 <<< 6#i32
-
-/-- [beamc_core::mach_verify::linear::table::CTX_EXC]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_EXC : Result Std.U16 := do
-  let i ← mach_verify.linear.table.CTX_EXC_CLASS
-  let i1 ← mach_verify.linear.table.CTX_EXC_REASON
-  let i2 ← lift (i ||| i1)
-  let i3 ← mach_verify.linear.table.CTX_EXC_TRACE
-  ok (i2 ||| i3)
-
-/-- [beamc_core::mach_verify::linear::table::CTX_STACK_LIMIT]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
-  1#u16 <<< 4#i32
-
-/-- [beamc_core::mach_verify::linear::table::CTX_SAVED_SP]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
-
-/-- [beamc_core::mach_verify::linear::table::FP_MAILBOX]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
-
-/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
-
-/-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
-  let i ← mach_verify.linear.table.CTX_EXC
-  let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
-  let i2 ← mach_verify.linear.table.CTX_SAVED_SP
-  let i3 ← lift (i1 ||| i2)
-  let i4 ←
-    lift (mach_verify.linear.table.FP_WORLD |||
-      mach_verify.linear.table.FP_MAILBOX)
-  ok
-    (Array.make 16#usize [
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
-        footprint := 0#u8,
-        collects := true,
-        ctx_writes := 0#u16,
-        suspends := true,
-        may_exit := true,
-        admitted := true,
-        fetch_local := false,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGcAlloc,
-        footprint := 0#u8,
-        collects := true,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRaise,
-        footprint := 0#u8,
-        collects := false,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := false,
-        admitted := true,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleValue,
-        footprint := mach_verify.linear.table.FP_WORLD,
-        collects := true,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := true,
-        admitted := true,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleXRet,
-        footprint := mach_verify.linear.table.FP_WORLD,
-        collects := true,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := true,
-        admitted := true,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGrow,
-        footprint := 0#u8,
-        collects := false,
-        ctx_writes := i3,
-        suspends := false,
-        may_exit := false,
-        admitted := false,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
-        footprint := 0#u8,
-        collects := true,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := true,
-        args := 3#u8,
-        results := 1#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh,
-        writes_heap := true,
-        fail_sentinel := none,
-        barrier := mach_verify.linear.table.BAR_MAKE_FUN
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
-        footprint := 0#u8,
-        collects := true,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := true,
-        args := 2#u8,
-        results := 1#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
-        writes_heap := true,
-        fail_sentinel := (some 0#u64),
-        barrier := mach_verify.linear.table.BAR_CALL_FUN
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.PrimDispatch,
-        footprint := mach_verify.linear.table.FP_WORLD,
-        collects := false,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := true,
-        args := 2#u8,
-        results := 1#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch,
-        writes_heap := true,
-        fail_sentinel := none,
-        barrier := mach_verify.linear.table.BAR_PRIM
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtSend,
-        footprint := i4,
-        collects := false,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := false,
-        admitted := false,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
-        footprint := mach_verify.linear.table.FP_MAILBOX,
-        collects := false,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := false,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
-        footprint := mach_verify.linear.table.FP_MAILBOX,
-        collects := false,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := false,
-        admitted := false,
-        fetch_local := false,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
-        footprint := mach_verify.linear.table.FP_MAILBOX,
-        collects := false,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := false,
-        admitted := false,
-        fetch_local := false,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
-        footprint := mach_verify.linear.table.FP_MAILBOX,
-        collects := true,
-        ctx_writes := 0#u16,
-        suspends := true,
-        may_exit := true,
-        admitted := false,
-        fetch_local := false,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
-        footprint := mach_verify.linear.table.FP_WORLD,
-        collects := true,
-        ctx_writes := i,
-        suspends := false,
-        may_exit := true,
-        admitted := false,
-        fetch_local := true,
-        args := 3#u8,
-        results := 1#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
-        writes_heap := true,
-        fail_sentinel := (some 0#u64),
-        barrier := mach_verify.linear.table.BAR_CALL_APPLY
-      },
-      {
-        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp,
-        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign,
-        footprint := 0#u8,
-        collects := false,
-        ctx_writes := 0#u16,
-        suspends := false,
-        may_exit := false,
-        admitted := false,
-        fetch_local := true,
-        args := 0#u8,
-        results := 0#u8,
-        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
-        writes_heap := false,
-        fail_sentinel := none,
-        barrier := 0#u32
-      }
-      ])
-
-/-- [beamc_core::mach_verify::linear::table::rt_entry_at]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-def mach_verify.linear.table.rt_entry_at
-  (i : Std.Usize) : Result BeamcCore.Verify.mach_verify.linear.table.RtEntry := do
-  let a ← mach_verify.linear.table.RT_ENTRIES
-  Array.index_usize a i
-
-/-- [beamc_core::mach_verify::linear::table::rt_row]: loop body 0:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-@[rust_loop_body]
-def mach_verify.linear.table.rt_row_loop.body
-  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry))
-  := do
-  let a ← mach_verify.linear.table.RT_ENTRIES
-  let s ← lift (Array.to_slice a)
-  let i1 := Slice.len s
-  if i >= i1
-  then ok (done none)
-  else
-    let e ← mach_verify.linear.table.rt_entry_at i
-    let b ←
-      abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
-        e.key k
-    if b
-    then ok (done (some e))
-    else let i2 ← i + 1#usize
-         ok (cont i2)
-
-/-- [beamc_core::mach_verify::linear::table::rt_row]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-@[rust_loop]
-def mach_verify.linear.table.rt_row_loop
-  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
-  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
-  := do
-  loop
-    (fun i1 => mach_verify.linear.table.rt_row_loop.body k i1)
-    i
-
-/-- [beamc_core::mach_verify::linear::table::rt_row]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-@[reducible]
-def mach_verify.linear.table.rt_row
-  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
-  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
-  := do
-  mach_verify.linear.table.rt_row_loop k 0#usize
 
 /-- [beamc_core::mach_verify::segprod::rt_exc_value]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
