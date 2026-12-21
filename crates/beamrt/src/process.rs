@@ -658,6 +658,9 @@ pub enum AliasMode {
     /// `reply_demonitor`: also when the first message arrives through the alias (which
     /// also removes the monitor).
     ReplyDemonitor,
+    /// `alias([reply])`, an alias without a monitor: also when the first message arrives
+    /// through it.
+    Reply,
 }
 
 /// Saved trap state of a preemptible long-running BIF.
@@ -1451,7 +1454,7 @@ impl Proc {
     }
     /// `alias([priority])` / `alias()`.
     pub fn alias(&mut self, priority: bool) -> Eterm {
-        crate::scheduler::alias(self.process(), priority)
+        crate::scheduler::alias(self.process(), priority, false)
     }
     /// Exits the calling process with `reason` (unwinds the Rust body).
     #[cfg(not(target_arch = "wasm32"))]

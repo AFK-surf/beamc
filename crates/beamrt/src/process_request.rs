@@ -909,8 +909,10 @@ pub(crate) fn suspend_process(process: &mut Process, args: &[Eterm]) -> BifResul
     };
     if options.asynchronous {
         if let Some(tag) = options.tag {
+            // A target that ended on the way is `exited`; one already gone is `badarg`.
+            let gone = if live { atom("exited") } else { Eterm::BADARG };
             reply(caller, target, OwnedTerm::copy_of(tag), move |target| {
-                target.map_or(Eterm::BADARG, |target| {
+                target.map_or(gone, |target| {
                     apply_suspend(target, caller);
                     atom("suspended")
                 })

@@ -97,6 +97,8 @@ E2E_CASES = [
     e2e("e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang", "spawn_apply_probe",
         ("preloaded_overrides/spawn_apply_probe.beam", "preloaded_overrides/erlang.beam"),
         invocations=(Invocation(expected=E2E / "preloaded_overrides/spawn_apply_probe.expected"),)),
+    e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",
+        invocations=(Invocation(expected=E2E / "e2e_process_bifs.expected"),)),
     e2e("e2e_counters_mix_static_and_dynamic_calls_with_otp_module", "counter_dispatch_probe",
         ("preloaded_overrides/counter_dispatch_probe.beam", "preloaded_overrides/counters.beam")),
     e2e("e2e_isatty_with_otp_prim_tty", "tty_dispatch_probe",

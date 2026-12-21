@@ -768,10 +768,21 @@ const NO_TIMER: usize = usize::MAX;
 #[cfg(not(target_arch = "wasm32"))]
 const IDLE_HEAP_DELAY_MS: u64 = 500;
 
+#[derive(Clone, Copy)]
 struct TimerRef {
     deadline: u64,
+    dest: Eterm,
     scheduler: usize,
     node: usize,
+}
+
+impl TimerRef {
+    /// Milliseconds left, `None` when its destination has ended: OTP ends a process's timers
+    /// with it.
+    fn remaining(&self, now: u64) -> Option<u64> {
+        let ended = self.dest.is_local_pid() && !is_alive(self.dest);
+        (!ended).then(|| self.deadline.saturating_sub(now))
+    }
 }
 
 enum TimerKind {
@@ -1727,6 +1738,7 @@ impl Scheduler {
                 tref,
                 TimerRef {
                     deadline,
+                    dest,
                     scheduler: self.id,
                     node,
                 },
@@ -2974,6 +2986,7 @@ pub struct SpawnOpts {
     pub trap_exit: bool,
     pub name: Option<Eterm>,
     pub fullsweep_after: Option<u32>,
+    pub async_dist: bool,
     pub message_queue_data: crate::mailbox::MessageQueueData,
     pub system: bool,
     pub initial_call: Option<(Eterm, Eterm, u32)>,
@@ -2995,6 +3008,7 @@ impl Default for SpawnOpts {
             trap_exit: false,
             name: None,
             fullsweep_after: None,
+            async_dist: false,
             message_queue_data: crate::mailbox::MessageQueueData::default(),
             system: false,
             initial_call: None,
@@ -3087,6 +3101,7 @@ fn make_process_on(
         p.wasm.reserve = opts.stack_reserve;
     }
     p.trap_exit = opts.trap_exit;
+    p.async_dist = opts.async_dist;
     p.mbox.set_data(opts.message_queue_data);
     if let Some(call) = opts.initial_call {
         p.initial_call = call;
@@ -4019,25 +4034,26 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::AliasMsg { alias, msg } => {
             if p.aliases.iter().any(|a| a.0 == alias) {
                 p.enqueue_msg(msg, false);
-                // `reply_demonitor`: the first reply through the alias ends alias and monitor.
-                if p.monitor_aliases
-                    .contains(&(alias, AliasMode::ReplyDemonitor))
-                {
-                    demonitor_id(p, alias);
-                }
+                alias_replied(p, alias);
             }
         }
         Signal::PrioMsg { alias, msg } => {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
                 p.enqueue_msg(msg, alias_priority);
-                if p.monitor_aliases
-                    .contains(&(alias, AliasMode::ReplyDemonitor))
-                {
-                    demonitor_id(p, alias);
-                }
+                alias_replied(p, alias);
             }
         }
         Signal::Exit { from, reason, kind } => handle_exit(p, from, reason, kind),
+        // Signals after the one that ends the process find it gone: `noproc`, not its exit reason.
+        // Its exit answers them, once its name and its other links are gone too.
+        signal @ (Signal::Link { .. } | Signal::Monitor { .. }) if p.pending_exit.is_some() => {
+            p.shared().inbound.push(signal);
+        }
+        Signal::Remote(signal)
+            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Link { .. }) =>
+        {
+            p.shared().inbound.push(Signal::Remote(signal));
+        }
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -4145,6 +4161,21 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
             }
         },
+    }
+}
+
+/// A message came through `alias`: the first one ends a `reply_demonitor` alias, with its monitor,
+/// and a `reply` alias.
+fn alias_replied(p: &mut Process, alias: u64) {
+    let mode = p.monitor_aliases.iter().find(|m| m.0 == alias).map(|m| m.1);
+    match mode {
+        Some(AliasMode::ReplyDemonitor) => {
+            demonitor_id(p, alias);
+        }
+        Some(AliasMode::Reply) => {
+            remove_alias(p, alias);
+        }
+        _ => {}
     }
 }
 
@@ -4293,11 +4324,13 @@ fn monitored_local_name(target: Eterm) -> Option<Eterm> {
     }
 }
 
+/// A `{Name, Node}` of another node is one only while this node is distributed, as in OTP.
 pub(crate) fn is_process_monitor_target(target: Eterm) -> bool {
     target.is_pid()
         || monitored_local_name(target).is_some()
         || (target.is_tuple()
-            && matches!(target.tuple_elems(), [name, node] if name.is_atom() && node.is_atom()))
+            && matches!(target.tuple_elems(), [name, node] if name.is_atom() && node.is_atom())
+            && crate::term::local_node() != crate::atom!("nonode@nohost"))
 }
 
 /// Whether a monitor's resolved target is on another node: a pid of another node, or the
@@ -4367,10 +4400,10 @@ pub fn monitor_tagged(
                 .is_some();
         (!alive).then_some(crate::atom!("noproc"))
     };
+    // The `'DOWN'` is a signal as any other: until the process takes it, the monitor is there for
+    // `demonitor/2` to remove, and so is its alias.
     if let Some(reason) = failure {
-        p.monitors.pop();
-        let m = down_msg(rid, p.id, resolved, registered_name, reason);
-        p.enqueue_msg(m, priority);
+        send_monitor_down(p.pid(), rid, reason, priority);
     }
     mref
 }
@@ -4421,7 +4454,7 @@ pub(crate) fn forget_monitor_tag(ref_id: u64) {
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
     // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
     if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
-        if p.monitor_aliases[i].1 != AliasMode::ExplicitUnalias {
+        if !matches!(p.monitor_aliases[i].1, AliasMode::ExplicitUnalias | AliasMode::Reply) {
             p.monitor_aliases.swap_remove(i);
             p.aliases.retain(|a| a.0 != rid);
         }
@@ -4457,10 +4490,13 @@ fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
     DemonitorOutcome::NotFound
 }
 
-/// `alias()` / `alias([priority])`.
-pub fn alias(p: &mut Process, priority: bool) -> Eterm {
+/// `alias/0,1`: `reply` for one that ends with the first message through it.
+pub fn alias(p: &mut Process, priority: bool, reply: bool) -> Eterm {
     let rid = new_ref_id();
     p.aliases.push((rid, priority));
+    if reply {
+        p.monitor_aliases.push((rid, AliasMode::Reply));
+    }
     heap::make_ref(p, rid, p.id)
 }
 
@@ -4468,9 +4504,13 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
     if !r.is_local_ref() {
         return false;
     }
+    remove_alias(p, r.word(0))
+}
+
+fn remove_alias(p: &mut Process, id: u64) -> bool {
     let before = p.aliases.len();
-    p.aliases.retain(|a| a.0 != r.word(0));
-    p.monitor_aliases.retain(|a| a.0 != r.word(0));
+    p.aliases.retain(|a| a.0 != id);
+    p.monitor_aliases.retain(|a| a.0 != id);
     before != p.aliases.len()
 }
 
@@ -4636,20 +4676,18 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
-    let remaining = timer.deadline.saturating_sub(rt.now_ms());
     rt.schedulers[timer.scheduler].remove_send_timer(timer.node, tref);
-    Some(remaining)
+    timer.remaining(rt.now_ms())
 }
 
 pub fn read_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
-    let d = rt
+    let timer = *rt
         .timer_refs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&tref)?
-        .deadline;
-    Some(d.saturating_sub(rt.now_ms()))
+        .get(&tref)?;
+    timer.remaining(rt.now_ms())
 }
 
 // ------------------------------------------------------------------------------------------
@@ -7203,8 +7241,9 @@ mod tests {
     /// The fetch-local differential of one builtin, on a fresh process holding a signal of every
     /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
     /// was (nothing fetched: the queue, mailbox, group leader, flags, suspensions, system tasks,
-    /// links, monitors and pending exit unchanged), `fetch_signals` then changes it (each signal took effect), and a second
-    /// call answers the same.
+    /// links, monitors and pending exit unchanged), `fetch_signals` then changes it, and a second
+    /// call answers the same. Each signal takes effect, but for the remote link when an earlier
+    /// signal kills the process (no `trap_exit`): that one waits for the exit.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
         let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
@@ -7227,7 +7266,9 @@ mod tests {
         }
         fetch_signals(p);
         let drained_state = fetch_local_state(p);
-        assert_eq!(drained_state.inbound, 0);
+        // The remote link comes after the exit signal: a process it kills leaves the link queued,
+        // for its exit to answer `noproc`.
+        assert_eq!(drained_state.inbound, usize::from(!trap_exit));
         assert!(drained_state.mailbox > 0);
         assert_eq!(drained_state.group_leader, Some(990_102));
         assert_eq!(drained_state.save_calls, Some(4));
@@ -7477,21 +7518,22 @@ mod tests {
             schedulers: 2,
             ..Config::default()
         });
-        let dead_pid = Eterm::from_pid(u64::MAX >> 10);
+        // A name nobody has: a timer to an ended process already reads as gone.
+        let nobody = crate::atom!("start_timer_10k_nobody");
         let mut all_trefs = Vec::with_capacity(10_000);
 
         // 5,000 cancelled timers scheduled via send_after_with_id (exact path of start_timer).
         for _ in 0..5_000 {
             let tref = new_ref_id();
             all_trefs.push(tref);
-            send_after_with_id(tref, 60_000, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+            send_after_with_id(tref, 60_000, nobody, OwnedTerm::copy_of(Eterm::OK));
             assert!(cancel_timer(tref).is_some());
         }
         // 5,000 immediately firing timers (0 ms) scheduled via send_after_with_id.
         for _ in 0..5_000 {
             let tref = new_ref_id();
             all_trefs.push(tref);
-            send_after_with_id(tref, 0, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+            send_after_with_id(tref, 0, nobody, OwnedTerm::copy_of(Eterm::OK));
         }
         // Wait up to 2s for all 0 ms timers to fire and clear our 10,000 `timer_refs` entries.
         let start = Instant::now();

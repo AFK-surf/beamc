@@ -556,6 +556,20 @@ fn e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// Process BIFs: signal order after `exit(Pid, kill)`, monitors, aliases, timers and refused
+/// options. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_process_bifs_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_process_bifs",
+        &[e2e_fixture("e2e_process_bifs.beam")],
+        "e2e_process_bifs",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_process_bifs.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
     let exe = build_exe(

@@ -2597,6 +2597,14 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
                     .ok_or_else(Exc::badarg)?,
             )
         }
+        Some("async_dist") => opts.async_dist = bif::bool_arg(value)?,
+        // Checked as in OTP (0: any scheduler), then dropped: beamrt binds no process to one.
+        Some("scheduler") => {
+            let n = bif::as_usize(value)?;
+            if n > scheduler::runtime().schedulers.len() {
+                return Err(Exc::badarg());
+            }
+        }
         _ => return Ok(false),
     }
     Ok(true)
@@ -2607,7 +2615,9 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     options[0].proper_list_len().ok_or_else(Exc::badarg)?;
     let mut opts = SpawnOpts::default();
     for option in options[0].list_iter() {
-        spawn_option(&mut opts, option)?;
+        if !spawn_option(&mut opts, option)? {
+            return Err(Exc::badarg());
+        }
     }
     if let Some(max_heap_raw) = opts.max_heap_raw {
         let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);

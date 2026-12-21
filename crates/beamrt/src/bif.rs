@@ -356,7 +356,7 @@ pub fn text_of(t: Eterm) -> Option<String> {
     charlist_to_string(t)
 }
 
-fn bool_arg(t: Eterm) -> Result<bool, Exc> {
+pub(crate) fn bool_arg(t: Eterm) -> Result<bool, Exc> {
     if t == Eterm::TRUE {
         Ok(true)
     } else if t == Eterm::FALSE {
@@ -2607,6 +2607,9 @@ fn optional_priority(args: &[Eterm], index: usize) -> Result<bool, Exc> {
     }
 }
 fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_pid() && !a[0].is_local_port() {
+        return Err(Exc::badarg());
+    }
     scheduler::unlink(p, a[0]);
     Ok(Eterm::TRUE)
 }
@@ -2619,16 +2622,15 @@ fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(scheduler::monitor(p, a[1]))
 }
+/// `erlang:demonitor/1,2`. With `info` the answer is whether the monitor was still there.
 fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_ref() {
+    if !a[0].is_ref() || term::node_of(a[0]) != term::local_node() {
         return Err(Exc::badarg());
     }
+    let options = a.get(1).copied().unwrap_or(Eterm::NIL);
+    let [flush, info] = option_flags(options, [crate::atom!("flush"), crate::atom!("info")])?;
     let outcome = scheduler::demonitor_checked(p, a[0]);
-    if outcome != scheduler::DemonitorOutcome::RemovedLivePort
-        && a[0].is_local_ref()
-        && a.len() == 2
-        && a[1].list_iter().any(|o| o == crate::atom!("flush"))
-    {
+    if flush && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         while let Some(m) = p.mbox.peek() {
@@ -2644,7 +2646,19 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         }
         p.mbox.reset();
     }
-    Ok(Eterm::TRUE)
+    Ok(Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound))
+}
+
+/// Which of `names` the option list `options` holds; `badarg` for any other option or an
+/// improper list.
+fn option_flags<const N: usize>(options: Eterm, names: [Eterm; N]) -> Result<[bool; N], Exc> {
+    options.proper_list_len().ok_or_else(Exc::badarg)?;
+    let mut set = [false; N];
+    for option in options.list_iter() {
+        let i = names.iter().position(|&name| name == option).ok_or_else(Exc::badarg)?;
+        set[i] = true;
+    }
+    Ok(set)
 }
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::exit(a[0]))
@@ -2808,9 +2822,12 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &pids))
 }
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let has = |name: Eterm| a.len() == 3 && a[2].list_iter().any(|o| o == name);
-    let (prio, nosuspend) = (has(crate::atom!("priority")), has(crate::atom!("nosuspend")));
-    let connect = !has(crate::atom!("noconnect"));
+    let options = a.get(2).copied().unwrap_or(Eterm::NIL);
+    let [prio, nosuspend, noconnect] = option_flags(
+        options,
+        [crate::atom!("priority"), crate::atom!("nosuspend"), crate::atom!("noconnect")],
+    )?;
+    let connect = !noconnect;
     let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend, connect)
         .map_err(|_| Exc::badarg())?;
     Ok(match (a.len(), sent) {
@@ -2820,17 +2837,22 @@ fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
         _ => a[1],
     })
 }
+/// `erlang:alias/0,1`: of `reply` and `explicit_unalias`, the last one given holds.
 fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let prio = a
-        .first()
-        .is_some_and(|o| o.list_iter().any(|x| x == crate::atom!("priority")));
-    Ok(scheduler::alias(p, prio))
+    let options = a.first().copied().unwrap_or(Eterm::NIL);
+    let (reply_opt, explicit) = (crate::atom!("reply"), crate::atom!("explicit_unalias"));
+    let [prio, _, _] = option_flags(options, [crate::atom!("priority"), reply_opt, explicit])?;
+    let mode = options.list_iter().filter(|&o| o == reply_opt || o == explicit).last();
+    Ok(scheduler::alias(p, prio, mode == Some(reply_opt)))
 }
 fn b_unalias(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_ref() {
+        return Err(Exc::badarg());
+    }
     Ok(Eterm::from_bool(scheduler::unalias(p, a[0])))
 }
 fn timer_dest(a: Eterm) -> Result<Eterm, Exc> {
-    if a.is_pid() || a.is_atom() {
+    if a.is_local_pid() || a.is_atom() {
         Ok(a)
     } else {
         Err(Exc::badarg())
@@ -2861,20 +2883,21 @@ pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
     scheduler::send_after_with_id(tref, ms, dest, msg);
     Ok(heap::make_ref(p, tref, 0))
 }
-pub(crate) fn timer_id(r: Eterm) -> Result<u64, Exc> {
-    if !r.is_local_ref() {
+/// The timer a reference names; `None` for a reference no timer of this node can have.
+pub(crate) fn timer_id(r: Eterm) -> Result<Option<u64>, Exc> {
+    if !r.is_ref() {
         return Err(Exc::badarg());
     }
-    Ok(r.word(0))
+    Ok(r.is_local_ref().then(|| r.word(0)))
 }
 fn b_cancel_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(match scheduler::cancel_timer(timer_id(a[0])?) {
+    Ok(match timer_id(a[0])?.and_then(scheduler::cancel_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     })
 }
 fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(match scheduler::read_timer(timer_id(a[0])?) {
+    Ok(match timer_id(a[0])?.and_then(scheduler::read_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     })

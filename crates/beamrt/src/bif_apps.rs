@@ -1353,11 +1353,7 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     let (alias, tag, priority) = parse_monitor_options(x[2])?;
     let mref = scheduler::monitor_tagged(p, x[1], tag, priority);
     if let Some(mode) = alias {
-        let rid = mref.word(0);
-        // A monitor that ended at once (`noproc`) leaves only an `explicit_unalias` alias.
-        if mode == AliasMode::ExplicitUnalias || scheduler::has_monitor(p, rid) {
-            scheduler::install_monitor_alias(p, rid, mode, priority);
-        }
+        scheduler::install_monitor_alias(p, mref.word(0), mode, priority);
     }
     Ok(mref)
 }
@@ -1410,7 +1406,7 @@ fn timer_reply(p: &mut Process, tag: &str, tref: Eterm, res: Eterm) {
 pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
     let (async_, info) = timer_opts(x[1], true)?;
-    let res = match scheduler::cancel_timer(id) {
+    let res = match id.and_then(scheduler::cancel_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     };
@@ -1428,7 +1424,7 @@ pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
     let (async_, _) = timer_opts(x[1], false)?;
-    let res = match scheduler::read_timer(id) {
+    let res = match id.and_then(scheduler::read_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     };
