@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SegprodGcStub
 import BeamcProofs.CertCheck.SegprodGcSite
 import BeamcProofs.RouteB.E2.SavedCsrsExtracted
+import BeamcProofs.RouteB.E2.Framed
 import BeamcProofs.Sim.F0.Moves
 import BeamcProofs.Sim.MachToIsa.SpillReadWrite
 
@@ -2077,5 +2078,60 @@ theorem csr_lo_val {mf : BeamcCore.Mach.mach.PhysMachFunction} {v : alloc.vec.Ve
   obtain ⟨-, -, hm, -⟩ := m
   obtain ⟨-, hs, -⟩ := s
   rw [hs, hm, e8, hl, hf]
+
+open BeamcProofs.CertCheck.SegprodGcStub (scan0 stub_at_spec stub_reg_split_spec stub_slots_ok_row
+  SlotOkWith) in
+/-- **The producer's facts for `e2_gcStubProd`, from what it accepted**: the stub `stub_at` found
+(its scan from `scan0` to `scF`), the register split, `stub_slots_ok` and `frame_fits` give every
+producer premise of `e2_gcStubProd`: the saves and restores (`hfin`, `hls`, `hsl`, `hreg`,
+`hslots`), the save slots' offsets (`hnn`, `hslotF`), no CSR saved (`hnc`), the split (`hsplit`,
+`hkeptNR`), the row slots against the save slots (`hok`), the save slots below the CSR save area
+(`hbelow` with `csrLo = frame - 8n`) and the frame's fit (`hfit`), with `n` the saved CSRs of the
+function's mask (`savedCsrs`). -/
+theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {l : Std.U32} {stub : mach_verify.segprod.Stub} {rr keptV : alloc.vec.Vec opt_verify.seg.Loc}
+    (hat : mach_verify.segprod.stub_at p mf l = ok (some stub))
+    (hsplit : mach_verify.segprod.stub_reg_split mf stub = ok (rr, keptV))
+    (hok : mach_verify.segprod.stub_slots_ok mf stub = ok true)
+    (hff : mach_verify.segprod.frame_fits mf = ok true) :
+    ∃ (frame : Std.I64) (i0 : Std.Usize) (scF : mach_verify.segprod.StubScan),
+      Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) scF ∧
+      scF.back = stub.back ∧ stub.back ≠ opt_verify.seg.NONE ∧ scF.sp = stub.sp ∧
+      SavesApart scF.saves ∧ (∀ y ∈ scF.loads.val, y ∈ scF.saves.val) ∧
+      (∀ x ∈ scF.saves.val, x ∈ scF.loads.val) ∧
+      stub.regs.val = scF.saves.val.map Prod.fst ∧ stub.slots.val = scF.saves.val.map Prod.snd ∧
+      (∀ x ∈ scF.saves.val, 0 ≤ x.2.val) ∧
+      (∀ x ∈ scF.saves.val, 0 ≤ x.2.val ∧ x.2.val + 8 ≤ frame.val ∧ x.2.val % 8 = 0) ∧
+      (∀ x ∈ scF.saves.val, x.1.val ≠ 3 ∧ x.1.val ≠ 5 ∧ x.1.val ≠ 12) ∧
+      RegSplit mf stub rr keptV ∧ KeptNotRow mf stub keptV ∧
+      (stub.sp ≠ opt_verify.seg.NONE → ∀ hl : stub.sp.val < mf.safepoints.val.length,
+        ∀ e ∈ (mf.safepoints.val[stub.sp.val]).roots.val, e.loc_kind = .StackSlot →
+          ∀ y ∈ stub.slots.val, SlotOkWith (IScalar.cast .I64 e.reg_or_slot) (IScalar.cast .I64 y)) ∧
+      (∀ y ∈ stub.slots.val, (IScalar.cast .I64 y).val + 8 ≤
+        (mf.frame_size.val : Int) -
+          8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length) ∧
+      8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length ≤
+        mf.frame_size.val := by
+  obtain ⟨pos0, -, -, frame, -, -, i0, sc, -, hrun, -, hback, hbne, hsp, -, -, hreg, -, hsl, hls,
+    hfin, hslots⟩ := stub_at_spec hat
+  have h0 : (scan0 i0).saves.val = [] := rfl
+  -- the saved CSRs: one list for `frame_fits` and `stub_slots_ok`, `savedCsrs` of the mask
+  obtain ⟨v, hv, hfit, hfr, -⟩ := BeamcProofs.RouteB.E2.frame_fits_true hff
+  obtain ⟨v', hv', hmap⟩ := BeamcProofs.RouteB.E2.CsrSlots.saved_csrs_eq_savedCsrs mf
+  rw [hv] at hv'
+  cases Result.ok_injective hv'
+  have hlen : v.val.length = (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length := by
+    rw [← hmap, List.length_map]
+  obtain ⟨v2, i3, csr, hv2, h3, hc, hbelow⟩ := stub_slots_ok_below hok
+  rw [hv] at hv2
+  cases Result.ok_injective hv2
+  have hcsr := csr_lo_val h3 hc (by omega)
+  refine ⟨frame, i0, sc, hrun, hback, hbne, hsp, hfin, hls, hsl, hreg, hslots,
+    scan_saves_nonneg hrun h0, scan_saves_slot hrun h0, scan_saves_noncsr hrun h0,
+    stub_reg_split_spec hsplit, stub_reg_split_kept hsplit,
+    fun hn hl => stub_slots_ok_row hok hn hl, fun y hy => ?_, by omega⟩
+  have := hbelow y hy
+  rw [hcsr, hlen] at this
+  exact this
 
 end BeamcProofs.CertCheck.SegprodGcStubMach
