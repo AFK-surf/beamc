@@ -9,8 +9,7 @@ import BeamcProofs.CertCheck.LoopSamples
 step's writes: `step_tree_ok` (every written value a machine tree, `mach_tree_ok`, unless the write
 keeps the flags or is a term-compare write; every memory address a machine tree) and
 `flags_shape_ok` (a flags write is `Sub` / `Add` / the flags leaf). With the arena's operand order
-(`Arena.WF`, `Facts.wf`), an accepted segment's steps that are not term-compare barriers meet
-`Walk.SegWF` (`segWF_of_check_segment`).
+(`Arena.WF`, `Facts.wf`), an accepted segment's steps meet `Walk.SegWF` (`segWF_of_check_segment`).
 
 The core is `mach_tree_ok`'s soundness (`machTree_of_ok`): its DAG walk (a stack and a `seen`
 list) visits only nodes it checks, and at its end every visited node's children are visited
@@ -28,6 +27,7 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.SubstMemo (vec_push_ok)
+open BeamcProofs.CertCheck.TermCmpSubst
 
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 
@@ -687,14 +687,90 @@ theorem loc_eq_flags {l : opt_verify.seg.Loc} {b : Bool}
     opt_verify.seg.Loc.read_discriminant] at h <;>
     first | (subst h; simp) | simp_all
 
-/-- What `step_tree_ok` says of one write (not a term-compare write): a written
-value other than `NONE` is a machine tree, not the flags leaf unless written to the flags; a memory
+/-- What `step_tree_ok` says of one write: a written value other than `NONE` is a machine tree or a
+register's term comparison, not the flags leaf unless written to the flags; a memory
 address other than `NONE` is a machine tree and not the flags leaf. -/
 def WGood (A : WArena) (w : opt_verify.seg.Write) : Prop :=
-  (w.val ≠ opt_verify.seg.NONE → MachTree A w.val.val ∧
+  (w.val ≠ opt_verify.seg.NONE → (MachTree A w.val.val ∨
+      (∃ r, w.loc = .Reg r) ∧ TermCmpNode A w.val.val) ∧
     (w.loc ≠ .Flags → isFlagsLeaf A[w.val.val]? = false)) ∧
   (∀ a wd, w.loc = .Mem a wd → a ≠ opt_verify.seg.NONE → MachTree A a.val ∧
     isFlagsLeaf A[a.val]? = false)
+
+/-- **`term_cmp_write_ok` true: a register's term comparison** over two machine trees. -/
+theorem term_cmp_write_true {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
+    {w : opt_verify.seg.Write} (h : opt_verify.seg.term_cmp_write_ok ar st w = ok true) :
+    (∃ r, w.loc = .Reg r) ∧ TermCmpNode (wArena ar) w.val.val := by
+  have hS : certcheck_mach.OPQ_TERM_CMP_SEG.val = 2080374784 := by
+    simp [certcheck_mach.OPQ_TERM_CMP_SEG]
+  unfold opt_verify.seg.term_cmp_write_ok at h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨reg, hreg, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have gn := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+  cases n <;> try (simp only at h; cases Result.ok_injective h)
+  rename_i k a b2
+  simp only at h
+  obtain ⟨seg, hseg, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hr : reg = true := by
+    by_contra hn; rw [if_neg hn] at h; cases Result.ok_injective h
+  rw [if_pos hr] at h
+  have hsg : seg = true := by
+    by_contra hn; rw [if_neg hn] at h; cases Result.ok_injective h
+  rw [if_pos hsg] at h
+  have ha : (a != opt_verify.seg.NONE) = true := by
+    by_contra hn; rw [if_neg hn] at h; cases Result.ok_injective h
+  rw [if_pos ha] at h
+  have hb2 : (b2 != opt_verify.seg.NONE) = true := by
+    by_contra hn; rw [if_neg hn] at h; cases Result.ok_injective h
+  rw [if_pos hb2] at h
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hb3t : b3 = true := by
+    by_contra hn; rw [if_neg hn] at h; cases Result.ok_injective h
+  rw [if_pos hb3t] at h
+  rw [hb3t] at hb3
+  rw [hsg] at hseg
+  rw [hr] at hreg
+  have ha' : a ≠ opt_verify.seg.NONE := by simpa using ha
+  have hb' : b2 ≠ opt_verify.seg.NONE := by simpa using hb2
+  obtain ⟨ma, fa⟩ := machTree_of_ok wf ha' hb3
+  obtain ⟨mb, fb⟩ := machTree_of_ok wf hb' h
+  refine ⟨?_, ?_⟩
+  · cases hl : w.loc with
+    | Reg r => exact ⟨r, rfl⟩
+    | Mem x y => rw [hl] at hreg; cases Result.ok_injective hreg
+    | Flags => rw [hl] at hreg; cases Result.ok_injective hreg
+  have hk : ∃ x, k.val = 2080374784 + x ∧ x < 2 := by
+    split at hseg
+    · rename_i e; exact ⟨0, by rw [e, hS], by omega⟩
+    · obtain ⟨i, hi, hseg⟩ := (bind_eq_ok _ _ _).mp hseg
+      split at hseg
+      · rename_i e
+        have hiv := UScalar.add_equiv certcheck_mach.OPQ_TERM_CMP_SEG 1#u32
+        rw [hi] at hiv
+        have h1 : (1#u32 : U32).val = 1 := rfl
+        have h2 := hiv.2.1
+        rw [hS, h1] at h2
+        exact ⟨1, by rw [e]; omega, by omega⟩
+      · cases Result.ok_injective hseg
+  obtain ⟨x, hkx, hx⟩ := hk
+  refine ⟨k, a, b2, x, ?_, hkx, hx, by rw [← seg_none_eq]; exact ha', by rw [← seg_none_eq]; exact hb',
+    ma, mb, fa, fb⟩
+  rw [wArena_get, gn]
+  simp only [Option.map_some, ofExtractedLeaf, decodeLeaf, Option.some.injEq]
+  rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+  rfl
 
 theorem loc_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {l : opt_verify.seg.Loc}
     (h : opt_verify.seg.loc_tree_ok ar l = ok true) :
@@ -707,7 +783,6 @@ theorem loc_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {l : opt_verify.s
 set_option maxHeartbeats 1000000 in
 theorem write_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
     {w : opt_verify.seg.Write}
-    (hno : opt_verify.seg.term_cmp_write_ok ar st w = ok false)
     {b keep cmp : Bool}
     (hb : opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w.loc opt_verify.seg.Loc.Flags = ok b)
     (hkeep : (if b then opt_verify.seg.is_in_flags ar w.val else ok false) = ok keep)
@@ -718,8 +793,6 @@ theorem write_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg
         let b1 ← opt_verify.seg.mach_tree_ok ar w.val
         if b1 then opt_verify.seg.loc_tree_ok ar w.loc else ok false) = ok true) :
     WGood (wArena ar) w := by
-  have hcf : cmp = false := by rw [hno] at hc; exact (Result.ok_injective hc).symm
-  subst hcf
   by_cases hkt : keep = true
   · rw [if_pos hkt] at h
     subst hkt
@@ -728,21 +801,26 @@ theorem write_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg
     rw [if_pos hbt] at hkeep
     have hf := is_in_flags_true hkeep
     have hl := (loc_eq_flags hb).mp hbt
-    exact ⟨fun _ => ⟨inFlags_tree hf, fun hn => absurd hl hn⟩, loc_tree_good wf h⟩
+    exact ⟨fun _ => ⟨.inl (inFlags_tree hf), fun hn => absurd hl hn⟩, loc_tree_good wf h⟩
   · rw [if_neg hkt] at h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases hcf : cmp = true
+    · subst hcf
+      rw [if_pos rfl] at h
+      obtain ⟨hr, tc⟩ := term_cmp_write_true wf hc
+      refine ⟨fun _ => ⟨.inr ⟨hr, tc⟩, fun _ => ?_⟩, loc_tree_good wf h⟩
+      obtain ⟨c, a, b, x, hn, -⟩ := tc
+      rw [hn]; rfl
+    rw [if_neg hcf] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     by_cases hb1t : b1 = true
     · rw [if_pos hb1t] at h
       subst hb1t
-      exact ⟨fun hn => (machTree_of_ok wf hn hb1).imp id (fun hf _ => hf), loc_tree_good wf h⟩
+      exact ⟨fun hn => (machTree_of_ok wf hn hb1).imp .inl (fun hf _ => hf), loc_tree_good wf h⟩
     · rw [if_neg hb1t] at h; cases Result.ok_injective h
 
 set_option maxHeartbeats 1000000 in
 /-- **`step_tree_ok`'s write loop**: every write of an accepted step is `WGood`. -/
 theorem step_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
-    (hno : ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w →
-      opt_verify.seg.term_cmp_write_ok ar st w = ok false)
     (h : opt_verify.seg.step_tree_ok ar st = ok true) :
     ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w → WGood (wArena ar) w := by
   unfold opt_verify.seg.step_tree_ok at h
@@ -788,7 +866,7 @@ theorem step_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify
         · exact hy hok k w hk' hkw
         · rw [List.getElem?_eq_getElem hlt] at hkw
           cases hkw
-          exact write_good wf (st := st) (hno _ _ (List.getElem?_eq_getElem hlt)) hbl hkeep hcmp hokw
+          exact write_good wf (st := st) hbl hkeep hcmp hokw
       · rw [if_neg hok] at hb; cases Result.ok_injective hb
     · rw [if_neg hi] at hb; cases Result.ok_injective hb
   · rintro ⟨okb, i⟩ b hy hb
@@ -1044,30 +1122,22 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
       simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
       exact hy ht j stp (by omega) hjs
 
-/-- **No write of the step is a term-compare write** (`term_cmp_write_ok`: a `Reg` write of an
-`Opaque OPQ_TERM_CMP_SEG(+1)` node in a `Float` / BifCmp step, whose value is not a machine tree).
-The data ops' writes (`one_op`, `e2_*`) are machine nodes, so their consumer gives this; a folded
-BifCmp `Float` step does carry one, and is the TERMCMP route's (#1806, `CMPMEM-COH`). -/
-def NoTermCmp (ar : Arena) (st : opt_verify.seg.SymStep) : Prop :=
-  ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w →
-    opt_verify.seg.term_cmp_write_ok ar st w = ok false
-
 /-- **`MemAddrs`** (named premise, discharged by #2071's `loc_tree_ok` check): no write of the
 step goes to memory at address `NONE`. -/
 def MemAddrs (ws : Slice opt_verify.seg.Write) : Prop :=
   ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd → a ≠ ssa_sym.sym.NONE
 
 /-- **E2-SEGSOUND-PREMISES (6)**: a step of a segment `check_segment` accepts, in an arena with the
-operand order (`Arena.WF`, `Facts.wf`), none of whose writes is a term-compare write (`NoTermCmp`)
-and that writes no memory at address `NONE` (`MemAddrs`), meets `Walk.SegWF`. -/
+operand order (`Arena.WF`, `Facts.wf`), that writes no memory at address `NONE` (`MemAddrs`),
+meets `Walk.SegWF`. A term-compare write (`term_cmp_write_ok`: a `Float` / BifCmp step without a
+failure condition) is `SegWF`'s second case. -/
 theorem segWF_of_check_segment {ar : Arena} (wf : Arena.WF (wArena ar))
     {s : opt_verify.seg.Segment} (h : opt_verify.seg.check_segment ar s = ok true)
     {j : Nat} {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp)
-    (hno : NoTermCmp ar stp)
     (hmem : MemAddrs (alloc.vec.Vec.deref stp.writes)) :
     Walk.SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes) := by
   obtain ⟨hf, ht⟩ := check_segment_steps h j stp hs
-  have hg := step_tree_good wf hno ht
+  have hg := step_tree_good wf ht
   have hfl := flags_shape_good hf
   have hv : (alloc.vec.Vec.deref stp.writes).val = stp.writes.val := BeamcProofs.Ssa.deref_val _
   have gk : ∀ k (hk : k < (alloc.vec.Vec.deref stp.writes).val.length),

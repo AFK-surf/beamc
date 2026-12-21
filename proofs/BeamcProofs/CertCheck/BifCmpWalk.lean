@@ -33,6 +33,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.TermCmpSubst
 open BeamcProofs.CertCheck.Extend (OpqFree NoNewVal)
 open BeamcProofs.Ssa (bind_eq_ok)
 
@@ -327,13 +328,59 @@ theorem cohAt_newEpochCarry (R R' : Reads) {ar : Arena} {st st3 : MState} {op : 
   (cohAtP_newEpochCarry frameStable_true R R' c.toP regEq
     (fun E ρ φ hc _ => kept E ρ φ hc) hcar hne memOpen sia).toCohAt
 
+/-- Some write of the step names register `r`. -/
+def WritesReg (ws : List SegWrite) (r : Nat) : Prop := ∃ w ∈ ws, ∃ q : U32, w.loc = .Reg q ∧ q.val = r
+
+open Classical in
+/-- **The reads a `B_BIFCMP` step's writes lead to**, before `R` and after `R'` the call: the written
+registers and the flags after the call, the other registers and the memory before it.
+`StepEffect.regK` keeps every register index the step does not write, and the call's row promises
+nothing of an index that is no register of the target, so `R'` itself will not do. The memory: the
+step has no memory write, and the call's own (the `ctx` fields, the return-address slot) are not
+segment writes. -/
+noncomputable def callReads (ws : List SegWrite) (R R' : Reads) : Reads :=
+  { R' with reg := fun r => if WritesReg ws r then R'.reg r else R.reg r, mem := R.mem }
+
+/-- `StepEffect.regK` for `callReads`, by construction. -/
+theorem callReads_regK {ws : List SegWrite} {R R' : Reads} (r : U32) (h : NoWrite ws (.Reg r)) :
+    (callReads ws R R').reg r.val = R.reg r.val := by
+  unfold callReads
+  dsimp only
+  rw [if_neg]
+  rintro ⟨w, hw, q, hq, e⟩
+  exact h w hw (by rw [hq, UScalar.eq_of_val_eq e])
+
+/-- A written register's word is the one after the call. -/
+theorem callReads_written {ws : List SegWrite} {R R' : Reads} {r : Nat} (h : WritesReg ws r) :
+    (callReads ws R R').reg r = R'.reg r := by
+  unfold callReads; dsimp only; rw [if_pos h]
+
+theorem callReads_held {ws : List SegWrite} {R R' : Reads} {r : Nat}
+    (h : ¬ WritesReg ws r → R'.reg r = R.reg r) : R'.reg r = (callReads ws R R').reg r := by
+  unfold callReads
+  dsimp only
+  split
+  · rfl
+  · exact h (by assumption)
+
+/-- **`CohAtP` for other reads** that agree on the registers the state names, the flags and the
+memory. -/
+theorem cohAtP_regs {P : WEnv → Prop} {R1 R2 : Reads} {ar : Arena} {st : MState}
+    (c : CohAtP P Zn R1 hv cm ma vn pin lits (ar, st))
+    (regs : ∀ r x, RegHolds st r x → R2.reg r = R1.reg r) (flags : R2.flagState = R1.flagState)
+    (mem : R2.mem = R1.mem) : CohAtP P Zn R2 hv cm ma vn pin lits (ar, st) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, rest⟩ := c
+  exact ⟨ba, bm, rb, lb, E, ρ, φ,
+    ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regs r x hx]; exact hc.hm.regs r x hx,
+      fun hne => by rw [flags]; exact hc.hm.flags hne, by rw [mem]; exact hc.hm.mem, hc.hm.facts⟩,
+      hc.noOvf, hc.small, hc.mem8, hc.region⟩, rest⟩
+
 set_option maxHeartbeats 3000000 in
 /-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`** (the walk's `StepPrem.bifcmp`).
 The arguments' resolution is a `Chain`; the writes (`cret`, the clobbers, the flags) are a write
-step from the reads before the call `R` to `{ R' with mem := R.mem }` (`eff`, E2's step effect at
-the state the resolution leaves: registers and flags as after the call; the step has no memory
-write, and the call's own memory writes, the `ctx` fields and the return-address slot, are not
-segment writes); then the new epoch (`cohAt_newEpochCarry`), where only the carried frame
+step from the reads before the call `R` to `callReads ws R R'` (`eff`, E2's step effect at the
+state the resolution leaves), then to `R'` on the registers the state names (`regs1`: the call keeps
+those the step does not write). Then the new epoch (`cohAt_newEpochCarry`), where only the carried frame
 addresses are required unchanged across the call (`kept`, FRAME-KEPT: the row writes no word at
 or above `sp`). Given: an accepted path has no `Bad` event (`nobad`); `memOpen` (`MEMAT-PROPHECY`
 at the opening). `eff` and `kept` are asked where `P` holds; `P` must fix `E.termCmpWord`
@@ -352,8 +399,13 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
-      StepEffect (wArena A) E R { R' with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
-    (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
+      StepEffect (wArena A) E R (callReads (alloc.vec.Vec.deref stp.writes).val R (R'))
+        (alloc.vec.Vec.deref stp.writes).val)
+    (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
+      ∀ r x, RegHolds S r x → ¬ WritesReg (alloc.vec.Vec.deref stp.writes).val r →
+        (R').reg r = R.reg r)
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes)) (cmp : CmpAt cm R st)
     (kept : ∀ a A0 S0 A S carry,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
@@ -405,10 +457,12 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have nv := nnv.split (wArena_prefix ch.1.1.1) (wArena_prefix g2.1)
   have c1 := ch.2.2 fa1 nv.1 hP c
   have ia2 : InArena (ar2, st2) := siaW _ _ _ _ _ hr hw
-  have c2 := cohAtP_write' hP R { R' with mem := R.mem } hw c1 fa2 nv.2 ia2
+  have c2 := cohAtP_write' hP R _ hw c1 fa2 nv.2 ia2
     (fun E ρ φ hc hp => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc hp)
-    (swf _ (wArena_prefix ch.1.1.1))
-  exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c2 rfl (kept _ _ _ _ _ _ hr hw hcar)
+    (swf.mono (wArena_prefix ch.1.1.1)) (fun _ => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) ch.1 cmp)
+  have c3 : CohAtP P Zn { R' with mem := R.mem } hv cm ma vn pin lits (ar2, st2) :=
+    cohAtP_regs c2 (fun r x hx => callReads_held (regs1 _ _ _ _ _ hr hw r x hx)) rfl rfl
+  exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c3 rfl (kept _ _ _ _ _ _ hr hw hcar)
     hcar hst3 memOpen sia
 
 /-- `cohAtP_bifcmp` at `True`. Its `eff` cannot hold at a real step (EFF-ENV-FIXED). -/
@@ -426,8 +480,13 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ →
-      StepEffect (wArena A) E R { R' with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
-    (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
+      StepEffect (wArena A) E R (callReads (alloc.vec.Vec.deref stp.writes).val R (R'))
+        (alloc.vec.Vec.deref stp.writes).val)
+    (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
+      ∀ r x, RegHolds S r x → ¬ WritesReg (alloc.vec.Vec.deref stp.writes).val r →
+        (R').reg r = R.reg r)
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes)) (cmp : CmpAt cm R st)
     (kept : ∀ a A0 S0 A S carry,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
@@ -441,7 +500,7 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
       InArena (A, S)) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
   (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad
-    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf
+    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) regs1 swf cmp
     (fun a A0 S0 A S carry hr hw hcar E ρ φ hc _ => kept a A0 S0 A S carry hr hw hcar E ρ φ hc)
     memOpen siaW).toCohAt
 

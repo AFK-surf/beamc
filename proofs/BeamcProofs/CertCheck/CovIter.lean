@@ -213,7 +213,8 @@ theorem cov_step (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) 
           obtain rfl : b = true := by assumption
           have pre := wArena_prefix ss.1.1.1
           exact cov_applyWrites R (fun no1 => below_of_sstep ss (ba (ovf_back ss.1.1.2 no1)) no1) hw c1
-            (fun k hk hn => MachTree.mono pre (m1 k hk hn))
+            (fun k hk hn => (m1 k hk hn).imp (MachTree.mono pre)
+              (And.imp_right (BeamcProofs.CertCheck.TermCmpSubst.TermCmpNode.mono pre)))
             (fun k hk an wd he => MachTree.mono pre (mta k hk an wd he))
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

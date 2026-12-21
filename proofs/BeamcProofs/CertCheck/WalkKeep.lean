@@ -23,6 +23,7 @@ open BeamcProofs.CertCheck.ApplyWrites
 open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.SegStep
+open BeamcProofs.CertCheck.TermCmpSubst
 open BeamcProofs.Sim (cmpCond)
 
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
@@ -190,18 +191,21 @@ theorem chainK_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
     split at h <;> exact chainK_trans c12 (chainK_of_eq h)
   case Unreachable => exact chainK_of_eq h
 
-/-- **An accepted `apply_writes` keeps `CohAtK`.** -/
+/-- **An accepted `apply_writes` keeps `CohAtK`**, when it writes no term comparison: `CohAtK`
+carries no `CmpInv` (`Walk.cohAtP_write'` has the comparison). -/
 theorem cohAtK_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {K : WEnv}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtK Zn R lits (ar, st) K)
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → Keeps K E → StepEffect (wArena ar) E R R' ws.val)
-    (swf : SegWF (wArena ar) ws) : CohAtK Zn R' lits (ar', st') K := by
+    (swf : SegWF (wArena ar) ws) (noCmp : ¬ CmpWrites (wArena ar) ws.val) :
+    CohAtK Zn R' lits (ar', st') K := by
   obtain ⟨mtv, nfv, mta, nfr⟩ := swf
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hk, hc, opq, cv, lt, ll⟩ := c
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', -, -, ρold, hl, hk'⟩ :=
-    segStep R R' hc ba bm rb h (eff E ρ φ hc hk) mtv nfv mta nfr wf fu opq no sm nnv
+    segStep R R' hc ba bm rb h (eff E ρ φ hc hk) mtv (fun h => absurd h noCmp) nfv mta nfr
+      wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
     hk.trans hk'.1, hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
@@ -242,6 +246,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
       ∀ E ρ φ, Coh Zn R A S E ρ φ → Keeps K E →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
+    (noCmp : ¬ CmpWrites (wArena ar) (alloc.vec.Vec.deref stp.writes).val)
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
@@ -309,6 +314,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
           have c1 := (chainK_subst R hs).2 fa1 nv.1 c
           exact cohAtK_write' R R' hw c1 fa nv.2 sia (fun E ρ φ hc hk => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc hk)
             (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
+            (fun hw => noCmp (swf.cmpWrites_back (wArena_prefix (substS R hs).1.1.1.1) hw))
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -317,7 +323,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf
+        exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf noCmp
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -328,7 +334,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf
+      exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf noCmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -386,7 +392,7 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf
+      exact cohAtK_write' R R' hw c fa nnv sia (fun E ρ φ hc hk => eff ar st (.inl rfl) E ρ φ hc hk) swf noCmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -413,6 +419,7 @@ theorem cohAtK_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice
     {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {hv hv' : BeamcProofs.Sim.HeapView}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {pin pin' : Nat → Option (BitVec 64)}
     (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (fa : Facts x'.1)
+    (noCmp : ¬ CmpWrites (wArena x.1) (alloc.vec.Vec.deref stp.writes).val)
     (gcK : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
       CohAtK Zn' R' lits (BeamcProofs.RouteB.Checker.Walk.pair x') K)
     (bifK : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
@@ -425,7 +432,7 @@ theorem cohAtK_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice
   have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
   subst hr
   exact cohAtK_step R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad
-    (fun A S h E ρ φ hc _ => p.eff A S h E ρ φ hc trivial) p.swf p.keep p.failR
+    (fun A S h E ρ φ hc _ => p.eff A S h E ρ φ hc trivial) p.swf noCmp p.keep p.failR
     p.branch gcK (fun imm args ro hk => bifK imm args ro hk c) p.zn p.bmt
 
 end BeamcProofs.CertCheck.Walk

@@ -2100,7 +2100,8 @@ theorem e2_loadIdx {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
 /-! ## Ops whose word is an opaque computation (never accepted)
 
 `RorRI`, `Bswap`, `DivRem`, `FloatBin`, `FloatSqrt`, `IntToFloat`, `FloatToInt`, `FloatNeg` write
-an `Opaque` compute node, which is not a machine tree (`allowedW`): `check_segment`'s
+an `Opaque` compute node, which is not a machine tree (`allowedW`) nor a term comparison:
+`check_segment`'s
 `mach_tree_ok` refuses such a segment, so their E2 obligation is vacuous (`SegWF` of the step's
 writes is absurd). -/
 
@@ -2130,7 +2131,14 @@ theorem opq_write_absurd {T : XA} {ws : alloc.vec.Vec opt_verify.seg.Write} {r k
   simp only [BeamcProofs.Ssa.deref_val, hjv] at mt
   have hw : (wArena T)[r.val]? = some (.Opaque k a b) := by
     simpa [ofExtracted] using w_node hn (decode_opq hk1 hk2)
-  exact opq_not_tree hw mt
+  rcases mt with mt | ⟨-, c, a', b', x, hc, hcv, -⟩
+  · exact opq_not_tree hw mt
+  · -- nor a term comparison: its code is above the read leaves'
+    rw [hw] at hc
+    simp only [Option.some.injEq, WNode.Opaque.injEq] at hc
+    have hcv' : c.val = 2080374784 + x := hcv
+    rw [← hc.1] at hcv'
+    omega
 
 /-- The tail of a one-write producer arm after the value node: `reg_write`, `one`. -/
 theorem tail_one {p p' : mach_verify.segprod.Prod} {dst : U8} {r : U32} {ar ar' : XA} {sp sp' : I64}
