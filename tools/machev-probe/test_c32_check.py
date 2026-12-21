@@ -14,10 +14,11 @@ def term(kinds=(), truncated=False):
 
 
 def main():
-    def run(*terms, arity_unknown=0, maps=("flatmap", "hamtmap"), control=1, rows=1):
+    def run(*terms, arity_unknown=0, maps=("flatmap", "hamtmap"), control=1, rows=1, noret=1):
         st = collections.Counter({("c32", "arg-%s-1" % k): 1 for k in maps})
         st[("c32", "arity-unknown")] = arity_unknown
         st[("c32", "of-CallRt Raise")] = st[("c32", "of-CallRt BifCmp")] = rows
+        st[("c32", "no-return")] = noret
         for _ in range(control):
             assert not c32_term(st, "erlang:phash2/1", "arg0", False, term(truncated=True))
         for t in terms:
@@ -34,6 +35,7 @@ def main():
         ("the undecidable map not reported", run(control=0), 1),
         ("another call undecided does not stand in for it", run(("maps:put/3", "arg0", False, cut), control=0), 1),
         ("no map in a Raise reason, none in a BifCmp operand", run(rows=0), 2),
+        ("no map in a call that did not return", run(noret=0), 1),
         ("no HAMT map", run(maps=("flatmap",)), 1),
     ]
     bad = ["%s: %d complaints, expected %d" % c for c in cases if c[1] != c[2]]

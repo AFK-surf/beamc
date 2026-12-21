@@ -123,15 +123,28 @@ mod linux {
         children: Vec<usize>,
     }
 
+    /// Why a map is not well formed.
+    enum Fault {
+        Words(String),
+        /// These keys are out of order, or this one is not where its hash puts it: an answer that rests
+        /// on the names of the atoms in them.
+        Keys(String, Vec<Eterm>),
+    }
+
+    impl From<String> for Fault {
+        fn from(why: String) -> Self {
+            Fault::Words(why)
+        }
+    }
+
     enum Verdict {
         WellFormed(Shape),
         Bad(String),
         Undecided(&'static str),
     }
 
-    /// Whether a key of `m` (its layout known to hold) has an atom at or past `named`, at any depth.
-    fn has_unnamed_atom(m: Eterm, named: u32) -> bool {
-        let mut work = map_keys(m);
+    /// Whether one of `work` has an atom at or past `named`, at any depth.
+    fn has_unnamed_atom(mut work: Vec<Eterm>, named: u32) -> bool {
         while let Some(t) = work.pop() {
             if t.is_atom() {
                 if t.atom_id() >= named {
@@ -172,21 +185,23 @@ mod linux {
 
     /// Judges every map of `copied` and puts `each` accepted one, still mapped, to the control.
     fn judge(copied: &Copied, named: u32, mut each: impl FnMut(&str, Eterm, &Shape)) -> Vec<Verdict> {
-        let answers = |uncopied| -> Vec<Result<Shape, String>> {
+        let answers = |uncopied| -> Vec<Result<Shape, Fault>> {
             let _memory = copied.mapped(uncopied);
             copied.maps.iter().map(|&(_, m)| well_formed(m)).collect()
         };
         let first = answers(UNCOPIED[0]);
         let _memory = copied.mapped(UNCOPIED[1]);
+        const UNNAMED: Verdict = Verdict::Undecided("a key has an atom created at run time");
         let mut verdicts = Vec::new();
         for (first, (label, m)) in first.into_iter().zip(&copied.maps) {
             verdicts.push(match (first, well_formed(*m)) {
-                (Ok(_), Ok(_)) if has_unnamed_atom(*m, named) => Verdict::Undecided("a key has an atom created at run time"),
+                (Ok(_), Ok(_)) if has_unnamed_atom(map_keys(*m), named) => UNNAMED,
                 (Ok(_), Ok(shape)) => {
                     each(label, *m, &shape);
                     Verdict::WellFormed(shape)
                 }
-                (Err(_), Err(why)) => Verdict::Bad(why),
+                (Err(_), Err(Fault::Keys(_, keys))) if has_unnamed_atom(keys.clone(), named) => UNNAMED,
+                (Err(_), Err(Fault::Words(why) | Fault::Keys(why, _))) => Verdict::Bad(why),
                 _ => Verdict::Undecided("the answer depends on memory the probe did not copy"),
             });
         }
@@ -211,11 +226,15 @@ mod linux {
             ],
             maps: vec![(String::new(), Eterm(boxed(AT)))],
         };
-        let atom = Copied {
-            memory: vec![(AT, flat(Eterm::from_atom(named).0, Eterm::from_atom(0).0))],
+        let atoms = |k0: u32, k1: u32| Copied {
+            memory: vec![(AT, flat(Eterm::from_atom(k0).0, Eterm::from_atom(k1).0))],
             maps: vec![(String::new(), Eterm(boxed(AT)))],
         };
-        for (what, copied) in [("uncopied bytes", bytes), ("an unnamed atom", atom)] {
+        // the same keys the other way round, which the rules alone refuse: no more decided
+        if !matches!(judge(&atoms(0, named), named, |_, _, _| ())[..], [Verdict::Undecided(_)]) {
+            stop("control: the map with an unnamed atom second is not undecided");
+        }
+        for (what, copied) in [("uncopied bytes", bytes), ("an unnamed atom", atoms(named, 0))] {
             {
                 let _memory = copied.mapped(UNCOPIED[1]);
                 if well_formed(copied.maps[0].1).is_err() {
@@ -252,7 +271,7 @@ mod linux {
         }
     }
 
-    fn well_formed(m: Eterm) -> Result<Shape, String> {
+    fn well_formed(m: Eterm) -> Result<Shape, Fault> {
         let mut shape = Shape { literal: heap::is_literal(m.ptr_addr()), ..Shape::default() };
         let (kind, x) = node(m)?;
         if kind == 0 {
@@ -264,7 +283,8 @@ mod linux {
                 sorted.sort_by(|a, b| cmp_exact(*a, *b));
             }
             if let Some(i) = sorted.windows(2).position(|k| cmp_exact(k[0], k[1]) != Ordering::Less) {
-                return Err(format!("key {i} is not below the next one ({:#x}, {:#x})", sorted[i].0, sorted[i + 1].0));
+                let why = format!("key {i} is not below the next one ({:#x}, {:#x})", sorted[i].0, sorted[i + 1].0);
+                return Err(Fault::Keys(why, vec![sorted[i], sorted[i + 1]]));
             }
             for (i, &k) in keys.iter().enumerate() {
                 found(m, k, m.word_term(1 + n + i))?;
@@ -275,20 +295,23 @@ mod linux {
             return Ok(shape);
         }
         if kind != 2 {
-            return Err(format!("a root of kind {kind}"));
+            return Err(format!("a root of kind {kind}").into());
         }
         // (node, level, the hash digits above it)
         let mut work = vec![(m, 0u32, 0u64)];
         let at_digits = |k: Eterm, levels: u32, digits: u64| {
             let hash = map::key_hash(k) & (u64::MAX >> (64 - 5 * levels));
-            if hash == digits { Ok(()) } else { Err(format!("the key {:#x} hashes to the digits {hash:#x}, it lies at {digits:#x}", k.0)) }
+            if hash == digits {
+                return Ok(());
+            }
+            Err(Fault::Keys(format!("the key {:#x} hashes to the digits {hash:#x}, it lies at {digits:#x}", k.0), vec![k]))
         };
         while let Some((n, level, digits)) = work.pop() {
             let (kind, x) = node(n)?;
             shape.nodes += 1;
             if level == 12 {
                 if kind != 3 || x < 2 {
-                    return Err(format!("a node of kind {kind} with {x} entries under all 12 levels"));
+                    return Err(format!("a node of kind {kind} with {x} entries under all 12 levels").into());
                 }
                 want_arity(n, 1 + 2 * x as usize)?;
                 shape.collisions += 1;
@@ -302,7 +325,7 @@ mod linux {
             }
             let first = if level == 0 { 2 } else { 1 };
             if kind != if level == 0 { 2 } else { 1 } {
-                return Err(format!("a node of kind {kind} at level {level}"));
+                return Err(format!("a node of kind {kind} at level {level}").into());
             }
             let bitmap = u32::try_from(x).map_err(|_| format!("the bitmap {x:#x} is over 32 bits"))?;
             want_arity(n, first + bitmap.count_ones() as usize)?;
@@ -322,7 +345,7 @@ mod linux {
         }
         let size = m.word_term(1);
         if !size.is_small() || size.small_value() != shape.keys as i64 {
-            return Err(format!("the root's size word is {:#x}, it has {} keys", size.0, shape.keys));
+            return Err(format!("the root's size word is {:#x}, it has {} keys", size.0, shape.keys).into());
         }
         Ok(shape)
     }
