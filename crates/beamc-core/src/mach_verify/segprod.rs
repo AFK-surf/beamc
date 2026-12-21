@@ -1087,6 +1087,7 @@ struct StubScan {
 }
 
 /// One op of the stub scan (`stub_at`) at `sc.i`.
+#[allow(clippy::manual_is_multiple_of)] // `%`, which Aeneas translates (`is_multiple_of` it does not).
 fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) {
     sc.steps += 1;
     let op = mf.ops[sc.i].clone();
