@@ -1299,12 +1299,20 @@ pub fn list_to_port(_: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
+/// `erlang:list_to_ref/1` of a local reference, as OTP 29.1.2: `"#Ref<0.A.B.C>"`, or the five
+/// numbers of a reference to a process, whose first two it drops; every number a 32-bit word,
+/// `C` below 2^18. `A` below 2^14 packs into the 64-bit id `format_ref` prints; a larger `A`
+/// (as in every reference OTP makes) is the word reference `[C, B, A]`, which prints back the same.
 pub fn list_to_ref(p: &mut Process, x: &[Eterm]) -> BifResult {
-    match local_id_parts(x[0], "#Ref<")?.as_slice() {
-        [owner, id] => Ok(heap::make_ref(p, *id, *owner)),
-        [high, mid, low]
-            if *high < (1 << 14) && *mid <= u64::from(u32::MAX) && *low < (1 << 18) =>
-        {
+    let parts = local_id_parts(x[0], "#Ref<")?;
+    if parts.iter().any(|&w| w > u64::from(u32::MAX)) {
+        return Err(Exc::badarg());
+    }
+    match parts.as_slice() {
+        [high, mid, low] | [_, _, high, mid, low] if *low < (1 << 18) && *high >= (1 << 14) => {
+            Ok(term::make_local_ref_words(p, &[*low as u32, *mid as u32, *high as u32]))
+        }
+        [high, mid, low] | [_, _, high, mid, low] if *low < (1 << 18) => {
             let id = (high << 50) | (mid << 18) | low;
             let Some(resource) = crate::nif::resource::acquire_ref(id) else {
                 return Ok(heap::make_ref(p, id, 0));

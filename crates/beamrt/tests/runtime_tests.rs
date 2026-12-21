@@ -4780,6 +4780,35 @@ fn t11a_review_boundary_guards() {
             let l = beamrt::heap::make_charlist(p.process(), text);
             assert!(bif(p, "erlang", "list_to_pid", &[l]).is_err(), "{text}");
         }
+        // list_to_ref takes OTP 29.1.2's "#Ref<0.A.B.C>" (32-bit words, C below 2^18), a large
+        // A as OTP makes, and five numbers (a reference to a process, the first two dropped);
+        // it round-trips through ref_to_list and stays equal.
+        for (text, printed) in [
+            ("#Ref<0.1.2.3>", "\"#Ref<0.1.2.3>\""),
+            ("#Ref<0.16384.2.3>", "\"#Ref<0.16384.2.3>\""),
+            ("#Ref<0.3863932530.629932050.216533>", "\"#Ref<0.3863932530.629932050.216533>\""),
+            ("#Ref<0.4294967295.4294967295.1.2.3>", "\"#Ref<0.1.2.3>\""),
+            ("#Ref<0.0.1283.3863932530.629997586.216538>", "\"#Ref<0.3863932530.629997586.216538>\""),
+        ] {
+            let l = beamrt::heap::make_charlist(p.process(), text);
+            let r = p.call_bif("erlang", "list_to_ref", &[l]).unwrap();
+            assert_eq!(ok(p, "erlang", "ref_to_list", &[r]), printed, "{text}");
+            let again = p.call_bif("erlang", "ref_to_list", &[r]).unwrap();
+            let r2 = p.call_bif("erlang", "list_to_ref", &[again]).unwrap();
+            assert_eq!(ok(p, "erlang", "=:=", &[r, r2]), "true", "{text}");
+        }
+        for text in [
+            "#Ref<0.1.2>",
+            "#Ref<0.1.2.3.4>",
+            "#Ref<0.1.1.262144>",
+            "#Ref<0.4294967296.1.1>",
+            "#Ref<0.1.4294967296.3>",
+            "#Ref<0.4294967296.0.1.2.3>",
+            "#Ref<0.1.2.3.4.262144>",
+        ] {
+            let l = beamrt::heap::make_charlist(p.process(), text);
+            assert!(bif(p, "erlang", "list_to_ref", &[l]).is_err(), "{text}");
+        }
         // 3. Datetime conversions reject huge years without overflow/wrap.
         let big_d = p.tuple(&[
             Eterm::small(999_999_999_999_999),

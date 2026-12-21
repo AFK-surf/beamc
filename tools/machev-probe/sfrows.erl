@@ -129,7 +129,7 @@ shape(W) -> W.
 %% `erlang:garbage_collect/0`, so the collection moves it and C21 compares the reference's words.
 ref_port_rows() ->
     R1 = make_ref(),
-    R3 = list_to_ref(id("#Ref<0.0.7>")),
+    R3 = list_to_ref(id("#Ref<0.0.0.7>")),
     P1 = list_to_port(id("#Port<0.1>")),
     P2 = list_to_port(id("#Port<0.2>")),
     P3 = list_to_tuple(id([P1, R1])),
