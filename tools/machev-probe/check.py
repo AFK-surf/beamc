@@ -332,7 +332,7 @@ def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     elif a["buf"] != b["buf"]:
         add_fail("C22 x_extra buffer frame", "the 240-word buffer at %#x changed across the call" % a["x_extra"])
 
-def xx_check(e, stats, add_fail):
+def xx_check(e, stats, add_fail, called_mfa=None):
     """C25 (U-APPLY-MFA-XEXTRA): an ApplyMfaPacked call of packed arity n > xRegs (the probe's `xx`).
     RowSem.applyMfa reads argument j through `xWord` (x_extra[j - 16] from j = 16 on,
     MachEv.lean `xWord` / `xExtraWord`) and roots x_extra[0..n-16) (liveX = n); bufWrites is false.
@@ -355,7 +355,9 @@ def xx_check(e, stats, add_fail):
     stats[(c, "c25")] += 1
     stats[(c, "c25-arity-%d" % n)] += 1
     rs = (e.get("post") or {}).get("rax_sym", "").split(" in section")[0]
-    if rs == "beamx.error_5fhandler.undefined_5ffunction":
+    # (a program's own `error_handler:undefined_function/3` call reaches the same x-entry through
+    # the export arm, x0..x2 its real arguments: compared as an export, not counted here)
+    if rs == "beamx.error_5fhandler.undefined_5ffunction" and called_mfa != "error_handler:undefined_function/3":
         # the target module is not loaded yet (an -on_load module, deferred under the OTP boot
         # entry): the resolver enters error_handler:undefined_function/3 with x0..x2 = M, F, Args.
         # No row arm: a certified image has no on_load hook (`certified::gate_on_load_hooks`)
@@ -1294,8 +1296,15 @@ def main():
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
         unwrap22 = row["sem"] == "applyMfa" and mfa_of(e, row, a)[0] in ("erlang:apply/2", "erlang:apply/3")
+        # The packed call entered `error_handler:undefined_function/3` (C25's `c25-undefined-function`:
+        # the target's `-on_load` module not loaded yet, `resolve_unloaded_export` writes x0..x2 =
+        # M, F, Args). A certified build refuses an `-on_load` module (SCOPE_REJECT
+        # CERTIFIED-NO-ON-LOAD): out of scope, its x registers not compared by C8 / C21 (counted)
+        onload_oos = row["sem"] == "applyMfa" and \
+            (e["post"].get("rax_sym") or "").split(" in section")[0] == "beamx.error_5fhandler.undefined_5ffunction" and \
+            mfa_of(e, row, a)[0] != "error_handler:undefined_function/3"
         xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
-        xx_check(e, stats, fail)
+        xx_check(e, stats, fail, mfa_of(e, row, a)[0] if row["sem"] == "applyMfa" else None)
         if row["sem"] == "applyMfa":
             c26_packed_check(e, a[args[1]], b[ret], cw(cb, "excClass"), cw(cb, "excReason"), stats, fail, atoms, exc_err, exports)
         gcroom_check(e, stats, fail)
@@ -1393,6 +1402,10 @@ def main():
                 xr = [f for f in roots if f.startswith("x")]
                 stats[(e["callee"], "c8-apply-unwrap-xregs-not-covered")] += len(xr)
                 stats[(e["callee"], "apply-unwrap-calls")] += 1
+                roots = [f for f in roots if not f.startswith("x")]
+            elif onload_oos:
+                stats[(e["callee"], "c8-onload-xregs-out-of-scope")] += sum(1 for f in roots if f.startswith("x"))
+                stats[(e["callee"], "onload-out-of-scope-calls")] += 1
                 roots = [f for f in roots if not f.startswith("x")]
             for f in roots:
                 w0, w1 = cw(ca, f), cw(cb, f)
@@ -1516,6 +1529,10 @@ def main():
                 # as C8 above: an unwrapped `erlang:apply/2,3` writes x0.. (C22's predicate)
                 stats[(e["callee"], "c21-apply-unwrap-xregs-not-covered")] += sum(1 for f in croots if f.startswith("x"))
                 croots = [f for f in croots if not f.startswith("x")]
+            elif onload_oos:
+                # as C8 above: error_handler:undefined_function/3 writes x0..x2 (CERTIFIED-NO-ON-LOAD)
+                stats[(e["callee"], "c21-onload-xregs-out-of-scope")] += sum(1 for f in croots if f.startswith("x"))
+                croots = [f for f in croots if not f.startswith("x")]
             ctx_roots = [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots]
         c21_check(e, stats, fail, ctx_roots)
         # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
@@ -1587,6 +1604,8 @@ def main():
            cs("c25-undefined-function"), cs("c25-not-export"), cs("c25-root-kept"), cs("c25-root-moved"), cs("c25-root-undecided")))
     print("- C8 / C21 at an erlang:apply/2,3 the resolver unwraps (C22's predicate; the x registers are the target's arguments, not the row's roots): calls %d, x-register roots not compared: C8 %d, C21 %d" %
           (cs("apply-unwrap-calls"), cs("c8-apply-unwrap-xregs-not-covered"), cs("c21-apply-unwrap-xregs-not-covered")))
+    print("- C8 / C21 out of scope, CERTIFIED-NO-ON-LOAD (the packed call entered error_handler:undefined_function/3, C25's predicate; it writes x0..x2): calls %d, x-register roots not compared: C8 %d, C21 %d" %
+          (cs("onload-out-of-scope-calls"), cs("c8-onload-xregs-out-of-scope"), cs("c21-onload-xregs-out-of-scope")))
     print("- C26 applyMfa undef / terms (U-RT-APPLYMFA-TERMS)%s: packed exportOf = none answered undef %d (no export table: undef class only %d; "
           "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
           "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
