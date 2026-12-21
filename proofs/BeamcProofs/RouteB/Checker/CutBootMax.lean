@@ -134,14 +134,19 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog s0 fcMax process [.i64 a, .i64 b])
-    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs BeamcProofs.Sim.MachEv.Arch.a64.heapReg).toNat) :
+    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs BeamcProofs.Sim.MachEv.Arch.a64.heapReg).toNat)
+    {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {E : Nat → Nat} {W : SegCalls}
+    {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0) :
     ∃ x, RelI (cutChecked (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
-      cutRank Exit) x (BeamcProofs.CertCheck.BootMax.s0 process a b) s0 := by
+      cutRank T B Cut E W cm ma pw Exit) x (BeamcProofs.CertCheck.BootMax.s0 process a b) k := by
   obtain ⟨ar, ar', acc⟩ := listed_valid
   have hlo0 : 0 ≤ (Xa runtime prog tbl).abi.stack_lo.val := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   have hhi : (Xa runtime prog tbl).abi.stack_hi.val ≤ (Xa runtime prog tbl).arch.raPush := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   have hra : (Xa runtime prog tbl).arch.raPush ≤ 8 := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
-  exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init (fcLink_max runtime prog tbl)
+  exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init hT (fcLink_max runtime prog tbl)
     (entryAbi_max runtime prog tbl) boot (BeamcProofs.CertCheck.BootMax.maxSafe runtime process a b)
     (entryRegions_real init hyh hlo0 hhi hra)
 

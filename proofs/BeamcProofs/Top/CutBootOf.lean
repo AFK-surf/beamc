@@ -107,14 +107,19 @@ theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     (hargs : args.length ≤ BeamcProofs.Sim.MachEv.Arch.x86.cArgs.length)
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs E.arch.heapReg).toNat)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
-      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args))
+    {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {Ep : Nat → Nat} {W : SegCalls}
+    {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
-      cutRank Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+      cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
   obtain ⟨ar, vals, ar', hl⟩ := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl
   obtain ⟨hlo0, hhi⟩ := cut_abi_stack_x86 hd.abi
-  refine bootAt_cut_ctx (X := cutCtxOf E p t g d) hl rfl init
+  refine bootAt_cut_ctx (X := cutCtxOf E p t g d) hl rfl init hT
     (fcLink_cutCtxOf hd E p t hfc) (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot ?_ safe ?_
   · show BootCtxArgs E.arch _ E.prog s0 fc args
     rw [harch]
