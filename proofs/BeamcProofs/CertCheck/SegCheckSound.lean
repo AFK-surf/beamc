@@ -1,0 +1,1084 @@
+import BeamcProofs.CertCheck.Walk
+import BeamcProofs.CertCheck.LeafDecode
+import BeamcProofs.CertCheck.ArenaOk
+import BeamcProofs.CertCheck.LoopSamples
+
+/-! # E2-SEGSOUND-PREMISES (6): `SegWF` from `check_segment` (P4)
+
+`opt_verify::seg::check_segment` (fail-closed, run on every segment the checker reads) checks each
+step's writes: `step_tree_ok` (every written value a machine tree, `mach_tree_ok`, unless the write
+keeps the flags or is a term-compare write; every memory address a machine tree) and
+`flags_shape_ok` (a flags write is `Sub` / `Add` / the flags leaf). With the arena's operand order
+(`Arena.WF`, `Facts.wf`), an accepted segment's steps that are not term-compare barriers meet
+`Walk.SegWF` (`segWF_of_check_segment`).
+
+The core is `mach_tree_ok`'s soundness (`machTree_of_ok`): its DAG walk (a stack and a `seen`
+list) visits only nodes it checks, and at its end every visited node's children are visited
+(`Proc` closed under `seen`), so by the operand order every visited node is a `MachTree`.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.SegCheckSound
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Opt.Escape (loop_success)
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.EvalStable
+open BeamcProofs.CertCheck.SubstMemo (vec_push_ok)
+
+abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
+
+theorem wArena_get {ar : Arena} {i : Nat} :
+    (wArena ar)[i]? = (ar.nodes.val[i]?).map ofExtractedLeaf := by
+  simp [wArena, List.getElem?_map]
+
+theorem lift_eq {α} {x y : α} (h : lift x = ok y) : y = x := (Result.ok_injective h).symm
+
+/-- `has` is the bound check. -/
+theorem has_ok {ar : Arena} {x : U32} {b : Bool} (h : ssa_sym.sym.Arena.has ar x = ok b) :
+    b = true ↔ x.val < ar.nodes.val.length := by
+  unfold ssa_sym.sym.Arena.has at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv : i.val = x.val := by
+    rw [lift_eq hi]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e := (Result.ok_injective h).symm
+  subst e
+  simp only [decide_eq_true_eq]
+  constructor
+  · intro hl; have : i.val < (alloc.vec.Vec.len ar.nodes).val := hl
+    simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this; omega
+  · intro hl; show i.val < (alloc.vec.Vec.len ar.nodes).val
+    simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length]; omega
+
+/-- An extracted node other than a decoded read leaf is not the flags leaf. -/
+theorem ofExtracted_ne_inFlags (n : BeamcCore.Opt.ssa_sym.sym.Node) : ofExtracted n ≠ .InFlags := by
+  cases n <;> simp [ofExtracted]
+
+/-- **`is_in_flags` true: the node is the flags leaf.** -/
+theorem is_in_flags_true {ar : Arena} {a : U32} (h : opt_verify.seg.is_in_flags ar a = ok true) :
+    (wArena ar)[a.val]? = some .InFlags := by
+  unfold opt_verify.seg.is_in_flags at h
+  by_cases ha : (a != opt_verify.seg.NONE) = true
+  · rw [if_pos ha] at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hbt : b = true
+    · rw [if_pos hbt] at h
+      obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+      have gn := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+      have dl := BeamcProofs.CertCheck.LeafDecode.leaf_decode ho
+      rw [wArena_get, gn]
+      simp only [Option.map_some]
+      cases o with
+      | none => simp at h
+      | some l =>
+        cases l with
+        | Flags =>
+          simp only [Option.map_some, BeamcProofs.CertCheck.LeafDecode.leafW] at dl
+          simp [ofExtractedLeaf, dl]
+        | Reg _ => simp at h
+        | Mem _ _ => simp at h
+    · rw [if_neg hbt] at h; simp at h
+  · rw [if_neg ha] at h; simp at h
+
+/-! ## `mach_tree_ok` -/
+
+/-- A `SetCC` on the flags leaf (both operands). -/
+def FlagSet (A : WArena) (w : WNode) : Prop :=
+  ∃ c a b, w = .SetCC c a b ∧ isFlagsLeaf A[a.val]? = true ∧ isFlagsLeaf A[b.val]? = true
+
+/-- A node the walk checked: an allowed machine node, not the flags leaf, whose children are in `S`
+(or a `SetCC` on the flags leaf). -/
+def Proc (A : WArena) (S : List U32) (x : U32) : Prop :=
+  ∃ w, A[x.val]? = some w ∧ allowedW w = true ∧ w ≠ .InFlags ∧
+    (FlagSet A w ∨ ∀ k ∈ kidsW w, k ∈ S)
+
+theorem Proc.mono {A : WArena} {S S' : List U32} {x : U32} (h : Proc A S x) (hs : ∀ k ∈ S, k ∈ S') :
+    Proc A S' x := by
+  obtain ⟨w, hw, ha, hf, hk⟩ := h
+  exact ⟨w, hw, ha, hf, hk.imp id (fun h k hk' => hs k (h k hk'))⟩
+
+/-- The walk's invariant: while `ok`, every seen node is checked with its children seen or on the
+stack, and the root is seen or on the stack. -/
+def MInv (A : WArena) (root : U32) (y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool) : Prop :=
+  y.2.2 = true → (∀ x ∈ y.2.1.val, Proc A (y.2.1.val ++ y.1.val) x) ∧
+    (root ∈ y.2.1.val ∨ root ∈ y.1.val)
+
+theorem contains_true {s : Slice U32} {x : U32} (h : opt_verify.seg.contains s x = ok true) :
+    x ∈ s.val := by
+  unfold opt_verify.seg.contains opt_verify.seg.contains_loop at h
+  refine loop_success
+    (fun (y : Usize × Bool) => opt_verify.seg.contains_loop.body s x y.1 y.2)
+    (fun y => y.2 = true → x ∈ s.val) (fun b => b = true → x ∈ s.val)
+    ?_ ?_ (0#usize, false) true (fun h => by cases h) h rfl
+  · rintro ⟨i, f⟩ y' hy hb
+    unfold opt_verify.seg.contains_loop.body at hb
+    by_cases hi : i < Slice.len s
+    · rw [if_pos hi] at hb
+      by_cases hf : f = true
+      · rw [if_pos hf] at hb; cases Result.ok_injective hb
+      · rw [if_neg hf] at hb
+        obtain ⟨v, hv, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        intro ht
+        simp only [decide_eq_true_eq] at ht
+        subst ht
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hv
+        exact List.getElem_mem hlt
+    · rw [if_neg hi] at hb; cases Result.ok_injective hb
+  · rintro ⟨i, f⟩ b hy hb
+    unfold opt_verify.seg.contains_loop.body at hb
+    by_cases hi : i < Slice.len s
+    · rw [if_pos hi] at hb
+      by_cases hf : f = true
+      · rw [if_pos hf] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e; exact hy
+      · rw [if_neg hf] at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+    · rw [if_neg hi] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e; exact hy
+
+/-- One node's check in `mach_tree_ok`'s loop (its `match`, verbatim): whether the node may be in
+a machine tree, and the children to visit. -/
+def nodeCheck (ar : Arena) (ok1 : Bool) (node : BeamcCore.Opt.ssa_sym.sym.Node) :
+    Result (Bool × U32 × U32) := do
+  match node with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.And a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul a1 b4 => ok (ok1, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift s1 a1 _ =>
+    ok (s1 <= 2#u8, a1, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+    ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC c a1 b4 =>
+    do
+    let fa ← opt_verify.seg.is_in_flags ar a1
+    let fb ← opt_verify.seg.is_in_flags ar b4
+    if fa
+    then
+      if c <= 11#u8
+      then
+        let b5 ← if fa
+                   then ok fb
+                   else ok false
+        ok (b5, opt_verify.seg.NONE, opt_verify.seg.NONE)
+      else ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+    else
+      if fb
+      then
+        if c <= 11#u8
+        then
+          let b5 ← if fa
+                     then ok fb
+                     else ok false
+          ok (b5, opt_verify.seg.NONE, opt_verify.seg.NONE)
+        else ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+      else ok (c <= 11#u8, a1, b4)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+    ok (ok1, opt_verify.seg.NONE, opt_verify.seg.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ a1 _ =>
+    do
+    let o ← certcheck_mach.leaf node
+    match o with
+    | none => ok (false, opt_verify.seg.NONE, opt_verify.seg.NONE)
+    | some l =>
+      let (b4, i1) ←
+        match l with
+        | certcheck_mach.Leaf.Reg _ =>
+          ok (ok1, opt_verify.seg.NONE)
+        | certcheck_mach.Leaf.Flags =>
+          ok (false, opt_verify.seg.NONE)
+        | certcheck_mach.Leaf.Mem _ w =>
+          do
+          let ok3 ← opt_verify.seg.mem_width_ok w
+          ok (ok3, a1)
+      ok (b4, i1, opt_verify.seg.NONE)
+
+theorem shift_allowed {s : U8} (h : s.val ≤ 2) : (shiftOfCode s.val).isSome = true := by
+  have : s.val = 0 ∨ s.val = 1 ∨ s.val = 2 := by omega
+  rcases this with h0 | h0 | h0 <;> rw [h0] <;> rfl
+
+/-- **One node the walk accepts**: an allowed node, not the flags leaf, whose children are the two
+it pushes (or a `SetCC` on the flags leaf). -/
+theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {a b : U32}
+    (hn : ar.nodes.val[x.val]? = some node) (h : nodeCheck ar true node = ok (true, a, b)) :
+    ∃ w, (wArena ar)[x.val]? = some w ∧ allowedW w = true ∧ w ≠ .InFlags ∧
+      (FlagSet (wArena ar) w ∨ ∀ k ∈ kidsW w, k = a ∨ k = b) := by
+  have hw : (wArena ar)[x.val]? = some (ofExtractedLeaf node) := by rw [wArena_get, hn]; rfl
+  refine ⟨_, hw, ?_⟩
+  cases node
+  case Shift s1 a1 k1 =>
+    simp only [nodeCheck, Result.ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at h
+    obtain ⟨hs, rfl, rfl⟩ := h
+    refine ⟨?_, by simp [ofExtractedLeaf, decodeLeaf, ofExtracted],
+      .inr (by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW])⟩
+    simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, Option.getD_none, allowedW]
+    exact shift_allowed (by scalar_tac)
+  case SetCC c a1 b1 =>
+    simp only [nodeCheck] at h
+    obtain ⟨fa, hfa, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨fb, hfb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hw' : ofExtractedLeaf (.SetCC c a1 b1) = .SetCC c a1 b1 := rfl
+    rw [hw']
+    have hc : ∀ (o : Bool), o = true → c ≤ 11#u8 → allowedW (.SetCC c a1 b1) = true := by
+      intro _ _ hc; simp only [allowedW, decide_eq_true_eq]; scalar_tac
+    by_cases hfat : fa = true
+    · rw [if_pos hfat] at h
+      by_cases hc11 : c ≤ 11#u8
+      · rw [if_pos hc11] at h
+        obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+        rw [if_pos hfat] at hb5
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        have hfbt : fb = true := Result.ok_injective hb5
+        subst hfat hfbt
+        exact ⟨hc true rfl hc11, by simp, .inl ⟨c, a1, b1, rfl,
+          by rw [is_in_flags_true hfa]; rfl, by rw [is_in_flags_true hfb]; rfl⟩⟩
+      · rw [if_neg hc11] at h; simp at h
+    · rw [if_neg hfat] at h
+      by_cases hfbt : fb = true
+      · rw [if_pos hfbt] at h
+        by_cases hc11 : c ≤ 11#u8
+        · rw [if_pos hc11] at h
+          obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+          rw [if_neg hfat] at hb5
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          rw [← Result.ok_injective hb5] at e
+          cases e.1
+        · rw [if_neg hc11] at h; simp at h
+      · rw [if_neg hfbt] at h
+        simp only [Result.ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at h
+        obtain ⟨hc11, rfl, rfl⟩ := h
+        exact ⟨hc true rfl hc11, by simp, .inr (by simp [kidsW])⟩
+  case Opaque k a1 b1 =>
+    simp only [nodeCheck] at h
+    obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+    have dl := BeamcProofs.CertCheck.LeafDecode.leaf_decode ho
+    cases o with
+    | none => simp at h
+    | some l =>
+      simp only at h
+      obtain ⟨⟨b4, i1⟩, hbi, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have hw' : ofExtractedLeaf (.Opaque k a1 b1) = BeamcProofs.CertCheck.LeafDecode.leafW l := by
+        simp [ofExtractedLeaf, dl]
+      rw [hw']
+      cases l with
+      | Reg r =>
+        have e := Result.ok_injective hbi
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl⟩ := e
+        exact ⟨by simp [BeamcProofs.CertCheck.LeafDecode.leafW, allowedW],
+          by simp [BeamcProofs.CertCheck.LeafDecode.leafW],
+          .inr (by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW])⟩
+      | Flags =>
+        have e := Result.ok_injective hbi
+        simp only [Prod.mk.injEq] at e
+        cases e.1
+      | Mem a2 w2 =>
+        obtain ⟨ok3, hok3, hbi⟩ := (bind_eq_ok _ _ _).mp hbi
+        have e := Result.ok_injective hbi
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        -- the address of the decoded leaf is the node's operand
+        have ha2 : a2 = a1 := by
+          simp only [decodeLeaf, Option.map_some, BeamcProofs.CertCheck.LeafDecode.leafW] at dl
+          split_ifs at dl <;> simp_all
+        subst ha2
+        have hw2 : w2.val = 1 ∨ w2.val = 2 ∨ w2.val = 4 ∨ w2.val = 8 := by
+          unfold opt_verify.seg.mem_width_ok at hok3
+          split_ifs at hok3 with h1 h2 h3
+          · left; rw [h1]; rfl
+          · right; left; rw [h2]; rfl
+          · right; right; left; rw [h3]; rfl
+          · have := (Result.ok_injective hok3)
+            simp only [decide_eq_true_eq] at this
+            right; right; right; rw [this]; rfl
+        have hv : (BitVec.ofNat 8 w2.val).toNat = w2.val := by
+          simp only [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by scalar_tac)
+        refine ⟨?_, by simp [BeamcProofs.CertCheck.LeafDecode.leafW],
+          .inr (by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW])⟩
+        simp only [BeamcProofs.CertCheck.LeafDecode.leafW, allowedW, decide_eq_true_eq]
+        have hv' : (BitVec.ofNat 8 w2.bv.toNat).toNat = w2.val := hv
+        show (UScalar.val (⟨BitVec.ofNat 8 w2.val⟩ : U8)) = 1 ∨ _
+        simp only [UScalar.val]
+        rw [hv']
+        exact hw2
+  all_goals first
+    | (simp [nodeCheck] at h; done)
+    | (simp only [nodeCheck, Result.ok.injEq, Prod.mk.injEq] at h
+       obtain ⟨-, rfl, rfl⟩ := h
+       exact ⟨by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, allowedW],
+         by simp [ofExtractedLeaf, decodeLeaf, ofExtracted],
+         .inr (by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW])⟩)
+
+/-! ### The walk -/
+
+/-- An allowed node's children are earlier nodes (`Arena.WF`). -/
+theorem kids_lt {A : WArena} (wf : Arena.WF A) {i : Nat} {w : WNode} (hw : A[i]? = some w)
+    (ha : allowedW w = true) : ∀ k ∈ kidsW w, k.val < i := by
+  have h := wf i w hw
+  cases w <;> simp_all [kidsW, allowedW, u]
+
+theorem none_val' : opt_verify.seg.NONE.val = 4294967295 := by
+  unfold opt_verify.seg.NONE; first | rfl | decide | (unfold core.num.U32.MAX; rfl)
+
+/-- A child of an allowed node at a `U32` id is not `NONE`. -/
+theorem kid_ne_none {A : WArena} (wf : Arena.WF A) {x : U32} {w : WNode} (hw : A[x.val]? = some w)
+    (ha : allowedW w = true) {k : U32} (hk : k ∈ kidsW w) : k ≠ opt_verify.seg.NONE := by
+  intro e
+  have h1 := kids_lt wf hw ha k hk
+  have h2 : x.val < 4294967296 := by scalar_tac
+  rw [e, none_val'] at h1
+  omega
+
+theorem Proc.mono' {A : WArena} (wf : Arena.WF A) {S S' : List U32} {z : U32} (h : Proc A S z)
+    (hs : ∀ k ∈ S, k ≠ opt_verify.seg.NONE → k ∈ S') : Proc A S' z := by
+  obtain ⟨w, hw, ha, hf, hk⟩ := h
+  exact ⟨w, hw, ha, hf, hk.imp id (fun h k hk' => hs k (h k hk') (kid_ne_none wf hw ha hk'))⟩
+
+theorem mem_pop {l : List U32} {i : Nat} (hi : i + 1 = l.length) {k : U32} (hk : k ∈ l) :
+    k ∈ l.take i ∨ k = l[i]'(by omega) := by
+  have e : l = l.take i ++ l.drop i := (List.take_append_drop i l).symm
+  have hd : l.drop i = [l[i]'(by omega)] := by
+    rw [List.drop_eq_getElem_cons (by omega)]
+    simp [List.drop_eq_nil_of_le (show l.length ≤ i + 1 by omega)]
+  rw [e, hd] at hk
+  rcases List.mem_append.mp hk with h | h
+  · exact .inl h
+  · exact .inr (by simpa using h)
+
+set_option maxHeartbeats 3000000 in
+/-- **One step of `mach_tree_ok`'s walk keeps `MInv`.** -/
+theorem mt_body {ar : Arena} {root : U32} (hroot : root ≠ opt_verify.seg.NONE)
+    (wf : Arena.WF (wArena ar)) {st sn : alloc.vec.Vec U32} {okb : Bool}
+    {y' : alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
+    (inv : MInv (wArena ar) root (st, sn, okb))
+    (h : opt_verify.seg.mach_tree_ok_loop.body ar st sn okb = ok (cont y')) :
+    MInv (wArena ar) root y' := by
+  unfold opt_verify.seg.mach_tree_ok_loop.body at h
+  by_cases hok : okb = true
+  swap
+  · rw [if_neg hok] at h; cases Result.ok_injective h
+  subst hok
+  rw [if_pos (rfl : true = true)] at h
+  obtain ⟨be, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hbt : be = true
+  · rw [if_pos hbt] at h; cases Result.ok_injective h
+  rw [if_neg hbt] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨x, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st1, hst1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+  have hiv : i.val + 1 = st.val.length := by
+    have e := UScalar.sub_equiv (alloc.vec.Vec.len st) 1#usize
+    rw [hi] at e
+    simp at e
+    have hl : (alloc.vec.Vec.len st).val = st.val.length := by
+      simp [alloc.vec.Vec.len_val]
+    first | omega | scalar_tac
+  have hst1v : st1.val = st.val.take i.val := by
+    have sp := alloc.vec.Vec.resize_spec core.clone.CloneU32 st i 0#u32 rfl
+    rw [hst1] at sp
+    have e := (WP.spec_ok st1).mp sp
+    rw [e]
+    simp [List.resize, show i.val - st.val.length = 0 by omega]
+  have pop : ∀ k ∈ st.val, k ∈ st1.val ∨ k = st.val[i.val] := fun k hk => by
+    rw [hst1v]; exact mem_pop hiv hk
+  obtain ⟨hP, hR⟩ := inv rfl
+  simp only at hP hR
+  by_cases hxn : st.val[i.val] = opt_verify.seg.NONE
+  · rw [if_pos hxn] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq] at e
+    subst e
+    intro _
+    refine ⟨fun z hz => (hP z hz).mono' wf fun k hk hkn => ?_, ?_⟩
+    · rcases List.mem_append.mp hk with hk | hk
+      · exact List.mem_append_left _ hk
+      · rcases pop k hk with hk | rfl
+        · exact List.mem_append_right _ hk
+        · exact absurd hxn hkn
+    · rcases hR with hr | hr
+      · exact .inl hr
+      · rcases pop root hr with hr | rfl
+        · exact .inr hr
+        · exact absurd hxn hroot
+  rw [if_neg hxn] at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb1t : b1 = true
+  · rw [if_pos hb1t] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq] at e
+    subst e hb1t
+    have hxs : st.val[i.val] ∈ sn.val := by
+      have := contains_true hb1
+      simpa [BeamcProofs.Ssa.deref_val] using this
+    intro _
+    refine ⟨fun z hz => (hP z hz).mono fun k hk => ?_, ?_⟩
+    · rcases List.mem_append.mp hk with hk | hk
+      · exact List.mem_append_left _ hk
+      · rcases pop k hk with hk | rfl
+        · exact List.mem_append_right _ hk
+        · exact List.mem_append_left _ hxs
+    · rcases hR with hr | hr
+      · exact .inl hr
+      · rcases pop root hr with hr | rfl
+        · exact .inr hr
+        · exact .inl hxs
+  rw [if_neg hb1t] at h
+  obtain ⟨sn1, hsn1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hsn1v := vec_push_ok hsn1
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb2t : b2 = true
+  swap
+  · rw [if_neg hb2t] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq] at e
+    subst e
+    intro hf; cases hf
+  rw [if_pos hb2t] at h
+  obtain ⟨node, hnode, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ok2, a, b3⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hm' : nodeCheck ar true node = ok (ok2, a, b3) := hm
+  change Aeneas.Std.bind (if (a != opt_verify.seg.NONE) = true then alloc.vec.Vec.push st1 a
+    else ok st1) _ = _ at h
+  obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
+  -- the pushed children
+  have h2 : (∀ k ∈ st1.val, k ∈ st2.val) ∧ (a ≠ opt_verify.seg.NONE → a ∈ st2.val) := by
+    by_cases ha : (a != opt_verify.seg.NONE) = true
+    · rw [if_pos ha] at hst2
+      rw [vec_push_ok hst2]
+      exact ⟨fun k hk => List.mem_append_left _ hk, fun _ => by simp⟩
+    · rw [if_neg ha] at hst2
+      cases Result.ok_injective hst2
+      exact ⟨fun k hk => hk, fun hne => absurd (by simpa using hne) ha⟩
+  have h3 : ∃ stF : alloc.vec.Vec U32, y' = (stF, sn1, ok2) ∧ (∀ k ∈ st2.val, k ∈ stF.val) ∧
+      (b3 ≠ opt_verify.seg.NONE → b3 ∈ stF.val) := by
+    by_cases hb : (b3 != opt_verify.seg.NONE) = true
+    · rw [if_pos hb] at h
+      obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq] at e
+      refine ⟨st3, e.symm, fun k hk => ?_, fun _ => ?_⟩
+      · rw [vec_push_ok hst3]; exact List.mem_append_left _ hk
+      · rw [vec_push_ok hst3]; simp
+    · rw [if_neg hb] at h
+      have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq] at e
+      exact ⟨st2, e.symm, fun k hk => hk, fun hne => absurd (by simpa using hne) hb⟩
+  obtain ⟨stF, rfl, hF, hFb⟩ := h3
+  intro hok2
+  simp only at hok2
+  subst hok2
+  have gn := BeamcProofs.CertCheck.ArenaOk.get_ok hnode
+  obtain ⟨w, hw, ha, hfl, hk⟩ := node_ok gn hm'
+  have hsub : ∀ k ∈ sn.val ++ st.val, k ∈ sn1.val ++ stF.val := fun k hk => by
+    rw [hsn1v]
+    rcases List.mem_append.mp hk with hk | hk
+    · exact List.mem_append_left _ (List.mem_append_left _ hk)
+    · rcases pop k hk with hk | rfl
+      · exact List.mem_append_right _ (hF k (h2.1 k hk))
+      · exact List.mem_append_left _ (by simp)
+  refine ⟨fun z hz => ?_, ?_⟩
+  · simp only
+    rw [hsn1v] at hz
+    rcases List.mem_append.mp hz with hz | hz
+    · exact (hP z hz).mono hsub
+    · obtain rfl : z = st.val[i.val] := by simpa using hz
+      refine ⟨w, hw, ha, hfl, hk.imp id (fun hk k hk' => ?_)⟩
+      have hkn := kid_ne_none wf hw ha hk'
+      rcases hk k hk' with rfl | rfl
+      · exact List.mem_append_right _ (hF _ (h2.2 hkn))
+      · exact List.mem_append_right _ (hFb hkn)
+  · simp only
+    rcases hR with hr | hr
+    · exact .inl (by rw [hsn1v]; exact List.mem_append_left _ hr)
+    · rcases pop root hr with hr | rfl
+      · exact .inr (hF _ (h2.1 _ hr))
+      · exact .inl (by rw [hsn1v]; simp)
+
+/-- `mach_tree_ok`'s loop stops only on `ok = false` or an empty stack. -/
+theorem mt_done {ar : Arena} {st sn : alloc.vec.Vec U32} {okb b : Bool}
+    (h : opt_verify.seg.mach_tree_ok_loop.body ar st sn okb = ok (done b)) :
+    b = okb ∧ (okb = true → st.val = []) := by
+  unfold opt_verify.seg.mach_tree_ok_loop.body at h
+  by_cases hok : okb = true
+  swap
+  · rw [if_neg hok] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.done.injEq] at e
+    exact ⟨e.symm, fun h => absurd h hok⟩
+  rw [if_pos hok] at h
+  obtain ⟨be, hbe, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hbt : be = true
+  · rw [if_pos hbt] at h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.done.injEq] at e
+    refine ⟨e.symm, fun _ => ?_⟩
+    have hbe' : alloc.vec.Vec.is_empty st = ok be := hbe
+    unfold alloc.vec.Vec.is_empty at hbe'
+    have := Result.ok_injective hbe'
+    rw [hbt] at this
+    have hl : st.val.length = 0 := by simpa using this.symm
+    exact List.eq_nil_of_length_eq_zero hl
+  exfalso
+  rw [if_neg hbt] at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    try simp only at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
+theorem flagsLeaf_some {A : WArena} {k : Nat} (h : isFlagsLeaf A[k]? = true) :
+    A[k]? = some .InFlags := by
+  cases hk : A[k]? with
+  | none => rw [hk] at h; simp [isFlagsLeaf] at h
+  | some w => rw [hk] at h; cases w <;> simp_all [isFlagsLeaf]
+
+theorem inFlags_tree {A : WArena} {k : Nat} (h : A[k]? = some .InFlags) : MachTree A k :=
+  .mk h rfl (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW])
+
+theorem notFlags_of_proc {A : WArena} {S : List U32} {k : U32} (h : Proc A S k) :
+    isFlagsLeaf A[k.val]? = false := by
+  obtain ⟨w, hw, -, hf, -⟩ := h
+  rw [hw]; cases w <;> simp_all [isFlagsLeaf]
+
+theorem flagsPlaced_of {A : WArena} {w : WNode}
+    (h : ∀ k ∈ kidsW w, isFlagsLeaf A[k.val]? = false) : flagsPlaced A w := by
+  cases w <;> simp_all [flagsPlaced, kidsW]
+
+/-- **A closed set of checked nodes is made of machine trees** (by the operand order). -/
+theorem closed_tree {A : WArena} (wf : Arena.WF A) {sn : List U32}
+    (hP : ∀ x ∈ sn, Proc A sn x) : ∀ (n : Nat) (x : U32), x.val = n → x ∈ sn → MachTree A x.val := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro x hxn hx
+    obtain ⟨w, hw, ha, hnf, hk⟩ := hP x hx
+    have hlt := kids_lt wf hw ha
+    rcases hk with ⟨c, a, b, rfl, hfa, hfb⟩ | hk
+    · refine .mk hw ha ?_ hlt ?_
+      · simp only [flagsPlaced]; rw [hfa, hfb]
+      · intro k hk
+        simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hk
+        rcases hk with rfl | rfl
+        · exact inFlags_tree (flagsLeaf_some hfa)
+        · exact inFlags_tree (flagsLeaf_some hfb)
+    · refine .mk hw ha (flagsPlaced_of fun k hk' => notFlags_of_proc (hP k (hk k hk'))) hlt ?_
+      intro k hk'
+      exact ih k.val (by rw [← hxn]; exact hlt k hk') k rfl (hk k hk')
+
+/-- **`mach_tree_ok` is sound**: an accepted node other than `NONE` is a machine tree, and not the
+flags leaf. -/
+theorem machTree_of_ok {ar : Arena} (wf : Arena.WF (wArena ar)) {n : U32}
+    (hn : n ≠ opt_verify.seg.NONE) (h : opt_verify.seg.mach_tree_ok ar n = ok true) :
+    MachTree (wArena ar) n.val ∧ isFlagsLeaf (wArena ar)[n.val]? = false := by
+  unfold opt_verify.seg.mach_tree_ok at h
+  rw [if_neg hn] at h
+  obtain ⟨stk, hstk, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold opt_verify.seg.mach_tree_ok_loop at h
+  obtain ⟨sn, hP, hmem⟩ := loop_success
+    (fun (y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool) =>
+      opt_verify.seg.mach_tree_ok_loop.body ar y.1 y.2.1 y.2.2)
+    (MInv (wArena ar) n)
+    (fun b => b = true → ∃ sn : List U32, (∀ x ∈ sn, Proc (wArena ar) sn x) ∧ n ∈ sn)
+    (fun y y' hy hb => mt_body hn wf hy hb)
+    (fun y b hy hb => by
+      obtain ⟨hbv, hst⟩ := mt_done hb
+      intro hbt
+      subst hbv
+      obtain ⟨hP, hR⟩ := hy hbt
+      have he := hst hbt
+      refine ⟨y.2.1.val, fun x hx => (hP x hx).mono fun k hk => ?_, ?_⟩
+      · rw [he, List.append_nil] at hk; exact hk
+      · rcases hR with hr | hr
+        · exact hr
+        · rw [he] at hr; simp at hr)
+    (stk, alloc.vec.Vec.new U32, true) true
+    (fun _ => ⟨fun x hx => by simp at hx, .inr (by rw [vec_push_ok hstk]; simp)⟩) h rfl
+  exact ⟨closed_tree wf hP n.val n rfl hmem, notFlags_of_proc (hP n hmem)⟩
+
+/-! ## `step_tree_ok`, `flags_shape_ok`, `check_segment` -/
+
+theorem seg_none_eq : opt_verify.seg.NONE = ssa_sym.sym.NONE := by
+  unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl
+
+theorem loc_eq_flags {l : opt_verify.seg.Loc} {b : Bool}
+    (h : opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq l opt_verify.seg.Loc.Flags = ok b) :
+    b = true ↔ l = .Flags := by
+  cases l <;> simp [opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq,
+    opt_verify.seg.Loc.read_discriminant] at h <;>
+    first | (subst h; simp) | simp_all
+
+/-- What `step_tree_ok` says of one write (not a term-compare write): a written
+value other than `NONE` is a machine tree, not the flags leaf unless written to the flags; a memory
+address other than `NONE` is a machine tree and not the flags leaf. -/
+def WGood (A : WArena) (w : opt_verify.seg.Write) : Prop :=
+  (w.val ≠ opt_verify.seg.NONE → MachTree A w.val.val ∧
+    (w.loc ≠ .Flags → isFlagsLeaf A[w.val.val]? = false)) ∧
+  (∀ a wd, w.loc = .Mem a wd → a ≠ opt_verify.seg.NONE → MachTree A a.val ∧
+    isFlagsLeaf A[a.val]? = false)
+
+theorem loc_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {l : opt_verify.seg.Loc}
+    (h : opt_verify.seg.loc_tree_ok ar l = ok true) :
+    ∀ a wd, l = .Mem a wd → a ≠ opt_verify.seg.NONE → MachTree (wArena ar) a.val ∧
+      isFlagsLeaf (wArena ar)[a.val]? = false := by
+  intro a wd hl ha
+  subst hl
+  exact machTree_of_ok wf ha h
+
+set_option maxHeartbeats 1000000 in
+theorem write_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
+    {w : opt_verify.seg.Write}
+    (hno : opt_verify.seg.term_cmp_write_ok ar st w = ok false)
+    {b keep cmp : Bool}
+    (hb : opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w.loc opt_verify.seg.Loc.Flags = ok b)
+    (hkeep : (if b then opt_verify.seg.is_in_flags ar w.val else ok false) = ok keep)
+    (hc : opt_verify.seg.term_cmp_write_ok ar st w = ok cmp)
+    (h : (if keep then opt_verify.seg.loc_tree_ok ar w.loc
+      else if cmp then opt_verify.seg.loc_tree_ok ar w.loc
+      else do
+        let b1 ← opt_verify.seg.mach_tree_ok ar w.val
+        if b1 then opt_verify.seg.loc_tree_ok ar w.loc else ok false) = ok true) :
+    WGood (wArena ar) w := by
+  have hcf : cmp = false := by rw [hno] at hc; exact (Result.ok_injective hc).symm
+  subst hcf
+  by_cases hkt : keep = true
+  · rw [if_pos hkt] at h
+    subst hkt
+    have hbt : b = true := by
+      by_contra hn; rw [if_neg hn] at hkeep; cases Result.ok_injective hkeep
+    rw [if_pos hbt] at hkeep
+    have hf := is_in_flags_true hkeep
+    have hl := (loc_eq_flags hb).mp hbt
+    exact ⟨fun _ => ⟨inFlags_tree hf, fun hn => absurd hl hn⟩, loc_tree_good wf h⟩
+  · rw [if_neg hkt] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb1t : b1 = true
+    · rw [if_pos hb1t] at h
+      subst hb1t
+      exact ⟨fun hn => (machTree_of_ok wf hn hb1).imp id (fun hf _ => hf), loc_tree_good wf h⟩
+    · rw [if_neg hb1t] at h; cases Result.ok_injective h
+
+set_option maxHeartbeats 1000000 in
+/-- **`step_tree_ok`'s write loop**: every write of an accepted step is `WGood`. -/
+theorem step_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
+    (hno : ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w →
+      opt_verify.seg.term_cmp_write_ok ar st w = ok false)
+    (h : opt_verify.seg.step_tree_ok ar st = ok true) :
+    ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w → WGood (wArena ar) w := by
+  unfold opt_verify.seg.step_tree_ok at h
+  obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok2, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hok2 : ok2 = true := by
+    by_contra hn; rw [if_neg hn] at h; exact hn (Result.ok_injective h)
+  subst hok2
+  unfold opt_verify.seg.step_tree_ok_loop at hl
+  refine loop_success
+    (fun (y : Bool × Usize) => opt_verify.seg.step_tree_ok_loop.body ar st.kind st.writes
+      st.fails st.exit st.next y.1 y.2)
+    (fun y => y.1 = true → ∀ (k : Nat) (w : opt_verify.seg.Write), k < y.2.val →
+      st.writes.val[k]? = some w → WGood (wArena ar) w)
+    (fun b => b = true → ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w →
+      WGood (wArena ar) w)
+    ?_ ?_ (ok1, 0#usize) true (fun _ k _ hk' => by simp at hk') hl rfl
+  · rintro ⟨okb, i⟩ y' hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.step_tree_ok_loop.body at hb
+    by_cases hi : i < alloc.vec.Vec.len st.writes
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w1, hw1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨b, hbl, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨keep, hkeep, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨cmp, hcmp, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨okw, hokw, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw1
+        have hi2v : i2.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize
+          rw [hi2] at this; simp at this; omega
+        intro hokw' k w hk' hkw
+        simp only at hokw' hk'
+        subst hokw'
+        rw [hi2v] at hk'
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hk' with hk' | rfl
+        · exact hy hok k w hk' hkw
+        · rw [List.getElem?_eq_getElem hlt] at hkw
+          cases hkw
+          exact write_good wf (st := st) (hno _ _ (List.getElem?_eq_getElem hlt)) hbl hkeep hcmp hokw
+      · rw [if_neg hok] at hb; cases Result.ok_injective hb
+    · rw [if_neg hi] at hb; cases Result.ok_injective hb
+  · rintro ⟨okb, i⟩ b hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.step_tree_ok_loop.body at hb
+    by_cases hi : i < alloc.vec.Vec.len st.writes
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · rw [if_neg hok] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro ht; exact absurd ht hok
+    · rw [if_neg hi] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro ht k w hkw
+      have hkl : k < st.writes.val.length := (List.getElem?_eq_some_iff.mp hkw).1
+      have : ¬ i.val < (alloc.vec.Vec.len st.writes).val := hi
+      simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
+      exact hy ht k w (by omega) hkw
+
+/-- A flags write other than `NONE` is not a `Fresh` node (`flags_write_ok`). -/
+theorem flags_write_good {ar : Arena} {w : opt_verify.seg.Write}
+    (h : opt_verify.seg.flags_write_ok ar w = ok true) :
+    w.loc = .Flags → w.val ≠ opt_verify.seg.NONE → ∀ kk, (wArena ar)[w.val.val]? ≠ some (.Fresh kk) := by
+  intro hl hn kk hf
+  unfold opt_verify.seg.flags_write_ok at h
+  rw [hl] at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hbf : b = false := by
+    simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+      opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq, opt_verify.seg.Loc.read_discriminant,
+      lift] at hb
+    first | exact hb.symm | exact hb
+  subst hbf
+  rw [if_neg (by simp)] at h
+  rw [if_neg hn] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  try simp only at h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨n, hn', h⟩ := (bind_eq_ok _ _ _).mp h
+  have gn := BeamcProofs.CertCheck.ArenaOk.get_ok hn'
+  rw [wArena_get, gn] at hf
+  simp only [Option.map_some, Option.some.injEq] at hf
+  cases n <;> simp [ofExtractedLeaf, decodeLeaf, ofExtracted] at hf
+  case Fresh k =>
+    try simp only at h
+    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+    unfold certcheck_mach.in_flags at hn1
+    cases Result.ok_injective hn1
+    have := BeamcProofs.CertCheck.Samples.node_eq_true h
+    cases this
+  case Opaque k a b =>
+    split_ifs at hf <;> simp at hf
+
+/-- `flags_shape_ok` checks every write. -/
+theorem flags_shape_good {ar : Arena} {ws : Slice opt_verify.seg.Write}
+    (h : opt_verify.seg.flags_shape_ok ar ws = ok true) :
+    ∀ (k : Nat) (w : opt_verify.seg.Write), ws.val[k]? = some w →
+      opt_verify.seg.flags_write_ok ar w = ok true := by
+  unfold opt_verify.seg.flags_shape_ok opt_verify.seg.flags_shape_ok_loop at h
+  refine loop_success
+    (fun (y : Bool × Usize) => opt_verify.seg.flags_shape_ok_loop.body ar ws y.1 y.2)
+    (fun y => y.1 = true → ∀ (k : Nat) (w : opt_verify.seg.Write), k < y.2.val →
+      ws.val[k]? = some w → opt_verify.seg.flags_write_ok ar w = ok true)
+    (fun b => b = true → ∀ (k : Nat) (w : opt_verify.seg.Write), ws.val[k]? = some w →
+      opt_verify.seg.flags_write_ok ar w = ok true)
+    ?_ ?_ (true, 0#usize) true (fun _ k _ hk' => by simp at hk') h rfl
+  · rintro ⟨okb, i⟩ y' hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.flags_shape_ok_loop.body at hb
+    by_cases hi : i < Slice.len ws
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w1, hw1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨okw, hokw, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw1
+        have hi2v : i2.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize
+          rw [hi2] at this; simp at this; omega
+        intro hokw' k w hk' hkw
+        simp only at hokw' hk'
+        subst hokw'
+        rw [hi2v] at hk'
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hk' with hk' | rfl
+        · exact hy hok k w hk' hkw
+        · rw [List.getElem?_eq_getElem hlt] at hkw
+          cases hkw
+          exact hokw
+      · rw [if_neg hok] at hb; cases Result.ok_injective hb
+    · rw [if_neg hi] at hb; cases Result.ok_injective hb
+  · rintro ⟨okb, i⟩ b hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.flags_shape_ok_loop.body at hb
+    by_cases hi : i < Slice.len ws
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · rw [if_neg hok] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro ht; exact absurd ht hok
+    · rw [if_neg hi] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro ht k w hkw
+      have hkl : k < ws.val.length := (List.getElem?_eq_some_iff.mp hkw).1
+      have : ¬ i.val < (Slice.len ws).val := hi
+      simp only [Slice.len_val, Slice.length] at this
+      exact hy ht k w (by omega) hkw
+
+theorem loop2_false {ar : Arena} {v : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {e : Usize}
+    {b : Bool} (h : opt_verify.seg.check_segment_loop2 ar v false e = ok b) : b = false := by
+  unfold opt_verify.seg.check_segment_loop2 at h
+  refine loop_success
+    (fun (y : Bool × Usize) => opt_verify.seg.check_segment_loop2.body ar v y.1 y.2)
+    (fun y => y.1 = false) (fun b => b = false) ?_ ?_ (false, e) b rfl h
+  · rintro ⟨okb, i⟩ y' hy hb
+    try dsimp only at hy hb ⊢
+    subst hy
+    unfold opt_verify.seg.check_segment_loop2.body at hb
+    simp only [Bool.false_eq_true, ↓reduceIte] at hb
+    split at hb <;> cases Result.ok_injective hb
+  · rintro ⟨okb, i⟩ b hy hb
+    try dsimp only at hy hb ⊢
+    subst hy
+    unfold opt_verify.seg.check_segment_loop2.body at hb
+    simp only [Bool.false_eq_true, ↓reduceIte] at hb
+    split at hb <;>
+      (have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
+
+set_option maxHeartbeats 1000000 in
+/-- **`check_segment`'s step loop**: every step of an accepted segment passes `flags_shape_ok` and
+`step_tree_ok`. -/
+theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
+    (h : opt_verify.seg.check_segment ar s = ok true) :
+    ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
+      opt_verify.seg.step_tree_ok ar stp = ok true := by
+  unfold opt_verify.seg.check_segment at h
+  obtain ⟨listed, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ok1, listed1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try simp only at h
+  obtain ⟨ok2, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hok2 : ok2 = true := by
+    by_contra hn
+    have : ok2 = false := by simpa using hn
+    subst this
+    exact absurd (loop2_false h) (by simp)
+  subst hok2
+  unfold opt_verify.seg.check_segment_loop1 at hl
+  refine loop_success
+    (fun (y : Bool × Usize) => opt_verify.seg.check_segment_loop1.body ar s.steps
+      (alloc.vec.Vec.len s.steps) listed1 y.1 y.2)
+    (fun y => y.1 = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), j < y.2.val →
+      s.steps.val[j]? = some stp →
+      opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
+      opt_verify.seg.step_tree_ok ar stp = ok true)
+    (fun b => b = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
+      opt_verify.seg.step_tree_ok ar stp = ok true)
+    ?_ ?_ (ok1, 0#usize) true (fun _ j _ hj => by simp at hj) hl rfl
+  · rintro ⟨okb, i⟩ y' hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.check_segment_loop1.body at hb
+    by_cases hi : i < alloc.vec.Vec.len s.steps
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨ss, hss, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
+        obtain ⟨o2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨o3, ho3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨o4, ho4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hss
+        have hi2v : i2.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize
+          rw [hi2] at this; simp at this; omega
+        intro ho4t j stp hj hjs
+        simp only at ho4t hj
+        subst ho4t
+        rw [hi2v] at hj
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
+        · exact hy hok j stp hj hjs
+        · rw [List.getElem?_eq_getElem hlt] at hjs
+          cases hjs
+          have h3 : o3 = true := by
+            by_contra hn; rw [if_neg hn] at ho4; exact hn (Result.ok_injective ho4)
+          rw [if_pos h3] at ho4
+          have h2 : o2 = true := by
+            by_contra hn; rw [if_neg hn] at ho3; rw [← Result.ok_injective ho3] at h3
+            exact hn h3
+          rw [if_pos h2] at ho3
+          exact ⟨by rw [ho3, h3], ho4⟩
+      · rw [if_neg hok] at hb; cases Result.ok_injective hb
+    · rw [if_neg hi] at hb; cases Result.ok_injective hb
+  · rintro ⟨okb, i⟩ b hy hb
+    try dsimp only at hy hb ⊢
+    unfold opt_verify.seg.check_segment_loop1.body at hb
+    by_cases hi : i < alloc.vec.Vec.len s.steps
+    · rw [if_pos hi] at hb
+      by_cases hok : okb = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · rw [if_neg hok] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro ht; exact absurd ht hok
+    · rw [if_neg hi] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro ht j stp hjs
+      have hjl : j < s.steps.val.length := (List.getElem?_eq_some_iff.mp hjs).1
+      have : ¬ i.val < (alloc.vec.Vec.len s.steps).val := hi
+      simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
+      exact hy ht j stp (by omega) hjs
+
+/-- **No write of the step is a term-compare write** (`term_cmp_write_ok`: a `Reg` write of an
+`Opaque OPQ_TERM_CMP_SEG(+1)` node in a `Float` / BifCmp step, whose value is not a machine tree).
+The data ops' writes (`one_op`, `e2_*`) are machine nodes, so their consumer gives this; a folded
+BifCmp `Float` step does carry one, and is the TERMCMP route's (#1806, `CMPMEM-COH`). -/
+def NoTermCmp (ar : Arena) (st : opt_verify.seg.SymStep) : Prop :=
+  ∀ (k : Nat) (w : opt_verify.seg.Write), st.writes.val[k]? = some w →
+    opt_verify.seg.term_cmp_write_ok ar st w = ok false
+
+/-- **`MemAddrs`** (named premise, discharged by #2071's `loc_tree_ok` check): no write of the
+step goes to memory at address `NONE`. -/
+def MemAddrs (ws : Slice opt_verify.seg.Write) : Prop :=
+  ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd → a ≠ ssa_sym.sym.NONE
+
+/-- **E2-SEGSOUND-PREMISES (6)**: a step of a segment `check_segment` accepts, in an arena with the
+operand order (`Arena.WF`, `Facts.wf`), none of whose writes is a term-compare write (`NoTermCmp`)
+and that writes no memory at address `NONE` (`MemAddrs`), meets `Walk.SegWF`. -/
+theorem segWF_of_check_segment {ar : Arena} (wf : Arena.WF (wArena ar))
+    {s : opt_verify.seg.Segment} (h : opt_verify.seg.check_segment ar s = ok true)
+    {j : Nat} {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp)
+    (hno : NoTermCmp ar stp)
+    (hmem : MemAddrs (alloc.vec.Vec.deref stp.writes)) :
+    Walk.SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes) := by
+  obtain ⟨hf, ht⟩ := check_segment_steps h j stp hs
+  have hg := step_tree_good wf hno ht
+  have hfl := flags_shape_good hf
+  have hv : (alloc.vec.Vec.deref stp.writes).val = stp.writes.val := BeamcProofs.Ssa.deref_val _
+  have gk : ∀ k (hk : k < (alloc.vec.Vec.deref stp.writes).val.length),
+      WGood (wArena ar) (alloc.vec.Vec.deref stp.writes).val[k] := fun k hk =>
+    hg k _ (by rw [← hv]; exact List.getElem?_eq_getElem hk)
+  have fk : ∀ k (hk : k < (alloc.vec.Vec.deref stp.writes).val.length),
+      opt_verify.seg.flags_write_ok ar (alloc.vec.Vec.deref stp.writes).val[k] = ok true :=
+    fun k hk => hfl k _ (List.getElem?_eq_getElem hk)
+  refine ⟨fun k hk hn => ((gk k hk).1 (by rw [seg_none_eq]; exact hn)).1,
+    fun k hk hn hl => ((gk k hk).1 (by rw [seg_none_eq]; exact hn)).2 hl,
+    fun k hk a wd hl => (gk k hk).2 a wd hl (by rw [seg_none_eq]; exact hmem k hk a wd hl),
+    fun k hk hl hn kk => flags_write_good (fk k hk) hl (by rw [seg_none_eq]; exact hn) kk⟩
+
+end BeamcProofs.CertCheck.SegCheckSound
