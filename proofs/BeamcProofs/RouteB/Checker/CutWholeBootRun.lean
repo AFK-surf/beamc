@@ -9,8 +9,12 @@ memories of that run's traversals. So the bridge applies the instance after the 
 once per run, and the boot it needs is the run's: a run that starts at a boot state is related at
 position `(0, 0)` to the source's initial state, owing nothing.
 
-* `StartsAt R s0`: the run starts at `s0`, at a walk boundary that is a cut point. This is what
-  the bridge's choice of `R` gives for the trajectory from the boot state.
+* `StartsAt R s0`: the run starts at `s0`, at a cut point (a walk boundary by the instance's
+  `Cut ⊆ B`, `cutPremises_whole`'s `hCB`). This is what the bridge's choice of `R` gives for the
+  trajectory from the boot state and for each of its prefixes (nothing here reads `R.T.len`).
+* `withProph`: the prophecies are chosen after the run. `WRun` reads only `P`'s machine and
+  source, so a run of `P` carries over to `P` with any prophecies (`runWithProph`), and `BootX` does not
+  read them either (`bootX_withProph`).
 * `bootRun`: from the per-function boots (`CutWholeBoot.BootX`), for the concrete stack relation
   (`CutWhole.StackW`): `BootObW`'s two run-level premises are discharged, the cut point by
   `StartsAt` and the empty stack by `Init` (no frame) and `State.initial` (no continuation).
@@ -31,13 +35,38 @@ open BeamcProofs.RouteB.Checker
 
 variable {World : Type}
 
-/-- **The run starts at `s0`**, at a walk boundary that is a cut point (the boot function's entry
-cut). -/
+/-- **The run starts at `s0`**, at a cut point (the boot function's entry cut). -/
 structure StartsAt {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
     (s0 : MachEv.State World) : Prop where
   st : R.T.st 0 = s0
-  boundary : R.B 0
   cut : R.Cut 0
+
+/-- `P` with other prophecies (the memories of a run's traversals). -/
+def withProph (P : WProg World)
+    (cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
+    (ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory)
+    (pw : Nat → Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)) : WProg World :=
+  { P with cm := cm, ma := ma, pw := pw }
+
+/-- **A run of `P` as a run of `P` with other prophecies**: the same trajectory, boundaries, cut
+points and empty steps. The two types are not definitionally equal (`WRun` is a structure over
+`P`), but a run's step condition reads only `P`'s machine and source, so the bridge can fix the
+run first and read its prophecies off it. -/
+def runWithProph {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (cm ma pw) :
+    WRun (withProph P cm ma pw) mabi where
+  T := { st := R.T.st, ev := R.T.ev, len := R.T.len, step := R.T.step }
+  B := R.B
+  Cut := R.Cut
+  E := R.E
+
+/-- It starts where the run does. -/
+theorem startsAt_withProph {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
+    {s0 : MachEv.State World} (cm ma pw) (h : StartsAt R s0) :
+    StartsAt (runWithProph R cm ma pw) s0 := ⟨h.st, h.cut⟩
+
+/-- The per-function boot does not read the prophecies. -/
+theorem bootX_withProph {P : WProg World} {mabi : MachEv.Abi} {cert : MachRel.Cert} (cm ma pw)
+    (h : BootX P mabi cert) : BootX (withProph P cm ma pw) mabi cert := h
 
 /-- **The boot of a run**: a run of the whole program that starts at a boot state of a certified
 function is related, at its first position, to the source's initial state, owing nothing. -/

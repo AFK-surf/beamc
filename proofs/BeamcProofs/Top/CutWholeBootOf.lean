@@ -55,4 +55,13 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
   rw [hPr, hPc] at safe
   exact bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot hyh safe
 
+/-- `CutWholeBootRun.bootRun`'s `hcert`: `certCut` has a record only for the lowered program's
+functions, so `hcert` holds at `nfun = |low.functions|`. -/
+theorem certCut_lt {low : BeamcCore.Mach.lower_rt.LowProgram} {p : BeamcCore.Opt.ssa.SsaProgram}
+    {g : Nat} {fc : BeamcProofs.Sim.MachRel.FuncCert} (h : (certCut low p).funcs g = some fc) :
+    g < low.functions.val.length := by
+  simp only [certCut, Option.map_eq_some_iff] at h
+  obtain ⟨lf, hlf, -⟩ := h
+  exact (List.getElem?_eq_some_iff.mp hlf).1
+
 end BeamcProofs.Top.CutWholeBootOf
