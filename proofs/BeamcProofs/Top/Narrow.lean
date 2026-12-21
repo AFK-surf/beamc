@@ -103,7 +103,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -404,6 +404,22 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
     exact fun a mem => leaf_arg (this a mem)
   have adm := fun (s : OpSpec) (mem : s ∈ admittedSpecs) (op : ins.opcode.val = s.opcode)
       (sh : s.shape ins) => (⟨s, mem, op, sh, args⟩ : Admitted ins)
+  by_cases o179 : ins.opcode = 179#u16
+  · -- `nif_start`: no operands (`LiftAdmit.nifStartShape`)
+    simp only [o179, ↓reduceIte] at h
+    have empty : ins.args.val = [] := by
+      first
+        | (unfold alloc.vec.Vec.is_empty at h
+           simpa using Result.ok_injective h)
+        | (obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           unfold alloc.vec.Vec.is_empty at hb
+           have e1 := Result.ok_injective hb
+           have e2 := Result.ok_injective h
+           subst e2
+           simpa using e1)
+    exact adm _ BeamcProofs.Sim.BeamToSsa.LiftAdmit.mem_nifStart
+      (by simp [o179, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specNifStart]) empty
+  simp only [o179, ↓reduceIte] at h
   by_cases o78 : ins.opcode = 78#u16
   · simp only [o78, ↓reduceIte] at h
     refine adm _ mem_callExtOnly (by simp [o78, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specCallExtOnly]) (fun n i hargs => ?_)
@@ -648,7 +664,7 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
   have mem := member
   rw [opcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
   · exact adm _ mem_label e trivial
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o2
   · exact adm _ mem_intCodeEnd e trivial
@@ -670,6 +686,7 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o172
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o169
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o162
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o179
 
 private theorem vec_deref_val {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   show (Slice.from v.val v.property).val = v.val

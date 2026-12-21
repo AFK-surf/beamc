@@ -1823,8 +1823,7 @@ theorem lift_metadata_nifStart_f0 {avoid rows : Nat} (s : FnLift) (input : LiftI
   have step := lift_nif_start_f0 s input idx good _ nifRun
   forward_state <;> exact step
 
-/-- **NIFSTART-PLACED (a), `emit_nifStart`**: the `emits` field of `nif_start` (179). Its admission
-(the table entry) is #1916's; the field is proved here so the entry can name it. -/
+/-- **NIFSTART-PLACED (a), `emit_nifStart`**: the `emits` field of `nif_start` (179). -/
 theorem emit_nifStart : EmitOk specNifStart := by
   emit_start
   have h : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa [specNifStart] using op)
@@ -1905,7 +1904,7 @@ theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
     emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs emit_swap emit_getHd
+    emit_initYregs emit_swap emit_getHd emit_nifStart
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

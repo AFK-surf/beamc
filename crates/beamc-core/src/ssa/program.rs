@@ -1235,9 +1235,9 @@ fn assemble_program(
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
 /// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
 /// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `get_hd` 162 from an x register into
-/// an x register (`LiftAdmit.specGetHd`).
+/// an x register (`LiftAdmit.specGetHd`), and a `-nifs` stub's `nif_start` 179 (`LiftAdmit.specNifStart`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 22] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178, 179];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1332,6 +1332,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             }
     } else if !narrow_args(&ins.args) {
         false
+    } else if ins.opcode == 179 {
+        // `nif_start`, a `-nifs` stub's check (`LiftAdmit.nifStartShape`): no operands.
+        ins.args.is_empty()
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
         // `validate` already bounds call arities by 255, restated here for the narrow scope).
@@ -1543,9 +1546,8 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
-        // A primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`), which no
-        // admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT;
-        // `LiftHopF0Reference.refFunctionNif_of_rows` reads this).
+        // A primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`), which the
+        // admitted `nif_start` (179) produces (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
             op,
@@ -3300,6 +3302,14 @@ mod register_window_tests {
 mod local_call_tests {
     use super::*;
     use crate::beam::BeamInstr;
+
+    /// `nif_start` (179) without operands is in the narrow fragment; with an operand it is refused.
+    #[test]
+    fn nif_start_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        assert!(narrow_instr(&ins(179, alloc::vec![])));
+        assert!(!narrow_instr(&ins(179, alloc::vec![BeamArg::XReg(0)])));
+    }
 
     /// The local-call switch: `call` / `call_only Arity Label` and `call_last Arity Label 0` with an
     /// arity of at most 255 are in the narrow fragment; other shapes are refused.

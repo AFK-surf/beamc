@@ -26,7 +26,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals first
     | (have h169 : ins.opcode.val ∈ LiftAdmit.dataOpcodes := by simp [LiftAdmit.dataOpcodes, h]
        exact absurd h169 notData)
@@ -538,6 +538,7 @@ theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
     lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
     lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap lowers_getHd
+    lowers_nifStart
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

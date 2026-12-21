@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftNifLoaded
 import BeamcProofs.Top.LiftAdmitPlacedFun
 import BeamcProofs.Top.LiftAdmitPlacedCall
 import BeamcProofs.Top.LiftAdmitPlacedClosureStop
@@ -164,7 +165,7 @@ theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
-    placed_deallocate placed_initYregs placed_swap placed_getHd
+    placed_deallocate placed_initYregs placed_swap placed_getHd LiftNifLoaded.placed_nifStart_proved
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

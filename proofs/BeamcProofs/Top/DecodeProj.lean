@@ -2215,7 +2215,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_callFun) (projOk_of_ref proj_makeFun) (projOk_of_ref proj_callFun2)
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
-    (projOk_of_ref proj_getHd)
+    (projOk_of_ref proj_getHd) (projOk_of_ref proj_nifStart)
 
 /-- Every admitted instruction of a decoded module lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
