@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! cargo run --release -p beamc-bench --bin selection-mutants -- \
-//!     [--target linux-x86_64|linux-aarch64|macos-aarch64]... [--escapes FILE.tsv] FILE.beam...
+//!     [--target linux-x86_64|linux-aarch64|macos-aarch64]... [--escapes FILE.tsv]
+//!     [--rejected-equivalent] FILE.beam...
 //! ```
 //!
 //! The `.beam` files are one closed-world program, built as the certified build builds it
@@ -15,10 +16,15 @@
 //! transfer deleted, or a mutated register move / symbol address (`LeaSym`) / load / store whose straight-line segment,
 //! run symbolically in both, ends with the same stores and the same registers (at `Ret`, the
 //! ones the caller can see), or, failing that, whose whole function, run symbolically on every
-//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield` and `CallBifDirect` calls), ends every
+//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield`, `Raise` and
+//! `CallBifDirect` calls), ends every
 //! path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
 //! and the offset) and the number of stores before it in the segment. Escapes and equivalent mutants are both listed (`--escapes`), with
 //! their context. The number that must be 0 is `escapes`.
+//!
+//! `--rejected-equivalent` also asks `equivalent` about every mutant the checker rejects, a control
+//! on `equivalent` itself: the checker rejecting a mutant that is proved equivalent is possible (it
+//! demands more than equal behaviour), so each one is listed (`--escapes`) and has to be explained.
 //!
 //! OTP's accepted functions repeat a few shapes (`module_info/0,1` and small wrappers):
 //! `distinct_bodies` counts accepted functions up to immediates and callee ids.
@@ -30,13 +36,14 @@
 //! stdout: one JSON object per target.
 
 use beamc_bench::headline::selected_program;
+use beamc_core::abi::{GcLocKind, GcRootKind, CTX_OFF_X_EXTRA};
 use beamc_core::abi_names::direct_bif;
 use beamc_core::abi_names::native_thunk::native_thunk_symbol;
 use beamc_core::lower_rt::LowProgram;
 use beamc_core::mach::{self, negate_cond, MachOp, PhysMachFunction, SwitchTableKind};
 use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
 use beamc_core::Target;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 
@@ -262,6 +269,22 @@ fn is_move(op: &MachOp) -> bool {
     )
 }
 
+/// The addresses loaded in `ops[start..end]`, those off the stack pointer or the context left out: any
+/// other base may be a bad pointer, so a load `g` adds can fault even when nothing reads its value.
+fn loaded_addresses(ops: &[MachOp], start: usize, end: usize, ri: &mach::RegInfo) -> BTreeSet<(Sym, i32)> {
+    let mut out = BTreeSet::new();
+    for k in start..end {
+        if let MachOp::Load { base, off, .. } = ops[k] {
+            let (regs, ..) = run_moves(&ops[..k], start);
+            let b = *regs.get(&base).unwrap_or(&Sym::Init(base));
+            if b != Sym::Init(ri.sp) && b != Sym::Init(ri.ctx) {
+                out.insert((b, off));
+            }
+        }
+    }
+    out
+}
+
 /// The same memory effect: the same stores in the same order, or, when every store goes to the
 /// same base at offsets at least 8 apart, the same set of stores. That relies on `Store` writing
 /// 8 bytes (no wider): a wider store would need the gap rechecked. Reordered stores are only
@@ -294,6 +317,9 @@ fn same_segment(f: &PhysMachFunction, g: &PhysMachFunction, j: usize, ri: &mach:
     let (rb, sb, lb, eb) = run_moves(&g.ops, s);
     let stores_same = if la || lb { sa == sb } else { same_stores(&sa, &sb) };
     if ea <= j || f.ops[ea..] != g.ops[eb..] || !stores_same {
+        return false;
+    }
+    if !loaded_addresses(&g.ops, s, eb, ri).is_subset(&loaded_addresses(&f.ops, s, ea, ri)) {
         return false;
     }
     let at_ret = matches!(f.ops.get(ea), Some(MachOp::Ret));
@@ -342,12 +368,119 @@ impl Interner {
 
 /// What a path of a function ends with: its branch decisions, the terminating op, the values the
 /// next code can see (registers, all memory written) and its trace (every branch condition and
-/// every runtime call's inputs, in order).
-type PathEnd = (MachOp, Vec<(u8, u32)>, Vec<((u32, i32), u32)>, Vec<u32>);
+/// every runtime call's inputs, in order); then the addresses it loaded that may be bad.
+type PathEnd = ((MachOp, Vec<(u8, u32)>, Vec<((u32, i32), u32)>, Vec<u32>), BTreeSet<(u32, i32)>);
+
+/// What one path of `run_paths` knows at a point.
+#[derive(Clone)]
+struct PathState {
+    pc: usize,
+    regs: BTreeMap<u8, u32>,
+    mem: BTreeMap<(u32, i32), u32>,
+    flags: Option<u32>,
+    trace: Vec<u32>,
+    calls: u32,
+    dec: Vec<bool>,
+    /// The addresses loaded through a base that is not known to be good (`loaded_addresses`).
+    loaded: BTreeSet<(u32, i32)>,
+}
+
+/// AArch64's link register (`x30`).
+const A64_LR: u8 = 30;
+
+/// The bytes at the top of `f`'s frames that hold what `FrameExit` restores: the saved callee-saved
+/// registers and, on AArch64, the return address.
+fn save_area(f: &PhysMachFunction, t: Target) -> u32 {
+    let lr = match t {
+        Target::LinuxX86_64 => 0,
+        Target::LinuxAArch64 | Target::MacOSAArch64 => 1,
+    };
+    8 * (f.saved_csr_mask.count_ones() + lr)
+}
+
+impl PathState {
+    fn get(&self, it: &mut Interner, r: u8) -> u32 {
+        match self.regs.get(&r) {
+            Some(v) => *v,
+            None => it.node(format!("init{r}"), vec![]),
+        }
+    }
+
+    /// A call (`tag`) into the runtime at `safepoint`: it reads the registers `reads`, the pinned ones and,
+    /// for a collection, the safepoint's roots (callee-saved registers and frame words, nothing
+    /// else of an entered frame), and any word written through another base or with no frame entered
+    /// (`framed`: the current one is). What it leaves:
+    ///
+    /// * `sp` and `ctx` as they were; `reds` and `heap` a value of the call;
+    /// * a callee-saved register what it held, moved if the collection moved it;
+    /// * every other register, FP ones included, a value of the call alone, one per register: nothing says it still
+    ///   holds what it did, so it never equals a slot or a register that held the same value;
+    /// * a root word what it held, moved: two roots of one kind that held one value still do. Any
+    ///   other word keeps its bits, which after a collection need not be the moved value, so it
+    ///   is equal to nothing but the same word.
+    fn runtime_call(
+        &mut self,
+        it: &mut Interner,
+        f: &PhysMachFunction,
+        t: Target,
+        (tag, safepoint): (&str, u32),
+        reads: &[u8],
+        framed: bool,
+    ) -> Result<(), String> {
+        let ri = &mach::reg_info(t);
+        let csr = mach::csr_regs(t);
+        let roots = &f.safepoints.get(safepoint as usize).ok_or("no safepoint")?.roots;
+        // the frame words the collector reads and updates: offset -> (root kind, word of the root)
+        let mut root_words: BTreeMap<i32, (GcRootKind, i32)> = BTreeMap::new();
+        let mut ins: Vec<u32> = [ri.sp, ri.ctx, ri.reds, ri.heap].iter().chain(reads).map(|&r| self.get(it, r)).collect();
+        for root in roots {
+            let at = i32::from(root.reg_or_slot);
+            match root.loc_kind {
+                GcLocKind::StackSlot => {
+                    // a match base is a web of four words (`mach.rs` `web_base + 32 * web`)
+                    let words = if root.root_kind == GcRootKind::BinaryMatchBase { 4 } else { 1 };
+                    for w in 0..words {
+                        root_words.insert(at + 8 * w, (root.root_kind, w));
+                    }
+                }
+                GcLocKind::PhysReg => {
+                    let r = *csr.get(at as usize).ok_or("root register outside the callee-saved ones")?;
+                    ins.push(self.get(it, r));
+                }
+                // the caller's registers, saved by `FrameEnter`: a store there is not modelled
+                // (`run_paths` stops at one), so those words are the same in both runs
+                GcLocKind::SavedCsrMask => {}
+            }
+        }
+        let sp = self.get(it, ri.sp);
+        for (&(b, o), &v) in &self.mem {
+            if !framed || b != sp || root_words.contains_key(&o) {
+                ins.push(it.node(format!("slot{o}"), vec![b, v]));
+            }
+        }
+        let c = it.node(format!("{tag}{safepoint}"), ins);
+        self.trace.push(c);
+        self.calls += 1;
+        let n = self.calls;
+        for r in (0..mach::REG_LIMIT).filter(|&r| r != ri.sp && r != ri.ctx) {
+            let kids = if csr.contains(&r) { vec![c, self.get(it, r)] } else { vec![c] };
+            let v = it.node(format!("reg{r}@{n}"), kids);
+            self.regs.insert(r, v);
+        }
+        for (&(b, o), v) in &mut self.mem {
+            *v = match root_words.get(&o) {
+                Some((kind, w)) if b == sp => it.node(format!("{kind:?}{w}@{n}"), vec![c, *v]),
+                _ => it.node(format!("word{o}@{n}"), vec![c, b, *v]),
+            };
+        }
+        self.flags = None;
+        Ok(())
+    }
+}
 
 /// Every path of `f` from its entry, run symbolically. `None` when an op outside the modelled
 /// set is met (moves, `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
-/// `Yield` runtime call, the `CallBifDirect` thunk call with an immediate key, and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
+/// `Yield` and `Raise` runtime calls, the `CallBifDirect` thunk call with an immediate key, and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
 /// alias another slot, or the function has too many paths or steps (a loop).
 fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner) -> Result<BTreeMap<Vec<bool>, PathEnd>, String> {
     use beamc_core::mach::{AluOp, RtSym};
@@ -374,18 +507,13 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
             labels.insert(*l, k);
         }
     }
-    #[derive(Clone)]
-    struct St {
-        pc: usize,
-        regs: BTreeMap<u8, u32>,
-        mem: BTreeMap<(u32, i32), u32>,
-        flags: Option<u32>,
-        trace: Vec<u32>,
-        calls: u32,
-        dec: Vec<bool>,
-    }
+    type St = PathState;
+    // The pointers read from `ctx.x_extra`, and the stack pointer inside each entered frame with the
+    // one outside and the frame's size.
+    let mut x_extra: BTreeSet<u32> = BTreeSet::new();
+    let mut frames: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
     let mut out = BTreeMap::new();
-    let mut work = vec![St { pc: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![] }];
+    let mut work = vec![St { pc: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new() }];
     let mut steps = 0usize;
     let pinned = [ri.sp, ri.ctx, ri.reds, ri.heap];
     while let Some(mut st) = work.pop() {
@@ -394,13 +522,9 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
             if steps > 20_000 || out.len() > 64 {
                 return Err("too many steps or paths".into());
             }
-            let get = |it: &mut Interner, st: &St, r: u8| -> u32 {
-                match st.regs.get(&r) {
-                    Some(v) => *v,
-                    None => it.node(format!("init{r}"), vec![]),
-                }
-            };
+            let get = |it: &mut Interner, st: &St, r: u8| -> u32 { st.get(it, r) };
             let op = f.ops.get(st.pc).ok_or("ran off the end")?.clone();
+            let framed = frames.contains_key(&get(it, &st, ri.sp));
             match op {
                 MachOp::Label(_) => {}
                 MachOp::MovRR { dst, src } => {
@@ -418,15 +542,41 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 }
                 MachOp::Load { dst, base, off } | MachOp::Store { src: dst, base, off } => {
                     let b = get(it, &st, base);
-                    // A slot of another base, or an overlapping slot of the same base: aliasing
-                    // is not modelled.
-                    if st.mem.keys().any(|&(kb, ko)| kb != b || (ko != off && (ko - off).abs() < 8)) {
+                    // The current frame, the process context and its x_extra buffer are three
+                    // memories (R-RT-SEPARATED: the buffer is the lowest words of the stack
+                    // reservation, under the stack guard). Any other pair of bases, and an overlap
+                    // inside one: aliasing is not modelled.
+                    let (sp, ctx) = (get(it, &st, ri.sp), get(it, &st, ri.ctx));
+                    let region = |n: u32| match n {
+                        n if n == sp => Some(0),
+                        n if n == ctx => Some(1),
+                        n if x_extra.contains(&n) => Some(2),
+                        _ => None,
+                    };
+                    let apart = |kb: u32| matches!((region(kb), region(b)), (Some(x), Some(y)) if x != y);
+                    if st.mem.keys().any(|&(kb, ko)| if kb == b { ko != off && (ko - off).abs() < 8 } else { !apart(kb) }) {
                         return Err("possible alias".into());
                     }
+                    // A store into the frame but outside its content would change what `FrameExit`
+                    // restores, the return address or a caller's frame: not modelled.
+                    if let (MachOp::Store { .. }, true, Some(&(_, size))) = (&op, b == sp, frames.get(&sp)) {
+                        if off < 0 || off + 8 > size as i32 - save_area(f, t) as i32 {
+                            return Err("store outside the frame's content".into());
+                        }
+                    }
                     if matches!(op, MachOp::Load { .. }) {
+                        if region(b).is_none() {
+                            st.loaded.insert((b, off));
+                        }
                         let v = match st.mem.get(&(b, off)) {
                             Some(v) => *v,
-                            None => it.node(format!("mem{off}@{}", st.calls), vec![b]),
+                            None => {
+                                let v = it.node(format!("mem{off}@{}", st.calls), vec![b]);
+                                if b == ctx && off == CTX_OFF_X_EXTRA {
+                                    x_extra.insert(v);
+                                }
+                                v
+                            }
                         };
                         st.regs.insert(dst, v);
                     } else {
@@ -474,8 +624,23 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 }
                 MachOp::FrameEnter { frame } | MachOp::FrameExit { frame } => {
                     let sp = get(it, &st, ri.sp);
-                    let tag = if matches!(op, MachOp::FrameEnter { .. }) { "enter" } else { "exit" };
-                    let v = it.node(format!("{tag}{frame}"), vec![sp]);
+                    let v = match (&op, frames.get(&sp)) {
+                        (MachOp::FrameEnter { .. }, _) => {
+                            let v = it.node(format!("enter{frame}"), vec![sp]);
+                            frames.insert(v, (sp, frame));
+                            v
+                        }
+                        // The frame is left: the stack pointer is what it was, and the frame's
+                        // words are below it, where nothing reads them again (none is in the save
+                        // area, which `FrameExit` does read: a store there stops the run). (The callee-saved
+                        // registers `FrameExit` restores keep their inner values here: two runs
+                        // that differ there are called different, never the reverse.)
+                        (_, Some(&(outer, size))) if size == frame => {
+                            st.mem.retain(|&(b, o), _| !(b == sp && o >= 0 && o + 8 <= size as i32));
+                            outer
+                        }
+                        _ => it.node(format!("exit{frame}"), vec![sp]),
+                    };
                     st.regs.insert(ri.sp, v);
                     // x86-64 adjusts rsp with sub/add, which write the flags: not modelled.
                     st.flags = None;
@@ -495,38 +660,16 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     st.dec.push(false);
                 }
                 MachOp::CallRt { sym: RtSym::Yield, safepoint } => {
-                    // The runtime reads the context argument, the pinned registers and (GC) the
-                    // frame; afterwards every register and slot is some function of what it held.
-                    let mut ins: Vec<u32> = pinned.iter().map(|&r| get(it, &st, r)).collect();
-                    ins.push(get(it, &st, ri.args[0]));
-                    for (&(b, o), &v) in &st.mem {
-                        let a = it.node(format!("slot{o}"), vec![b, v]);
-                        ins.push(a);
-                    }
-                    let c = it.node(format!("yield{safepoint}"), ins);
-                    st.trace.push(c);
-                    st.calls += 1;
-                    // The stack pointer is the same on return (a moved stack moves its slots too).
-                    let regs: Vec<u8> = (0..32).filter(|&r| r != ri.sp).collect();
-                    for r in regs {
-                        let prev = get(it, &st, r);
-                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
-                        st.regs.insert(r, v);
-                    }
-                    let keys: Vec<(u32, i32)> = st.mem.keys().copied().collect();
-                    for k in keys {
-                        let prev = st.mem[&k];
-                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
-                        st.mem.insert(k, v);
-                    }
-                    st.flags = None;
+                    st.runtime_call(it, f, t, ("yield", safepoint), &ri.args[..1], framed)?;
+                }
+                // `Raise(ctx, class, reason)`.
+                MachOp::CallRt { sym: RtSym::Raise, safepoint } => {
+                    st.runtime_call(it, f, t, ("raise", safepoint), &ri.args[..3], framed)?;
                 }
                 // `CallBifDirect` (`beamrt_call_bif_direct`): reads `A(1)`, the direct key, and
                 // `A(2 + i)` for the arity its registry row gives (`direct_bif::split_key`,
-                // `MFAS`), the pinned registers (ctx implicit on x86-64, `A(0)` on AArch64, as
-                // the matcher's `Sync::BifDirect` asks) and (GC) the frame; afterwards, as at
-                // `Yield`, every register but the stack pointer and every slot is some function
-                // of what it held.
+                // `MFAS`) and the context (implicit on x86-64, `A(0)` on AArch64, as the matcher's
+                // `Sync::BifDirect` asks).
                 MachOp::CallFunc { func, safepoint }
                     if native_thunk_symbol(func) == Some("beamrt_call_bif_direct") =>
                 {
@@ -534,33 +677,11 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     let w = it.imm_of(key).ok_or("CallBifDirect without an immediate key")?;
                     let (_, id) = direct_bif::split_key(u32::try_from(w).map_err(|_| "key above u32")?);
                     let arity = direct_bif::MFAS.get(id).ok_or("key outside the registry")?.2 as usize;
-                    let mut ins: Vec<u32> = pinned.iter().map(|&r| get(it, &st, r)).collect();
+                    let mut reads = ri.args.get(1..2 + arity).ok_or("more arguments than registers")?.to_vec();
                     if t != Target::LinuxX86_64 {
-                        ins.push(get(it, &st, ri.args[0]));
+                        reads.push(ri.args[0]);
                     }
-                    for &r in &ri.args[1..2 + arity] {
-                        ins.push(get(it, &st, r));
-                    }
-                    for (&(b, o), &v) in &st.mem {
-                        let a = it.node(format!("slot{o}"), vec![b, v]);
-                        ins.push(a);
-                    }
-                    let c = it.node(format!("bifdirect{safepoint}"), ins);
-                    st.trace.push(c);
-                    st.calls += 1;
-                    let regs: Vec<u8> = (0..32).filter(|&r| r != ri.sp).collect();
-                    for r in regs {
-                        let prev = get(it, &st, r);
-                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
-                        st.regs.insert(r, v);
-                    }
-                    let keys: Vec<(u32, i32)> = st.mem.keys().copied().collect();
-                    for k in keys {
-                        let prev = st.mem[&k];
-                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
-                        st.mem.insert(k, v);
-                    }
-                    st.flags = None;
+                    st.runtime_call(it, f, t, ("bifdirect", safepoint), &reads, framed)?;
                 }
                 MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::Trap => {
                     // At `Trap` every register counts (what reads it is not modelled).
@@ -573,7 +694,11 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                             let n = params.get(func as usize).map_or(ri.args.len(), |&n| n as usize);
                             seen.extend(ri.args.iter().take(n));
                         }
-                        _ => seen.extend(0..32u8),
+                        _ => seen.extend(0..mach::REG_LIMIT),
+                    }
+                    // The return address: in a register on AArch64 (on x86-64 a word above `sp`).
+                    if t != Target::LinuxX86_64 {
+                        seen.push(A64_LR);
                     }
                     seen.extend(csr.iter());
                     seen.extend(pinned.iter());
@@ -581,7 +706,7 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     seen.dedup();
                     let regs = seen.iter().map(|&r| (r, get(it, &st, r))).collect();
                     let mem = st.mem.iter().map(|(k, v)| (*k, *v)).collect();
-                    out.insert(st.dec.clone(), (op, regs, mem, st.trace.clone()));
+                    out.insert(st.dec.clone(), ((op, regs, mem, st.trace.clone()), st.loaded.clone()));
                     break;
                 }
                 other => return Err(format!("{other:?}").split([' ', '(']).next().unwrap_or("").to_string()),
@@ -596,21 +721,27 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
 /// whole function (`run_paths`), the two give the same paths, and each path ends with the same
 /// op, the same values in the registers the next code can read (at `Ret` the `nrets` returns, at
 /// `TailJmpFunc` the callee's argument registers, then the callee-saved and pinned ones; at `Trap` all), the same memory
-/// and the same trace of branch conditions and runtime-call inputs.
+/// and the same trace of branch conditions and runtime-call inputs, and `g` loads no address that may
+/// be bad and that `f` does not load.
 fn same_paths(f: &PhysMachFunction, g: &PhysMachFunction, t: Target, params: &[u32]) -> bool {
     let mut it = Interner::default();
     match (run_paths(f, t, params, &mut it), run_paths(g, t, params, &mut it)) {
         (Ok(a), Ok(b)) => {
-            if a != b && std::env::var_os("SF_PATHS_WHY").is_some() {
-                let why = if a.keys().ne(b.keys()) {
-                    "paths"
-                } else {
-                    let (x, y) = a.values().zip(b.values()).find(|(x, y)| x != y).expect("differ");
-                    if x.0 != y.0 { "end op" } else if x.1 != y.1 { "registers" } else if x.2 != y.2 { "memory" } else { "trace" }
-                };
+            let differs = || {
+                if a.keys().ne(b.keys()) {
+                    return Some("paths");
+                }
+                a.values().zip(b.values()).find_map(|((x, xl), (y, yl))| {
+                    [(x.0 != y.0, "end op"), (x.1 != y.1, "registers"), (x.2 != y.2, "memory"), (x.3 != y.3, "trace"), (!yl.is_subset(xl), "loads")]
+                        .into_iter()
+                        .find_map(|(d, why)| d.then_some(why))
+                })
+            };
+            let why = differs();
+            if let (Some(why), Some(_)) = (why, std::env::var_os("SF_PATHS_WHY")) {
                 eprintln!("paths: differ in {why}");
             }
-            a == b
+            why.is_none()
         }
         (a, b) => {
             if std::env::var_os("SF_PATHS_WHY").is_some() {
@@ -683,11 +814,13 @@ fn main() {
     let mut files = Vec::new();
     let mut targets = Vec::new();
     let mut escapes_path: Option<String> = None;
+    let mut ask_rejected = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--target" => targets.push(parse_target(&args.next().unwrap_or_default())),
             "--escapes" => escapes_path = args.next(),
+            "--rejected-equivalent" => ask_rejected = true,
             _ => files.push(a),
         }
     }
@@ -740,8 +873,8 @@ fn main() {
                                 for (kind, g) in mutants(f, j, target) {
                                     let v = linear_check(low, fi, target, &g, mctx);
                                     let escaped = v.accepted();
-                                    let rule = if escaped { equivalent(f, &g, j, &kind, target, params) } else { None };
-                                    let detail = escaped.then(|| {
+                                    let rule = if escaped || ask_rejected { equivalent(f, &g, j, &kind, target, params) } else { None };
+                                    let detail = (escaped || rule.is_some()).then(|| {
                                         let lo = j.saturating_sub(3);
                                         let hi = (j + 4).min(f.ops.len());
                                         let ctx: Vec<String> =
@@ -769,7 +902,7 @@ fn main() {
         // kind -> (mutants, equivalent, escapes)
         let mut kinds: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
         let mut rules: BTreeMap<&str, u64> = BTreeMap::new();
-        let (mut escapes, mut equiv) = (0u64, 0u64);
+        let (mut escapes, mut equiv, mut rejected_equiv) = (0u64, 0u64, 0u64);
         for (kind, accepted_m, rule, detail) in &rows {
             let e = kinds.entry(kind.clone()).or_default();
             e.0 += 1;
@@ -787,6 +920,11 @@ fn main() {
                 }
                 if let (Some(w), Some(d)) = (esc_out.as_mut(), detail) {
                     let _ = writeln!(w, "{}\t{}\t{}", label(target), rule.unwrap_or("ESCAPE"), d);
+                }
+            } else if let Some(r) = rule {
+                rejected_equiv += 1;
+                if let (Some(w), Some(d)) = (esc_out.as_mut(), detail) {
+                    let _ = writeln!(w, "{}\trejected, {r}\t{d}", label(target));
                 }
             }
         }
@@ -853,7 +991,7 @@ fn main() {
         let mut j = String::new();
         let _ = write!(
             j,
-            "{{\"target\":\"{}\",\"functions\":{},\"accepted\":{},\"distinct_bodies\":{},\"mutants\":{},\"rejected\":{},\"equivalent\":{},\"escapes\":{},\"equivalent_by_rule\":{},\"by_kind\":{{",
+            "{{\"target\":\"{}\",\"functions\":{},\"accepted\":{},\"distinct_bodies\":{},\"mutants\":{},\"rejected\":{},\"equivalent\":{},\"escapes\":{},{}\"equivalent_by_rule\":{},\"by_kind\":{{",
             label(target),
             n,
             accepted.len(),
@@ -862,6 +1000,7 @@ fn main() {
             rows.len() as u64 - escapes - equiv,
             equiv,
             escapes,
+            if ask_rejected { format!("\"rejected_equivalent\":{rejected_equiv},") } else { String::new() },
             map_json(&rules.iter().map(|(k, v)| (k.to_string(), *v)).collect())
         );
         let kv: Vec<String> = kinds
@@ -888,6 +1027,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamc_core::abi::StackMapRoot;
 
     fn func(ops: Vec<MachOp>, nrets: u32) -> PhysMachFunction {
         PhysMachFunction {
@@ -902,7 +1042,7 @@ mod tests {
             num_labels: 0,
             ops,
             jump_tables: Vec::new(),
-            safepoints: Vec::new(),
+            safepoints: vec![mach::MachSafepoint { line: 0, roots: Vec::new() }],
             regalloc: beamc_core::witness::FuncRegAllocWitness {
                 func: beamc_core::ssa::FuncId(0),
                 frame_size: 0,
@@ -918,6 +1058,28 @@ mod tests {
     }
 
     const T: Target = Target::LinuxX86_64;
+    const PATHS: Option<&str> = Some("same effect on every path (whole function run symbolically)");
+
+    fn slot(kind: GcRootKind, off: i16) -> StackMapRoot {
+        StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: kind, reg_or_slot: off }
+    }
+
+    /// `func` whose only safepoint has these roots.
+    fn func_at(ops: Vec<MachOp>, nrets: u32, roots: Vec<StackMapRoot>) -> PhysMachFunction {
+        PhysMachFunction { safepoints: vec![mach::MachSafepoint { line: 0, roots }], ..func(ops, nrets) }
+    }
+
+    fn deleted(f: &PhysMachFunction, j: usize) -> PhysMachFunction {
+        let mut g = f.clone();
+        g.ops.remove(j);
+        g
+    }
+
+    fn replaced(f: &PhysMachFunction, j: usize, op: MachOp) -> PhysMachFunction {
+        let mut g = f.clone();
+        g.ops[j] = op;
+        g
+    }
 
     /// The rule says "same" only where the caller cannot tell.
     #[test]
@@ -1054,6 +1216,175 @@ mod tests {
         let mut g = f.clone();
         g.ops[13] = st(9, 32);
         assert_eq!(equivalent(&f, &g, 13, "Store.src", T, &[]), None);
+    }
+
+    /// A caller-saved register does not hold after a runtime call what it held before: deleting the
+    /// reload after a yield is not equivalent, though the slot holds the value the register held
+    /// (`ct_logs:get_ts_html_wrapper/5`: the reload right after the yield, E's control).
+    #[test]
+    fn a_reload_after_a_runtime_call_is_needed() {
+        use beamc_core::mach::RtSym;
+        let yld = MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 };
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let st = |src: u8, off: i32| MachOp::Store { src, base: ri.sp, off };
+            let ld = |dst: u8, off: i32| MachOp::Load { dst, base: ri.sp, off };
+            let (a, b) = (ri.args[0], ri.args[1]);
+            for roots in [vec![], vec![slot(GcRootKind::TaggedTerm, 0), slot(GcRootKind::TaggedTerm, 8)]] {
+                // both arguments saved, the yield, both reloaded, a tail call with both
+                let f = func_at(vec![
+                    MachOp::FrameEnter { frame: 32 }, st(a, 0), st(b, 8), yld.clone(), ld(a, 0), ld(b, 8),
+                    MachOp::FrameExit { frame: 32 }, MachOp::TailJmpFunc { func: 1 }, MachOp::Trap,
+                ], 1, roots);
+                assert_eq!(equivalent(&f, &deleted(&f, 4), 4, "delete.Load", t, &[0, 2]), None);
+                assert_eq!(equivalent(&f, &deleted(&f, 5), 5, "delete.Load", t, &[0, 2]), None);
+                // the callee reads one parameter: the second reload is dead
+                assert_eq!(equivalent(&f, &deleted(&f, 5), 5, "delete.Load", t, &[0, 1]), PATHS);
+                // the two reloads in the other order
+                let mut g = f.clone();
+                g.ops.swap(4, 5);
+                assert!(equivalent(&f, &g, 4, "swap.Load.Load", t, &[0, 2]).is_some());
+            }
+        }
+    }
+
+    /// After a collection a root slot and a slot that is no root differ though they held one term;
+    /// two root slots that held one term do not.
+    #[test]
+    fn only_root_slots_are_moved_by_a_runtime_call() {
+        use beamc_core::mach::RtSym;
+        let st = |src: u8, off: i32| MachOp::Store { src, base: 4, off };
+        let ld = |dst: u8, off: i32| MachOp::Load { dst, base: 4, off };
+        let term = |off| slot(GcRootKind::TaggedTerm, off);
+        let ops = vec![
+            MachOp::FrameEnter { frame: 16 }, st(7, 0), st(7, 8), MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            ld(7, 0), MachOp::FrameExit { frame: 16 }, MachOp::TailJmpFunc { func: 1 }, MachOp::Trap,
+        ];
+        let other = |f: &PhysMachFunction| equivalent(f, &replaced(f, 4, ld(7, 8)), 4, "Load.off", T, &[0, 1]);
+        assert_eq!(other(&func_at(ops.clone(), 1, vec![term(0), term(8)])), PATHS);
+        assert_eq!(other(&func_at(ops.clone(), 1, vec![term(0)])), None);
+        assert_eq!(other(&func_at(ops.clone(), 1, vec![])), None);
+        assert_eq!(other(&func_at(ops.clone(), 1, vec![term(0), slot(GcRootKind::RawHeapPtr, 8)])), None);
+        // The collector reads the roots and no other word of the frame: a store to a slot that is no
+        // root and is never loaded is dead, a store to a root slot is not.
+        let f = func_at(ops.clone(), 1, vec![term(0)]);
+        assert_eq!(equivalent(&f, &deleted(&f, 2), 2, "delete.Store", T, &[0, 1]), PATHS);
+        let f = func_at(ops, 1, vec![term(0), term(8)]);
+        assert_eq!(equivalent(&f, &deleted(&f, 2), 2, "delete.Store", T, &[0, 1]), None);
+        // A match base is four words, each read by the collector.
+        let f = func_at(vec![
+            MachOp::FrameEnter { frame: 32 }, st(7, 24), MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            MachOp::FrameExit { frame: 32 }, MachOp::TailJmpFunc { func: 1 }, MachOp::Trap,
+        ], 1, vec![slot(GcRootKind::BinaryMatchBase, 0)]);
+        assert_eq!(equivalent(&f, &deleted(&f, 1), 1, "delete.Store", T, &[0, 0]), None);
+        // A callee-saved root register is read by the collector.
+        let rbx = StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 0 };
+        let ops = vec![mv(3, 7), MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::MovRI { dst: 3, imm: 0 }, MachOp::Ret];
+        let f = func_at(ops.clone(), 0, vec![rbx]);
+        assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.MovRR", T, &[]), None);
+        let f = func_at(ops, 0, vec![]);
+        assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.MovRR", T, &[]), PATHS);
+    }
+
+    /// A dead load through another base may fault, so it is not the original's dead load
+    /// (`raw_file_io_delayed:sendfile/8`: `ctx.x1` loaded and overwritten); without the load, or
+    /// from another context word, nothing changes.
+    #[test]
+    fn a_dead_load_through_another_base_can_fault() {
+        let ld = |base: u8, off: i32| MachOp::Load { dst: 0, base, off };
+        for sep in [MachOp::MovRI { dst: 1, imm: 1 }, MachOp::Label(1)] {
+            // rax = [r15+112] (dead); ...; rax = 5; ret, in one segment and across a label
+            let f = func(vec![ld(15, 112), sep, MachOp::MovRI { dst: 0, imm: 5 }, MachOp::Ret], 1);
+            assert_eq!(equivalent(&f, &replaced(&f, 0, ld(0, 112)), 0, "Load.base", T, &[]), None);
+            assert!(equivalent(&f, &replaced(&f, 0, ld(15, 120)), 0, "Load.off", T, &[]).is_some());
+            assert!(equivalent(&f, &deleted(&f, 0), 0, "delete.Load", T, &[]).is_some());
+        }
+        // the original itself loads through rsi: the same load moved is fine, another offset is not
+        let f = func(vec![ld(6, 0), MachOp::Label(1), MachOp::MovRI { dst: 0, imm: 5 }, MachOp::Ret], 1);
+        assert_eq!(equivalent(&f, &replaced(&f, 0, ld(6, 8)), 0, "Load.off", T, &[]), None);
+        assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.Load", T, &[]), PATHS);
+    }
+
+    /// The frame, the context and the x_extra buffer do not alias; any other two bases may. A
+    /// frame's words are dead once it is left. `Raise` reads its class and reason.
+    #[test]
+    fn regions_frame_exit_and_raise() {
+        use beamc_core::mach::RtSym;
+        let mem = |src: u8, base: u8, off: i32| MachOp::Store { src, base, off };
+        let ld = |dst: u8, base: u8, off: i32| MachOp::Load { dst, base, off };
+        let tail = MachOp::TailJmpFunc { func: 1 };
+        // a frame word written, a context word written through r15, the frame word read back
+        let f = func(vec![
+            MachOp::FrameEnter { frame: 8 }, mem(6, 4, 0), ld(1, 15, CTX_OFF_X_EXTRA), mem(7, 1, 0), mem(6, 15, 0x68),
+            mv(0, 2), ld(7, 4, 0), MachOp::FrameExit { frame: 8 }, tail.clone(), MachOp::Trap,
+        ], 1);
+        assert_eq!(equivalent(&f, &deleted(&f, 5), 5, "delete.MovRR", T, &[0, 1]), PATHS);
+        for j in [1, 3, 4, 6] {
+            assert_eq!(equivalent(&f, &deleted(&f, j), j, "delete.Store", T, &[0, 1]), None, "op {j}");
+        }
+        // the same through a pointer of unknown origin (rcx = rsi): not decided
+        let mut g = f.clone();
+        g.ops[2] = mv(1, 6);
+        assert_eq!(equivalent(&g, &deleted(&g, 5), 5, "delete.MovRR", T, &[0, 1]), None);
+        // a frame word written and never read is dead at the exit; without the exit it is not
+        let f = func(vec![MachOp::FrameEnter { frame: 8 }, mem(6, 4, 0), MachOp::FrameExit { frame: 8 }, MachOp::Ret], 0);
+        assert_eq!(equivalent(&f, &deleted(&f, 1), 1, "delete.Store", T, &[]), PATHS);
+        let f = func(vec![mem(6, 4, 0), MachOp::Label(1), MachOp::Ret], 0);
+        assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.Store", T, &[]), None);
+        // Raise(ctx, class, reason) in rdi, rsi, rdx; rcx is not read
+        let f = func(vec![
+            mv(7, 15), MachOp::MovRI { dst: 6, imm: 1 }, mv(2, 0), mv(1, 0), MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Ret,
+        ], 1);
+        for j in 0..3 {
+            assert_eq!(equivalent(&f, &deleted(&f, j), j, "delete.MovRR", T, &[]), None, "op {j}");
+        }
+        assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.MovRR", T, &[]), PATHS);
+    }
+
+    /// The words at the top of the frame hold the caller's callee-saved registers (on AArch64 the
+    /// return address above them), which `FrameExit` restores: a store there is never dead, whether
+    /// the frame is left at once or a runtime call comes first.
+    #[test]
+    fn a_store_into_the_save_area_is_not_dead() {
+        use beamc_core::mach::RtSym;
+        for (t, mask, content) in [(T, 1u8, 24), (T, 0, 32), (Target::LinuxAArch64, 0, 24), (Target::LinuxAArch64, 1, 16)] {
+            let ri = mach::reg_info(t);
+            let st = |off: i32| MachOp::Store { src: ri.args[1], base: ri.sp, off };
+            for call in [false, true] {
+                let mut ops = vec![MachOp::FrameEnter { frame: 32 }, st(0)];
+                if call {
+                    ops.push(MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 });
+                }
+                ops.extend([MachOp::FrameExit { frame: 32 }, MachOp::Ret]);
+                let mut f = func(ops, 0);
+                f.frame_size = 32;
+                f.saved_csr_mask = mask;
+                for off in [8, 16, 24, 32] {
+                    let want = if off < content { PATHS } else { None };
+                    let got = equivalent(&f, &replaced(&f, 1, st(off)), 1, "Store.off", t, &[]);
+                    assert_eq!(got, want, "{t:?}, saved {mask}, call {call}, [sp+{off}]");
+                }
+            }
+        }
+    }
+
+    /// A runtime call saves no FP register: the same constant moved into one again is needed.
+    #[test]
+    fn a_runtime_call_clobbers_the_fp_registers() {
+        use beamc_core::mach::{RtSym, FPR_BASE};
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let (a, d) = (ri.args[1], FPR_BASE);
+            let bits = MachOp::MovRI { dst: a, imm: 0x3ff0_0000_0000_0000 };
+            let f = func(vec![
+                bits.clone(), mv(d, a), MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, bits, mv(d, a),
+                MachOp::Label(1), MachOp::Store { src: d, base: ri.ctx, off: 0x68 }, MachOp::Ret,
+            ], 0);
+            assert_eq!(equivalent(&f, &deleted(&f, 4), 4, "delete.MovRR", t, &[]), None);
+            // the first one is dead
+            assert_eq!(equivalent(&f, &deleted(&f, 1), 1, "delete.MovRR", t, &[]), PATHS);
+        }
     }
 
     /// On AArch64 `and` does not write the flags, so a branch after `cmp x1, x2; and x3, x4`
