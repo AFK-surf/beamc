@@ -32,6 +32,23 @@ impl Request {
         })
     }
 
+    /// The request `suspend_process(Pid, Opts)` sends `Pid` from `owner` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn suspend(owner: Eterm) -> Self {
+        Self::new(move |target| {
+            if let Some(target) = target {
+                apply_suspend(target, owner);
+            }
+        })
+    }
+
+    /// The request `resume_process(Pid)` sends `Pid` from `owner` when it ends its last
+    /// suspension (`release_suspension`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn release(owner: Eterm) -> Self {
+        Self::new(release_suspension_of(owner))
+    }
+
     /// The request `process_flag(Pid, Flag, Value)` sends `Pid` (its reply left out).
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn process_flag(flag: Eterm, value: Eterm) -> Self {
@@ -877,14 +894,16 @@ pub(crate) fn suspend_process(process: &mut Process, args: &[Eterm]) -> BifResul
 }
 
 pub(crate) fn release_suspension(owner: Eterm, target: Eterm) {
-    send(
-        target,
-        Request(Box::new(move |target| {
-            if let Some(target) = target {
-                target.suspended_by.retain(|&pid| pid != owner);
-            }
-        })),
-    );
+    send(target, Request::new(release_suspension_of(owner)));
+}
+
+/// What `release_suspension` has the target run: `owner` no longer suspends it.
+fn release_suspension_of(owner: Eterm) -> impl FnOnce(Option<&mut Process>) + Send + 'static {
+    move |target| {
+        if let Some(target) = target {
+            target.suspended_by.retain(|&pid| pid != owner);
+        }
+    }
 }
 
 pub(crate) fn resume_process(process: &mut Process, args: &[Eterm]) -> BifResult {

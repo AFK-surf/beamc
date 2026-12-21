@@ -7082,7 +7082,8 @@ mod tests {
 
     /// Prepares `p` and returns the signals of every `Signal` variant, each one that changes
     /// `p` when handled (the state `FetchLocalState` reads): messages of every kind, the
-    /// `group_leader/3` and `process_flag/3` requests, a system task, a literal sweep, links
+    /// requests of `group_leader/3`, `process_flag/3`, `suspend_process/2` and
+    /// `resume_process/1`, a system task (`garbage_collect/2`'s kind: the drain only queues it), a literal sweep, links
     /// (local, port-less, remote) and unlinks, monitors and demonitors, a `'DOWN'`, a spawn
     /// reply, and exit signals (link, remote, direct: under `trap_exit` they become messages;
     /// without it the first one kills `p`, after the process requests ran).
@@ -7108,6 +7109,9 @@ mod tests {
             Signal::MsgBatch { frag: HeapFrag::new(), terms: vec![Eterm::small(3), Eterm::small(4)] },
             Signal::ProcessRequest(crate::process_request::Request::group_leader(Eterm::from_pid(FETCH_LOCAL_NEW_LEADER))),
             Signal::ProcessRequest(crate::process_request::Request::process_flag(crate::atom!("save_calls"), Eterm::small(4))),
+            Signal::ProcessRequest(crate::process_request::Request::suspend(pid(7))),
+            Signal::ProcessRequest(crate::process_request::Request::suspend(pid(8))),
+            Signal::ProcessRequest(crate::process_request::Request::release(pid(8))),
             Signal::SystemTask(crate::process_request::Request::noop()),
             Signal::LiteralSweep,
             Signal::RequestComplete,
@@ -7151,6 +7155,7 @@ mod tests {
         mailbox: usize,
         group_leader: Option<u64>,
         save_calls: Option<usize>,
+        suspended_by: Vec<u64>,
         system_tasks: usize,
         literal_sweep: bool,
         links: Vec<u64>,
@@ -7177,6 +7182,7 @@ mod tests {
             mailbox: p.mbox.len(),
             group_leader: leader,
             save_calls: p.call_history.as_ref().map(|h| h.size),
+            suspended_by: p.suspended_by.iter().map(|o| o.pid_id()).collect(),
             system_tasks: p.system_tasks.len(),
             literal_sweep: p.literal_sweep_requested,
             links,
@@ -7196,8 +7202,8 @@ mod tests {
 
     /// The fetch-local differential of one builtin, on a fresh process holding a signal of every
     /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
-    /// was (nothing fetched: the queue, mailbox, group leader, flags, links, monitors and pending
-    /// exit unchanged), `fetch_signals` then changes it (each signal took effect), and a second
+    /// was (nothing fetched: the queue, mailbox, group leader, flags, suspensions, system tasks,
+    /// links, monitors and pending exit unchanged), `fetch_signals` then changes it (each signal took effect), and a second
     /// call answers the same.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
         let cell = local_message_test_cell();
@@ -7225,6 +7231,7 @@ mod tests {
         assert!(drained_state.mailbox > 0);
         assert_eq!(drained_state.group_leader, Some(990_102));
         assert_eq!(drained_state.save_calls, Some(4));
+        assert_eq!(drained_state.suspended_by, vec![990_207]);
         assert_eq!(drained_state.system_tasks, 1);
         assert!(drained_state.literal_sweep);
         assert_ne!(drained_state.links, queued.links);
