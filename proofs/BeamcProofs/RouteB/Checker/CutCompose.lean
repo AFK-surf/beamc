@@ -21,8 +21,10 @@ Two layers.
    them). `cutSound_of` (proved) assembles `CutSound` from them, so the list is the whole gap: the
    instance `C` (the walk interface's `Checked`, LV `CutWalk`), the obligations on it, the exits,
    the boot, liveness and the guard. For the cut instance the step obligation rests on exactly
-   `StepHop` and `StepSrc` (`CutStepGlue.cutPremises_cut`); its sources (V2 `walk_coh`, E2
-   `segprod_sound`, the callee contract; rules 6 / 8 / 9) are what close those two.
+   `StepHop` and `StepSrc` (`CutStepGlue.stepGlue_cut`); its sources (V2 `walk_coh`, E2
+   `segprod_sound`, the callee contract; rules 6 / 8 / 9) are what close those two. The cut instance
+   is per trace (`cutChecked` on `semOfTrace X mabi T B`); the per-trace `cutChecked` is bridged to
+   `CutSound` by ComposeCut (LV / V5, scoreboard COMPOSE-CUT-TRACE).
 
 Not in the closure: nothing in `Top` imports this file; the switch PR replaces `machSim_run`'s call.
 -/
@@ -207,12 +209,12 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
   /-- [open LV] rule 4 + rule 11 + walk start: a contract starts every index and some path leaves
   the cut. Coverage proved (`TgtCover.tgt_cover_sound`, #1637); contract (rule 11) open. -/
   start : accepted → StartOb C
-  /-- [proved CutStepGlue.stepGlue_cut | needs CUT-P-STEP-HOP, CUT-P-STEP-SRC] the step obligation:
+  /-- [proved CutStepGlue.stepGlue_cut | needs CUT-P-STEP-HOP, CUT-P-STEP-SRC, COMPOSE-CUT-TRACE] the step obligation:
   `CutChecked.stepOb_cut` from `StepHop` (the machine hop: V2 `walk_coh`, E2 `segprod_sound`, the
   callee contract), `StepSrc` (the src side: rules 6 / 8 / 9) and `GcGrows`, which is proved
   (`CutStepGlue.gcGrows`). -/
   step : accepted → StepOb C
-  /-- [proved CutStepGlue.exitFinal_cut | needs CUT-P-EXIT-FINAL] rule 10: an exit is final on the
+  /-- [proved CutStepGlue.exitFinal_cut | needs CUT-P-EXIT-FINAL, COMPOSE-CUT-TRACE] rule 10: an exit is final on the
   tgt side, for an `Exit` relating only stopped target states (`stopped`), which CUT-P-EXIT-FINAL's
   exit relation (`ExitWords`) has to give. -/
   exit_final : accepted → ExitFinalOb C
