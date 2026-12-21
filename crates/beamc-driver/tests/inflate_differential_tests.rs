@@ -186,8 +186,8 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
         assert!(objtab::pcln_mode_of(&obj).0, "{target:?}: line table not packed");
         assert!(objtab::mode_of(&obj).2, "{target:?}: stack maps not deflated");
         let types = check_image(&format!("{target:?}"), &obj);
-        // at least one for each of the line table, the stack maps, the names and the reflection
-        // blocks: finding none (a changed header, say) must not pass
+        // a lower bound on the total only (the kinds of table are not told apart): finding none, or
+        // hardly any (a changed header, say), must not pass
         assert!(types.values().sum::<usize>() >= 4, "{target:?}: too few streams found: {types:?}");
     }
 }

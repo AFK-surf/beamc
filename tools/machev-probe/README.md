@@ -159,17 +159,30 @@ first `beamrt_call_xentry` (the runtime has started):
 layout and the runtime's initialisation of them are the same in both builds; the linker is lld in
 both when `ld.lld` is on `PATH` (the certified build runs the baked `ld.lld` through clang).
 
-**Linked code** (`linkimage.py`, `imgread.py`, on the same `otpboot.exe`; closes `TCB_UNTESTED`
-`U-IMAGE-LINKED`, `META-IMAGE`). The `.text` of beamc's object as linked, which the Lean `Image.text`
-is, equals the bytes the running process has at the map's address of that input section plus the
-load bias, at every byte no relocation covers: at the first `beamrt_call_xentry`, and again when
-the process calls `exit_group`. The code's mappings are of the executable, `x` and not `w`, at both
-points. A relocation covers the 4 bytes of an x86-64 PC-relative field, or the immediate bits of an
-AArch64 instruction (its other bits are compared); an unknown relocation type stops the probe (exit
-2). On every run one byte of the code is flipped in the process's memory and read back, and must be
-the one byte reported. A differing byte is a gate failure (exit 4). What the linker wrote in the
-fields is `U-LINK-RESOLVE`. CI measures x86-64 only; `test_linkimage_check.py` covers the AArch64 fields.
-`twin.sh` runs the same comparison on the certified image.
+**Linked image** (`linkimage.py`, `imgread.py`, on the same `otpboot.exe`; closes `TCB_UNTESTED`
+`U-IMAGE-LINKED` (`META-IMAGE`) and `U-LINK-RESOLVE` (`TCB-LINK`, `LoadsImage.loads`)). What the running
+process has, at the first `beamrt_call_xentry` and again when it calls `exit_group`, against beamc's
+object as linked, at the link map's addresses plus the load bias:
+- **code**: the `.text` bytes no relocation covers (4 bytes of an x86-64 PC-relative field; the
+  immediate bits of an AArch64 instruction) are the object's, in mappings of the executable that are `x`
+  and not `w`. The object's `.text` starts with the Lean `Image.text`, then has the driver's entry glue
+  and padding; that it starts with that code is `META-DRIVER` (`obj_elf.rs` copies `CompiledProgram.text`;
+  `elf_text_padding_preserves_encoded_bytes` tests one program), not measured here.
+- **target**: each relocation of `.text` holds the address of the symbol it names: for one the object
+  defines, its section's address plus its offset; else the address in the image's symbol table.
+- **extern**: at the address of each function the code calls in the runtime stand the bytes
+  `libbeamrt.a` defines under that name, and its PC-relative fields hold the addresses of the symbols
+  they name. The functions named there are checked the same way, one level deep: most thunks differ
+  only in the function they call. `alike` counts called names another's function would pass for.
+- **table**: `.rodata` and `.data.rel.ro` (the compiled tables, and the program descriptor beamrt
+  registers them from) hold the object's bytes, and each relocated word its symbol's address.
+- **atom**: the names in beamrt's atom table (`ProgramAtoms.names`; `layout.py` gives the place) are
+  the object's `beamc_atom_table`, in order.
+
+An unknown relocation type stops the probe (exit 2). On every run one byte or word per clause is
+changed in the process's memory and read back, and each clause must report its own change and nothing
+else. A disagreement is a gate failure (exit 4). CI measures x86-64 only; `test_linkimage_check.py`
+covers the AArch64 fields. `twin.sh` runs the same comparison on the certified image.
 
 **On the certified image** (`twin.sh`, `twin_gate.py`; for `LINK-DATA-PROBE` and
 `LIT-AREA-LOADED-CERT`, lead's rulings 12-18 14:02 / 22:38; both closed 12-21 on `twinlit`, the

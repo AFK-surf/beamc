@@ -1,12 +1,13 @@
 """linkimage.py negative control (U-IMAGE-LINKED): a real run never turns it red, so these synthetic
 images check that `differ` reports every byte or bit that differs outside the relocation fields and
-nothing inside them, that a relocation it does not know stops the probe, and that `map_faults`
+nothing inside them, that `misresolved` reports a field that does not hold its symbol's address, that
+`fits` tells two thunks apart by what they call, that a relocation it does not know stops the probe, and that `map_faults`
 reports code in a writable, foreign or missing mapping. No gdb:
 `python3 tools/machev-probe/test_linkimage_check.py` (run.sh runs it first)."""
 import contextlib, io, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linkimage import EM_AARCH64, EM_X86_64, differ, fields, map_faults  # noqa: E402
+from linkimage import EM_AARCH64, EM_X86_64, FIELD, differ, field_value, fields, fits, map_faults, misresolved  # noqa: E402
 
 OWN = bytes(range(64))
 
@@ -48,6 +49,38 @@ def main():
             bad.append(f"{name}: accepted")
         except SystemExit as e:
             check(name, e.code, 2)
+    # `misresolved`: a field holding its symbol's address passes, one off by any bit it covers does
+    # not; the values are the instructions' own (call +0x100; bl +0x100; adrp of the next page but
+    # one, -1 page; add #0xabc)
+    known = [  # (machine, type, place, symbol's address, addend, the field)
+        (EM_X86_64, 4, 0x1001, 0x1105, -4, "00010000"),
+        (EM_X86_64, 1, 0x1000, 0x123456789A, 0, "9a78563412000000"),
+        (EM_AARCH64, 283, 0x1000, 0x1100, 0, "40000094"),
+        (EM_AARCH64, 283, 0x1000, 0xFFC, 0, "ffffff97"),
+        (EM_AARCH64, 275, 0x1000, 0x3ABC, 0, "020000d0"),
+        (EM_AARCH64, 275, 0x1000, 0xABC, 0, "e2fffff0"),
+        (EM_AARCH64, 277, 0x1000, 0x3ABC, 0, "42f02a91"),
+    ]
+    for machine, typ, place, sym, add, hexed in known:
+        code, mask, rel = bytes.fromhex(hexed), FIELD[machine][typ], [(0, typ, 0, add)]
+        check(f"field {machine}/{typ}", misresolved(machine, code, rel, place, lambda _: sym), [])
+        for at in range(len(mask)):
+            for b in range(8):
+                check(f"field {machine}/{typ} bit {at}.{b}", misresolved(machine, flipped(at, 1 << b, code), rel, place, lambda _: sym),
+                      [0] if mask[at] >> b & 1 else [])
+    # `fits`: a thunk `push rbp; call f; ret`, told from one that calls g by the call's target alone
+    at = {"f": 0x5000, "g": 0x6000}
+
+    def thunk(name):
+        return (b"\x55\xe8\0\0\0\0\xc3", {2, 3, 4, 5}, [(2, 4, name, -4)])
+
+    image = b"\x55\xe8" + field_value(EM_X86_64, 4, at["f"] - 4, 0x4002) + b"\xc3"
+    check("the thunk of f", fits(thunk("f"), image, 0x4000, at.get), True)
+    check("the thunk of g", fits(thunk("g"), image, 0x4000, at.get), False)
+    check("cut short", fits(thunk("f"), image[:-1], 0x4000, at.get), False)
+    for i in range(7):
+        check(f"a changed byte {i} of the thunk", fits(thunk("f"), flipped(i, 1, image), 0x4000, at.get), False)
+
     exe = "/x/exe"
     ok = [[0x1000, 0x3000, "r-xp", exe], [0x3000, 0x4000, "rw-p", exe]]
     check("good mapping", map_faults(ok, 0x1800, 0x3000, exe), [])
@@ -66,7 +99,7 @@ def main():
     if bad:
         sys.exit(1)
     print("test_linkimage_check: every changed bit outside a relocation field reported, none inside; "
-          "unknown relocations and bad mappings red")
+          "wrong targets, unknown relocations and bad mappings red")
 
 
 if __name__ == "__main__":

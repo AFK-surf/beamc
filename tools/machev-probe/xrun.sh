@@ -72,15 +72,16 @@ lstatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkdata.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
   --exe "$out/otpboot.exe" --areas "$out/otpboot-areas.json" -o "$out/linkdata.json") > "$out/linkdata.txt" || lstatus=$?
 cat "$out/linkdata.txt"
-# U-IMAGE-LINKED (META-IMAGE): the code the process has at its first entry and at its exit is the
-# object's .text at every byte no relocation covers. A differing byte is a gate failure (exit 4).
+# U-IMAGE-LINKED, U-LINK-RESOLVE (META-IMAGE, TCB-LINK, LoadsImage.loads): the code, the relocations'
+# targets, the runtime functions, the tables and the registered atoms the process has at its first
+# entry and at its exit, against beamc's object. A disagreement is a gate failure (exit 4).
 istatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkimage.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
-  --exe "$out/otpboot.exe" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
+  --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/xlayout.json" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
 cat "$out/linkimage.txt"
 case "$istatus" in
   0) ;;
-  3) echo "::error title=x-entry check::the running process's code differs from the object's outside the relocation fields, see linkimage.txt"; exit 4;;
+  3) echo "::error title=x-entry check::the running process differs from beamc's object, see linkimage.txt"; exit 4;;
   *) echo "xrun.sh: linkimage.py did not measure (status $istatus)"; exit 2;;
 esac
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"

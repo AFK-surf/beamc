@@ -1,31 +1,60 @@
-"""gdb -q -batch -x imgread.py --args <exe>   (env IMGREAD_RANGES: a file of `start size` lines,
-link-time addresses; IMGREAD_MAIN_LINK: the link-time address of `main`, hex; IMGREAD_TAMPER: a
-link-time address in a range; IMGREAD_OUT: a directory)
-Runs the image and writes, for linkimage.py, the bytes of each range as the process has them:
-  entry-<i>.bin    at its first entry into compiled code (`beamrt_call_xentry`: the loader and the
-                   runtime's start-up are done);
-  tamper-<i>.bin   the range that holds IMGREAD_TAMPER, read again with that one byte flipped in the
-                   process's memory (the negative control of the whole read; put back before the
-                   process goes on);
-  exit-<i>.bin     when the process makes its `exit_group` system call: the code after the whole run;
-and meta.json: the load bias, the tampered address and the mappings (start, end, permissions, file)
-at the entry and at the exit."""
-import gdb, json, os, re
+"""gdb -q -batch -x imgread.py --args <exe>   (env IMGREAD_PLAN: a JSON file, IMGREAD_OUT: a directory)
+Runs the image and writes, for linkimage.py, what the process has at three points. The plan's
+addresses are link-time ones:
+  main     the address of `main` (gives the load bias);
+  ranges   [[start, size], ...];
+  atoms    [pointer word, length word] of the registered program names (beamrt::atom::TABLE's
+           `ProgramAtoms.names`, a boxed slice of `&'static str`);
+  tamper   [[address, xor], ...], `atom` the index of a name.
+  entry    at the first entry into compiled code (`beamrt_call_xentry`: the loader and the runtime's
+           start-up are done);
+  tamper   the same moment with every tamper byte changed in the process's memory and the length of
+           name `atom` one less (the negative control of the whole read; put back before the process
+           goes on);
+  exit     when the process makes its `exit_group` system call: after the whole run.
+Files: <point>-<range>.bin, <point>-atoms.json (the names, hex), and meta.json: the load bias and the
+mappings (start, end, permissions, file) at the entry and at the exit."""
+import gdb, json, os, re, struct
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
 out = os.environ["IMGREAD_OUT"]
+plan = json.load(open(os.environ["IMGREAD_PLAN"]))
 gdb.execute("break beamrt_call_xentry")
 gdb.execute("run", to_string=True)
 inf = gdb.selected_inferior()
-bias = int(gdb.parse_and_eval("(unsigned long)&main")) - int(os.environ["IMGREAD_MAIN_LINK"], 16)
-ranges = [tuple(int(x, 0) for x in l.split()) for l in open(os.environ["IMGREAD_RANGES"])]
+bias = int(gdb.parse_and_eval("(unsigned long)&main")) - plan["main"]
+
+
+def rd(addr, size):
+    return bytes(inf.read_memory(addr, size)) if size else b""
+
+
+def names_at():
+    return [struct.unpack("<Q", rd(a + bias, 8))[0] for a in plan["atoms"]]
+
+
+def names():
+    ptr, n = names_at()
+    if not 0 < n < 1 << 21:
+        return []
+    strs = list(struct.iter_unpack("<QQ", rd(ptr, 16 * n)))
+    if any(l > 4096 for _, l in strs):
+        return []
+    # the names lie in one pool: read it once
+    lo, hi = min(p for p, _ in strs), max(p + l for p, l in strs)
+    if hi - lo > 1 << 28:
+        return []
+    pool = rd(lo, hi - lo)
+    return [pool[p - lo:p - lo + l].hex() for p, l in strs]
 
 
 def dump(tag):
-    for i, (start, size) in enumerate(ranges):
+    for i, (start, size) in enumerate(plan["ranges"]):
         with open(os.path.join(out, "%s-%d.bin" % (tag, i)), "wb") as f:
-            f.write(bytes(inf.read_memory(start + bias, size)))
+            f.write(rd(start + bias, size))
+    with open(os.path.join(out, tag + "-atoms.json"), "w") as f:
+        json.dump(names() if plan["atoms"] else None, f)
 
 
 def mappings():
@@ -38,14 +67,22 @@ def mappings():
 
 dump("entry")
 meta = {"bias": bias, "entry_maps": mappings(), "exit": False}
-at = int(os.environ["IMGREAD_TAMPER"], 0)
-which = next(i for i, (s, n) in enumerate(ranges) if s <= at < s + n)
-old = bytes(inf.read_memory(at + bias, 1))
-inf.write_memory(at + bias, bytes([old[0] ^ 1]))
-with open(os.path.join(out, "tamper-%d.bin" % which), "wb") as f:
-    f.write(bytes(inf.read_memory(ranges[which][0] + bias, ranges[which][1])))
-inf.write_memory(at + bias, old)
-meta["tamper"] = [which, at]
+undo = []
+
+
+def poke(addr, new):
+    undo.append((addr, rd(addr, len(new))))
+    inf.write_memory(addr, new)
+
+
+for at, x in plan["tamper"]:
+    poke(at + bias, bytes([rd(at + bias, 1)[0] ^ x]))
+if plan["atoms"]:
+    at = names_at()[0] + 16 * plan["atom"] + 8
+    poke(at, struct.pack("<Q", struct.unpack("<Q", rd(at, 8))[0] - 1))
+dump("tamper")
+for addr, old in reversed(undo):
+    inf.write_memory(addr, old)
 gdb.execute("delete breakpoints")
 gdb.execute("handle all nostop noprint pass", to_string=True)
 gdb.execute("catch syscall exit_group", to_string=True)
@@ -56,4 +93,4 @@ if gdb.selected_inferior().pid:
     meta["exit"], meta["exit_maps"] = True, mappings()
     gdb.execute("kill")
 json.dump(meta, open(os.path.join(out, "meta.json"), "w"))
-print("IMGREAD bias %#x, %d ranges, exit %s" % (bias, len(ranges), meta["exit"]))
+print("IMGREAD bias %#x, %d ranges, exit %s" % (bias, len(plan["ranges"]), meta["exit"]))
