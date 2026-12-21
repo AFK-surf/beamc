@@ -266,4 +266,57 @@ theorem results_held' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} 
   BeamcProofs.CertCheck.BarResHeld.results_held h
     (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
 
+/-! ### BAR-RES-NONNONE (P1, 12-21): every result is a node, not `NONE`
+
+`results_held`'s premise `nonNone`. A result is a node of the arena before the barrier
+(`resNodes`: `Fresh` or a paired `Val`), so its id is below the arena's length, and the walk's
+`Coh` keeps the arena at most `2^32 - 1` nodes (`Coh.small`, from `ArenaOk.intern_small32`), so
+the id is not `NONE = 2^32 - 1`. -/
+
+/-- **BAR-RES-NONNONE**: a node id of an arena of at most `2^32 - 1` nodes is not `NONE`. -/
+theorem nonNone_of_nodes {ar : Arena} {results : Slice U32}
+    (small : ar.nodes.val.length ≤ 4294967295)
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k)) :
+    ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE := by
+  intro t ht he
+  have hlt : t.val < ar.nodes.val.length := by
+    rcases resNodes t ht with ⟨k, hk⟩ | ⟨k, hk⟩ <;> exact (List.getElem?_eq_some_iff.mp hk).1
+  have hv : t.val = 4294967295 := by rw [he]; exact BeamcProofs.CertCheck.Coh.none_val
+  omega
+
+/-- The walk's `CohAtP` bounds the arena (`Coh.small`). -/
+theorem cohAtP_small {P : BeamcProofs.SsaSym.W.WEnv → Prop} {R : Reads} {ar : Arena} {st : MState}
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st)) :
+    ar.nodes.val.length ≤ 4294967295 :=
+  let ⟨_, _, _, _, _, _, _, hc, _⟩ := c
+  hc.small
+
+/-- **BAR-RES-HELD with FINISH-BARRIER-SORTED and BAR-RES-NONNONE discharged**: from the walk's
+`CohAtP` before the barrier (sorted registers, a bounded arena) and the results being arena nodes
+(`resNodes`), every result is held by a register after it. -/
+theorem results_held'' {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
+    {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k)) :
+    ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
+  results_held' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes)
+
+/-- **`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`**, discharged: the term facts are results
+(`tsub`, `TgtBarrier.termSubset_sub`) and every result is held (`results_held''`). -/
+theorem termsHeld_of {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
+    {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k))
+    (tsub : ∀ t ∈ terms.val, t ∈ results.val) :
+    ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
+      t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t :=
+  fun t ht _ _ => ⟨tsub t ht, results_held'' R h c resNodes t (tsub t ht)⟩
+
 end BeamcProofs.CertCheck.BarrierSorted
