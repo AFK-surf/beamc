@@ -34,6 +34,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## Steps -/
 
@@ -122,16 +123,17 @@ end Steps
 
 /-- The boot facts of the entry template (`entry_body`'s premises on the arguments, the
 mailbox and the world; `MachRel`'s header, "Left to the top theorem's premises"). -/
-structure BootOk (arch : Arch) (abi : Abi) (prog : Prog) (s0 : MachEv.State W) (fc : FuncCert)
-    (process : Process W) (args : List FullVal) : Prop where
+structure BootOk (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) (s0 : MachEv.State W)
+    (fc : FuncCert) (process : Process W) (args : List FullVal) : Prop where
   count : args.length = fc.entry.length
   argsRepr : ∀ (j : Nat) id r v, fc.entry[j]? = some id → arch.cArgs[j]? = some r →
     args[j]? = some v →
     ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (s0.m.regs r) v
   typed : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?)
-  world : s0.proc.world = process.world
-  mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
-    (process.mailbox.messages.map (·.value))
+  /-- The machine may be fetches ahead of the source (`MachRel.ahead`; at boot `pending = []`). -/
+  ahead : ∃ pending, runtime.Fetches s0.proc.pid process.world pending none s0.proc.world ∧
+    ArgsRepr (heapView arch prog s0) s0.proc.mailbox
+      (process.mailbox.messages.map (·.value) ++ pending.map (·.2))
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {p : ssa.SsaProgram} {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
@@ -146,6 +148,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 after `step`: the instance that the source step `t → t0` began completes there. When the template
 is empty, `u0` itself is that boundary. -/
 theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
       HopR arch abi prog cert bootSp runtime code m t' →
         MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
@@ -156,7 +159,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
     {u0 : MachEv.State W} {g : Nat} (init : EntryInit arch abi prog g u0) {fc : FuncCert}
     (hfc : cert.funcs u0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog u0 fc process args) (hsp : u0.m.regs arch.spReg = bootSp)
+    (boot : BootOk arch abi prog runtime u0 fc process args) (hsp : u0.m.regs arch.spReg = bootSp)
     {t : FullMachine.State W} {trc : Trace}
     (step : FullSsa.step runtime code t =
       .next trc (State.initial ⟨fc.modAtom, fc.base⟩ process args))
@@ -168,13 +171,13 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
         u0 t [] := by
   let tbl := abiTable (W := W) arch thunkOf unpack exportOf
   let t0 : FullMachine.State W := State.initial ⟨fc.modAtom, fc.base⟩ process args
-  have done : ∀ sb, MachRel arch abi prog cert bootSp sb t0 →
+  have done : ∀ sb, MachRel arch abi prog cert runtime bootSp sb t0 →
       Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code) t [] sb :=
     fun sb rel => ⟨1, trc ++ [], t0, Nat.one_pos, .cons (resumeStep_next step) (.nil t0),
       by rw [List.append_nil, htr]; rfl, rel, rfl, safe0⟩
   obtain ⟨ops, moves, hops, entry⟩ := ok.entries u0.func fc hfc
   -- From `PreFrame`: the frame step and the body to the first boundary.
-  have body : ∀ u : MachEv.State W, PreFrame arch abi prog u0 u →
+  have body : ∀ u : MachEv.State W, PreFrame arch abi prog runtime u0 u →
       EntryBodyOk arch abi prog u0.func fc ops moves u.m.pc →
       Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code) t [] u ∨
         ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (2, b)
@@ -191,8 +194,8 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
             { u with m := m', entered := ent } t [] := by
       intro m' ent enter
       obtain ⟨sb, run, rel⟩ := entry_body (tbl := tbl) (runtime := runtime) ok.archOk ok.abiOk ok.hv
-        ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.world
-        boot.mailbox enter
+        ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.ahead
+        enter
       rw [hsp] at rel
       exact MFlight.postRun (fun h => (h rfl).elim) rKept 1 run rfl (done sb rel)
     rcases bokU.frame with ⟨h0, -, -⟩ | ⟨hf, ⟨fr, hfr, hfe⟩, -, -⟩
@@ -215,7 +218,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
     · exact .inl c
     · exact .inr ⟨0, Flight.mono h (rlt_left (by decide))⟩
   · -- The probe, and `cold_grow` for every grow post-state.
-    rcases entry_probe runtime ok.archOk ok.pok init hops probe with
+    rcases entry_probe runtime one ok.archOk ok.pok init hops probe with
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · rcases body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok) with
         c | ⟨b, h⟩
@@ -459,8 +462,8 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thu
     have viewU : heapView arch prog u = heapView arch prog s :=
       (heapView_eq (s := ({ s with m := m1 } : MachEv.State W)) (s' := u) rfl heapU1
         (memT.trans mem2)).trans view1
-    have boot : BootOk arch abi prog u fc' process' vals := by
-      refine ⟨hlen.trans count, ?_, regsTyped_args typedRegs reads types count, rel.world, ?_⟩
+    have boot : BootOk arch abi prog runtime u fc' process' vals := by
+      refine ⟨hlen.trans count, ?_, regsTyped_args typedRegs reads types count, ?_⟩
       · intro j id r v hid hr hv
         have hj : j < args.length := by
           have := (List.getElem?_eq_some_iff.1 hv).1; omega
@@ -485,8 +488,9 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thu
         show LaneRepr (heapView arch prog u) ty (m'.regs r) v
         rw [viewU, ru, w1]
         exact lane
-      · rw [viewU]; exact rel.mailbox
-    exact entry_done ok at_.kept hHalt hEnter init hfcU boot spU step htr safe0
+      · obtain ⟨pending, hf, hm⟩ := rel.ahead
+        exact ⟨pending, hf, by rw [viewU]; exact hm⟩
+    exact entry_done ok at_.one at_.kept hHalt hEnter init hfcU boot spU step htr safe0
   have live : (∃ m', TailPost arch m2 (prog.consts f.val) m') ∨ stop sx :=
     .inl ⟨{ m2 with
         pc := 0, env := prog.consts f.val, flags := none, mulOverflow := none, xflags := none },

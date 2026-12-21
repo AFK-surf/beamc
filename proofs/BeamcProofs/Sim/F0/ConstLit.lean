@@ -72,7 +72,7 @@ state runs the moves and the `LeaSym` (a first step, then the rest) to the next 
 and `MachRel` holds there. -/
 theorem const_lit (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {dst : ssa.ValId} {lit : Std.U32} (ok : LitRowOk arch abi prog s.func fc t.frame.point.pc dst lit.val)
     {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {link : Opt.Extracted.CoreToFullSsa.Link}
@@ -86,7 +86,7 @@ theorem const_lit (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         .next [] (t.advance.withRegs (t.frame.regs.write (slot fc.entry dst) v)) ∧
       ∃ s', (∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
           Det arch abi prog tbl runtime s [] s₁ ∧ Run arch abi prog tbl runtime s₁ [] s') ∧
-        MachRel arch abi prog cert bootSp s'
+        MachRel arch abi prog cert runtime bootSp s'
           (t.advance.withRegs (t.frame.regs.write (slot fc.entry dst) v)) := by
   obtain ⟨ops, k, moves, d, hops, hk, laid, movesOk, ⟨n, hn, hlea⟩, gpr, notPinned, hnext, hdst,
     locs⟩ := ok.ops

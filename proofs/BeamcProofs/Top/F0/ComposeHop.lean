@@ -310,15 +310,15 @@ theorem fcR_entry : fcR.entry = [] := by
   simp only [fcR, toFuncCert, fx1_f]
   rfl
 
-theorem bootR : BootOk iF0.arch iF0.abi iF0.prog sR fcR processMI [] where
+theorem bootR (runtime : Runtime Unit) : BootOk iF0.arch iF0.abi iF0.prog runtime sR fcR processMI [] where
   count := by rw [fcR_entry]; rfl
   argsRepr _ _ _ _ _ _ hv := by simp at hv
   typed id x h := by
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand, FullSsa.Operand.read, fcR_entry] at h
-  world := rfl
-  mailbox := by
-    show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value))
-    exact List.Forall₂.nil
+  -- At boot the machine is no fetch ahead (`pending = []`).
+  ahead := ⟨[], .done _, by
+    show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value) ++ [])
+    exact List.Forall₂.nil⟩
 
 /-! ## A related state at the runtime call of `module_info/0` -/
 
@@ -376,10 +376,12 @@ end path
 From the `MachBoot` state `sR` (`machBoot_r`), related to the source's initial state at
 `⟨31, 4⟩`, the live hop of `machSim_live_glc`: every related state satisfies `GuardLC` over the
 object's rows, and a related state that neither steps, ends nor is a permitted middle stop has a
-stuck source. No `CertifiedRun`. -/
+stuck source. No `CertifiedRun`. Since #1947 the hop takes the runtime's `ArrivalsOk` on the F0
+admission set (`machSim_live_glc`; the machine may be fetches ahead of the source). -/
 theorem compose_hop_f0 (runtime : Runtime Unit)
     (applyFree : BeamcProofs.Sim.F0.F0ApplyFree runtime iF0.prog)
-    (exportsFree : BeamcProofs.Sim.F0.ExportsApplyFree runtime loweredLive) :
+    (exportsFree : BeamcProofs.Sim.F0.ExportsApplyFree runtime loweredLive)
+    (arrivals : runtime.ArrivalsOk iF0.prog.f0Adm) :
     ∃ hop : RankedSimulationRel
         (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime)
         (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit))
@@ -403,7 +405,7 @@ theorem compose_hop_f0 (runtime : Runtime Unit)
   have h := machSim_live_glc (W := Unit) (runtime := runtime) instanceOf_f0
     (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ applyFree exportsFree
     (noCmpF0 Unit) inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
-    initR hfcR bootR safe
+    initR hfcR (bootR runtime) arrivals safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, hd⟩ := h
   obtain ⟨s5, path, hf, hpc, hrun⟩ := path_to_yield runtime

@@ -240,7 +240,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
       cases hfc
   · -- litWords: the literal's `LeaSym` names it; its value from `litSees` in the boundary's heap
     -- view, which reads the constant area (B3's `heapView_sees_literals`: `Separated`, `OffSeparated`)
-    intro W g fc pc dst lit _ _ lok bootSp s t v rel offSep hg hv
+    intro W g fc pc dst lit _ _ lok _ bootSp s t v rel offSep hg hv
     obtain ⟨ops, k, moves, d, hops, -, -, -, ⟨n, hn, hlea⟩, -⟩ := lok.ops
     obtain rfl : n = lit := UScalar.eq_of_val_eq hn
     rw [inst.funcs, List.getElem?_map] at hops
@@ -349,7 +349,8 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
     (litSees : LitSees st i.prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init i.arch i.abi i.prog f s0) {fc : FuncCert}
     (hfc : (certOf mirror (lowOf st)).funcs s0.func = some fc) {process : Process W}
-    {args : List FullVal} (boot : BootOk i.arch i.abi i.prog s0 fc process args)
+    {args : List FullVal} (boot : BootOk i.arch i.abi i.prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk i.prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime lowered)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -378,7 +379,7 @@ theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.F
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by
     rw [inst.arch]; cases target <;> simp [archOf]
   exact machSim_narrow_live (archOk_of real) AbiWitness.abiOk_real real inst.xretNotEntry chk
-    inst.xretNe ⟨e, lowLinks⟩ applyFree exportsFree traces init hfc boot safe
+    inst.xretNe ⟨e, lowLinks⟩ applyFree exportsFree traces init hfc boot one safe
 
 /-- Wiring: `archOf` (K2's `InstanceOf`) and the Bridge's `archOfTarget` are the same map. To be
 merged into one definition (`archOf`) once both are on main (owner P1). -/
