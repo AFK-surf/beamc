@@ -1093,8 +1093,9 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
     match op {
         MachOp::Store { src, base, off } => {
             let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame;
-            // A save after an argument move would save the argument, not the value it restores.
-            if sc.called || sc.moved || base != p.ri.sp || !in_frame {
+            // A save after an argument move would save the argument, not the value it restores;
+            // `sp` and `ctx` are pinned across the collection, so a stub saves neither.
+            if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx {
                 sc.ok = false;
             } else {
                 sc.saves.push((src as u32, off));
@@ -1216,7 +1217,8 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     while a < saves.len() && ok {
         let mut b = a + 1;
         while b < saves.len() {
-            if slot_overlaps(saves[a].1 as i64, saves[b].1 as i64) {
+            // Each register is saved once: its restore then reads the one slot it went to.
+            if slot_overlaps(saves[a].1 as i64, saves[b].1 as i64) || saves[a].0 == saves[b].0 {
                 ok = false;
             }
             b += 1;
@@ -2761,8 +2763,9 @@ mod tests {
         assert!(matches!(run(&m), Err(ERR_GC_ROOTS)));
     }
 
-    /// STUB-SLOT (a), (b): two saves into overlapping slots, or a save after an argument move, is
-    /// no stub (the `Jcc` becomes an explicit branch).
+    /// STUB-SLOT (a), (b): two saves into overlapping slots, a save after an argument move, a
+    /// register saved twice, or a save of `sp` / `ctx` is no stub (the `Jcc` becomes an explicit
+    /// branch, or the walk refuses it).
     #[test]
     fn stub_saves_apart_and_before_moves() {
         use crate::abi::{GcRootKind, StackMapRoot};
@@ -2791,7 +2794,18 @@ mod tests {
             alloc::vec![MachOp::MovRR { dst: 6, src: 7 }, MachOp::Store { src: 6, base: 4, off: 0 }],
             alloc::vec![MachOp::Load { dst: 6, base: 4, off: 0 }],
         );
-        assert!(kinds(&run(&stub_fn(moved, csr)).unwrap().segs[0]).contains(&4));
+        assert!(kinds(&run(&stub_fn(moved, csr.clone())).unwrap().segs[0]).contains(&4));
+        // One register saved twice, or `sp` saved: no stub either.
+        let twice = shape(
+            alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::Store { src: 7, base: 4, off: 8 }],
+            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 7, base: 4, off: 8 }],
+        );
+        assert!(kinds(&run(&stub_fn(twice, csr.clone())).unwrap().segs[0]).contains(&4));
+        let sp_saved = shape(
+            alloc::vec![MachOp::Store { src: 4, base: 4, off: 0 }],
+            alloc::vec![MachOp::Load { dst: 4, base: 4, off: 0 }],
+        );
+        assert!(run(&stub_fn(sp_saved, csr)).map(|o| kinds(&o.segs[0]).contains(&4)).unwrap_or(true));
     }
 
     #[test]
