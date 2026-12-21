@@ -507,7 +507,7 @@ theorem CertParts.read (parts : CertParts input optimized) {external external' :
   · obtain ⟨actual, arrived, lowered⟩ := new.instruction_at rowAt instrAt
     rw [names, newLink, params] at lowered
     rw [oldLink] at translated
-    rw [resumeAt_relocated move, instrExt_relocated move (fun _ => rfl), translated,
+    rw [resumeAt_relocated move, instrExt_relocated move (fun _ => rfl) (fun _ => rfl), translated,
       Option.map_some] at lowered
     rw [layoutPc, Option.some.inj lowered]
     exact arrived

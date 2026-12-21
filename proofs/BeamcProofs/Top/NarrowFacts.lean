@@ -1,6 +1,7 @@
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftHopF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaF0Ext
 
 /-! # The narrow build's facts from `check_narrow` (E1, C3 12-13)
 
@@ -267,13 +268,21 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
   have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
   rwa [Narrow.deref_val'] at r
 
-/-- **`NoPrimRows core`** from the narrow check: no lifted function keeps a primitive row. -/
-theorem noPrim_of_narrow {prog : beam.BeamProgram}
+/-- **`QueryRows core`** (NIFSTART-EMIT) from the narrow check: every primitive row a lifted
+function keeps is the `-nifs` stub's query (`nif_query_row`). -/
+theorem queryRows_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
-      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val := by
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) := by
   intro f fMem b bMem d op args exc mem
-  exact kept_not_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem) d op args exc rfl
+  obtain ⟨rfl, rfl, three, dst, dstsEq, typed⟩ :=
+    kept_prim_query (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  rw [Narrow.deref_val'] at typed
+  refine ⟨?_, ?_⟩
+  · match h : args.val, three with
+    | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
+  · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]
 
 /-- **`noApplyBif`** from the narrow check. -/
 theorem noApplyBif_of_narrow {prog : beam.BeamProgram}

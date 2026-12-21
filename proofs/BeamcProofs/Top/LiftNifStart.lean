@@ -499,7 +499,7 @@ open Spec FullMachine BeamcProofs.Opt.Extracted
 variable {funIndex : Option CoreToFullSsa.FunIndexTable}
 
 /-- **The four query rows the target fetches at a placed `nif_start`**: the three constant moves and
-the `nifStart` row on the entry parameters, at the placement and the next three PCs. -/
+the `nifStart` row on the stub's arguments (`nifArgs`), at the placement and the next three PCs. -/
 theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external funIndex = some program)
@@ -523,7 +523,8 @@ theorem placed_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site :
     program.fetch { t.point with pc := t.point.pc + 3 } = some (.reference (.ext (.nifStart
         (CoreToFullSsa.operand site.entry.params.val mv) (CoreToFullSsa.operand site.entry.params.val fv)
         (CoreToFullSsa.operand site.entry.params.val av)
-        (site.entry.params.val.map (CoreToFullSsa.operand site.entry.params.val))
+        (((CoreToFullSsa.nifArgs site.fn [loaded]).getD site.entry.params.val).map
+          (CoreToFullSsa.operand site.entry.params.val))
         [CoreToFullSsa.slot site.entry.params.val loaded] false))) := by
   have located := LiftSsaExt.module_function_at_of_callee unique site.linked
   have emitted : ∀ (i : Nat) (instruction : ssa.SsaInstr),

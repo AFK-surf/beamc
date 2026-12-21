@@ -22,13 +22,15 @@ the closure-creation rows to remain in the code. -/
 structure RowFilter where
   keepInstruction : ssa.SsaInstr → Bool
   keepClosure : ∀ dst id free, keepInstruction (.MakeFun dst id free) = true
+  /-- The `-nifs` stub's query rows stay (`CoreToFullSsa.nifArgs` reads them). -/
+  keepNif : ∀ dsts args fail, keepInstruction (.Prim dsts .NifStart args fail) = true
 
 def RowFilter.block (policy : RowFilter) (block : ssa.SsaBlock) :
     ssa.BlockId × alloc.vec.Vec ssa.ValId × ssa.SsaTerm × List ssa.SsaInstr :=
   (block.id, block.params, block.term, block.instrs.val.filter policy.keepInstruction)
 
 def checkFilter (check : RuntimeCheck) : RowFilter :=
-  ⟨check.keepInstruction, fun _ _ _ => by cases check <;> rfl⟩
+  ⟨check.keepInstruction, fun _ _ _ => by cases check <;> rfl, fun _ _ _ => by cases check <;> rfl⟩
 
 variable (policy : RowFilter)
 

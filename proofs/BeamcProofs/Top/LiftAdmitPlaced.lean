@@ -96,28 +96,6 @@ def ClosureTablesF0 : Prop :=
     (∀ m index e', lifted.tables.funs m index = some e' →
       ∃ e, folded.tables.funs m index = some e ∧ e.signature = e'.signature)
 
-/-- **`nif_start` with a NIF loaded (NIFSTART-ADMIT, K2 #1773).** At a placed `nif_start` (179) whose
-stub `M:F/A` has a NIF loaded, the pair continues or stops (the loaded branch's `TailCallApply`
-row, which the dynamic-apply admission covers). `placed_nifStart` proves the unloaded branch. Not a
-`PlacedInputs` field while 179 is outside `admittedSpecs`: the PR that admits 179 adds it. -/
-def NifStartLoadedF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (entry : State World),
-    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0TailBif real →
-    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
-    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
-    ∀ (s t : State World), ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
-    StatesAgree core lifted s t →
-    ∀ (site : FramePlacement core s.frame t.frame) (ins : beam.BeamInstr) (m f : Nat)
-      (args : List FullBeam.Src),
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
-    ins.opcode.val = 179 → ins.args.val = [] →
-    Frontend.lowerInstruction site.context s.frame.point.pc ins = some [.nifStart m f args] →
-    folded.fetch s.frame.point = some (.reference (.nifStart m f args)) →
-    nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) = true →
-    PlacedOutcome runtime core lifted folded s t
-
 /-- **The placed `nif_start` site (NIFSTART-ADMIT).** At a placed `nif_start` (179) the stub the
 reference lowering reads (`Frontend.lowerNifStart`: the module's own atom, the nearest earlier
 `func_info`'s name and arity) is the lifter's (`mc.mod_atom`, `fi.fun_atom`, `fi.arity`); the arity is
@@ -149,6 +127,28 @@ structure PlacedInputs : Prop where
   makeFuns : MakeFunLinkedF0
   closureTables : ClosureTablesF0
   exportEntry : ExportEntryF0
+
+/-- **`nif_start` with a NIF loaded.** At a placed `nif_start` (179) whose stub `M:F/A` has a NIF
+loaded, the pair continues or stops: both sides run the loaded NIF's call on the stub's arguments
+(`LiftNifLoaded.nifStartLoadedF0`, NIFSTART-PLACED (c)). `placed_nifStart` proves the unloaded
+branch. Not a `PlacedInputs` field: it is proved. -/
+def NifStartLoadedF0 : Prop :=
+  PlacedInputs → ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0TailBif real →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    ∀ (s t : State World), ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    StatesAgree core lifted s t →
+    ∀ (site : FramePlacement core s.frame t.frame) (ins : beam.BeamInstr) (m f : Nat)
+      (args : List FullBeam.Src),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    ins.opcode.val = 179 → ins.args.val = [] →
+    Frontend.lowerInstruction site.context s.frame.point.pc ins = some [.nifStart m f args] →
+    folded.fetch s.frame.point = some (.reference (.nifStart m f args)) →
+    nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) = true →
+    PlacedOutcome runtime core lifted folded s t
 
 /-- **The `placed` field**: a frame placement at an instruction of `spec`'s opcode and shape, on a
 reachable agreeing pair of an admitted program from a handler-free entry, is a continuing site or

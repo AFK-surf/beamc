@@ -5747,6 +5747,15 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
           LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
           SpanWidth width (LiftSsaExt.step runtime program) t raw t') →
       ContinuingSite runtime source program core s t width
+  /-- **A `-nifs` stub's `nif_start` with its NIF loaded** (NIFSTART-PLACED (c)): the source runs the
+  loaded NIF's call (`FullMachine.nifCall`), the target its `nifStart` query row on the same values
+  after the query's constant moves; the step is matched as `LiftNifCall.nif_loaded_continue` proves. -/
+  | nifLoaded {m f : Nat} {args : List FullBeam.Src} :
+      source.fetch s.frame.point = some (.reference (.nifStart m f args)) →
+      (∀ trace s', LiftGuard.sourceStep runtime source s = .next trace s' →
+        ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+          EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧ StatesAgree core program s' t') →
+      ContinuingSite runtime source program core s t
   /-- An imported tail call (`call_ext_only`, `call_ext_last`) to a builtin that returns: both sides
   invoke the same BIF and return its value to the caller. -/
   | importTailBuiltin {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal}
@@ -6115,6 +6124,9 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     cases step
     exact ⟨raw, targetFinish, matched, .emitted span, next, trivial⟩
   | piece _ simulated => exact simulated _ _ step
+  | nifLoaded _ simulated =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ := simulated _ _ step
+    exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin sameModule invoked
       notApply =>
     obtain ⟨raw, finish, observed, span, agrees⟩ :=

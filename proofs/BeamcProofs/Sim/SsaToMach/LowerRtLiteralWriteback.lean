@@ -406,7 +406,7 @@ open LowerRtReductionLink (RowFilter)
 open LowerRtPlacement (functionHeader literal_placement_sink_layout)
 
 def literalFilter (flags : List Bool) : RowFilter :=
-  ⟨retainInstruction flags, fun _ _ _ => rfl⟩
+  ⟨retainInstruction flags, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 private theorem covered_plan_rows {flags : List Bool} {moves : List Move}
     (marked : ∀ m ∈ moves, flags[m.2.2.1.val]? = some true)

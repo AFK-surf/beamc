@@ -119,6 +119,31 @@ private theorem primitive_block_projection {f g : ssa.SsaFunction} (rows : Funct
   unfold_lift primitiveBlock
   rw [target_projection rows base]
 
+/-- Clearing flags keeps every `-nifs` query's stub arguments (`nifArgs`): row by row the same
+terminators and, `clear` touching only `MakeTuple` and `Send`, the same query rows. -/
+theorem nifArgs_flag_projection {f g : ssa.SsaFunction} (rows : FunctionRows SameOperands f g) :
+    ∀ d, CoreToFullSsa.nifArgs g d = CoreToFullSsa.nifArgs f d := by
+  have query : ∀ d (a b : ssa.SsaInstr), SameOperands a b →
+      CoreToFullSsa.isNifQuery d b = CoreToFullSsa.isNifQuery d a := by
+    intro d a b same
+    have ca : CoreToFullSsa.isNifQuery d (clear a) = CoreToFullSsa.isNifQuery d a := by cases a <;> rfl
+    have cb : CoreToFullSsa.isNifQuery d (clear b) = CoreToFullSsa.isNifQuery d b := by cases b <;> rfl
+    rw [← ca, ← cb, show clear a = clear b from same]
+  have anyEq : ∀ d {l l' : List ssa.SsaInstr}, List.Forall₂ SameOperands l l' →
+      l'.any (CoreToFullSsa.isNifQuery d) = l.any (CoreToFullSsa.isNifQuery d) := by
+    intro d l l' r
+    induction r with
+    | nil => rfl
+    | cons same _ ih => simp only [List.any_cons, query d _ _ same, ih]
+  have blockAt : ∀ k (h1 : k < f.blocks.val.length) (h2 : k < g.blocks.val.length),
+      BlockRows SameOperands f.blocks.val[k] g.blocks.val[k] :=
+    fun k h1 h2 => List.forall₂_iff_get.mp rows.2 |>.2 k h1 h2
+  refine CoreToFullSsa.nifArgs_congr rows.2.length_eq.symm (fun d k h1 h2 => ?_) (fun k h1 h2 => ?_)
+  · obtain ⟨_, instrs⟩ := blockAt k h1 h2
+    exact anyEq d instrs
+  · obtain ⟨shape, _⟩ := blockAt k h1 h2
+    rw [shape]
+
 /-- Clearing reuse and transfer flags leaves even caught calls and exception
 landing rows unchanged in the extended instruction translation. -/
 theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
@@ -159,7 +184,7 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
           | simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows,
               CoreToFullSsa.boolRep]
       all_goals simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows,
-        CoreToFullSsa.boolRep]
+        CoreToFullSsa.boolRep, nifArgs_flag_projection rows]
 
 theorem terminator_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (links : SameLink a b)

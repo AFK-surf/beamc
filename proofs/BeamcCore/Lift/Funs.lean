@@ -34224,6 +34224,51 @@ def ssa.lift.FnLift.split_blocks
       input.atoms input.extra input.m input.mc input.lits self.fi.start
   ok (r, { self with bstart := v, bend := v1, label_block := v2 })
 
+/-- [beamc_core::ssa::lift::instructions_fit_u32]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+@[rust_loop_body]
+def ssa.lift.instructions_fit_u32_loop.body
+  (blocks : Slice ssa.SsaBlock) (max : Std.Usize) (total : Std.Usize)
+  (b : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i := Slice.len blocks
+  if b < i
+  then
+    let sb ← Slice.index_usize blocks b
+    let i1 := alloc.vec.Vec.len sb.instrs
+    let i2 ← max - total
+    if i1 < i2
+    then
+      let i3 := alloc.vec.Vec.len sb.instrs
+      let total1 ← total + i3
+      let b1 ← b + 1#usize
+      ok (cont (total1, b1))
+    else ok (done b)
+  else ok (done b)
+
+/-- [beamc_core::ssa::lift::instructions_fit_u32]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+@[rust_loop]
+def ssa.lift.instructions_fit_u32_loop
+  (blocks : Slice ssa.SsaBlock) (max : Std.Usize) (total : Std.Usize)
+  (b : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (total1, b1) => ssa.lift.instructions_fit_u32_loop.body blocks max
+      total1 b1)
+    (total, b)
+
+/-- [beamc_core::ssa::lift::instructions_fit_u32]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+def ssa.lift.instructions_fit_u32
+  (blocks : Slice ssa.SsaBlock) : Result Bool := do
+  let max ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  let b ← ssa.lift.instructions_fit_u32_loop blocks max 0#usize 0#usize
+  let i := Slice.len blocks
+  ok (b = i)
+
 /-- [beamc_core::ssa::lift::ids_fit_u32]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.ids_fit_u32
@@ -34340,28 +34385,41 @@ def ssa.lift.lift_function
               let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
               match cf5 with
               | core.ops.control_flow.ControlFlow.Continue val =>
-                let i7 ← lift (UScalar.cast .U16 fi.arity)
-                let i8 ← lift (UScalar.cast .Usize fi.arity)
-                let v ←
-                  alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone
-                    ssa.ValType.Term i8
-                let y ←
-                  lift (Std.Array.to_slice
-                    (Array.make 1#usize [ ssa.ValType.Term ] : Array
-                    ssa.ValType 1#usize))
-                let ret := alloc.slice.Slice.into_vec y
-                ok (core.result.Result.Ok
-                  ({
-                     id := fid,
-                     mod_atom := mc.mod_atom,
-                     fun_atom := fi.fun_atom,
-                     arity := i7,
-                     conv := ssa.CallConv.Boxed,
-                     param_types := v,
-                     ret_types := ret,
-                     blocks := val,
-                     val_types := l6.val_types
-                   }, l6.new_lits))
+                let s1 := alloc.vec.Vec.deref val
+                let b1 ← ssa.lift.instructions_fit_u32 s1
+                if b1
+                then
+                  let i7 ← lift (UScalar.cast .U16 fi.arity)
+                  let i8 ← lift (UScalar.cast .Usize fi.arity)
+                  let v ←
+                    alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone
+                      ssa.ValType.Term i8
+                  let y ←
+                    lift (Std.Array.to_slice
+                      (Array.make 1#usize [ ssa.ValType.Term ] : Array
+                      ssa.ValType 1#usize))
+                  let ret := alloc.slice.Slice.into_vec y
+                  ok (core.result.Result.Ok
+                    ({
+                       id := fid,
+                       mod_atom := mc.mod_atom,
+                       fun_atom := fi.fun_atom,
+                       arity := i7,
+                       conv := ssa.CallConv.Boxed,
+                       param_types := v,
+                       ret_types := ret,
+                       blocks := val,
+                       val_types := l6.val_types
+                     }, l6.new_lits))
+                else
+                  let s2 ←
+                    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref m.name
+                  let i7 ← lift (UScalar.cast .U64 fi.start)
+                  let ce ←
+                    ssa.program.lerr_at (toStr
+                      "function needs more instructions than u32 node numbers can number")
+                      s2 i7
+                  ok (core.result.Result.Err ce)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   (ssa.SsaFunction × (alloc.vec.Vec ssa.LitNode))
@@ -39030,6 +39088,96 @@ def ssa.program.bif_named_callee
     else ok true
   else ok true
 
+/-- [beamc_core::ssa::program::nif_query_row]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.nif_query_row
+  (val_types : Slice ssa.ValType) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
+  (args : Slice ssa.ValId) (edge_free : Bool) :
+  Result Bool
+  := do
+  if edge_free
+  then
+    let i := Slice.len args
+    if i != 3#usize
+    then ok false
+    else
+      let i1 := Slice.len dsts
+      if i1 != 1#usize
+      then ok false
+      else
+        let b ←
+          match op with
+          | ssa.PrimOp.TypeTest _ => ok false
+          | ssa.PrimOp.IsFunctionArity => ok false
+          | ssa.PrimOp.TestArity _ => ok false
+          | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+          | ssa.PrimOp.IsNativeRecord _ => ok false
+          | ssa.PrimOp.IsRecordAccessible _ => ok false
+          | ssa.PrimOp.Cmp _ => ok false
+          | ssa.PrimOp.HasMapFields => ok false
+          | ssa.PrimOp.TupleSetElement _ => ok false
+          | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+          | ssa.PrimOp.MapGetElements => ok false
+          | ssa.PrimOp.MapPutAssoc => ok false
+          | ssa.PrimOp.MapPutExact => ok false
+          | ssa.PrimOp.PutRecord _ _ _ => ok false
+          | ssa.PrimOp.GetRecordElements _ => ok false
+          | ssa.PrimOp.GetRecordField _ _ => ok false
+          | ssa.PrimOp.GetException => ok false
+          | ssa.PrimOp.CatchValue => ok false
+          | ssa.PrimOp.BuildStacktrace => ok false
+          | ssa.PrimOp.RawRaise => ok false
+          | ssa.PrimOp.ReRaise => ok false
+          | ssa.PrimOp.Raise _ => ok false
+          | ssa.PrimOp.FloatFromTerm => ok false
+          | ssa.PrimOp.FloatUnbox => ok false
+          | ssa.PrimOp.FloatBox => ok false
+          | ssa.PrimOp.FloatArith _ => ok false
+          | ssa.PrimOp.FloatArithUnchecked _ => ok false
+          | ssa.PrimOp.FloatCmp _ => ok false
+          | ssa.PrimOp.FloatTrunc _ _ => ok false
+          | ssa.PrimOp.IntBitOp _ => ok false
+          | ssa.PrimOp.Bif _ _ _ => ok false
+          | ssa.PrimOp.CheckTimeout => ok false
+          | ssa.PrimOp.RecvNext => ok false
+          | ssa.PrimOp.RecvTimeout => ok false
+          | ssa.PrimOp.RecvMarkerReserve => ok false
+          | ssa.PrimOp.RecvMarkerBind => ok false
+          | ssa.PrimOp.RecvMarkerUse => ok false
+          | ssa.PrimOp.RecvMarkerClear => ok false
+          | ssa.PrimOp.BsStartMatch => ok false
+          | ssa.PrimOp.BsGetPosition => ok false
+          | ssa.PrimOp.BsSetPosition => ok false
+          | ssa.PrimOp.BsGetTail => ok false
+          | ssa.PrimOp.BsTestTail _ => ok false
+          | ssa.PrimOp.BsTestUnit _ => ok false
+          | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+          | ssa.PrimOp.BsEnsureExactly _ => ok false
+          | ssa.PrimOp.BsMatchString _ _ => ok false
+          | ssa.PrimOp.BsEqual _ _ => ok false
+          | ssa.PrimOp.BsGet _ _ _ => ok false
+          | ssa.PrimOp.BsSkip _ _ _ => ok false
+          | ssa.PrimOp.BsInitWritable => ok false
+          | ssa.PrimOp.BsCreateBin _ _ => ok false
+          | ssa.PrimOp.NifStart => ok true
+        if b
+        then
+          let vi ← Slice.index_usize dsts 0#usize
+          let d ← lift (UScalar.cast .Usize vi)
+          let i2 := Slice.len val_types
+          if d < i2
+          then
+            let vt ← Slice.index_usize val_types d
+            match vt with
+            | ssa.ValType.Term => ok false
+            | ssa.ValType.I64 => ok false
+            | ssa.ValType.F64 => ok false
+            | ssa.ValType.Bool => ok true
+            | ssa.ValType.RawHeapPtr => ok false
+          else ok false
+        else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
@@ -39110,7 +39258,12 @@ def ssa.program.refused_instr
     else ok true
   | ssa.SsaInstr.MakeFun _ _ _ => ok false
   | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-  | ssa.SsaInstr.Prim _ _ _ _ => ok true
+  | ssa.SsaInstr.Prim dsts op args fail1 =>
+    let s := alloc.vec.Vec.deref dsts
+    let s1 := alloc.vec.Vec.deref args
+    let b := core.option.Option.is_none fail1
+    let b1 ← ssa.program.nif_query_row val_types s op s1 b
+    ok (¬ b1)
 
 /-- [beamc_core::ssa::program::ids_below]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/

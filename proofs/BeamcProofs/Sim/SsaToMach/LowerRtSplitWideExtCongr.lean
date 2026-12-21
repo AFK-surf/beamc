@@ -71,7 +71,7 @@ theorem callEdge_vals {i o : ssa.SsaInstr} {e : ssa.BlockId} (h : callEdge i = s
 
 /-- **Full-form translation congruence for an instruction.** -/
 theorem instrExt_congr (s : SameLayout f f') {n : Nat} (ty : TypesAgree f f' n) (h : HandlerSame f f')
-    (ctx : ExtCtx) (base : Nat) (entry : List ssa.ValId) (link : Link) (i : ssa.SsaInstr)
+    (nifs : ∀ d, nifArgs f' d = nifArgs f d) (ctx : ExtCtx) (base : Nat) (entry : List ssa.ValId) (link : Link) (i : ssa.SsaInstr)
     (resume : Option Edge) (inRange : ∀ x ∈ instrDests i ++ instrOperands i, x.val < n) :
     instrExt ctx f' base entry i link resume = instrExt ctx f base entry i link resume := by
   have ic : ∀ j, (∀ x ∈ instrDests j ++ instrOperands j, x.val < n) →
@@ -104,7 +104,7 @@ theorem instrExt_congr (s : SameLayout f f') {n : Nat} (ty : TypesAgree f f' n) 
       | .Prim d o a fl, dsts =>
         have db : ∀ x ∈ d.val, x.val < n := fun x hx => dsts x (by simpa [instrDests] using hx)
         simp only [boolRep_congr ty db, s.continuation base, primitiveBlock_congr s h,
-          boxResult_congr ty db]
+          boxResult_congr ty db, nifs]
       | .RecvPeek msg flag, dsts =>
         have m := dsts msg (by simp [instrDests])
         have fl := dsts flag (by simp [instrDests])

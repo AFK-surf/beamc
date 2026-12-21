@@ -26,6 +26,81 @@ theorem head_of_functionExt {h : ssa.SsaFunction} {base : Nat} {ctx : ExtCtx} {l
   | none => simp [hh] at run
   | some eb => exact ⟨eb, rfl⟩
 
+
+/-! ### A `-nifs` query's stub arguments survive the split -/
+
+/-- The rows a split instruction is checked against are no `NifStart` rows, nor is the split
+instruction. -/
+theorem split_chunks_no_nif {ins : ssa.SsaInstr} {rows : Slice ssa.SsaInstr} {n0 : Usize}
+    {types : Slice ssa.ValType} (h : lower_rt.split_chunks_ok ins rows n0 types = ok true) (d : List ssa.ValId) :
+    isNifQuery d ins = false ∧ rows.val.any (isNifQuery d) = false := by
+  obtain ⟨dsts, op, args, fail, rfl, kinds⟩ := Check.split_chunks_ok_cases h
+  have notNif : op ≠ .NifStart := by
+    rcases kinds with ⟨kind, hk, nz, -⟩ | ⟨size, idxs, inplace, rfl, -⟩ | ⟨rfl, -⟩
+    · rcases Check.map_put_kind_ok hk with ⟨_, rfl⟩ | ⟨_, rfl⟩ | z
+      · simp
+      · simp
+      · omega
+    · simp
+    · simp
+  refine ⟨by cases op <;> simp_all [isNifQuery], ?_⟩
+  rw [List.any_eq_false]
+  intro r hr
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
+  rcases kinds with ⟨kind, hk, nz, hc⟩ | ⟨size, idxs, inplace, rfl, hc⟩ | ⟨rfl, hc⟩
+  · obtain ⟨_, _, _, _, ⟨P, _, _, each⟩, _, _⟩ := Check.map_put_chain_ok_spec hk nz hc
+    obtain ⟨⟨rd, ra, hrow, -⟩, -⟩ := each j hj
+    rw [hrow]; cases op <;> simp_all [isNifQuery]
+  · obtain ⟨_, _, _, _, ⟨P, _, _, each⟩, _, _⟩ := Check.update_record_chain_ok_spec hc
+    obtain ⟨rd, ri, ip, ra, hrow, -⟩ := each j hj
+    rw [hrow]; simp [isNifQuery]
+  · obtain ⟨odd, _, _, Q, _, lead, hL, lastRow, _, _, _, _⟩ := Check.map_get_chunks_ok_spec hc
+    set L := rows.val.length / 2
+    by_cases j1 : j < L
+    · obtain ⟨⟨h1, h2, r1, -, -, -⟩, -⟩ := lead j j1
+      obtain ⟨rd, ra, hrow, -⟩ := r1
+      rw [hrow]; simp [isNifQuery]
+    · by_cases j2 : j = L
+      · subst j2
+        obtain ⟨rd, ra, hrow, -⟩ := lastRow
+        rw [hrow]; simp [isNifQuery]
+      · obtain ⟨c, rfl⟩ : ∃ c, j = L + 1 + c := ⟨j - L - 1, by omega⟩
+        obtain ⟨⟨h1, h2, -, r2, -, -⟩, -⟩ := lead c (by omega)
+        obtain ⟨rd, ra, hrow, -⟩ := r2
+        rw [hrow]; simp [isNifQuery]
+
+/-- The padded rows hold the same `-nifs` queries as the split rows. -/
+theorem tri_nif_pad {V : List ssa.ValType} {t0 t : Nat} {old new pad : List ssa.SsaInstr} {sites : List Site}
+    (r : Tri V t0 old new pad t sites) (d : List ssa.ValId) :
+    pad.any (isNifQuery d) = new.any (isNifQuery d) := by
+  induction r with
+  | nil => rfl
+  | keep i _ ih => simp [List.any_append, ih]
+  | split i chunk types n0 _ _ _ _ ok ih =>
+    obtain ⟨notI, chunkNo⟩ := split_chunks_no_nif ok d
+    have chunkNo' : chunk.val.any (isNifQuery d) = false := by simpa using chunkNo
+    have padNo : (padOf i chunk.val.length).any (isNifQuery d) = false := by
+      rw [List.any_eq_false]
+      intro x hx
+      simp only [padOf, List.mem_append, List.mem_replicate, List.mem_singleton] at hx
+      rcases hx with (⟨_, rfl⟩ | rfl) | ⟨_, rfl⟩
+      · simp [hc, isNifQuery]
+      · simp [notI]
+      · simp [hc, isNifQuery]
+    rw [List.any_append, List.any_append, ih, chunkNo', padNo]
+
+/-- **The twin keeps every `-nifs` query's stub arguments** (`nifArgs`): row by row the same
+terminators and the same query rows. -/
+theorem Setup.nifs_twin {p : ssa.SsaProgram} {slot : Usize} {f g u : ssa.SsaFunction}
+    (s : Setup p slot f g u) : ∀ d, nifArgs u d = nifArgs g d :=
+  nifArgs_congr s.ulen
+    (fun d k h1 h2 => by
+      obtain ⟨-, -, sites, r⟩ := s.blocks k (by rw [← s.glen]; exact h1) h1 h2
+      exact tri_nif_pad r d)
+    (fun k h1 h2 => by
+      obtain ⟨-, ⟨-, -, hterm⟩, -⟩ := s.blocks k (by rw [← s.glen]; exact h1) h1 h2
+      exact hterm)
+
 /-- Same layout and the same terminator: the same resume edge. -/
 theorem resumeAt_congr {f f' : ssa.SsaFunction} (s : SameLayout f f') (base : Nat) (entry : List ssa.ValId)
     {b b' : ssa.SsaBlock} (len : b'.instrs.val.length = b.instrs.val.length) (term : b'.term = b.term)
@@ -80,7 +155,7 @@ theorem shared {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunInd
         have f0 := ff b _ (List.getElem?_eq_getElem hb) i hi
         rw [hpar, TwinExt.ctx_eq s.twinProgs rfl, instrExt_link_congr s.twinProgs.link,
           resumeAt_congr s.sameLayout base eb.params.val rows hterm,
-          instrExt_congr s.sameLayout s.typesAgree (Handlers.handler_same s) _ base _ _ i _ f0.1, hx] at hy
+          instrExt_congr s.sameLayout s.typesAgree (Handlers.handler_same s) (Setup.nifs_twin s) _ base _ _ i _ f0.1, hx] at hy
         obtain rfl := Option.some.inj hy
         rw [umod, pcb] at hUy
         rw [hTx, hUy]

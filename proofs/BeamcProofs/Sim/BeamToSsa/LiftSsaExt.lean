@@ -332,12 +332,14 @@ def instr (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat) (ent
           if dsts.val.isEmpty then some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩))
           else none
         -- `loaded = NifStart [M, F, A]` of a `-nifs` stub (`lift.rs` `lift_nif_start`): the
-        -- `nifStart` row on the entry parameters, as `CoreToFullSsa.instrExt` (NifStart link).
+        -- `nifStart` row on the stub's arguments (`CoreToFullSsa.nifArgs`), as
+        -- `CoreToFullSsa.instrExt` (NifStart link).
         | .NifStart, [modId, funId, arityId], none => do
           let boxed ← boolRep f dsts.val
+          let stubArgs := (CoreToFullSsa.nifArgs f dsts.val).getD entry
           return .reference (.ext (.nifStart (CoreToFullSsa.operand entry modId)
             (CoreToFullSsa.operand entry funId) (CoreToFullSsa.operand entry arityId)
-            (entry.map (CoreToFullSsa.operand entry)) writes boxed))
+            (stubArgs.map (CoreToFullSsa.operand entry)) writes boxed))
         -- A Boolean test, in the representation of its destination
         -- (same branch as `CoreToFullSsa.instrExt`).
         | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
@@ -428,7 +430,8 @@ theorem instr_nifStart_query {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction
     instr names f base entry (.Prim dsts .NifStart args none) link =
       some (.reference (.ext (.nifStart (CoreToFullSsa.operand entry modId)
         (CoreToFullSsa.operand entry funId) (CoreToFullSsa.operand entry arityId)
-        (entry.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) boxed))) := by
+        (((CoreToFullSsa.nifArgs f dsts.val).getD entry).map (CoreToFullSsa.operand entry))
+        (dsts.val.map (CoreToFullSsa.slot entry)) boxed))) := by
   simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, isArgs, rep]
 
 theorem instr_reference {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}

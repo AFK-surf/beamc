@@ -317,6 +317,93 @@ def boolRep (f : ssa.SsaFunction) : List ssa.ValId → Option Bool
     | _ => none
   | _ => none
 
+/-- Whether an instruction is a `NifStart` row writing `dsts`. -/
+def isNifQuery (dsts : List ssa.ValId) : ssa.SsaInstr → Bool
+  | .Prim d .NifStart _ _ => d.val == dsts
+  | _ => false
+
+/-- Whether a row's body holds the `-nifs` query `dsts = NifStart [M, F, A]`. -/
+def holdsNifQuery (dsts : List ssa.ValId) (b : ssa.SsaBlock) : Bool :=
+  b.instrs.val.any (isNifQuery dsts)
+
+/-- **The stub's arguments of a `-nifs` query** (`lift.rs` `lift_nif_start`). The query
+`dsts = NifStart [M, F, A]` ends its row with `Branch loaded nif cont`, and the `nif` row is
+`TailCallApply M F args` on the lifter's `x_args` at `nif_start`: the arguments a loaded NIF
+receives, as `FullBeam.exec .nifStart` reads `x0 .. x(A-1)` there. Found from the first row that
+holds the query (SSA defines `dsts` once). It reads the whole function (each row's query flag and
+terminator, `nifArgs_congr`): a pass that rewrites a function's rows must show it keeps `nifArgs`
+(as `nifArgs_strip`, `Setup.nifs_twin`), or its translation silently falls back to the entry
+parameters. -/
+def nifArgs (f : ssa.SsaFunction) (dsts : List ssa.ValId) : Option (List ssa.ValId) := do
+  let b ← f.blocks.val.find? (holdsNifQuery dsts)
+  let .Branch _ nif _ _ _ := b.term | none
+  let row ← f.blocks.val[nif.val]?
+  let .TailCallApply _ _ args := row.term | none
+  return args.val
+
+/-- The row `find?` selects carries the same terminator in two block lists that agree row by row
+on the predicate and on the terminators. -/
+theorem find_term_congr {p : ssa.SsaBlock → Bool} :
+    ∀ {l l' : List ssa.SsaBlock}, l'.length = l.length →
+      (∀ k (h1 : k < l.length) (h2 : k < l'.length), p l'[k] = p l[k]) →
+      (∀ k (h1 : k < l.length) (h2 : k < l'.length), l'[k].term = l[k].term) →
+      (l'.find? p).map (·.term) = (l.find? p).map (·.term)
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, len, _, _ => by simp at len
+  | _ :: _, [], len, _, _ => by simp at len
+  | b :: bs, b' :: bs', len, preds, terms => by
+    have p0 := preds 0 (by simp) (by simp)
+    have t0 := terms 0 (by simp) (by simp)
+    simp only [List.getElem_cons_zero] at p0 t0
+    have rest := find_term_congr (l := bs) (l' := bs') (by simpa using len)
+      (fun k h1 h2 => preds (k + 1) (by simpa using h1) (by simpa using h2))
+      (fun k h1 h2 => terms (k + 1) (by simpa using h1) (by simpa using h2))
+    simp only [List.find?_cons, p0]
+    split <;> simp_all
+
+/-- **`nifArgs` reads only each row's query flag and terminator**: two functions that agree on those,
+row by row, have the same stub arguments. -/
+theorem nifArgs_congr {f f' : ssa.SsaFunction} (len : f'.blocks.val.length = f.blocks.val.length)
+    (holds : ∀ d k (h1 : k < f.blocks.val.length) (h2 : k < f'.blocks.val.length),
+      holdsNifQuery d f'.blocks.val[k] = holdsNifQuery d f.blocks.val[k])
+    (terms : ∀ k (h1 : k < f.blocks.val.length) (h2 : k < f'.blocks.val.length),
+      f'.blocks.val[k].term = f.blocks.val[k].term) :
+    ∀ d, nifArgs f' d = nifArgs f d := by
+  intro d
+  have found := find_term_congr (p := holdsNifQuery d) len (holds d) terms
+  have rowTerm : ∀ n : Nat, (f'.blocks.val[n]?).map (·.term) = (f.blocks.val[n]?).map (·.term) := by
+    intro n
+    by_cases inside : n < f.blocks.val.length
+    · rw [List.getElem?_eq_getElem inside, List.getElem?_eq_getElem (by omega)]
+      simp [terms n inside (by omega)]
+    · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
+  unfold nifArgs
+  cases hf : f.blocks.val.find? (holdsNifQuery d) with
+  | none =>
+    rw [hf] at found
+    cases hf' : f'.blocks.val.find? (holdsNifQuery d) with
+    | none => rfl
+    | some b' => rw [hf'] at found; cases found
+  | some b =>
+    rw [hf] at found
+    cases hf' : f'.blocks.val.find? (holdsNifQuery d) with
+    | none => rw [hf'] at found; cases found
+    | some b' =>
+      rw [hf'] at found
+      have sameTerm : b'.term = b.term := Option.some.inj found
+      have rows : ∀ n : Nat,
+          (f'.blocks.val[n]?).bind (fun a => match a.term with
+            | .TailCallApply _ _ args => some args.val
+            | _ => none) =
+          (f.blocks.val[n]?).bind (fun a => match a.term with
+            | .TailCallApply _ _ args => some args.val
+            | _ => none) := by
+        intro n
+        have rt := rowTerm n
+        cases h1 : f.blocks.val[n]? <;> cases h2 : f'.blocks.val[n]? <;> simp_all
+      simp only [Option.bind_eq_bind, Option.bind_some, sameTerm]
+      split <;> first | exact rows _ | rfl
+
 /-- The extended primitives whose result is a raw Boolean. -/
 @[simp] def extProducesBool : ExtPrim → Bool
   | .comparison .. | .isAtom | .isTuple | .isMap | .isCons | .isNil | .tupleArity _
@@ -440,12 +527,15 @@ def instrExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.prim ⟨.discard, [.constant .nil], [], none⟩) else none
         -- `loaded = NifStart [M, F, A]` of a `-nifs` stub (`lift.rs` `lift_nif_start`): the
-        -- loaded NIF's call on the stub's arguments (the entry parameters, which the lifter's
-        -- `x_args` reads at the stub's first instruction), or `false` into `loaded`.
+        -- loaded NIF's call on the stub's arguments (`nifArgs`: the `x_args` the `nif` row's
+        -- `TailCallApply` passes), or `false` into `loaded`. Where no `nif` row is found (never on
+        -- the lifter's output, `LiftNifLoaded.nifArgs_placed`; a pass may reshape it) the row
+        -- keeps the entry parameters, so the translation's domain does not depend on it.
         | .NifStart, [modId, funId, arityId], none => do
           let boxed ← boolRep f dsts.val
+          let stubArgs := (nifArgs f dsts.val).getD entry
           return .ext (.nifStart (operand entry modId) (operand entry funId) (operand entry arityId)
-            (entry.map (operand entry)) writes boxed)
+            (stubArgs.map (operand entry)) writes boxed)
         -- A Boolean test, in the representation of its destination.
         | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
         | .TypeTest .Integer, _, _ | .TypeTest .Number, _, _ | .TypeTest .Pid, _, _

@@ -70,6 +70,17 @@ theorem RefFunctionExt.nif {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
     RefFunctionNif link f :=
   ⟨ok.1, fun b member => ⟨fun ins inside => .inl ((ok.2 b member).1 ins inside), (ok.2 b member).2⟩⟩
 
+/-- A `RefFunctionNif` function with no primitive row is `RefFunctionExt`. -/
+theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionNif link f)
+    (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc, ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
+    RefFunctionExt link f := by
+  refine ⟨ok.1, fun b member => ⟨fun ins inside => ?_, (ok.2 b member).2⟩⟩
+  rcases (ok.2 b member).1 ins inside with ref | query
+  · exact ref
+  · cases ins with
+    | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
+    | _ => simp [NifStartQuery] at query
+
 theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
   simp [exceptionClass, beamc_core.abi.EXC_ERROR]
 

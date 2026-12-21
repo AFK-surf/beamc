@@ -741,6 +741,13 @@ pub fn lift_function(
         ));
     }
     let blocks = super::verify::compact_and_mark_loops(l.blocks)?;
+    if !instructions_fit_u32(&blocks) {
+        return Err(lerr_at(
+            "function needs more instructions than u32 node numbers can number",
+            &m.name,
+            fi.start as u64,
+        ));
+    }
     let new_lits = l.new_lits;
     let f = SsaFunction {
         id: fid,
@@ -766,6 +773,20 @@ fn ids_fit_u32(pool: usize, l: &FnLift) -> bool {
         && l.blocks.len() < max
         && pool <= max
         && l.new_lits.len() <= max - pool
+}
+
+/// The function's instruction count stays below `u32::MAX`. The verifier numbers instructions
+/// and their nodes in `u32` (`verify::build_segments`, `seg.len() as u32`), which would wrap past
+/// it; a function that large is refused here instead (fail-closed; no real program comes near).
+fn instructions_fit_u32(blocks: &[SsaBlock]) -> bool {
+    let max = u32::MAX as usize;
+    let mut total: usize = 0;
+    let mut b = 0;
+    while b < blocks.len() && blocks[b].instrs.len() < max - total {
+        total += blocks[b].instrs.len();
+        b += 1;
+    }
+    b == blocks.len()
 }
 
 impl FnLift {
@@ -4449,5 +4470,26 @@ mod trim_handler_tests {
         let mut st: HStack = Vec::new();
         assert!(FnLift::apply_stack(&mut st, &push));
         assert!(!FnLift::apply_stack(&mut st, &trim));
+    }
+}
+
+#[cfg(test)]
+mod instruction_count_tests {
+    use super::*;
+
+    fn block(n: usize) -> SsaBlock {
+        SsaBlock {
+            id: BlockId(0),
+            params: Vec::new(),
+            instrs: alloc::vec![SsaInstr::ConstNil { dst: ValId(0) }; n],
+            term: SsaTerm::Unreachable,
+        }
+    }
+
+    /// Ordinary functions fit the verifier's `u32` instruction numbering.
+    #[test]
+    fn small_functions_fit() {
+        assert!(instructions_fit_u32(&[]));
+        assert!(instructions_fit_u32(&[block(0), block(3), block(5)]));
     }
 }

@@ -4,8 +4,8 @@
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::{export_shadowed, export_shadowed_mode, resolves_to_bif};
 use super::{
-    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
-    ValType,
+    lift, verify, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
+    ValId, ValType,
 };
 use crate::abi_names::{is_boot_export_first, is_closed_world_override};
 use crate::abi_names::AtomName;
@@ -1543,11 +1543,33 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
-        // A primitive row (`Prim`): none in the certified build until `nif_start` (179) is
-        // admitted with its query row (NIFSTART-ADMIT; `LiftHopF0Reference.refFunctionExt_of_rows`
-        // reads this).
-        SsaInstr::Prim { .. } => true,
+        // A primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`), which no
+        // admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT;
+        // `LiftHopF0Reference.refFunctionNif_of_rows` reads this).
+        SsaInstr::Prim {
+            dsts,
+            op,
+            args,
+            fail,
+        } => !nif_query_row(val_types, dsts, op, args, fail.is_none()),
         _ => false,
+    }
+}
+
+/// The `-nifs` stub's query row (`lift.rs` `lift_nif_start`): `loaded = NifStart [M, F, A]` with no
+/// exception edge and one `Bool` destination (`CoreToFullSsa.NifStartQuery`).
+fn nif_query_row(
+    val_types: &[ValType],
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    edge_free: bool,
+) -> bool {
+    if !edge_free || args.len() != 3 || dsts.len() != 1 || !matches!(op, PrimOp::NifStart) {
+        false
+    } else {
+        let d = dsts[0].0 as usize;
+        d < val_types.len() && matches!(val_types[d], ValType::Bool)
     }
 }
 
@@ -3569,5 +3591,24 @@ mod frames_tests {
         pool.push(LitNode::Atom(2));
         pool.push(map(alloc::vec![k, k + 1]));
         assert!(!map_keys_distinct(&pool, pool.len() - 1));
+    }
+}
+
+#[cfg(test)]
+mod nif_query_row_tests {
+    use super::*;
+
+    /// NIFSTART-EMIT: the certified build keeps a primitive row only in the `nif_start` query's
+    /// shape: `NifStart` on three operands, one `Bool` destination, no exception edge.
+    #[test]
+    fn only_the_query_row_is_kept() {
+        let types = alloc::vec![ValType::Term, ValType::Bool];
+        let three = [ValId(0), ValId(0), ValId(0)];
+        assert!(nif_query_row(&types, &[ValId(1)], &PrimOp::NifStart, &three, true));
+        assert!(!nif_query_row(&types, &[ValId(1)], &PrimOp::NifStart, &three, false));
+        assert!(!nif_query_row(&types, &[ValId(0)], &PrimOp::NifStart, &three, true));
+        assert!(!nif_query_row(&types, &[], &PrimOp::NifStart, &[], true));
+        assert!(!nif_query_row(&types, &[ValId(2)], &PrimOp::NifStart, &three, true));
+        assert!(!nif_query_row(&types, &[ValId(1)], &PrimOp::GetException, &three, true));
     }
 }

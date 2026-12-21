@@ -175,9 +175,8 @@ def specGetHd : OpSpec := ⟨162, getHdShape⟩
 
 /-- `nif_start` (no operands), a `-nifs` stub's check. **Not in `admittedSpecs`** (lead's ruling
 12-19, (b)): its five fields are proved (`width_nifStart`, `proj_nifStart`, `lowers_nifStart`,
-`emit_nifStart`, `placed_nifStart`, the last under NIFSTART-ADMIT's two named inputs), and 179 joins
-`CERTIFIED_OPCODES` and this table together, once those inputs are proved, so `liftHop_all` never
-gains a premise. Its decode projection rests on the validator's module prologue (no instruction but
+`emit_nifStart`, `LiftNifLoaded.placed_nifStart_proved`), and 179 joins `CERTIFIED_OPCODES` and this
+table together, so `liftHop_all` never gains a premise. Its decode projection rests on the validator's module prologue (no instruction but
 `label` / `line` before the first `func_info`, `beam::validate::check_prologue`):
 `Frontend.lowerNifStart` reads the nearest earlier `func_info`. -/
 def nifStartShape (ins : beam.BeamInstr) : Prop := ins.args.val = []

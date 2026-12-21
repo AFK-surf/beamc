@@ -160,6 +160,7 @@ theorem bifFailure_relocated
 theorem instrExt_relocated
     (moved : ReferenceRelocation layout source target base relocated link newLink)
     (handlers : ∀ e : ssa.BlockId, handlerAt target e = handlerAt source e)
+    (nifs : ∀ dsts : List ssa.ValId, nifArgs target dsts = nifArgs source dsts)
     (names : ExtCtx) (entry : List ssa.ValId) (i : ssa.SsaInstr) (resume : Option Edge) :
     instrExt names target relocated entry i newLink
         (resume.map (Edge.relocate (layout source.mod_atom.val) id)) =
@@ -202,11 +203,19 @@ theorem instrExt_relocated
       cases i <;> try dsimp only
       case Prim dsts op args fail =>
         rw [continuation_relocated moved, boolRep_relocated moved, boxResult_relocated moved]
+        try simp only [nifs]
         generalize args.val = xs
         cases continuation source base fail with
         | none =>
           cases op
           case TypeTest t => cases t <;> first | rfl | (cases xs <;> cases fail <;> rfl) | simp
+          case NifStart =>
+            rcases xs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩ <;> cases fail <;>
+              by_cases empty : dsts.val = [] <;>
+              simp [empty, rewriteBlock, boolRep, ExtBlock.relocate, Option.map_map, Function.comp_def,
+                primitiveWithOperands, primExt, prim, nifs] <;>
+              (try cases nifArgs source dsts.val) <;>
+              simp [rewriteBlock, ExtBlock.relocate] <;> done
           all_goals
             first
             | rfl
@@ -233,7 +242,9 @@ theorem instrExt_relocated
             rcases xs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩ <;> cases fail <;>
               by_cases empty : dsts.val = [] <;>
               simp [empty, rewriteBlock, boolRep, ExtBlock.relocate, Option.map_map, Function.comp_def,
-                primitiveWithOperands, primExt, prim] <;> done
+                primitiveWithOperands, primExt, prim, nifs] <;>
+              (try cases nifArgs source dsts.val) <;>
+              simp [rewriteBlock, ExtBlock.relocate] <;> done
           all_goals
             first
             | rfl

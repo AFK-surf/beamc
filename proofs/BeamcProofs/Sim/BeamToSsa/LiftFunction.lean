@@ -2,6 +2,7 @@ import BeamcCore.Lift.Funs
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 import BeamcProofs.Sim.BeamToSsa.LiftScan
 import BeamcProofs.Ssa.VerifyCommon
+import BeamcProofs.Opt.EscapeLoop
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftFunction
 
@@ -95,6 +96,61 @@ theorem lengths_of_ids_fit {pool : Usize} {l : FnLift}
   · simp only [a, ↓reduceIte] at h
     cases Result.ok_injective h
 
+/-- `instructions_fit_u32` accepts blocks with fewer than `u32::MAX` instructions. -/
+theorem instructions_fit_of_small {blocks : Slice ssa.SsaBlock}
+    (small : (blocks.val.map fun b => b.instrs.val.length).sum < 2 ^ 32 - 1) :
+    BeamcCore.Lift.ssa.lift.instructions_fit_u32 blocks = ok true := by
+  unfold BeamcCore.Lift.ssa.lift.instructions_fit_u32
+  simp only [lift, bind_ok]
+  generalize hmax : UScalar.cast .Usize core.num.U32.MAX = max
+  have maxVal : max.val = 2 ^ 32 - 1 := by
+    rw [← hmax, cast_usize]
+    first | rfl | simp [core.num.U32.MAX] | decide
+  let sumTo (k : Nat) : Nat := ((blocks.val.take k).map fun b => b.instrs.val.length).sum
+  have sumLe : ∀ k, sumTo k ≤ (blocks.val.map fun b => b.instrs.val.length).sum := by
+    intro k
+    have split := congrArg List.sum (List.take_append_drop k (blocks.val.map fun b => b.instrs.val.length))
+    rw [List.sum_append] at split
+    simp only [sumTo, List.map_take]
+    omega
+  suffices run : ∀ k (b total : Std.Usize), blocks.val.length - b.val = k → b.val ≤ blocks.val.length →
+      total.val = sumTo b.val →
+      BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop blocks max total b = ok (Slice.len blocks) by
+    rw [run _ 0#usize 0#usize rfl (by simp) (by simp [sumTo])]
+    simp
+  intro k
+  induction k with
+  | zero =>
+    intro b total gap le totalEq
+    have atEnd : b = Slice.len blocks := UScalar.eq_of_val_eq (by simp [Slice.len]; omega)
+    unfold BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop
+    rw [loop.eq_1]
+    simp [BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop.body, atEnd]
+  | succ k ih =>
+    intro b total gap le totalEq
+    have inside : b.val < blocks.val.length := by omega
+    have read : Slice.index_usize blocks b = ok blocks.val[b.val] := by
+      simp [Slice.index_usize, List.getElem?_eq_getElem inside]
+    have taken : sumTo (b.val + 1) = sumTo b.val + blocks.val[b.val].instrs.val.length := by
+      simp [sumTo, List.take_add_one, List.getElem?_eq_getElem inside]
+    have bound := sumLe (b.val + 1)
+    obtain ⟨room, roomOk, roomVal⟩ :=
+      (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.sub_spec (x := max) (y := total) (by scalar_tac))
+    obtain ⟨total1, addOk, addVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+      (Usize.add_spec (x := total) (y := alloc.vec.Vec.len blocks.val[b.val].instrs) (by
+        simp [alloc.vec.Vec.len]; scalar_tac))
+    obtain ⟨b1, incOk, incVal⟩ :=
+      (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := b) (y := 1#usize) (by scalar_tac))
+    have fitsRoom : alloc.vec.Vec.len blocks.val[b.val].instrs < room := by
+      simp [alloc.vec.Vec.len]; scalar_tac
+    unfold BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop
+    rw [loop.eq_1]
+    have inRange : b < Slice.len blocks := by simp [Slice.len]; scalar_tac
+    simp only [BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop.body, inRange, ↓reduceIte, read, bind_ok,
+      roomOk, fitsRoom, addOk, incOk]
+    exact ih b1 total1 (by simp at incVal; omega) (by simp at incVal; omega)
+      (by simp [alloc.vec.Vec.len] at addVal incVal; rw [incVal, taken, ← totalEq]; omega)
+
 /-- Assemble the production function result from its checked phases.
 Keeping the analysis and emission runs separate also lets a closed fixture
 check each compiler cursor without reducing the complete driver again. -/
@@ -117,7 +173,10 @@ theorem lift_function_of_emission
       (UScalar.cast .Usize info.arity) = ok params)
     (fits : BeamcCore.Lift.ssa.lift.ids_fit_u32 (Slice.len lits) emitted = ok true := by
       apply BeamcProofs.Sim.BeamToSsa.LiftFunction.ids_fit_of_lengths <;>
-        exact Nat.le_of_ble_eq_true (by with_unfolding_all rfl)) :
+        exact Nat.le_of_ble_eq_true (by with_unfolding_all rfl))
+    (instructions : BeamcCore.Lift.ssa.lift.instructions_fit_u32 (alloc.vec.Vec.deref blocks) = ok true := by
+      apply BeamcProofs.Sim.BeamToSsa.LiftFunction.instructions_fit_of_small
+      exact Nat.le_of_ble_eq_true (by with_unfolding_all rfl)) :
     lift_function prog ctx lits id = ok (.Ok
       (⟨id, mc.mod_atom, info.fun_atom, UScalar.cast .U16 info.arity, .Boxed, params,
         alloc.vec.Vec.from [.Term] (by scalar_tac), blocks, emitted.val_types⟩, emitted.new_lits)) := by
@@ -133,12 +192,12 @@ theorem lift_function_of_emission
     _) = _
   simp [splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveness, emission, parameters, fits,
     BeamcCore.Lift.ssa.verify.compact_and_mark_loops, compacted, core.result.Result.Insts.CoreOpsTry.branch,
-    bind_ok]
+    bind_ok, instructions]
   rfl
 
 /-- Recover the successful emission state and the exact compactor input
 from the real function entry point, along with the selected function rows. -/
-theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+private theorem lift_function_emission_fit {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
     ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
@@ -154,7 +213,8 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
           { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
           ok (.Ok (), emitted) ∧
         ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
-        f.val_types = emitted.val_types ∧ newLits = emitted.new_lits := by
+        f.val_types = emitted.val_types ∧ newLits = emitted.new_lits ∧
+        BeamcCore.Lift.ssa.lift.instructions_fit_u32 (alloc.vec.Vec.deref f.blocks) = ok true := by
   unfold lift_function at run
   simp only [lift, bind_ok] at run
   obtain ⟨info, readInfo, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -211,6 +271,13 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
               simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
             | Ok blocks =>
               simp [bind_ok] at run
+              obtain ⟨counted, countRun, run⟩ := (bind_eq_ok _ _ _).mp run
+              cases counted
+              · simp only [Bool.false_eq_true, ↓reduceIte] at run
+                obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+                obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+                cases Result.ok_injective run
+              simp only [↓reduceIte] at run
               obtain ⟨params, madeParams, run⟩ := (bind_eq_ok _ _ _).mp run
               simp at run
               obtain ⟨rfl, rfl⟩ := run
@@ -228,13 +295,124 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
               · rw [← cast_usize info.module, List.getElem?_eq_getElem moduleBound, ← moduleEq]
               · rw [← cast_usize info.module, List.getElem?_eq_getElem contextBound, ← contextEq]
               · simpa only [cast_usize] using values
-              · refine ⟨liveState, lowered, ?_, emitted, ?_, rfl, rfl⟩
+              · refine ⟨liveState, lowered, ?_, emitted, ?_, rfl, rfl, countRun⟩
                 · exact ⟨labels, splitState, layoutState, effectsState, pruneState, handlerState,
                     labelRun, splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveRun⟩
                 · unfold BeamcCore.Lift.ssa.verify.compact_and_mark_loops at compactRun
                   obtain ⟨coreResult, coreRun, reported⟩ := (bind_eq_ok _ _ _).mp compactRun
                   cases coreResult <;> simp [bind_eq_ok] at reported
                   simpa [reported] using coreRun
+
+/-- Recover the successful emission state and the exact compactor input
+from the real function entry point, along with the selected function rows. -/
+theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+    {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
+    ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
+      ctx.funcs.val[id.val]? = some info ∧
+      prog.modules.val[info.module.val]? = some m ∧
+      ctx.mods.val[info.module.val]? = some mc ∧
+      f.id = id ∧ f.mod_atom = mc.mod_atom ∧ f.fun_atom = info.fun_atom ∧
+      f.arity = UScalar.cast .U16 info.arity ∧ f.conv = .Boxed ∧
+      f.param_types.val = List.replicate info.arity.val .Term ∧ f.ret_types.val = [.Term] ∧
+      ∃ ready emitted : FnLift,
+        Prepared { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } info ready ∧
+        FnLift.lift_all ready
+          { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
+          ok (.Ok (), emitted) ∧
+        ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
+        f.val_types = emitted.val_types ∧ newLits = emitted.new_lits := by
+  obtain ⟨info, m, mc, a, b, c, d, e, g, h, i, j, k, ready, emitted, l, n, o, p, q, -⟩ :=
+    lift_function_emission_fit run
+  exact ⟨info, m, mc, a, b, c, d, e, g, h, i, j, k, ready, emitted, l, n, o, p, q⟩
+
+/-- `instructions_fit_u32` accepts only blocks whose instruction count is below `u32::MAX`. -/
+theorem instructions_fit_count {blocks : Slice ssa.SsaBlock}
+    (fits : BeamcCore.Lift.ssa.lift.instructions_fit_u32 blocks = ok true) :
+    (blocks.val.map fun b => b.instrs.val.length).sum < 2 ^ 32 := by
+  unfold BeamcCore.Lift.ssa.lift.instructions_fit_u32 at fits
+  obtain ⟨max, maxRun, fits⟩ := (bind_eq_ok _ _ _).mp fits
+  have maxVal : max.val = 2 ^ 32 - 1 := by
+    simp only [lift] at maxRun
+    rw [← Result.ok_injective maxRun, cast_usize]
+    first | rfl | simp [core.num.U32.MAX] | decide
+  obtain ⟨stop, loopRun, fits⟩ := (bind_eq_ok _ _ _).mp fits
+  have atEnd : stop.val = blocks.val.length := by
+    have := Result.ok_injective fits
+    simp only [decide_eq_true_eq] at this
+    rw [this]; simp [Slice.len]
+  let sumTo (k : Nat) : Nat := ((blocks.val.take k).map fun b => b.instrs.val.length).sum
+  unfold BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop at loopRun
+  have post := BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : Std.Usize × Std.Usize) =>
+      st.2.val ≤ blocks.val.length ∧ st.1.val = sumTo st.2.val ∧ st.1.val < max.val)
+    (fun (y : Std.Usize) => y.val = blocks.val.length → sumTo blocks.val.length < max.val)
+    ?_ ?_ _ _ ⟨by simp, by simp [sumTo], by rw [maxVal]; simp⟩ loopRun
+  · have whole := post atEnd
+    simp only [sumTo, List.take_length] at whole
+    omega
+  · rintro ⟨total, b⟩ ⟨total', b'⟩ ⟨bLe, totalEq, totalLt⟩ step
+    simp only [BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop.body] at step
+    split at step
+    · rename_i inRange
+      obtain ⟨sb, readB, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨room, roomRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · rename_i fitsRoom
+        obtain ⟨total1, addRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b1, incRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        have inside : b.val < blocks.val.length := by simpa [Slice.len] using inRange
+        have readEq : sb = blocks.val[b.val] := (BeamcProofs.Ssa.sidx_ok _ _ _ readB).2
+        have roomVal : room.val = max.val - total.val := by
+          have := Aeneas.Std.UScalar.sub_equiv max total; rw [roomRun] at this; simp at this; omega
+        have lenLt : sb.instrs.val.length < room.val := by simpa [alloc.vec.Vec.len] using fitsRoom
+        have addVal : total1.val = total.val + sb.instrs.val.length := by
+          have := Aeneas.Std.UScalar.add_equiv total (alloc.vec.Vec.len sb.instrs); rw [addRun] at this
+          simp [alloc.vec.Vec.len] at this; omega
+        have incVal : b1.val = b.val + 1 := by
+          have := Aeneas.Std.UScalar.add_equiv b 1#usize; rw [incRun] at this; simp at this; omega
+        show b1.val ≤ blocks.val.length ∧ total1.val = sumTo b1.val ∧ total1.val < max.val
+        refine ⟨by omega, ?_, by omega⟩
+        rw [addVal, incVal, totalEq]
+        simp only [sumTo, List.take_add_one, List.getElem?_eq_getElem inside, Option.toList_some,
+          List.map_append, List.sum_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+          readEq]
+        omega
+      · cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨total, b⟩ y ⟨bLe, totalEq, totalLt⟩ step atLen
+    simp only [BeamcCore.Lift.ssa.lift.instructions_fit_u32_loop.body] at step
+    split at step
+    · rename_i inRange
+      obtain ⟨sb, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨room, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have same := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at same
+        subst same
+        have : b.val < blocks.val.length := by simpa [Slice.len] using inRange
+        omega
+    · rename_i past
+      have same := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at same
+      subst same
+      rw [← atLen, ← totalEq]
+      exact totalLt
+
+/-- **The installed function's instruction count is below `u32::MAX`** (`instructions_fit_u32`,
+checked fail-closed after compaction): the verifier's `u32` instruction numbering does not wrap. -/
+theorem instructions_fit_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
+    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
+    (f.blocks.val.map fun b => b.instrs.val.length).sum < 2 ^ 32 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fits⟩ := lift_function_emission_fit run
+  simpa [BeamcProofs.Ssa.deref_val] using instructions_fit_count fits
 
 private theorem lift_function_fits {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}

@@ -184,14 +184,15 @@ theorem bifFailure_slots {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Va
 argument of the resume edge it carries. -/
 theorem instrExt_slots {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr} {blk : Block}
-    {rs : List ssa.ValId}
+    {rs ns : List ssa.ValId}
     (resumeArgs : ∀ r, resume = some r → ∀ o ∈ r.arguments.map Prod.snd, ∃ a ∈ rs, o = operand entry a)
+    (nifIn : ∀ d, ∀ a ∈ (nifArgs f d).getD entry, a ∈ ns)
     (h : instrExt names f base entry i link resume = some blk) :
-    SlotsIn entry (verifierInstructionUses i ++ rs ++ entry) (blockOperands blk) := by
-  have left : ∀ v ∈ verifierInstructionUses i, v ∈ verifierInstructionUses i ++ rs ++ entry :=
+    SlotsIn entry (verifierInstructionUses i ++ rs ++ ns) (blockOperands blk) := by
+  have left : ∀ v ∈ verifierInstructionUses i, v ∈ verifierInstructionUses i ++ rs ++ ns :=
     fun v hv => List.mem_append_left _ (List.mem_append_left _ hv)
-  have entryIn : ∀ v ∈ entry, v ∈ verifierInstructionUses i ++ rs ++ entry :=
-    fun v hv => List.mem_append_right _ hv
+  have nifsIn : ∀ d, ∀ v ∈ (nifArgs f d).getD entry, v ∈ verifierInstructionUses i ++ rs ++ ns :=
+    fun d v hv => List.mem_append_right _ (nifIn d v hv)
   unfold instrExt at h
   cases hce : callEdge i with
   | some pair =>
@@ -258,7 +259,7 @@ theorem instrExt_slots {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
           · exact .inl ⟨_, by simp_all [verifierInstructionUses], rfl⟩
           · exact .inl ⟨_, by simp_all [verifierInstructionUses], rfl⟩
           · exact .inl ⟨_, by simp_all [verifierInstructionUses], rfl⟩
-          · exact .inl ⟨a, entryIn a ha, rfl⟩
+          · exact .inl ⟨a, nifsIn _ a ha, rfl⟩
         all_goals apply slotsIn_mono left
         all_goals first
           | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
@@ -419,6 +420,31 @@ def functionUses (f : ssa.SsaFunction) : List ssa.ValId :=
   f.blocks.val.flatMap fun b =>
     b.instrs.val.flatMap verifierInstructionUses ++ verifierTerminatorUses b.term
 
+/-- A `-nifs` query's stub arguments are uses of the function's `nif` row, or (none found) its entry
+parameters. -/
+theorem nifArgs_uses {f : ssa.SsaFunction} {entry : ssa.SsaBlock} (head : f.blocks.val.head? = some entry) :
+    ∀ d, ∀ a ∈ (nifArgs f d).getD entry.params.val, a ∈ functionUses f ++ entry.params.val := by
+  intro d a ha
+  cases found : nifArgs f d with
+  | none => rw [found] at ha; exact List.mem_append_right _ ha
+  | some args =>
+    rw [found] at ha
+    simp only [Option.getD_some] at ha
+    unfold nifArgs at found
+    obtain ⟨b, _, found⟩ := Option.bind_eq_some_iff.mp found
+    split at found
+    · rename_i nif _ _ _ _ _
+      obtain ⟨row, rowAt, found⟩ := Option.bind_eq_some_iff.mp found
+      split at found
+      · rename_i m g tailArgs termEq
+        obtain rfl := Option.some.inj found
+        refine List.mem_append_left _ (List.mem_flatMap.mpr ⟨row, List.mem_of_getElem? rowAt, ?_⟩)
+        refine List.mem_append_right _ ?_
+        rw [termEq]
+        simp [verifierTerminatorUses, ha]
+      · cases found
+    · cases found
+
 theorem functionExt_slots {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block} {entry : ssa.SsaBlock} {offset : Nat} {blk : Block}
     (head : f.blocks.val.head? = some entry)
@@ -443,12 +469,12 @@ theorem functionExt_slots {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
         obtain ⟨a, ha, rfl⟩ := own o ho
         exact ⟨a, by simpa [verifierTerminatorUses] using ha, rfl⟩
       · cases hr
-    refine slotsIn_mono (fun v hv => ?_) (instrExt_slots resumeArgs hrun)
+    refine slotsIn_mono (fun v hv => ?_) (instrExt_slots resumeArgs (nifArgs_uses head) hrun)
     rcases List.mem_append.mp hv with hv | hv
     · rcases List.mem_append.mp hv with hv | hv
       · exact useIn v (.inl (List.mem_flatMap.mpr ⟨i, List.mem_of_getElem? hi, hv⟩))
       · exact useIn v (.inr hv)
-    · exact List.mem_append_right _ hv
+    · exact hv
   · exact slotsIn_mono (fun v hv => useIn v (.inr hv)) (termBlockExt_slots hrun)
 
 /-- In a function the verifier accepts, every use is a slot of `val_types`. -/

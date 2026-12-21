@@ -200,15 +200,15 @@ theorem instrExt_nifStart_legacy {names : ExtCtx} {f : ssa.SsaFunction} {base : 
   simp [instrExt, callEdge, instr, prim, noDsts, noArgs]
 
 /-- The `-nifs` stub's query `loaded = NifStart [M, F, A]` (`lift.rs` `lift_nif_start`) is the
-`nifStart` row: the loaded NIF's call on the entry parameters, or the Boolean `false` into `loaded`
-in its representation (`boolRep`). -/
+`nifStart` row: the loaded NIF's call on the stub's arguments (`nifArgs`, the `x_args` of the `nif`
+row's `TailCallApply`), or the Boolean `false` into `loaded` in its representation (`boolRep`). -/
 theorem instrExt_nifStart_query {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
     {dsts args : alloc.vec.Vec ssa.ValId} {modId funId arityId : ssa.ValId} {boxed : Bool}
     (isArgs : args.val = [modId, funId, arityId]) (rep : boolRep f dsts.val = some boxed) :
     instrExt names f base entry (.Prim dsts .NifStart args none) link resume =
       some (.ext (.nifStart (operand entry modId) (operand entry funId) (operand entry arityId)
-        (entry.map (operand entry)) (dsts.val.map (slot entry)) boxed)) := by
+        (((nifArgs f dsts.val).getD entry).map (operand entry)) (dsts.val.map (slot entry)) boxed)) := by
   simp [instrExt, callEdge, instr, prim, isArgs, rep]
 
 theorem primExt_bsCreateBin {names : ExtCtx} {unit : U32}

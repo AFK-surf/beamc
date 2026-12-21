@@ -28,7 +28,7 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   intro World runtime core _inst real lifted folded s t ins m f args setting allowed tailBif site found op
     noArgs ref stop stopAt within noHandler
   have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  obtain ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, hm, small, hlen⟩ :=
+  obtain ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, hm, small, hlen, -⟩ :=
     LiftNifStartSite.lowered_nif_start_at op noArgs ref
   obtain ⟨_, modEq, offEq, atomEq, _⟩ := placement_module_source setting allowed site
   -- the prepared row of the placed function
@@ -164,10 +164,5 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   refine ⟨hm.trans atomEq, fVal.trans (by rw [fiEq]), ?_, ?_, by omega, by omega⟩
   · rw [hlen, fiEq, arityVal]
   · rw [fiEq, arityVal]; omega
-
-/-- **`nif_start` (179) at a placement, with only the loaded branch open** (NIFSTART-ADMIT, K2 #1773):
-the site facts are `nifStartSiteF0`. -/
-theorem placed_nifStart_of_loaded (loaded : NifStartLoadedF0) : PlacedOk LiftAdmit.specNifStart :=
-  placed_nifStart loaded nifStartSiteF0
 
 end BeamcProofs.Top.LiftF0Sites

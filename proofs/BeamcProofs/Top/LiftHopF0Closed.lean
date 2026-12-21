@@ -223,11 +223,11 @@ theorem liftHop_f0_closed
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨input, lifted, full, linked, covered, projected⟩ :=
-    LiftF0ExtLink.f0_ext_link (external := linkExternal real.link) (funIndex := real.funTable)
+    LiftF0ExtLink.f0_ext_link_nif (external := linkExternal real.link) (funIndex := real.funTable)
       (referenceF0 core real f0Functions (directTailsLinked_of_real real narrow)
         (directCallsLinked_of_real real narrow)
         (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
-        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.noPrim_of_narrow narrow))
+        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.queryRows_of_narrow narrow))
   subst projected
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed

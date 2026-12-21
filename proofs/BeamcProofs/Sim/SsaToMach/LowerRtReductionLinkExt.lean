@@ -78,6 +78,50 @@ private theorem handlers_of_placement {g g' : ssa.SsaFunction} {base base' : Nat
     ∀ e, handlerAt g' e = handlerAt g e := by
   cases paired <;> first | exact fun _ => rfl | exact stripHandlers
 
+/-- A row's body holds the same `-nifs` queries after stripping: the policy keeps every `NifStart` row
+(`RowFilter.keepNif`). -/
+private theorem any_filter_of {α : Type} {p q : α → Bool} (keep : ∀ x, p x = true → q x = true) :
+    ∀ l : List α, (l.filter q).any p = l.any p
+  | [] => rfl
+  | x :: xs => by
+    have ih := any_filter_of keep xs
+    by_cases hq : q x = true
+    · simp [List.filter_cons, hq, ih]
+    · have hp : p x = false := by
+        cases h : p x
+        · rfl
+        · exact absurd (keep x h) hq
+      simp [List.filter_cons, hq, hp, ih]
+
+/-- **Stripping keeps a query's stub arguments** (`nifArgs`): it keeps every `NifStart` row and every
+terminator and row number. -/
+theorem nifArgs_strip (g : ssa.SsaFunction) (d : List ssa.ValId) :
+    CoreToFullSsa.nifArgs (strip policy g) d = CoreToFullSsa.nifArgs g d := by
+  have holds : ∀ d b, CoreToFullSsa.holdsNifQuery d (stripBlock policy b) = CoreToFullSsa.holdsNifQuery d b := by
+    intro d b
+    unfold CoreToFullSsa.holdsNifQuery
+    rw [strip_instrs]
+    apply any_filter_of
+    intro i matched
+    cases i <;> simp [CoreToFullSsa.isNifQuery] at matched
+    rename_i dsts op args fail
+    cases op <;> simp [CoreToFullSsa.isNifQuery] at matched
+    exact policy.keepNif dsts args fail
+  refine CoreToFullSsa.nifArgs_congr (by simp [strip_rows]) (fun d' k h1 h2 => ?_) (fun k h1 h2 => ?_) d
+  · have e : (strip policy g).blocks.val[k] = stripBlock policy g.blocks.val[k] := by
+      simp [strip_rows]
+    rw [e]
+    exact holds d' _
+  · have e : (strip policy g).blocks.val[k] = stripBlock policy g.blocks.val[k] := by
+      simp [strip_rows]
+    rw [e]
+    rfl
+
+private theorem nifs_of_placement {g g' : ssa.SsaFunction} {base base' : Nat}
+    (paired : FunctionPlacement (edit).replacement (g, base) (g', base')) :
+    ∀ d, CoreToFullSsa.nifArgs g' d = CoreToFullSsa.nifArgs g d := by
+  cases paired <;> first | exact fun _ => rfl | exact nifArgs_strip policy f
+
 /-- A kept wait stays the last instruction of its row. -/
 private theorem resume_kept {names : CoreToFullSsa.ExtCtx} {g g' : ssa.SsaFunction} {base base' : Nat}
     {entry : List ssa.ValId} {link link' : CoreToFullSsa.Link} {b row : ssa.SsaBlock}
@@ -120,6 +164,7 @@ theorem relocated_read_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
     pair_of_member ((edit).located_functions g.mod_atom.val) location
   have move := linked_relocation (funIndex := funIndex) policy atSlot paired
   have handlersOf := handlers_of_placement policy atSlot stripHandlers paired
+  have nifsOf := nifs_of_placement policy atSlot paired
   have ⟨inTarget, targetModule⟩ := member_of_placement targetLocation
   have targetAt : CoreToFullSsa.ModuleFunctionAt normalized g' base' := by
     change (g', base') ∈ moduleLayout normalized g'.mod_atom.val
@@ -148,7 +193,7 @@ theorem relocated_read_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
     rw [names, newLink, params] at lowered
     rw [oldLink] at translated
     rw [resume_kept policy atSlot move view.term view.rows bit translated,
-      CoreToFullSsa.instrExt_relocated move handlersOf, translated, Option.map_some] at lowered
+      CoreToFullSsa.instrExt_relocated move handlersOf nifsOf, translated, Option.map_some] at lowered
     have same := Option.some.inj lowered
     rw [pcAt, view.position index inside.le, same]
     simpa only [targetModule] using arrived
@@ -188,6 +233,7 @@ theorem function_relocated_ext {funIndex : Option BeamcProofs.Opt.Extracted.Core
     (edit).selected_locations.1
   have move := linked_relocation (funIndex := funIndex) policy atSlot paired
   have handlersOf := handlers_of_placement policy atSlot stripHandlers paired
+  have nifsOf := nifs_of_placement policy atSlot paired
   have firstParams := move.blockParams 0
   rw [← List.head?_eq_getElem?, ← List.head?_eq_getElem?, old.entryRead, Option.map_some] at firstParams
   obtain ⟨entry, head, params⟩ : ∃ entry, g'.blocks.val.head? = some entry ∧
@@ -219,7 +265,7 @@ theorem function_relocated_ext {funIndex : Option BeamcProofs.Opt.Extracted.Core
     rw [oldLink] at translated
     refine ⟨rewriteBlock (place g.mod_atom.val) id actual, ?_⟩
     rw [params, resume_kept policy atSlot move view.term view.rows bit translated,
-      CoreToFullSsa.instrExt_relocated move handlersOf, translated, Option.map_some]
+      CoreToFullSsa.instrExt_relocated move handlersOf nifsOf, translated, Option.map_some]
   · intro row b' read
     obtain ⟨b, rowAt⟩ := source_row read
     obtain ⟨row', rowRead, ⟨view⟩⟩ := matched_row policy atSlot paired (nonempty_of_code selected) rowAt

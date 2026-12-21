@@ -1025,13 +1025,65 @@ theorem kept_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : s
   subst e
   simp [Kept, ssa.program.refused_instr] at h
 
-/-- No primitive row is kept (`refused_instr`'s `Prim` arm; until NIFSTART-ADMIT admits the
-`nif_start` query row). -/
-theorem kept_not_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
-    (h : Kept core vt ins) : ∀ d op args exc, ins ≠ .Prim d op args exc := by
-  intro d op args exc e
-  subst e
-  simp [Kept, ssa.program.refused_instr] at h
+/-- A kept primitive row is the `-nifs` stub's query (`refused_instr`'s `Prim` arm, `nif_query_row`):
+`NifStart` on three operands, no exception edge, one `Bool` destination. -/
+theorem kept_prim_query {prog : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId}
+    (h : Kept prog vt (.Prim d op args exc)) :
+    exc = none ∧ op = .NifStart ∧ args.val.length = 3 ∧ ∃ dst, d.val = [dst] ∧ vt.val[dst.val]? = some .Bool := by
+  unfold Kept ssa.program.refused_instr at h
+  obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have qTrue : q = true := by
+    have := Result.ok_injective h
+    simpa using this
+  subst qTrue
+  unfold ssa.program.nif_query_row at qRun
+  cases exc with
+  | some _ => simp [core.option.Option.is_none] at qRun
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at qRun
+    by_cases three : ((alloc.vec.Vec.deref args).len != 3#usize) = true
+    · simp only [three, ↓reduceIte] at qRun
+      cases Result.ok_injective qRun
+    simp only [three, Bool.false_eq_true, ↓reduceIte] at qRun
+    by_cases one : ((alloc.vec.Vec.deref d).len != 1#usize) = true
+    · simp only [one, ↓reduceIte] at qRun
+      cases Result.ok_injective qRun
+    simp only [one, Bool.false_eq_true, ↓reduceIte] at qRun
+    have argsLen : args.val.length = 3 := by
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at three
+      have := congrArg UScalar.val three
+      simpa [Slice.len] using this
+    have dstsLen : d.val.length = 1 := by
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at one
+      have := congrArg UScalar.val one
+      simpa [Slice.len] using this
+    obtain ⟨isNif, nifRun, qRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp qRun
+    have opEq : op = .NifStart := by
+      cases op <;> first | rfl | (cases Result.ok_injective nifRun; simp at qRun)
+    subst opEq
+    cases Result.ok_injective nifRun
+    simp only [↓reduceIte] at qRun
+    obtain ⟨dst, dstsEq⟩ : ∃ dst, d.val = [dst] := by
+      match hd : d.val, dstsLen with
+      | [dst], _ => exact ⟨dst, rfl⟩
+    obtain ⟨vi, viRun, qRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp qRun
+    have viEq : vi = dst := by
+      simp [Slice.index_usize, alloc.vec.Vec.deref, dstsEq] at viRun
+      exact viRun.symm
+    subst viEq
+    simp only [lift, bind_ok] at qRun
+    split at qRun
+    · rename_i inside
+      obtain ⟨ty, tyRun, qRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp qRun
+      have castEq : (UScalar.cast .Usize vi).val = vi.val := BeamcProofs.Ssa.cast_usize vi
+      have tyAt : vt.val[vi.val]? = some ty := by
+        obtain ⟨inside', tyEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ tyRun
+        subst tyEq
+        rw [← List.getElem?_eq_getElem inside', castEq]
+      cases ty <;> simp at qRun
+      exact ⟨rfl, rfl, argsLen, vi, dstsEq, tyAt⟩
+    · cases Result.ok_injective qRun
 
 /-- A kept `ConstSmall` writes a `Term` value. -/
 theorem kept_const_term {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {n : Std.I64}

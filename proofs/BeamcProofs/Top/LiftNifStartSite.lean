@@ -267,7 +267,7 @@ theorem lowered_nif_start_at {ctx : Frontend.Context} {pc : Nat} {ins : beam.Bea
       (ctx.module.code.val.take index).reverse.find? (·.opcode.val = 2) = some info ∧
       info.args.val = [.Atom a0, .Atom funArg, .Unsigned arity] ∧
       Frontend.atomId ctx.link ctx.module funArg.val = some f ∧ m = ctx.modAtom ∧
-      arity.val ≤ 255 ∧ args.length = arity.val := by
+      arity.val ≤ 255 ∧ args.length = arity.val ∧ args = (List.range arity.val).map FullBeam.Src.reg := by
   have e : Frontend.lowerInstruction ctx pc ins = (lowerNifStart ctx pc).map (· :: []) := by
     simp only [Frontend.lowerInstruction, op, noArgs, lowerSingle]
   rw [e, Option.map_eq_some_iff] at h
@@ -287,7 +287,7 @@ theorem lowered_nif_start_at {ctx : Frontend.Context} {pc : Nat} {ins : beam.Bea
     split at harg
     · rename_i small
       obtain rfl := Option.some.inj harg
-      exact ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, rfl, small, by simp⟩
+      exact ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, rfl, small, by simp, rfl⟩
     · cases harg
   · cases hi
 

@@ -738,7 +738,7 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under the run's FunT index table and any external table
 (`REFERENCE-F0-RAISE`): every function of the lifter's output is F0 rows `programExt` accepts
-(`RefFunctionExt`). The argument reads only the run's beam program, plan and lift, never the linkage;
+(`RefFunctionNif`). The argument reads only the run's beam program, plan and lift, never the linkage;
 the narrow check gives its inputs (`NarrowFacts`, `directTailsLinked_of_lift`,
 `directCallsLinked_of_lift`, `makeFunsLinked_of_lift`, `literalsLinked_of_narrow`). The single source
 the lowered chain, the composition layer and the lift-hop engine take the run's translation from
@@ -747,7 +747,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) :
     ∀ f ∈ st.core.functions.val,
-      CoreToFullSsa.RefFunctionExt (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
+      CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
   have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
     have h := spec.narrow
@@ -787,9 +787,9 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     rw [Stages.funIndex_of_prepared prepared]
     exact LiftHopGeneric.makeFunsLinked_of_lift spec.lifted prepared
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
-  exact LiftHopGeneric.refFunctionExt_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
+  exact LiftHopGeneric.refFunctionNif_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
-    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.noPrim_of_narrow narrow f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.queryRows_of_narrow narrow f member)
 
 /-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
 at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/
@@ -799,17 +799,21 @@ theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Tar
     ∃ input lifted, CoreToFullSsa.programExt st.core external (some st.funIndex) = some input ∧
       LiftSsaExt.program st.core external (some st.funIndex) = some lifted ∧
       LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
-  LiftF0ExtLink.f0_ext_link (refFunctions_of_run run)
+  LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
 
-/-- Where no `func_info` raise survives compaction, the conclusion is `main`'s: the reference
-translation is defined and `programExt` is it (`programExt_eq_program_of_noRaise`). -/
+/-- Where no `func_info` raise survives compaction and no `-nifs` query row is kept, the conclusion is
+`main`'s: the reference translation is defined and `programExt` is it
+(`programExt_eq_program_of_noRaise`). -/
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (external : Exports)
-    (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason) :
+    (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason)
+    (noQuery : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
-  CoreToFullSsa.programExt_eq_program_of_noRaise external (refFunctions_of_run run) noRaise
+  CoreToFullSsa.programExt_eq_program_of_noRaise external
+    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
 under the run's FunT index table (`ext_of_run`), under any linkage. -/

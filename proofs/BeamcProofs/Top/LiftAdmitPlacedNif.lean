@@ -5,7 +5,7 @@ import Batteries.Tactic.OpenPrivate
 /-! **The `placed` field of `nif_start` (179, NIFSTART-PLACED (b)).** A `-nifs` stub's `nif_start`
 lowers to one `nifStart` of the stub `M:F/A`. With no NIF loaded the source steps to the next
 instruction with no event and the placement continues as `LiftNifStart.placed_unloaded`'s local
-site; with one loaded the case is the premise `NifStartLoadedF0` (NIFSTART-ADMIT, K2 #1773). An
+site; with one loaded the case is `NifStartLoadedF0` (proved: `LiftNifLoaded.nifStartLoadedF0`). An
 unloaded `nif_start` never stops. -/
 
 namespace BeamcProofs.Top.LiftF0Sites
@@ -46,9 +46,8 @@ theorem nifStart_lowered_reference {ctx : Frontend.Context} {pc : Nat} {ins : be
     exact ⟨is, rfl, lowered.symm⟩
 
 /-- **`nif_start` (179)**: unloaded, the local site of `LiftNifStart.placed_unloaded`; loaded, `loaded`.
-`loaded` and `site` are NIFSTART-ADMIT (K2, #1773): 179 is outside `admittedSpecs` in #1916, so they
-are premises here, and the PR that admits 179 makes them `PlacedInputs` fields and adds this case to
-`placed_all`. -/
+`loaded` and `site` are proved (`LiftNifLoaded.nifStartLoadedF0`, `nifStartSiteF0`;
+`LiftNifLoaded.placed_nifStart_proved`); the PR that admits 179 adds this case to `placed_all`. -/
 theorem placed_nifStart (loaded : NifStartLoadedF0) (siteFacts : NifStartSiteF0) :
     PlacedOk LiftAdmit.specNifStart := by
   intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
@@ -62,7 +61,7 @@ theorem placed_nifStart (loaded : NifStartLoadedF0) (siteFacts : NifStartSiteF0)
   subst isNif
   cases loadedSrc : nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) with
   | true =>
-    exact loaded runtime core real lifted folded entry setting allowed noApply tailBif noHandlers
+    exact loaded pi runtime core real lifted folded entry setting allowed noApply tailBif noHandlers
       uncaught empty safe s t reached agree site ins m f args found op shape ref fetched loadedSrc
   | false =>
     have step : LiftGuard.sourceStep runtime folded s = .next [] s.advance := by
