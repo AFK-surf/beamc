@@ -307,8 +307,8 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
   rw [if_pos (Nat.lt_of_le_of_lt arityLe ok.xlt)] at branch
   obtain ⟨-, -, branch⟩ := branch
-  rw [if_pos f0] at branch
-  obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := branch
+  rw [if_pos (Or.inl f0)] at branch
+  obtain ⟨mvals, mout, argsRepr, -, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
   have sameVals : mvals = vals := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
