@@ -1836,7 +1836,7 @@ def entryOf : Callee → Option RtEntry
     some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, false⟩
   | .thunk .applyMfaPacked =>
     some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true, true⟩
-  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, false⟩
+  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, true⟩
   -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): collects / mayExit / ctxWrites are #1631's row
   -- (`osBodyRow true true [] / excFields`). The columns #1631 did not state: kind `resolver` (both
   -- return through the resolver selectors `sel_make_fun` / `sel_dyn_call`, README rows); footprint 0

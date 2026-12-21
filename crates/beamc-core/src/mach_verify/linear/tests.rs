@@ -1927,7 +1927,7 @@ fn rt_entries_invariants() {
         assert!(!call_suspends(packed, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
+    assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked, T::GrowStack]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

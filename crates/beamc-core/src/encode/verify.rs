@@ -1814,14 +1814,16 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
 /// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
-/// Today that is `Yield`, `Raise` and `ApplyMfaPacked`, the rows the certified row templates call
-/// (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`). `CallBifDirect` has a
+/// Today that is `Yield`, `Raise`, `ApplyMfaPacked` and `GrowStack`, the rows the certified row
+/// templates call (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`, the
+/// prologue's stack check and its `cold_grow`). `CallBifDirect` has a
 /// row and the strict checker's `tail_bif_direct` template calls it (`linear/table.rs`, form 5),
 /// but that template has no Lean row lemma, so `admitted = false` is what keeps such objects out
 /// of the certified build (`CALLBIFDIRECT-NOT-ADMITTED`); `GcAlloc`'s row is not instantiated yet
-/// (`GCALLOC-NOT-INSTANTIATED`); `GrowStack` is left out until `STACK-EXIT` closes (on stack
-/// exhaustion beamrt ends the process with `system_limit` while the instance runs on, which the
-/// trusted thunk-return clause cannot express; `SCOPE_REJECT` `CERTIFIED-NO-GROW`). The symbol of
+/// (`GCALLOC-NOT-INSTANTIATED`). `GrowStack` is admitted since `STACK-EXIT` closed: on stack
+/// exhaustion beamrt ends the process with `system_limit` while the instance runs on, which
+/// THUNK-RETURN's grow clause states (`EventABI.stackExitAt` only where `MachEv.StackExit` holds,
+/// `LimitOk` at the call). The symbol of
 /// each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
 /// `MakeFun` / `ApplyFun` (R-RT-MakeFun / R-RT-ApplyFun, the closure rows) stay unadmitted until
 /// their rows are complete (APPLY-VIA-CALLFUN-MACH, FUNINDEX-OF-IMAGE's runtime half): the FunT

@@ -15,7 +15,7 @@ import BeamcProofs.Top.NativeFinish
 the certified validator refuses a relocation that names neither a defined symbol nor a certified
 runtime callee (E1, CERT-RT-RELOCS, `verify_certified_relocs`), refuses a defined symbol named like
 a runtime thunk (`verify_certified_noThunkNames`), and `beamrt_bif_cmp_thunk` is not the symbol of
-`Yield`, `Raise` or `ApplyMfaPacked` (the admitted rows of `RT_ENTRIES`).
+`Yield`, `Raise`, `ApplyMfaPacked` or `GrowStack` (the admitted rows of `RT_ENTRIES`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -91,13 +91,13 @@ theorem bifCmp_symbol {sp : Std.U32} {g : Std.U32} {S : String}
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
-/-- **The certified runtime callees are exactly Yield, Raise and ApplyMfaPacked** (Fable P2 on
-#1652): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a hand-written statement, so
-a PR that admits another thunk changes this theorem (and so a Lean statement), not only a Rust
-bit. -/
-theorem certifiedRtName_three {nm : Str} (h : CertifiedRtName nm) :
+/-- **The certified runtime callees are exactly Yield, Raise, ApplyMfaPacked and GrowStack**
+(Fable P2 on #1652; GrowStack since STACK-EXIT closed): the admitted rows of the extracted
+`RT_ENTRIES`, fixed here in a hand-written statement, so a PR that admits another thunk changes
+this theorem (and so a Lean statement), not only a Rust bit. -/
+theorem certifiedRtName_four {nm : Str} (h : CertifiedRtName nm) :
     ∃ nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
-        abi_names.native_thunk.NativeThunk.ApplyMfaPacked],
+        abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
         symbol.val = nm.val := by

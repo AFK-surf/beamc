@@ -708,11 +708,14 @@ theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : Mach
     have hf : CtxReal abi (.xReg i) := hi
     have hl : CtxReal abi .heapLimit := trivial
     have hx : CtxReal abi .xExtra := trivial
-    refine wordKeeps_ctx hs os bsep hf ?_ ?_
+    have hsl : CtxReal abi .stackLimit := trivial
+    refine wordKeeps_ctx hs os bsep hf ?_ ?_ ?_
     · have ap := abiOk.apart (.xReg i) .heapLimit (by intro h; cases h) hf hl
       exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hl) ap (hs _ hf).1 (hs _ hl).1
     · have ap := abiOk.apart (.xReg i) .xExtra (by intro h; cases h) hf hx
       exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hx) ap (hs _ hf).1 (hs _ hx).1
+    · have ap := abiOk.apart (.xReg i) .stackLimit (by intro h; cases h) hf hsl
+      exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hsl) ap (hs _ hf).1 (hs _ hsl).1
 
 /-- **The local-store clause of `StepWritesKeep` at a covered move**: when the op at the current
 pc is a `MoveOk` move, `LocalWritesKeep` holds (a covered move is never `DivRem`). -/

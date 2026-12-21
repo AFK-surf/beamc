@@ -110,7 +110,7 @@ theorem xsep_keep {abi : Abi} {prog : Prog} {s s' : State W}
   have hx : ctxWord abi s' .xExtra = ctxWord abi s .xExtra := by
     unfold ctxWord
     rw [proc]
-    exact read64_congr fun i hi => same _ fun hk => hk.2.2.2 ⟨i, hi, rfl⟩
+    exact read64_congr fun i hi => same _ fun hk => hk.2.2.2.1 ⟨i, hi, rfl⟩
   have hw : ∀ rc bs, s.proc.bins rc = some bs →
       Memory.words s'.m.mem (rc + 32) = Memory.words s.m.mem (rc + 32) := by
     intro rc bs hb

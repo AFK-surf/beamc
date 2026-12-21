@@ -1178,7 +1178,7 @@ theorem callXretGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
     show (m'.regs 4).toNat % 8 = 0; rw [sp']; exact hal
   refine ⟨2, ⟨x₂, world⟩, ?_⟩
   exact exit_of_quiet (runtime := runtime)
-    (halt := fun u => abi.failStopAt u.cpu) (stuck := X86Stuck code costs)
+    (halt := x86Halt abi) (stuck := X86Stuck code costs)
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)

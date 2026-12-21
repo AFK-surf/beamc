@@ -346,7 +346,7 @@ theorem callXretGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.
   have block : A64Block code relocs costs mabi prog ret dep start ⟨x₃, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
   have ex := exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
+      (halt := a64Halt abi) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ (.succ qp₁ step₁ (QuietN.zero (I := a64LTSR code relocs) (abi := abi)

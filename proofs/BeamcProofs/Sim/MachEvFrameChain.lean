@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.MachEvLanding
+import BeamcProofs.Sim.LimitKeep
 
 /-!
 # The stack walk beamrt's collector makes (owner K2; preservation G4-try / P1)
@@ -110,7 +111,8 @@ heap the landing reads in memory. -/
 def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
   GuardL arch mabi prog tbl s ∧
-    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s ∧
+      LimitOk mabi s)
 
 /-- A `Label` step keeps `ChainHere` (only the pc moves). -/
 theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}

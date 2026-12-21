@@ -232,7 +232,7 @@ pub(crate) struct RtEntry {
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
     /// in the model before it is admitted: `CallBifDirect` (`tail_bif_direct` calls it but has no
     /// Lean row lemma, `CALLBIFDIRECT-NOT-ADMITTED`),
-    /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack` (`CERTIFIED-NO-GROW` until `STACK-EXIT`).
+    /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`).
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
@@ -316,7 +316,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     // process through `stack_exhausted` (`system_limit`), which is `STACK-EXIT`, not `may_exit`.
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
         ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: false,
-        admitted: false, fetch_local: true,
+        admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
