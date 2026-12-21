@@ -2692,6 +2692,27 @@ mod tests {
     }
 
     #[test]
+    fn mem_write_address_none_refused() {
+        use crate::opt_verify::seg::check_segment;
+        let mut ar = Arena::new();
+        let r1 = ar.intern(in_reg(1));
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm((-8i64) as u64);
+        let slot = ar.add(sp, k, false);
+        let seg = |addr: u32| Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr, width: 8 }, val: r1 }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        // A machine-tree address: accepted.
+        assert!(check_segment(&ar, &seg(slot)));
+        // Address `NONE` (no node): refused (`loc_tree_ok`, MemAddrs).
+        assert!(!check_segment(&ar, &seg(NONE)));
+    }
+
+    #[test]
     fn term_eq_fast_paths() {
         use crate::ssa_sym::ssa::OP_CMP;
         use crate::ssa_sym::sym::cond_code;
