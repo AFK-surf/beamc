@@ -4837,6 +4837,24 @@ fn t11a_review_boundary_guards() {
             assert!(bif(p, "erlang", "atom_to_binary", &[a("ab"), enc]).is_err());
         }
         assert_eq!(ok(p, "erlang", "atom_to_binary", &[a("ab"), a("unicode")]), "<<\"ab\">>");
+        // binary_to_term refuses, as OTP 29.1.2: a map with a key twice, an empty
+        // BIT_BINARY_EXT, and under `safe` an export of a function that does not exist.
+        let dup = p.binary(&[131, 116, 0, 0, 0, 2, 97, 1, 97, 1, 97, 1, 97, 2]);
+        assert!(bif(p, "erlang", "binary_to_term", &[dup]).is_err());
+        let two = p.binary(&[131, 116, 0, 0, 0, 2, 97, 1, 97, 1, 97, 2, 97, 3]);
+        let m = p.call_bif("erlang", "binary_to_term", &[two]).unwrap();
+        assert_eq!(ok(p, "erlang", "map_size", &[m]), "2");
+        for bits in [0, 1, 8] {
+            let empty = p.binary(&[131, 77, 0, 0, 0, 0, bits]);
+            assert!(bif(p, "erlang", "binary_to_term", &[empty]).is_err(), "{bits}");
+        }
+        let safe = p.list(&[a("safe")]);
+        // fun l:f/1, l not a module here; fun erlang:abs/1 exists.
+        let missing = p.binary(&[131, 113, 119, 1, b'l', 119, 1, b'f', 97, 1]);
+        assert!(bif(p, "erlang", "binary_to_term", &[missing, safe]).is_err());
+        assert!(bif(p, "erlang", "binary_to_term", &[missing]).is_ok());
+        let abs = p.binary(b"\x83q\x77\x06erlang\x77\x03abs\x61\x01");
+        assert!(bif(p, "erlang", "binary_to_term", &[abs, safe]).is_ok());
         // 3. Datetime conversions reject huge years without overflow/wrap.
         let big_d = p.tuple(&[
             Eterm::small(999_999_999_999_999),

@@ -2798,10 +2798,13 @@ pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> 
     let Ok(arity) = u32::try_from(n) else {
         return Ok(Eterm::FALSE);
     };
-    Ok(Eterm::from_bool(
-        (lookup_export(a[0], a[1], arity).is_some() && crate::on_load::is_available(a[0]))
-            || bif::lookup(a[0], a[1], arity as usize).is_some(),
-    ))
+    Ok(Eterm::from_bool(export_exists(a[0], a[1], arity)))
+}
+
+/// `m:f/arity` is an exported function of a loaded module, or a builtin.
+pub(crate) fn export_exists(m: Eterm, f: Eterm, arity: u32) -> bool {
+    (lookup_export(m, f, arity).is_some() && crate::on_load::is_available(m))
+        || bif::lookup(m, f, arity as usize).is_some()
 }
 
 /// Advances boot when a root call completes. A native driver calls the next

@@ -1250,7 +1250,8 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
-    pub(crate) fn insert(&mut self, key: Eterm, value: Eterm) {
+    /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did.
+    pub(crate) fn insert(&mut self, key: Eterm, value: Eterm) -> bool {
         debug_assert!(self.size.is_none());
         let mut hash = key_hash(key);
         let mut path = 0;
@@ -1259,7 +1260,8 @@ impl MapBuilder {
             hash >>= BITS;
         }
         self.sorted
-            .insert((path, term::ExactKey(key)), (key, value));
+            .insert((path, term::ExactKey(key)), (key, value))
+            .is_none()
     }
 
     pub(crate) fn step(

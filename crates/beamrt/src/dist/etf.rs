@@ -1012,7 +1012,10 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         remaining_pairs,
                     } => {
                         if let Some(key) = pending_key.take() {
-                            map.insert(Eterm(key), Eterm(val));
+                            // A key twice (exactly equal) is invalid, as in OTP 29.1.2.
+                            if !map.insert(Eterm(key), Eterm(val)) {
+                                return Err(EtfError::BadTag(MAP_EXT));
+                            }
                             *remaining_pairs -= 1;
                             if *remaining_pairs == 0 {
                                 let Some(DecodeFrame::Map { map, .. }) = frames.pop() else {
@@ -1212,6 +1215,10 @@ impl<'a, 'h> Decoder<'a, 'h> {
                 BINARY_EXT | BIT_BINARY_EXT => {
                     let n = self.u32()? as usize;
                     let last_bits = if tag == BIT_BINARY_EXT { self.u8()? } else { 8 };
+                    // OTP 29.1.2 refuses an empty BIT_BINARY_EXT whatever its bit count.
+                    if tag == BIT_BINARY_EXT && n == 0 {
+                        return Err(EtfError::BadTag(tag));
+                    }
                     if n != 0 && !(1..=8).contains(&last_bits) {
                         return Err(EtfError::BadTag(tag));
                     }
@@ -1277,6 +1284,13 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     let m = self.atom()?;
                     let f = self.atom()?;
                     let a = self.decode_export_arity()?;
+                    // `[safe]` (OTP 29.1.2 `erts_active_export_entry`): only a function that
+                    // exists, so decoding cannot name code that is not there.
+                    if self.safe
+                        && !crate::exports::export_exists(Eterm(m), Eterm(f), u32::from(a))
+                    {
+                        return Err(EtfError::BadTag(EXPORT_EXT));
+                    }
                     self.heap.export(m, f, a)
                 }
                 SMALL_TUPLE_EXT | LARGE_TUPLE_EXT => {
