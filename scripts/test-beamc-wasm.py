@@ -24,6 +24,8 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import Optional
 
+from wasm_corpus_pool import CorpusPool
+
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "crates/beamc-driver/tests"
@@ -434,12 +436,12 @@ def run_case(case, args, root, abi, target_dir):
                     continue
                 try:
                     if target == "native":
-                        command = [exe]
+                        child = run([exe, *invocation.args], args.timeout, env=env)
                     else:
                         node_flags = ["--liftoff-only", "--stack-size=96"] if mode == "liftoff" else []
                         stress = "normal" if mode in ("liftoff", "min-budget", "cps") else mode
-                        command = ["node", "--no-warnings", *node_flags, HOST, abi, target, stress, exe]
-                    child = run(command + list(invocation.args), args.timeout, env=env)
+                        child = args.hosts.run([abi, target, stress, exe, *invocation.args],
+                                               args.timeout, flags=node_flags, env=env)
                     check_status(child, case.status, case.error_text)
                     stdout = comparable_stdout(case, child.stdout)
                     if target == "native":
@@ -604,8 +606,7 @@ def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
                             "-o", artifact, case], args.timeout, env=env)
             check_status(compiled, 0, b"")
             for mode, values in outputs.items():
-                child = run(["node", "--no-warnings", HOST, abi, target, mode, artifact],
-                            args.timeout)
+                child = args.hosts.run([abi, target, mode, artifact], args.timeout)
                 check_status(child, 0, b"")
                 values.append(child.stdout)
         for mode, values in outputs.items():
@@ -641,9 +642,8 @@ def check_input_order(args, scratch, abi, target_dir):
         check_status(result, 0, b"")
 
     def execute(target, exe):
-        command = ([exe] if target == "native"
-                   else ["node", "--no-warnings", HOST, abi, target, "normal", exe])
-        child = run(command, args.timeout, env=env)
+        child = (run([exe], args.timeout, env=env) if target == "native" else
+                 args.hosts.run([abi, target, "normal", exe], args.timeout, env=env))
         check_status(child, 0, b"")
         return child.stdout
 
@@ -829,7 +829,7 @@ def main():
             except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                 return category, fail_prefix, [], error
 
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        with CorpusPool(HOST) as args.hosts, ThreadPoolExecutor(max_workers=args.jobs) as pool:
             extra_futures = [pool.submit(run_extra, *item) for item in extra_checks]
             case_futures = [pool.submit(run_case, case, args, scratch, abi, target_dir) for case in cases]
             for future in extra_futures:

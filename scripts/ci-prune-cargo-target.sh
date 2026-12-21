@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Keeps a CI Cargo cache to what the current build uses (CI only; GNU coreutils).
 #
-#   ci-prune-cargo-target.sh mark  [TARGET_DIR]   after restoring the cache, before building
-#   ci-prune-cargo-target.sh prune [TARGET_DIR]   after the last Cargo command, before saving
+#   ci-prune-cargo-target.sh mark  [TARGET_DIR] [wasm]   after restoring the cache, before building
+#   ci-prune-cargo-target.sh prune [TARGET_DIR] [wasm]   after the last Cargo command, before saving
 #
 # The daily cache is restored from the previous day's and saved again, so without pruning
 # every unit that any earlier commit built stays in it for good. Cargo reads the fingerprint
@@ -15,19 +15,24 @@
 # script does not know), it removes nothing.
 set -euo pipefail
 
-mode=${1:?usage: ci-prune-cargo-target.sh mark|prune [TARGET_DIR]}
+mode=${1:?usage: ci-prune-cargo-target.sh mark|prune [TARGET_DIR] [wasm]}
 target=${2:-target}
-profile_dir="$target/debug"
-stamp="$target/.ci-prune-stamp"
 
 kib() { if (($#)); then du -sk "$@" | awk '{s += $1} END {print s + 0}'; else echo 0; fi; }
 mib() { awk -v k="$1" 'BEGIN {printf "%.1f MiB", k / 1024}'; }
 
+# Each profile needs its own read evidence. An active host build says
+# nothing about a restored target that Cargo didn't visit this time.
+profile() (
+profile_dir="$target/$1"
+stamp="$profile_dir/.ci-prune-stamp"
+[[ -d "$profile_dir/build" ]] || exit 0
+echo "$profile_dir"
 case "$mode" in
 mark)
-    [[ -d "$profile_dir" ]] || { echo "no $profile_dir; nothing to mark"; exit 0; }
+    rm -f "$stamp"
     # A read must move the access time past the mark on this filesystem.
-    probe="$target/.ci-prune-probe"
+    probe="$profile_dir/.ci-prune-probe"
     echo probe > "$probe"
     touch -a -d @0 "$probe"
     cat "$probe" > /dev/null
@@ -38,21 +43,22 @@ mark)
     fi
     rm -f "$probe"
     find "$profile_dir/build" -mindepth 4 -maxdepth 4 -path '*/fingerprint/*' -type f \
-        -exec touch -a -d @0 {} + 2>/dev/null || true
+        -exec touch -a -d @0 {} +
     date +%s > "$stamp"
     echo "marked $(find "$profile_dir/build" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | wc -l) units," \
-         "$(kib "$target") KiB in $target"
+         "$(kib "$profile_dir") KiB in $profile_dir"
     ;;
 prune)
     [[ -f "$stamp" ]] || { echo "no mark; nothing to prune"; exit 0; }
     rm -f "$stamp"
-    before=$(kib "$target")
+    before=$(kib "$profile_dir")
     used=() unused=()
     kept_incr=0 dropped_incr=0
     for unit in "$profile_dir"/build/*/*/; do
         unit=${unit%/}
         [[ -d "$unit/fingerprint" ]] || continue
-        if [[ -n $(find "$unit/fingerprint" -maxdepth 1 -type f -newerat @1 -print -quit) ]]; then
+        read_file=$(find "$unit/fingerprint" -maxdepth 1 -type f -newerat @1 -print -quit)
+        if [[ -n $read_file ]]; then
             used+=("$unit")
             if [[ -d "$unit/incremental" ]]; then ((kept_incr += 1)); fi
         else
@@ -72,14 +78,31 @@ prune)
     echo "units with incremental state: active=$kept_incr unused=$dropped_incr"
     echo "legacy profile directories: ${legacy[*]:-none} ($(mib "$(kib "${legacy[@]}")"))"
     if [[ ${CI_PRUNE_DRY_RUN:-} == 1 ]]; then
-        echo "dry run: $(mib "$before") in $target, nothing removed"
+        echo "dry run: $(mib "$before") in $profile_dir, nothing removed"
         exit 0
     fi
     rm -rf -- "${unused[@]}" "${legacy[@]}"
-    echo "$target: $(mib "$before") -> $(mib "$(kib "$target")")"
+    echo "$profile_dir: $(mib "$before") -> $(mib "$(kib "$profile_dir")")"
     ;;
 *)
-    echo "usage: ci-prune-cargo-target.sh mark|prune [TARGET_DIR]" >&2
+    echo "usage: ci-prune-cargo-target.sh mark|prune [TARGET_DIR] [wasm]" >&2
     exit 2
     ;;
+esac
+)
+case ${3:-debug} in
+debug) profile debug ;;
+wasm)
+    profile release
+    profile runtime
+    profile "$(rustc -vV | sed -n 's/^host: //p')/runtime"
+    profile wasm32-wasip1/runtime
+    profile wasm32-unknown-unknown/runtime
+    profile wasm32-unknown-unknown/debug
+    # test-beamrt-wasm.sh regenerates these outside Cargo on every run.
+    if [[ $mode == prune && ${CI_PRUNE_DRY_RUN:-} != 1 ]]; then
+        rm -rf -- "$target/beamrt-wasm-fixture"
+    fi
+    ;;
+*) echo "unknown profile set: $3" >&2; exit 2 ;;
 esac

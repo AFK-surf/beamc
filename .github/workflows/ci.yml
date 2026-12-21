@@ -520,7 +520,7 @@ jobs:
               # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
               # and the MachEv probe.
               crates/beamc-core/tests/*|crates/beamc-oracle/tests/*|crates/beamc-wasm-abi/tests/*) ;;
-              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/ci-prune-cargo-target.sh|scripts/ci-rustc-unit-incremental.sh|scripts/pr-conflict-dispatch.py) ;;
+              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/pr-conflict-dispatch.py) ;;
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
@@ -544,13 +544,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
-            ci-wasm-v4-${{ runner.os }}-
-            ci-wasm-v3-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-wasm-v3-${{ runner.os }}-
+            ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-wasm-v5-${{ runner.os }}-
       - name: Restore the mtimes of sources unchanged since the cache
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore
@@ -585,6 +583,7 @@ jobs:
       - name: Build compiler and runtimes
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
+          bash scripts/ci-prune-cargo-target.sh mark target wasm
           # Install clang/llvm and fetch the JS host package's tools and browser image while the compiler builds.
           (
             if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
@@ -609,16 +608,17 @@ jobs:
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
           gcc_ld_dir="$(rustc --print sysroot)/lib/rustlib/$rust_host/bin/gcc-ld"
           host_rustflags_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
-          nice -n 10 env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+          incremental=(env CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$GITHUB_WORKSPACE/scripts/ci-rustc-unit-incremental.sh")
+          nice -n 10 "${incremental[@]}" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
             "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
             cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi \
             > "$RUNNER_TEMP/compiler-build.log" 2>&1 &
           compiler=$!
-          nice -n 10 cargo check -p beamc-wasm --target wasm32-unknown-unknown \
+          nice -n 10 "${incremental[@]}" cargo check -p beamc-wasm --target wasm32-unknown-unknown \
             > "$RUNNER_TEMP/beamc-wasm-check.log" 2>&1 &
           wasm_check=$!
           runtime_status=0
-          cargo build --profile runtime -p beamrt-static \
+          "${incremental[@]}" cargo build --profile runtime -p beamrt-static \
             --target "$rust_host" \
             --target wasm32-wasip1 \
             --target wasm32-unknown-unknown || runtime_status=$?
@@ -653,6 +653,7 @@ jobs:
             exit 1
           fi
           echo "LLVM_AR=$llvm_ar" >> "$GITHUB_ENV"
+          python3 scripts/test-wasm-corpus-pool.py
       # The gates with no timing bound, four at a time: each takes its own temporary directory
       # (and the dist test its own free ports) and only reads target/, and prints its log when
       # all are done. The timing gates (the JS host package's latency and end-to-end memory
@@ -749,7 +750,9 @@ jobs:
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
       - name: Record the source mtimes of this build (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
-        run: python3 scripts/ci-cargo-mtime.py save
+        run: |
+          bash scripts/ci-prune-cargo-target.sh prune target wasm
+          python3 scripts/ci-cargo-mtime.py save
       - name: Save Cargo registry and build artifacts (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true

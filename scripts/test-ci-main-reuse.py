@@ -37,7 +37,7 @@ CACHED_SHA = "d" * 40
 OLDER_SHA = "e" * 40
 CHECK_PREFIX = "ci-check-v8-Linux-nodebug-"
 AARCH64_PREFIX = "ci-check-aarch64-v7-Linux-nodebug-"
-WASM_PREFIX = "ci-wasm-v4-Linux-"
+WASM_PREFIX = "ci-wasm-v5-Linux-"
 CACHES = "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key="
 COMPARE = "/repos/AFK-surf/beamc/compare/"
 
@@ -561,6 +561,11 @@ echo built > "$CARGO_TARGET_DIR/$file"
 
 
 class TestCiMainReuse(unittest.TestCase):
+    def test_wasm_build_helpers_require_a_new_cache(self):
+        for path in ("scripts/ci-prune-cargo-target.sh", "scripts/ci-rustc-unit-incremental.sh"):
+            self.assertFalse(mod.outside_wasm(path))
+            self.assertTrue(mod.is_rust_input(path, "wasm"))
+
     def test_outside_wasm_is_a_subset_of_wasm_paths_skips(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         step = ci.split("id: wasm-paths\n", 1)[1].split("\n      - ", 1)[0]
@@ -575,6 +580,8 @@ class TestCiMainReuse(unittest.TestCase):
             self.assertIn(action, (";;", "exit 0 ;;"))
             arms.extend((pat, action == ";;") for pat in patterns.split("|"))
         self.assertEqual(arms[-1], ("*", False))
+        for path in ("scripts/ci-prune-cargo-target.sh", "scripts/ci-rustc-unit-incremental.sh"):
+            self.assertFalse(next(skip for pat, skip in arms if fnmatch.fnmatchcase(path, pat)), path)
 
         # Exercise the planner's own literals and shared prefixes, without
         # keeping a third allowlist. Include nested names for directory globs.

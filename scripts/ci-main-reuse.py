@@ -86,7 +86,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Wasm crypto subset gate",
             "Single-scheduler latency and frozen-clock gate",
         ),
-        "cache_prefix": "ci-wasm-v4-Linux-",
+        "cache_prefix": "ci-wasm-v5-Linux-",
         "inputs": "wasm",
     },
 }
@@ -140,6 +140,8 @@ RUST_INPUT_FILES: tuple[str, ...] = (
     "Cargo.lock",
     "rust-toolchain",
     "rust-toolchain.toml",
+    "scripts/ci-prune-cargo-target.sh",
+    "scripts/ci-rustc-unit-incremental.sh",
 )
 CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "js/beamc-wasm/src/abi.ts",
@@ -292,8 +294,7 @@ def outside_wasm(path: str) -> bool:
         ".github/workflows/release.yml", ".github/workflows/crater.yml",
         "scripts/ci-main-reuse.py", "scripts/test-ci-main-reuse.py", "scripts/ci-bench.py",
         "scripts/test-ci-cargo-mtime.py", "scripts/check-aeneas-subset.sh",
-        "scripts/check-beamrt-ssot.sh", "scripts/ci-prune-cargo-target.sh",
-        "scripts/ci-rustc-unit-incremental.sh", "scripts/pr-conflict-dispatch.py",
+        "scripts/check-beamrt-ssot.sh", "scripts/pr-conflict-dispatch.py",
     }
 
 

@@ -291,6 +291,35 @@ class UnitIncrementalTest(unittest.TestCase):
                      ["--out-dir", unit + "/out", "incremental=old"]):
             self.assertEqual(invoke(*args), args)
 
+    def test_wasm_profiles_prune_independently(self):
+        host = next(line.split()[1] for line in subprocess.check_output(
+            ["rustc", "-vV"], text=True).splitlines() if line.startswith("host:"))
+        profiles = ["release", "runtime", f"{host}/runtime", "wasm32-wasip1/runtime",
+                    "wasm32-unknown-unknown/runtime", "wasm32-unknown-unknown/debug"]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            fixture = target / "beamrt-wasm-fixture"
+            fixture.mkdir()
+
+            def prune(mode):
+                return subprocess.check_output(["bash", PRUNE, mode, target, "wasm"], text=True)
+
+            for profile in profiles:
+                for unit in ("live", "old"):
+                    root = target / profile / "build/pkg" / unit
+                    (root / "fingerprint").mkdir(parents=True)
+                    (root / "fingerprint/lib-pkg").write_text("fingerprint")
+                    (root / "incremental").mkdir()
+            disabled = "pruning disabled" in prune("mark")
+            for profile in profiles[:-1]:
+                (target / profile / "build/pkg/live/fingerprint/lib-pkg").read_bytes()
+            prune("prune")
+            self.assertFalse(fixture.exists())
+            for profile in profiles:
+                root = target / profile / "build/pkg"
+                self.assertTrue((root / "live/incremental").exists())
+                self.assertEqual((root / "old").exists(), disabled or profile == profiles[-1], profile)
+
     def test_fresh_and_obsolete_units(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -419,6 +448,11 @@ class WorkflowContractTest(unittest.TestCase):
         for job_id, job in jobs.items():
             env = job.get("env", {})
             if job_id not in ("check", "check-aarch64"):
+                # Wasm scopes the wrapper to three commands, never the gates.
+                for step in job["steps"]:
+                    self.assertNotIn("RUSTC_WRAPPER", step.get("env", {}))
+                    if job_id != "wasm" or step.get("name") != "Build compiler and runtimes":
+                        self.assertNotIn("RUSTC_WRAPPER", step.get("run", ""))
                 self.assertNotIn("RUSTC_WRAPPER", env)
                 continue
             self.assertEqual(str(env.get("CARGO_INCREMENTAL")), "1", job_id)
@@ -428,6 +462,23 @@ class WorkflowContractTest(unittest.TestCase):
             self.assertTrue(restore["key"].startswith(prefix))
             for key in restore["restore-keys"].splitlines():
                 self.assertTrue(key.startswith(prefix), key)
+
+    def test_wasm_incremental_build_and_cache(self):
+        steps = self.docs["ci.yml"]["jobs"]["wasm"]["steps"]
+        restore = next(s["with"] for s in steps if s.get("id") == "wasm-cargo-cache")
+        for key in [restore["key"], *restore["restore-keys"].splitlines()]:
+            self.assertTrue(key.startswith("ci-wasm-v5-"), key)
+        build = next(s["run"] for s in steps if s.get("name") == "Build compiler and runtimes")
+        self.assertIn('incremental=(env CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$GITHUB_WORKSPACE/scripts/'
+                      + WRAPPER.name + '")', build)
+        commands = [line for line in build.replace("\\\n", " ").splitlines()
+                    if re.search(r"\bcargo (?:check|build) ", line)]
+        self.assertEqual(len(commands), 3)
+        for command in commands:
+            self.assertIn('"${incremental[@]}"', command)
+        self.assertLess(build.index("ci-prune-cargo-target.sh mark target wasm"), build.index('"${incremental[@]}"'))
+        save = next(s["run"] for s in steps if "ci-cargo-mtime.py save" in s.get("run", ""))
+        self.assertIn("ci-prune-cargo-target.sh prune target wasm", save)
 
     def test_prune_groups_every_cargo_cache(self) -> None:
         for wf, job_id, job, steps, r, _ in self.cargo_caches():
