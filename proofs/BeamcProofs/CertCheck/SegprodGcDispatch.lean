@@ -2,6 +2,8 @@ import BeamcProofs.CertCheck.SegprodDispatch
 import BeamcProofs.CertCheck.SegprodGcSite
 import BeamcProofs.CertCheck.SegprodGcStubMach
 import BeamcProofs.CertCheck.SegprodEnter
+import BeamcProofs.CertCheck.SegprodLabelPos
+import BeamcProofs.Sim.F0.Det
 
 /-!
 # E2 `SegSound`, the `Gc` branch (G7)
@@ -251,27 +253,147 @@ theorem frame_fits_of_produce {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact hmf hm hz
   · exact hff hz
 
+/-! ## Producer glue: x86-64's register table, the label table
+
+`segSound_gc_stub`'s producer/machine agreement from what `produce` fixes: its register roles are
+x86-64's (`produce` refuses any other target, `ERR_TARGET`; `ri ← reg_info target; regs_of ri`), so SP is
+`Arch.x86.spReg` and the argument registers are neither SP, `ctx` nor a callee-saved register;
+its label table meets `LP` (`Inv.lp`), which with the certificate checker's label facts
+(`LabelsBelow`, F0's `LabelsUnique`: `ProgOk.labels`, `cert.rs` why 54) gives `LabelsAgree`; and
+`LabelsBelow` leaves no `Label NONE`. -/
+
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok add1_ok) in
+/-- `is_arg_reg p d = ok true`: `d` is one of `p`'s argument registers. -/
+theorem is_arg_reg_mem {p : mach_verify.segprod.Prod} {d : U8}
+    (h : mach_verify.segprod.is_arg_reg p d = ok true) : d ∈ p.ri.args.val := by
+  unfold mach_verify.segprod.is_arg_reg mach_verify.segprod.is_arg_reg_loop at h
+  refine loop_ind _ (fun z => p.ri.args.val.length - z.2.val) (fun z => z.1 = true → d ∈ p.ri.args.val)
+    (fun z => z = true → d ∈ p.ri.args.val) ?_ _ _ (by simp) h rfl
+  rintro ⟨fd, j⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.is_arg_reg_loop.body
+  constructor
+  · intro y hy
+    dsimp only at hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      exact hI
+  · intro z' hz
+    dsimp only at hz
+    split at hz
+    · rename_i hlt
+      have hlt' : j.val < p.ri.args.val.length := by simpa using hlt
+      obtain ⟨y, hy, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hy
+      obtain ⟨f1, hf1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨j1, hj1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      have := Result.ok_injective hz
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e3 := add1_ok _ _ hj1
+      refine ⟨fun hf => ?_, by simp only; omega⟩
+      dsimp only at hf
+      split at hf1
+      · rename_i heq
+        first
+          | (rw [← heq]; exact List.getElem_mem _)
+          | (simp only [beq_iff_eq] at heq; rw [← heq]; exact List.getElem_mem _)
+          | simp_all
+      · cases Result.ok_injective hf1
+        exact hI hf
+    · simp at hz
+
+/-- x86-64's argument registers (`rdi rsi rdx rcx r8 r9`) are neither SP (4), `ctx` (15) nor a
+callee-saved register (3, 5, 12). -/
+theorem x86_args_apart {a : U8} (ha : a ∈ beamc_core.mach.X86_REGS.args.val) :
+    a.val ≠ 4 ∧ a.val ≠ 15 ∧ a.val ≠ 3 ∧ a.val ≠ 5 ∧ a.val ≠ 12 := by
+  unfold beamc_core.mach.X86_REGS beamc_core.mach.X86_ARGS at ha
+  simp [Array.to_slice, Array.make] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+/-- The argument registers of a producer with x86-64's register roles. -/
+theorem args_x86 {p : mach_verify.segprod.Prod}
+    (hri : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok p.ri) {d : U8}
+    (hd : mach_verify.segprod.is_arg_reg p d = ok true) :
+    d.val ≠ 4 ∧ d.val ≠ 15 ∧ d.val ≠ 3 ∧ d.val ≠ 5 ∧ d.val ≠ 12 := by
+  have hm := is_arg_reg_mem hd
+  obtain ⟨ha, -, -⟩ := regs_of_fields hri
+  rw [ha] at hm
+  exact x86_args_apart hm
+
+open BeamcProofs.CertCheck.SegprodGcStubMach in
+/-- `ArgsApart` from x86-64's register roles. -/
+theorem argsApart_x86 {p : mach_verify.segprod.Prod}
+    (hri : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok p.ri) : ArgsApart p := by
+  intro d hd
+  obtain ⟨n1, n2, -⟩ := args_x86 hri hd
+  obtain ⟨-, xs, xc⟩ := ri_x86 hri
+  rw [xs, xc]
+  exact ⟨n1, n2⟩
+
+open BeamcProofs.CertCheck.SegprodGcStubMach in
+/-- No op is `Label NONE`: labels are below `num_labels`, a `u32`. -/
+theorem noLabelNone_of {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf) : NoLabelNone mf.ops.val := by
+  intro k hk
+  have h := below k _ hk
+  have upper : opt_verify.seg.NONE.val = 2 ^ 32 - 1 := by
+    unfold opt_verify.seg.NONE core.num.U32.MAX
+    rfl
+  have hb := mf.num_labels.hBounds
+  simp only [UScalarTy.numBits] at hb
+  omega
+
+open BeamcProofs.CertCheck.SegprodGcStubMach in
+open BeamcProofs.CertCheck.SegprodTrace (LP LabelsBelow labelPosOK_of_lp label_at_val labelAt) in
+/-- `LabelsAgree` from the producer's label table (`LP`) and the program's labels being below
+`num_labels` and placed once. -/
+theorem labelsAgree_of {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hlp : LP mf p.label_pos) (below : LabelsBelow mf)
+    (u : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) : LabelsAgree p mf.ops.val := by
+  intro l t k ht htn hk
+  have hv := label_at_val ht htn
+  have hne : labelAt p l ≠ mach_verify.segprod.NOPOS.val := by
+    rw [← hv]
+    intro e
+    exact htn (UScalar.eq_of_val_eq e)
+  have hl := labelPosOK_of_lp hlp below l hne ⟨k, hk⟩
+  rw [← hv] at hl
+  exact u l k t.val hk hl
+
 section stub
 open BeamcProofs.CertCheck.SegprodGcStub
 open BeamcProofs.CertCheck.SegprodGcStubMach
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`segSound_gc_stub`** (E2, T6 cold stub): a `one_op` call on `Jcc cond label` that returned `Ok`,
 `label` a collecting stub's (`stub_at`), pushed a `Gc{stub.sp, roots, kept, room}` step at `prev'`.
 The stub's scan (`scan0 i0 →* scF`, in frame `frame`) is exposed for the machine's run; for any run
 of the machine through the stub in lock step with it (`PreRun` / the call / `PostRun`) whose call
 `s → s'` satisfies a collecting row, the step is a `GcSite` from the stub's label (`m0`) to its
-`Jmp back` (`mF`), in any well-formed checker arena extending the call's. Named premises: the
-producer/machine agreement (`hspR`, `ArgsApart`, `LabelsAgree`, no `Jmp NONE`, `argsNotCsr`), the
-checker's `Reg NONE ∉ roots`, the walk's stack offset `spo = -frame` (`hspo`) and its CSR homes
-(`hcarryHome`, `csr_home_nodes`), `frame_fits` (`produce`, `produce_frame_ok`), and
-`e2_gcStubProd`'s machine facts. -/
+`Jmp back` (`mF`), in any well-formed checker arena extending the call's. Producer premises:
+x86-64's register roles (`hri`: `regs_of (reg_info target)` with `target = LinuxX86_64`, which `produce` alone accepts, `ERR_TARGET`), the label table
+(`hlp`: `Inv.lp`), `frame_fits` (`frame_fits_of_produce`), the walk's offset (`hoff`: `OffOK`,
+which gives `spo = -frame`); program premises (the certificate checker's `ProgOk.labels`):
+`LabelsBelow`, F0's `LabelsUnique`; the checker's `Reg NONE ∉ roots` and its CSR homes
+(`hcarryHome`, `csr_home_nodes`); and the machine's own facts (the run through the stub, the
+collecting row, the frame and stack layout, `heapZone` / `homeIn` / `homeNotRoot`). -/
 theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
     (hr : c.r = .Ok o) {cond : beamc_core.mach.Cond} {label : U32}
     (hop : c.op = .Jcc cond label) {stub : mach_verify.segprod.Stub}
     (hst : mach_verify.segprod.stub_at c.pB mf label = ok (some stub)) (hcolS : stub.collects = true)
-    (hff : mach_verify.segprod.frame_fits mf = ok true) (hoff : OffOK mf c.sp) :
+    (hff : mach_verify.segprod.frame_fits mf = ok true) (hoff : OffOK mf c.sp)
+    (hri : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok c.pB.ri)
+    (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf c.pB.label_pos)
+    (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf)
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) :
     ∃ (roots kept : alloc.vec.Vec opt_verify.seg.Loc) (room : U32) (sg : opt_verify.seg.SymStep)
       (frame : I64) (i0 : Usize) (scF : mach_verify.segprod.StubScan),
       c.pA.steps.val[c.prev'.val]? = some sg ∧ sg.kind = .Gc stub.sp roots kept room ∧
@@ -286,8 +408,6 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
         RowSat Arch.x86 abi P runtime signals row s tr s' →
         row.collects = true → row.resumes = .next → row.writtenSlots s.m = [] →
         (row.TouchesBuf abi s.m → XExtraSep abi P s) →
-        Arch.x86.spReg = c.pB.ri.sp.val → ArgsApart c.pB → LabelsAgree c.pB mf.ops.val →
-        (∀ (i : Nat) (l : U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE) →
         ∀ {a b : mach_verify.segprod.StubScan} {m0 mF : BeamcProofs.Sim.MState},
         m0.pc = (scan0 i0).i.val → PreRun c.pB mf frame (scan0 i0) m0 a s.m →
         ScanStep c.pB mf frame a b → b.called = true → PostRun c.pB mf frame b s'.m scF mF →
@@ -301,8 +421,6 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
             ((s.m.regs Arch.x86.spReg).toNat : Int) + frame.val ≤ a.toNat) →
         Separated Arch.x86 abi s → s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat →
         opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
-        (∀ d : U8, mach_verify.segprod.is_arg_reg c.pB d = ok true →
-          d.val ≠ 3 ∧ d.val ≠ 5 ∧ d.val ≠ 12) →
         ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState},
         WFC ar1 → c.arA.nodes.val <+: ar1.nodes.val → c.arA.overflow = false →
         (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ →
@@ -352,12 +470,20 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
   obtain ⟨frame, i0, scF, hrun, hback, -, hspS, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
     hsplit, hkeptNR, hokRow, hbelow, hfit⟩ := stub_prod_facts hst hsplitEq hok hff
   refine ⟨roots, kept, room, sg, frame, i0, scF, hsg, hk, huniq, hsp, hn, hl, hrun, hback, hspS, ?_⟩
-  intro abi P runtime signals row s s' tr sat hcol hres hws xg hspR hargs hla hnone a b m0 mF hpc0
-    hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone argsNotCsr
+  intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
+    hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
     Zn Zn' ar1 st1 st' wf pre no pin heapZone homeIn homeNotRoot hcarryHome arH0 arS slotsV homes
     hstartH hst1 hpreS hnoS hslotsV zStack zCtx
   -- `spo = -frame`: a stub at an unframed offset has the root `Reg NONE` (refused); framed with a
   -- safepoint, the offset is nonzero or the frame empty, and `OffOK` leaves `-frame`.
+  have hspR : Arch.x86.spReg = c.pB.ri.sp.val := (ri_x86 hri).2.1.symm
+  have hargs : ArgsApart c.pB := argsApart_x86 hri
+  have hla : LabelsAgree c.pB mf.ops.val := labelsAgree_of hlp below uniq
+  have hnone : NoLabelNone mf.ops.val := noLabelNone_of below
+  have argsNotCsr : ∀ d : U8, mach_verify.segprod.is_arg_reg c.pB d = ok true →
+      d.val ≠ 3 ∧ d.val ≠ 5 ∧ d.val ≠ 12 := fun d hd => by
+    obtain ⟨-, -, h3, h5, h12⟩ := args_x86 hri hd
+    exact ⟨h3, h5, h12⟩
   have hregsNone : opt_verify.seg.NONE ∉ stub.regs.val := by
     rw [hreg]
     intro hm

@@ -265,8 +265,13 @@ theorem pre_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
 give `k = t`): from the producer's `label_pos` and the program's labels being unique (a premise
 here; `SegprodLabelPos`, `F0.LabelsUnique`). -/
 def LabelsAgree (p : mach_verify.segprod.Prod) (ops : List beamc_core.mach.MachOp) : Prop :=
-  ∀ (l : Std.U32) (t : Std.Usize) (k : Nat), mach_verify.segprod.label_at p l = ok t → BeamcProofs.Sim.LabelAt ops l k →
-    k = t.val
+  ∀ (l : Std.U32) (t : Std.Usize) (k : Nat), mach_verify.segprod.label_at p l = ok t →
+    t ≠ mach_verify.segprod.NOPOS → BeamcProofs.Sim.LabelAt ops l k → k = t.val
+
+/-- No op is `Label NONE` (labels are below `num_labels`, a `u32`: `LabelsBelow`); so a `Jmp`
+the machine takes (to a placed label) is not to `NONE`. -/
+def NoLabelNone (ops : List beamc_core.mach.MachOp) : Prop :=
+  ∀ k : Nat, ops[k]? ≠ some (beamc_core.mach.MachOp.Label opt_verify.seg.NONE)
 
 /-- The restores of the stub's final list `finL` read each register from one slot. -/
 def LoadsUniq (finL : List (Std.U32 × Std.I32)) : Prop :=
@@ -318,7 +323,7 @@ theorem post_hop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
     (hla : LabelsAgree p mf.ops.val)
     (inv : PostInv p.ri.sp.val p.ri.ctx.val mB m sc.loads.val)
     (hs : ScanStep p mf frame sc sc') (hpc : m.pc = sc.i.val) (hcont : sc'.back = opt_verify.seg.NONE)
-    {l : Std.U32} (hl : l ≠ opt_verify.seg.NONE)
+    {l : Std.U32} (hnl : NoLabelNone mf.ops.val)
     (hop0 : mf.ops.val[sc.i.val]? = some (.Jmp l))
     (step1 : MachStep mf.ops.val m m1) (step2 : MachStep mf.ops.val m1 m2) :
     PostInv p.ri.sp.val p.ri.ctx.val mB m2 sc'.loads.val ∧ m2.pc = sc'.i.val := by
@@ -329,8 +334,11 @@ theorem post_hop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
   have hop := hop0
   rw [← hpc] at hop
   obtain ⟨k, hk, rfl⟩ := step_jmp hop step1
-  rcases hhop with ⟨-, -, -, t, ht, -, hi, -, -⟩ | ⟨-, -, hb⟩
-  · have hkt := hla l t k ht hk
+  have hl : l ≠ opt_verify.seg.NONE := by
+    rintro rfl
+    exact hnl k hk
+  rcases hhop with ⟨-, -, -, t, ht, htn, hi, -, -⟩ | ⟨-, -, hb⟩
+  · have hkt := hla l t k ht htn hk
     have hl2 : mf.ops.val[(m.goto k).pc]? = some (.Label l) := by
       simpa [MState.goto, BeamcProofs.Sim.LabelAt] using hk
     rw [step_label hl2 step2, hld]
@@ -453,11 +461,11 @@ theorem PostRun.loads_prefix {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
 /-- **The restores, run to the `Jmp back`**: against the machine state `mB` right after the call,
 the memory, `sp` / `ctx` and every register no restore wrote are kept, each restored register
 holds its slot's word, and the machine is at the scan's op. Every jump the scan meets before its
-`Jmp back` is to a label other than `NONE` (`hnone`; labels are below `num_labels`). -/
+`Jmp back` is to a placed label, so not to `NONE` (`hnone`: no `Label NONE`; labels are below `num_labels`). -/
 theorem post_run {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {frame : Std.I64} {sc sc' : mach_verify.segprod.StubScan} {mB m m' : MState}
     (hla : LabelsAgree p mf.ops.val)
-    (hnone : ∀ (i : Nat) (l : Std.U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE)
+    (hnone : NoLabelNone mf.ops.val)
     {finL : List (Std.U32 × Std.I32)} (huniq : LoadsUniq finL)
     (hreg : ∀ x ∈ finL, x.1.val ≠ p.ri.sp.val ∧ x.1.val ≠ p.ri.ctx.val)
     (hr : PostRun p mf frame sc m sc' m') (hpre : sc'.loads.val <+: finL)
@@ -470,7 +478,7 @@ theorem post_run {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
     obtain ⟨inv1, hpc1⟩ := post_step huniq (hr1.loads_prefix.trans hpre) hreg inv hs hc hpc hnj step
     exact ih hpre inv1 (scan_called_mono hs hc) hpc1
   | hop hs hb hop0 step1 step2 hr1 ih =>
-    obtain ⟨inv1, hpc1⟩ := post_hop hla inv hs hpc hb (hnone _ _ hop0) hop0 step1 step2
+    obtain ⟨inv1, hpc1⟩ := post_hop hla inv hs hpc hb hnone hop0 step1 step2
     exact ih hpre inv1 (scan_called_mono hs hc) hpc1
 
 /-! ## The scan's run, split at its call -/
@@ -670,7 +678,7 @@ slot's word, then the restores run to the `Jmp back` (`PostRun`). The final scan
 pairwise apart and are exactly its restores (`stub_at_spec`). -/
 theorem stub_regs_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {frame : Std.I64} (hargs : ArgsApart p) (hla : LabelsAgree p mf.ops.val)
-    (hnone : ∀ (i : Nat) (l : Std.U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE)
+    (hnone : NoLabelNone mf.ops.val)
     {sc0 a b scF : mach_verify.segprod.StubScan} {m0 mC mB mF : MState}
     (h0s : sc0.saves.val = []) (h0l : sc0.loads.val = []) (h0m : sc0.moved = false)
     (h0c : sc0.called = false) (hpc0 : m0.pc = sc0.i.val)
@@ -706,7 +714,7 @@ each save slot holds its register's word at the label before the call, and each 
 slot's word kept across the call (the collector may relocate it: a root slot). -/
 theorem stub_reg_slots {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {frame : Std.I64} (hargs : ArgsApart p) (hla : LabelsAgree p mf.ops.val)
-    (hnone : ∀ (i : Nat) (l : Std.U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE)
+    (hnone : NoLabelNone mf.ops.val)
     {sc0 a b scF : mach_verify.segprod.StubScan} {m0 mC mB mF : MState}
     (h0s : sc0.saves.val = []) (h0l : sc0.loads.val = []) (h0m : sc0.moved = false)
     (h0c : sc0.called = false) (hpc0 : m0.pc = sc0.i.val)
@@ -757,7 +765,7 @@ theorem stub_call_regs {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProo
     {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (hspR : arch.spReg = p.ri.sp.val)
     {frame : Std.I64} (hargs : ArgsApart p) (hla : LabelsAgree p mf.ops.val)
-    (hnone : ∀ (i : Nat) (l : Std.U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE)
+    (hnone : NoLabelNone mf.ops.val)
     {sc0 a b scF : mach_verify.segprod.StubScan} {m0 mF : MState}
     (h0s : sc0.saves.val = []) (h0l : sc0.loads.val = []) (h0m : sc0.moved = false)
     (h0c : sc0.called = false) (hpc0 : m0.pc = sc0.i.val)
@@ -1888,7 +1896,7 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (hspR : Arch.x86.spReg = p.ri.sp.val)
     {frame : Std.I64} (hargs : ArgsApart p) (hla : LabelsAgree p mf.ops.val)
-    (hnone : ∀ (i : Nat) (l : Std.U32), mf.ops.val[i]? = some (.Jmp l) → l ≠ opt_verify.seg.NONE)
+    (hnone : NoLabelNone mf.ops.val)
     {sc0 a b scF : mach_verify.segprod.StubScan} {m0 mF : BeamcProofs.Sim.MState}
     (h0s : sc0.saves.val = []) (h0l : sc0.loads.val = []) (h0m : sc0.moved = false)
     (h0c : sc0.called = false) (hpc0 : m0.pc = sc0.i.val)
