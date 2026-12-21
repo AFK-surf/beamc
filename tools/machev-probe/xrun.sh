@@ -18,7 +18,9 @@ if [ "${1:-}" != "--no-build" ]; then
     CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
       cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw")
 fi
-otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
+# (erl may print warnings, e.g. a missing libsctp, on stdout: take the marked line)
+otp=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
+[ -d "$otp/lib" ] || { echo "xrun.sh: no OTP root ($otp)"; exit 2; }
 erlc -o "$out/xwd" "$here/xhello.erl"
 ins=("$out/xwd/xhello.beam")
 for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
@@ -70,6 +72,17 @@ lstatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkdata.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
   --exe "$out/otpboot.exe" --areas "$out/otpboot-areas.json" -o "$out/linkdata.json") > "$out/linkdata.txt" || lstatus=$?
 cat "$out/linkdata.txt"
+# U-IMAGE-LINKED (META-IMAGE): the code the process has at its first entry and at its exit is the
+# object's .text at every byte no relocation covers. A differing byte is a gate failure (exit 4).
+istatus=0
+(cd "$out/xwd" && timeout 1800 python3 "$here/linkimage.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
+  --exe "$out/otpboot.exe" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
+cat "$out/linkimage.txt"
+case "$istatus" in
+  0) ;;
+  3) echo "::error title=x-entry check::the running process's code differs from the object's outside the relocation fields, see linkimage.txt"; exit 4;;
+  *) echo "xrun.sh: linkimage.py did not measure (status $istatus)"; exit 2;;
+esac
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
 [ "$lstatus" -eq 0 ] || [ "$lstatus" -eq 3 ] || exit "$lstatus"

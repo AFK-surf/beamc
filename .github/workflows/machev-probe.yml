@@ -304,6 +304,8 @@ jobs:
           # 3: failed clauses (MACHEV_PROBE_STRICT), a finding; any other non-zero: the probe did not run
           case "$rc" in
             0|3) exit 0;;
+            # a byte of the running code differs from the object's (linkimage.py): red
+            4) exit 4;;
             *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
           esac
       - name: applyMfaPacked past x15 probe and check (C25, sfxx)

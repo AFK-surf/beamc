@@ -133,6 +133,8 @@ fn damage(rng: &mut Rng, stream: &[u8], len: usize, tally: &mut BTreeMap<&'stati
     long.push(0);
     run("byte appended", &long, len);
     run("longer declared", stream, len + 1);
+    // not for a declared length of 0: `lazy_blocks` answers the empty block without reading the
+    // stream, which the core decoder refuses (a stream longer than declared)
     if len > 1 {
         run("shorter declared", stream, len - 1);
     }
@@ -183,7 +185,10 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
         println!("{target:?}: {} modules, line table (packed, delta) {:?}, stack maps (packed, compact, deflated) {:?}", refs.len(), objtab::pcln_mode_of(&obj), objtab::mode_of(&obj));
         assert!(objtab::pcln_mode_of(&obj).0, "{target:?}: line table not packed");
         assert!(objtab::mode_of(&obj).2, "{target:?}: stack maps not deflated");
-        check_image(&format!("{target:?}"), &obj);
+        let types = check_image(&format!("{target:?}"), &obj);
+        // at least one for each of the line table, the stack maps, the names and the reflection
+        // blocks: finding none (a changed header, say) must not pass
+        assert!(types.values().sum::<usize>() >= 4, "{target:?}: too few streams found: {types:?}");
     }
 }
 

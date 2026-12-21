@@ -120,7 +120,7 @@ VERDICTS = {
     "RowSat.3": ("s'.stackTop = s.stackTop", "untested:U-RT-CALLS", "decidable from the probe's snapshots (stack_lo / stack_hi before and after the call), to add"),
     "RowSat.4": ("s'.stackLo = s.stackLo", "untested:U-RT-CALLS", "decidable from the probe's snapshots, to add"),
     "RowSat.5": ("s'.m.env = prog.consts s'.func", "model",
-        "MState.env is MachConsts (prim ids, symbol addresses, div / float config): link-time constants in the code bytes, no register (TCB-LINK / U-IMAGE-LINKED)"),
+        "MState.env is MachConsts (prim ids, symbol addresses, div / float config): link-time constants in the code bytes, no register (the running code is the object's outside the relocation fields: linkimage.py; the fields: TCB-LINK)"),
     "RowSat.6": ("s'.m.flags = none", "model", ""),
     "RowSat.7": ("s'.m.mulOverflow = none", "model", ""),
     "RowSat.8": ("s'.m.xflags = none", "model", ""),

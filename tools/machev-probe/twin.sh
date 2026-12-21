@@ -122,6 +122,10 @@ python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); sys.exit(0 if a["ro
   --map-obj '\S+/program\.o' --exe "$out/twin.exe" --symfile "$out/cap/symfile" --areas "$out/areas.json" \
   -o "$out/linkdata.json") | tee "$out/linkdata.txt"
 status=${PIPESTATUS[0]}
+# U-IMAGE-LINKED (META-IMAGE): the twin image's code in the running process against program.o's
+(cd "$out/wd" && python3 "$here/linkimage.py" --obj "$out/cap/program.o" --map "$out/cap/twin.map" \
+  --map-obj '\S+/program\.o' --exe "$out/twin.exe" --symfile "$out/cap/symfile" -o "$out/linkimage.json") | tee "$out/linkimage.txt"
+case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkimage.py did not measure";; esac
 if grep -q "nothing measured\|an empty literal area" "$out/linkdata.txt"; then
   echo "#TWIN unreached: $(grep -m1 'nothing measured\|an empty literal area' "$out/linkdata.txt")"
   exit 4

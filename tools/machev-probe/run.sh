@@ -42,6 +42,7 @@ python3 "$here/test_c29_check.py"
 python3 "$here/test_argrow_check.py"
 python3 "$here/test_c30_check.py"
 python3 "$here/test_c31_check.py"
+python3 "$here/test_linkimage_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
