@@ -115,12 +115,14 @@ _, f = run(events + [twin])
 if "C16 funIndexAt" not in f:
     errors.append("same x-entry, other index: C16 funIndexAt not red (got %r)" % f)
 
-# an HDR_FUN without a FullRepr (code 0) is the row's no-behaviour case, not a passing badfun
+# an HDR_FUN without a FullRepr (code 0) is the row's no-behaviour case, not a passing badfun: counted apart and red
 events = copy.deepcopy(evs)
 fi(by("badarity", events))["fun"]["entry"]["code"] = 0
 st, f = run(events)
 if not any(k[1] == "c17-fun-no-repr-row-not-covered" for k in st) or st[("rt.ApplyFun", "c17-badfun")] != 1:
     errors.append("code-0 closure not counted apart: %r %r" % (dict(st), f))
+if "C17 applyFun fun FullRepr" not in f:
+    errors.append("code-0 closure: C17 applyFun fun FullRepr not red (got %r)" % f)
 
 # the image side (`Image.funIndexOf`): the run's index against another row +20, or no row
 key3 = next(k for k in FUNTAB["rows"] if k[1] == 3)

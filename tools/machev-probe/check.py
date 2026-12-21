@@ -888,8 +888,10 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         return
     if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
         # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
-        # the ETF decoder interned): the row has no behaviour for it
+        # the ETF decoder interned): the row has no behaviour for it. Counted, and red: hv_probe
+        # judges RowSem.applyFun.1 probe:C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
         stats[(c, "c17-fun-no-repr-row-not-covered")] += 1
+        fail("C17 applyFun fun FullRepr", "%s: an HDR_FUN without a FullRepr (descriptor unreadable or code 0)" % e.get("site", ""))
         return
     def raised_error():
         return exc_error is not None and fo["excClass"] == exc_error
@@ -1148,6 +1150,11 @@ def main():
                     continue
                 bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
                 stats[(c, "%s-%s-%s" % (pre, tag, "no-repr" if bad else "repr"))] += 1
+                if bad:
+                    # red, not only counted: hv_probe judges RowSem.makeFun.3 / applyFun.4 by
+                    # C16 / C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
+                    fails[(c, "%s %s FullRepr" % (pre.upper(), tag))].append(
+                        (e["id"], e.get("site", ""), "%s without a FullRepr: %s" % (tag, ", ".join(sorted({k[0] for k in bad})))))
                 for k in bad:
                     reprk[(c, tag, k[0])] += 1
         if c == "rt.MakeFun":
