@@ -511,7 +511,7 @@ theorem stub_reg_split_spec {mf : BeamcCore.Mach.mach.PhysMachFunction} {stub : 
               · right; rw [push_ok _ _ _ hk2]; exact List.mem_append_left _ h1
       · simp at hz
   · rename_i hn
-    have hn' : stub.sp = opt_verify.seg.NONE := by simpa [bne_iff_ne] using hn
+    have hn' : stub.sp = opt_verify.seg.NONE := UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hn)
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e
@@ -579,29 +579,17 @@ theorem jcc_stub_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
   have fin : ∀ (rr kept : alloc.vec.Vec opt_verify.seg.Loc) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
       (roots : alloc.vec.Vec opt_verify.seg.Loc),
       mach_verify.segprod.stub_reg_split mf stub = ok (rr, kept) →
-      (if stub.sp = opt_verify.seg.NONE then
-        (do let (roots1, ar2) ← mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s
-            ok (ar2, roots1))
-       else
-        (do let (roots1, ar2) ← mach_verify.segprod.stub_gc_roots p mf ar s stub rr
-            ok (ar2, roots1))) = ok (ar1, roots) →
+      mach_verify.segprod.stub_roots p mf ar s stub rr = ok (roots, ar1) →
       ar' = ar1 → StubRoots p mf ar ar' s stub roots kept := by
     intro rr kept ar1 roots hsplit hroots e
     subst e
     refine ⟨rr, stub_reg_split_spec hsplit, ?_⟩
+    unfold mach_verify.segprod.stub_roots at hroots
     split at hroots
     · rename_i hn
-      obtain ⟨⟨r1, a1⟩, hg, hroots⟩ := (bind_eq_ok _ _ _).mp hroots
-      have e := Result.ok_injective hroots
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
-      exact .inl ⟨hn, hg⟩
+      exact .inl ⟨hn, hroots⟩
     · rename_i hn
-      obtain ⟨⟨r1, a1⟩, hg, hroots⟩ := (bind_eq_ok _ _ _).mp hroots
-      have e := Result.ok_injective hroots
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
-      exact .inr ⟨hn, stub_gc_roots_spec hg⟩
+      exact .inr ⟨hn, stub_gc_roots_spec hroots⟩
   by_cases hc : stub.collects = true
   · rw [if_pos hc] at h
     split at h
@@ -618,7 +606,7 @@ theorem jcc_stub_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
         | true =>
           simp only [↓reduceIte] at h
           obtain ⟨⟨rr, kept⟩, hsplit, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨ar1, roots⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨roots, ar1⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨hs, e⟩ := stub_tail_gc h
           refine ⟨roots, kept, hs, fin rr kept ar1 roots hsplit hroots e, hb, fun _ => ⟨hn, ?_⟩⟩
@@ -635,7 +623,7 @@ theorem jcc_stub_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
     | true =>
       simp only [↓reduceIte] at h
       obtain ⟨⟨rr, kept⟩, hsplit, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ar1, roots⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨roots, ar1⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hs, e⟩ := stub_tail_gc h
       exact ⟨roots, kept, hs, fin rr kept ar1 roots hsplit hroots e, hb, fun e => (hc e).elim⟩

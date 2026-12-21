@@ -58012,6 +58012,18 @@ def mach_verify.segprod.stub_gc_roots
       0#usize
   ok (rs, ar2)
 
+/-- [beamc_core::mach_verify::segprod::stub_roots]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.stub_roots
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (stub : mach_verify.segprod.Stub)
+  (reg_roots : alloc.vec.Vec opt_verify.seg.Loc) :
+  Result ((alloc.vec.Vec opt_verify.seg.Loc) × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  if stub.sp = opt_verify.seg.NONE
+  then mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s
+  else mach_verify.segprod.stub_gc_roots p mf ar s stub reg_roots
+
 /-- [beamc_core::mach_verify::segprod::row_has_slot]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -60743,18 +60755,8 @@ def mach_verify.segprod.jcc
           then
             let (reg_roots, kept) ←
               mach_verify.segprod.stub_reg_split mf stub
-            let (ar1, roots) ←
-              if stub.sp = opt_verify.seg.NONE
-              then
-                do
-                let (roots1, ar2) ←
-                  mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s
-                ok (ar2, roots1)
-              else
-                do
-                let (roots1, ar2) ←
-                  mach_verify.segprod.stub_gc_roots p mf ar s stub reg_roots
-                ok (ar2, roots1)
+            let (roots, ar1) ←
+              mach_verify.segprod.stub_roots p mf ar s stub reg_roots
             let keep ←
               if stub.sp = opt_verify.seg.NONE
               then mach_verify.segprod.arg_regs p
@@ -60822,18 +60824,8 @@ def mach_verify.segprod.jcc
       if b
       then
         let (reg_roots, kept) ← mach_verify.segprod.stub_reg_split mf stub
-        let (ar1, roots) ←
-          if stub.sp = opt_verify.seg.NONE
-          then
-            do
-            let (roots1, ar2) ←
-              mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s
-            ok (ar2, roots1)
-          else
-            do
-            let (roots1, ar2) ←
-              mach_verify.segprod.stub_gc_roots p mf ar s stub reg_roots
-            ok (ar2, roots1)
+        let (roots, ar1) ←
+          mach_verify.segprod.stub_roots p mf ar s stub reg_roots
         let keep ←
           if stub.sp = opt_verify.seg.NONE
           then mach_verify.segprod.arg_regs p

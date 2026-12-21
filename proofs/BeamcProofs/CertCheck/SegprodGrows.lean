@@ -136,6 +136,15 @@ theorem stub_gc_roots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨-, rfl⟩ := e
   exact (gc_roots_grows h1).trans (stub_gc_roots_loop0_grows h2)
 
+/-- **`stub_roots`** (a cold stub's `Gc` roots, `NONE` or a safepoint) only grows the arena. -/
+theorem stub_roots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {s : I64} {stub : mach_verify.segprod.Stub} {rr roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.stub_roots p mf ar s stub rr = ok (roots, ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.stub_roots at h
+  split at h
+  · exact gc_roots_grows h
+  · exact stub_gc_roots_grows h
+
 syntax "gstep0" : tactic
 syntax "gtail0" : tactic
 syntax "grows_auto0" : tactic
@@ -180,6 +189,7 @@ macro_rules | `(tactic| gstep0) => `(tactic| (
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
     | refine (stub_gc_roots_grows hx).trans ?_
+    | refine (stub_roots_grows hx).trans ?_
     | (refine Grows.trans (b := x.1) ?_ ?_
        · have h := hx
          clear hx
@@ -229,6 +239,7 @@ macro_rules | `(tactic| gstep1) => `(tactic| (
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
     | refine (stub_gc_roots_grows hx).trans ?_
+    | refine (stub_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -294,6 +305,7 @@ macro_rules | `(tactic| gstep2) => `(tactic| (
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
     | refine (stub_gc_roots_grows hx).trans ?_
+    | refine (stub_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -367,6 +379,7 @@ macro_rules | `(tactic| gstep3) => `(tactic| (
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
     | refine (stub_gc_roots_grows hx).trans ?_
+    | refine (stub_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -448,6 +461,7 @@ macro_rules | `(tactic| gstep4) => `(tactic| (
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
     | refine (stub_gc_roots_grows hx).trans ?_
+    | refine (stub_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_

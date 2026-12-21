@@ -468,8 +468,8 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   rw [hst] at ho
   cases Result.ok_injective ho
   dsimp only at h
-  -- Each branch is `stub_slots_ok`, `stub_reg_split`, the roots (`gc_roots NONE` or
-  -- `stub_gc_roots`), the clobber's keep list, then `stub_tail`.
+  -- Each branch is `stub_slots_ok`, `stub_reg_split`, the roots (`stub_roots`), the clobber's
+  -- keep list, then `stub_tail`.
   split at h
   · split at h
     · simp at h
@@ -480,14 +480,14 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨ar1, roots⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
           exact stub_tail h
         · simp at h
   · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     · obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ar1, roots⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact stub_tail h
     · simp at h
