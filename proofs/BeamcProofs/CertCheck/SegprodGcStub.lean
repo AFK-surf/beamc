@@ -782,7 +782,7 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
       sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
       sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
-      sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx
+      sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx ∧ off.val % 8 = 0
   | .Load dst base off => sc.called = true ∧ base = p.ri.sp ∧
       sc'.loads.val = sc.loads.val ++ [(UScalar.cast .U32 dst, off)] ∧
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
@@ -959,16 +959,34 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                   · rename_i hge
                     obtain ⟨i8, hi8, hinf1⟩ := (bind_eq_ok _ _ _).mp hinf
                     obtain ⟨i9, hi9, hinf2⟩ := (bind_eq_ok _ _ _).mp hinf1
-                    have hle : i9.val ≤ frame.val := by simpa using hinf2
+                    split at hinf2
+                    rotate_left
+                    · simp at hinf2
+                    rename_i hle9
+                    have hle : i9.val ≤ frame.val := by simpa using hle9
+                    obtain ⟨i10, hi10, hinf3⟩ := (bind_eq_ok _ _ _).mp hinf2
+                    obtain ⟨i11, hi11, hinf4⟩ := (bind_eq_ok _ _ _).mp hinf3
+                    have h11 : i11 = 0#i64 := by simpa using hinf4
                     have e8 : i8 = IScalar.cast .I64 off := by simpa [lift] using hi8.symm
-                    subst e8
+                    have e10 : i10 = IScalar.cast .I64 off := by simpa [lift] using hi10.symm
+                    subst e8 e10 h11
+                    have hmod8 : (IScalar.cast .I64 off).val % 8 = 0 := by
+                      have sp := IScalar.rem_spec (IScalar.cast .I64 off) (y := 8#i64) (by decide)
+                      rw [hi11, WP.spec_ok] at sp
+                      have h8 : (8#i64 : Std.I64).val = 8 := by decide
+                      have h0 : (0#i64 : Std.I64).val = 0 := by decide
+                      rw [h8, h0] at sp
+                      have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
+                      rw [Int.tmod_eq_emod_of_nonneg this] at sp
+                      omega
                     have c0 := cast_i64_val' off
                     have a9 := IScalar.add_equiv (IScalar.cast .I64 off) 8#i64
                     rw [hi9] at a9
                     try simp only at a9
                     refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
                       push_ok _ _ _ hv3,
-                      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl, hsp, hctx⟩
+                      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl, hsp, hctx,
+                      by rw [← cast_i64_val' off]; exact hmod8⟩
                     · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
                       omega
                     · have : i9.val = (IScalar.cast .I64 off).val + 8 := by

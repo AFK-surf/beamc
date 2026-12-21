@@ -58632,7 +58632,12 @@ def mach_verify.segprod.stub_scan_op
           do
           let i6 ← lift (IScalar.cast .I64 off)
           let i7 ← i6 + 8#i64
-          ok (i7 <= frame)
+          if i7 <= frame
+          then
+            let i8 ← lift (IScalar.cast .I64 off)
+            let i9 ← i8 % 8#i64
+            ok (i9 = 0#i64)
+          else ok false
         else ok false
       let (b7, v2) ←
         if sc.called

@@ -2804,6 +2804,12 @@ mod tests {
             alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 7, base: 4, off: 8 }],
         );
         assert!(kinds(&run(&stub_fn(twice, csr.clone())).unwrap().segs[0]).contains(&4));
+        // A save slot off the 8-byte grid: no stub.
+        let unaligned = shape(
+            alloc::vec![MachOp::Store { src: 7, base: 4, off: 4 }],
+            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 4 }],
+        );
+        assert!(kinds(&run(&stub_fn(unaligned, csr.clone())).unwrap().segs[0]).contains(&4));
         let sp_saved = shape(
             alloc::vec![MachOp::Store { src: 4, base: 4, off: 0 }],
             alloc::vec![MachOp::Load { dst: 4, base: 4, off: 0 }],
