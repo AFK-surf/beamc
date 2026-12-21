@@ -1,0 +1,32 @@
+# The programs of scripts/orch-diff.py: one a line, its modules separated by spaces. A path is from the
+# repository root; otp:M is module M of the Erlang/OTP 29.1.2 on PATH.
+# Accepted by the certified build.
+tests/fixtures/f0/f0.beam
+tests/fixtures/f0lit/f0lit.beam
+tests/fixtures/twinlit/twinlit.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_family_none.beam
+crates/beamc-driver/tests/e2e_fixtures/cache_const/v1/e2e_cache_const.beam
+tests/fixtures/f0/f0.beam tests/fixtures/f0lit/f0lit.beam tests/fixtures/twinlit/twinlit.beam crates/beamc-driver/tests/popular_apps_fixtures/otp/math.beam
+otp:persistent_term
+otp:erl_debugger
+otp:pg2
+otp:mnesia_registry
+otp:os_mon_mib
+otp:erts_alloc_config
+otp:runtime_tools_sup
+otp:snmpa_discovery_handler_default
+otp:math
+otp:records
+# Refused, by each of the checks before the encoder that refuses a program here.
+tests/fixtures/native_rec.beam
+tests/fixtures/data_ops.beam
+tests/fixtures/proc_ring.beam
+crates/beamc-core/tests/fixtures/on_load_code.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_nrec_a.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_wide_bs.beam
+crates/beamc-driver/tests/e2e_fixtures/module_reflection.beam
+crates/beamc-driver/tests/e2e_fixtures/entry_stubs.beam
+crates/beamc-driver/tests/e2e_fixtures/apply_dispatch/erlang.beam
+crates/beamc-driver/tests/e2e_fixtures/code_registry/code.beam
+crates/beamc-driver/tests/e2e_fixtures/code_registry/code_registry_probe.beam
+crates/beamc-driver/tests/e2e_fixtures/init_arguments/init.beam

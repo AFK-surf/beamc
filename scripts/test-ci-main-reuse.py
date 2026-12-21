@@ -321,7 +321,10 @@ class TestLandedPR(unittest.TestCase):
                             self.assertIn("steps.paths.outputs.hv_only != 'true'", rest[0]["if"])
                             self.assertIn("hv_probe --check", rest[1]["name"])
                             self.assertEqual(rest[1]["if"], "steps.reuse.outputs.skip != 'true'")
-                            for step in rest[2:]:
+                            # reads proofs/ (BeamcCore/Orch/FunsExternal.lean): runs on an hv-only change too
+                            self.assertIn("orch-glue-check", rest[2]["name"])
+                            self.assertEqual(rest[2]["if"], "steps.reuse.outputs.skip != 'true'")
+                            for step in rest[3:]:
                                 self.assertIn("steps.paths.outputs.hv_only != 'true'", step["if"])
                         gate = rest.pop(0)
                         if name == "machev-probe":

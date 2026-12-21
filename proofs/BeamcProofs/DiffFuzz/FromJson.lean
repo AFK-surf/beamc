@@ -1,7 +1,7 @@
 /-
 Reading values of the extracted types back from JSON, in the shape `ToJson` gives them
-(`LeanSource.lean`): the compiled program of a Rust run, for `DiffFuzzMain/ImageRunner.lean`.
-Executable only: nothing here is a proof.
+(`LeanSource.lean`): the compiled program and the encoder's witness of a Rust run, for the runners
+`DiffFuzzMain/OrchRunner.lean` and `DiffFuzzMain/ImageRunner.lean`. Executable only: nothing here is a proof.
 -/
 import BeamcProofs.DiffFuzz.F0Stages
 
@@ -43,4 +43,4 @@ end BeamcProofs.DiffFuzz.LeanSource
 
 derive_missing Lean.ToJson BeamcCore.Verify.encode.CompiledProgram
 
-derive_missing Lean.FromJson BeamcCore.Verify.encode.CompiledProgram
+derive_missing Lean.FromJson BeamcCore.Verify.encode.CompiledProgram BeamcCore.Verify.encode.EncodeWitness
