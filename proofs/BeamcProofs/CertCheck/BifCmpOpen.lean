@@ -141,7 +141,7 @@ theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
-      ∀ E ρ φ, Coh Zn { Rs j with mem := R.mem } A S E ρ φ → ∀ e ∈ carry.val,
+      ∀ E ρ φ, Coh Zn { Rs j with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
         (Rs j).mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →

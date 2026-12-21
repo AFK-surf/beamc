@@ -249,7 +249,7 @@ below `sp`), so only the carried addresses are required unchanged (`kept`, FRAME
 theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar : Arena} {st st3 : MState} {op : U32}
     {args : Slice U32} {carry : alloc.vec.Vec (U32 × U8 × U32)}
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (regEq : R'.reg = R.reg)
-    (kept : ∀ E ρ φ, Coh Zn R ar st E ρ φ → ∀ e ∈ carry.val,
+    (kept : ∀ E ρ φ, Coh Zn R ar st E ρ φ → P E → ∀ e ∈ carry.val,
       R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
     (hcar : certcheck_mach.noncollect_frame_carry ar { st with flags := ssa_sym.sym.NONE } op args =
       ok carry)
@@ -269,7 +269,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
       ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts⟩,
         hc.noOvf, hc.small, hc.mem8,
         hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-    rw [kept E ρ φ hc e he]
+    rw [kept E ρ φ hc hp e he]
     exact carried_holds hcF ⟨k, hk, hke, apart⟩
   have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by
     intro e he
@@ -321,7 +321,8 @@ theorem cohAt_newEpochCarry (R R' : Reads) {ar : Arena} {st st3 : MState} {op : 
     (memOpen : ma st3.epoch.val = some R'.mem)
     (sia : InArena (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry })) :
     CohAt Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) :=
-  (cohAtP_newEpochCarry frameStable_true R R' c.toP regEq kept hcar hne memOpen sia).toCohAt
+  (cohAtP_newEpochCarry frameStable_true R R' c.toP regEq
+    (fun E ρ φ hc _ => kept E ρ φ hc) hcar hne memOpen sia).toCohAt
 
 set_option maxHeartbeats 3000000 in
 /-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`** (the walk's `StepPrem.bifcmp`).
@@ -354,7 +355,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
-      ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → ∀ e ∈ carry.val,
+      ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
         R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
     (memOpen : ma st'.epoch.val = some R'.mem)
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
@@ -435,7 +436,8 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad eff swf kept
+  (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad eff swf
+    (fun a A0 S0 A S carry hr hw hcar E ρ φ hc _ => kept a A0 S0 A S carry hr hw hcar E ρ φ hc)
     memOpen siaW).toCohAt
 
 end BeamcProofs.CertCheck.BifCmpWalk
