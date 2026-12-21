@@ -17,7 +17,8 @@ Sources, read from the Lean / scoreboard text (nothing here is typed in by hand 
 Each assertion gets a verdict from VERDICTS below, keyed by its id AND the first words of its text,
 so an assertion whose text changes, or a new one, has no verdict until someone gives it one:
   probe:<clauses>          a probe decides it on hello88's real run (machev-probe clauses C1..C12,
-                           fs.py, vprobe.py, the A1 differential, xprobe.py), result in the row's note;
+                           fs.py, vprobe.py, the A1 differential, xprobe.py; twin: twin.sh on the
+                           certified twinlit image), result in the row's note;
   hv:<HELLO_VACUOUS id>    decided false on hello88 (a HELLO_VACUOUS.jsonl row);
   untested:<TCB_UNTESTED id>  no probe decides it on hello88; a TCB_UNTESTED row registers it (so
                            hello-vacuous already counts it, fail closed);
@@ -55,10 +56,10 @@ VERDICTS = {
         "nifbt.py (DWARF runtime, hello88): 19 resolve_mfa_impl -> call_nif_xregs_ref before the BIF"),
     "LoadsImage.thunkReturn": ("thunkRet", "probe:C9,C16,C17",
         "C9 on hello88 (main 6a9c7958): bifDirect 2367 / applyMfa 635 calls, every argument by arity and the result FullRepr, 0 undecided; C16 / C17 every fun-row capture and argument FullRepr (ROW-REPR-BIFDIRECT-APPLY closed; native records: LIT-VALUE-KINDS-NATIVE-RECORD)"),
-    "LoadsImage.linkData": ("model.LinkData obj", "untested:LINK-DATA-PROBE",
-        "#1919 measured the production OTP boot hello image only (0 mismatches); the certified image closes it with twin.sh on twinlit within 12 h of #2012 (reason 69 lifted) on main (lead 12-20 09:53)"),
-    "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "untested:LIT-AREA-LOADED-CERT",
-        "the headline's loader field for TCB row LIT-AREA-LOADED (#2029); twin.sh twinlit on a certified image closes it (lead 12-20: within 12 h after #2012 lands)"),
+    "LoadsImage.linkData": ("model.LinkData obj", "probe:twin",
+        "twin.sh twinlit on a certified image (12-21, main 99a6e652 + #1919 + #1957): gate pass, beamc_lit_n .rodata 1 / .bss 1 and both area symbols agree, 0 mismatches (closes LINK-DATA-PROBE)"),
+    "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "probe:twin",
+        "the headline's loader field for TCB row LIT-AREA-LOADED (#2029); twin.sh twinlit on a certified image (12-21): read-only 8 / storage 2 words, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
     "RowSem.yield.1": ("tr = [.evYield]", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.yield.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.raise.1": ("tr = []", "probe:C6", ""),
@@ -152,7 +153,7 @@ VERDICTS = {
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
     "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "untested:U-RT-INFLATE", ""),
     "TCB.N-CLOSED": ("in a process of a certified image", "untested:U-N-CLOSED", "no probe runs a certified hello88 (b1 no(binary))"),
-    "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "untested:LIT-AREA-LOADED-CERT", "twin.sh twinlit on a certified image closes it (lead 12-20: within 12 h after #2012 lands)"),
+    "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "probe:twin", "twin.sh twinlit on a certified image (12-21): gate pass, both areas word for word, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
 }
 
 

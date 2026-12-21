@@ -150,6 +150,36 @@ first `beamrt_call_xentry` (the runtime has started):
 layout and the runtime's initialisation of them are the same in both builds; the linker is lld in
 both when `ld.lld` is on `PATH` (the certified build runs the baked `ld.lld` through clang).
 
+**On the certified image** (`twin.sh`, `twin_gate.py`; for `LINK-DATA-PROBE` and
+`LIT-AREA-LOADED-CERT`, lead's rulings 12-18 14:02 / 22:38; both closed 12-21 on `twinlit`, the
+certified program of ruling (b) 12-19 23:52: gate pass, read-only 8 / storage 2 words, 0 mismatches,
+LINK-DATA `.rodata` 1 / `.bss` 1 literal symbol and both area symbols agree). The certified driver is
+not loosened (no symbols, map, object or dump from it). `twin.sh` builds beamc twice from the same
+tree with the same baked runtime and clang: `beamc-cert` with the real `ld.lld`, `beamc-twin` with a
+wrapper baked as its `ld.lld` that execs the same `ld.lld` twice: the **twin image** with the
+certified link's own arguments plus `-Map` (the probe runs this image), and a **symbol file** with
+the same arguments minus `--strip-all` (gdb's symbol lookup only, never run); it keeps the object
+the link read (`program.o`). `twin_gate.py` must pass, else nothing is measured (exit 1):
+- the twin image's `PT_LOAD` headers (`p_vaddr`, `p_memsz`, `p_filesz`, `p_flags`, `p_align`) and
+  bytes are the certified image's;
+- the symbol file's loaded bytes differ from the certified image's only in `e_shoff`, `e_shnum`,
+  `e_shstrndx` (the section header table grows with `.symtab` / `.strtab`, and segment 0 maps the
+  file header) and in the build-id descriptor (`ld.lld` hashes the whole file);
+- every `beamc_lit_<n>`, `beamc_pure_literals` and `beamc_literal_storage` of the symbol file is at
+  one address inside a segment the twin and the certified image share.
+The literal areas come from `program.o` through the checker's own decoder (`beamc-bench`
+`obj-lit-areas`: it rebuilds `.rodata`, `.data.rel.ro`, its relocations, the literal BSS size and
+the symbols from the ELF object, and calls `encode::verify::literal_areas`; a header relocation naming
+no symbol is an error). Before it is trusted, `twin.sh` checks it on a production build of
+`twinlit.erl` (small enough that its literal stream stays unpacked): the areas decoded from the
+linked object must equal the driver's own `BEAMC_DUMP_LITERAL_AREAS`, both areas non-empty. `linkdata.py --symfile`
+then runs the twin image. `twin.sh` exits 4 (unreached, the rows stay open) only when the certified
+build refuses the program, the gate counts no literal symbol, or a decoded area is empty; any other
+failure after that is an error (exit 2).
+Readings at `7980bb31` (12-18): the gate passes on `f0` (4 segments; no literal symbol, so
+unreached); hello88 is refused by the certified build (`ssa_lift`: `application:load1/2`
+`call_ext`), so both rows wait for the +87 chain.
+
 ## Nested-binary collection check (`gcrun.sh`)
 
 `Relocated` (RT-COLLECT-CONTRACT (II)) says every root represents the same value after a

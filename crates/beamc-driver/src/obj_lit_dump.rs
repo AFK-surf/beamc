@@ -12,7 +12,7 @@ use beamc_core::encode::verify::{literal_areas, LiteralAreas, LiteralWord};
 use beamc_core::encode::{CompiledProgram, SymSection};
 
 /// The JSON of `areas` with the read-only area's offset in `.rodata`.
-pub(crate) fn render(areas: &LiteralAreas, pure_offset: u32) -> String {
+pub fn render(areas: &LiteralAreas, pure_offset: u32) -> String {
     let mut s = String::from("{\"pure_offset\":");
     s.push_str(&pure_offset.to_string());
     s.push_str(",\"ro\":[");
