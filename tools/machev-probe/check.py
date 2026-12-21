@@ -1386,6 +1386,14 @@ def main():
             roots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
             if rows.get("machRootsMinusWrites"):
                 roots = [f for f in roots if f not in row["ctxWrites"]]
+            if unwrap22:
+                # `erlang:apply/2,3` unwrapped by the resolver (C22's predicate): it writes the
+                # target's arguments into x0.., so the x registers are not this row's roots (the row
+                # has no successor there, APPLY-VIA-CALLFUN-MACH); excReason / excTrace still are
+                xr = [f for f in roots if f.startswith("x")]
+                stats[(e["callee"], "c8-apply-unwrap-xregs-not-covered")] += len(xr)
+                stats[(e["callee"], "apply-unwrap-calls")] += 1
+                roots = [f for f in roots if not f.startswith("x")]
             for f in roots:
                 w0, w1 = cw(ca, f), cw(cb, f)
                 if (w0 & 3) == 3 and w0 != (tnv or -1) and w1 != w0:
@@ -1504,6 +1512,10 @@ def main():
             croots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
             if rows.get("machRootsMinusWrites"):
                 croots = [f for f in croots if f not in row["ctxWrites"]]
+            if unwrap22:
+                # as C8 above: an unwrapped `erlang:apply/2,3` writes x0.. (C22's predicate)
+                stats[(e["callee"], "c21-apply-unwrap-xregs-not-covered")] += sum(1 for f in croots if f.startswith("x"))
+                croots = [f for f in croots if not f.startswith("x")]
             ctx_roots = [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots]
         c21_check(e, stats, fail, ctx_roots)
         # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
@@ -1573,6 +1585,8 @@ def main():
     print("- C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls %d (undecided %d; arity 17 %d, arity 20 %d), export arm %d (args equal %d, undecided %d), entered error_handler:undefined_function (module not loaded yet, outside the certified scope) %d, other arm %d; rooted buffer words kept %d, moved by a collection %d, undecided %d" %
           (cs("c25"), cs("c25-undecided"), cs("c25-arity-17"), cs("c25-arity-20"), cs("c25-export"), cs("c25-x-equal"), cs("c25-x-undecided"),
            cs("c25-undefined-function"), cs("c25-not-export"), cs("c25-root-kept"), cs("c25-root-moved"), cs("c25-root-undecided")))
+    print("- C8 / C21 at an erlang:apply/2,3 the resolver unwraps (C22's predicate; the x registers are the target's arguments, not the row's roots): calls %d, x-register roots not compared: C8 %d, C21 %d" %
+          (cs("apply-unwrap-calls"), cs("c8-apply-unwrap-xregs-not-covered"), cs("c21-apply-unwrap-xregs-not-covered")))
     print("- C26 applyMfa undef / terms (U-RT-APPLYMFA-TERMS)%s: packed exportOf = none answered undef %d (no export table: undef class only %d; "
           "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
           "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
