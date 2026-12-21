@@ -2134,4 +2134,26 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   rw [hcsr, hlen] at this
   exact this
 
+section homesKept
+open BeamcProofs.CertCheck.ApplyGcSpec (GcOut gcState)
+
+/-- **A collection keeps the CSR home slots** (`hst1`'s step): the base state after `apply_gc`'s
+loops 0 and 1 (`st1`, a `Chain` of moves) and the collected state (`st2`, `gcState`) have the
+walk's `csr_homes`; with `RegionSame` for the other steps, the walk's homes are the path start's. -/
+theorem gcOut_homes {R : BeamcProofs.SsaSym.W.Reads} {lits : certcheck_word.Lits} {ar : BeamcProofs.CertCheck.Coh.Arena} {st : Coh.MState}
+    {roots kept : Slice opt_verify.seg.Loc} {room : Std.U32} {en : Bool}
+    {saved : Slice opt_verify.seg.Loc} {ar1 : BeamcProofs.CertCheck.Coh.Arena} {st1 : Coh.MState} {ar2 : BeamcProofs.CertCheck.Coh.Arena} {st2 : Coh.MState}
+    {arF : BeamcProofs.CertCheck.Coh.Arena} {stF : Coh.MState}
+    (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
+    st1.csr_homes = st.csr_homes ∧ st2.csr_homes = st.csr_homes := by
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, hch, -⟩ := out
+  have h1 : st1.csr_homes = st.csr_homes := BeamcProofs.CertCheck.ApplyGcMem.Step.homes hch.1
+  exact ⟨h1, h1⟩
+
+/-- A non-collecting step keeps the CSR home slots (`RegionSame`). -/
+theorem regionSame_homes {st st' : Coh.MState} (h : BeamcProofs.CertCheck.Region.RegionSame st st') :
+    st'.csr_homes = st.csr_homes := h.2.2.2.2.2.2.2.2.2.2.1
+
+end homesKept
+
 end BeamcProofs.CertCheck.SegprodGcStubMach
