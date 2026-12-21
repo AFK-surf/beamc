@@ -7779,6 +7779,58 @@ mod tests {
         }
     }
 
+    /// The same for the calls an argument row admits (`ARG_ADMITTED`; Lean `F0ArgFetchLocal`): every
+    /// row, on the arguments its patterns name. These calls set a flag and answer its old value, so
+    /// the two answers come from two processes in the same state, one called with the signals still
+    /// queued and one after `fetch_signals`.
+    #[test]
+    fn argument_admitted_calls_answer_the_same_before_and_after_a_drain() {
+        use beamc_core::mach_verify::linear::table::{ArgPat, ARG_ADMITTED};
+        crate::bif::link_all_bif_families();
+        let mut frag = HeapFrag::new();
+        for (i, row) in ARG_ADMITTED.iter().enumerate() {
+            let args: Vec<Eterm> = row.pats[..row.arity]
+                .iter()
+                .map(|pat| match pat {
+                    ArgPat::Nil => Eterm::NIL,
+                    ArgPat::Atom(name) => crate::atom::atom(name),
+                    ArgPat::Pair("monitor_nodes") => {
+                        let options = crate::map::from_pairs(&mut frag, &[(crate::atom::atom("nodedown_reason"), Eterm::TRUE)]);
+                        heap::make_tuple(&mut frag, &[crate::atom::atom("monitor_nodes"), options])
+                    }
+                    pat => panic!("row {i} {}:{}: no term here for {pat:?}", row.module, row.function),
+                })
+                .collect();
+            let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
+                .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
+            for trap_exit in [true, false] {
+                let answer = |drain: bool| {
+                    let cell = local_message_test_cell();
+                    let p = unsafe { cell.proc_mut() };
+                    for s in fetch_local_signals(p, trap_exit) {
+                        p.shared().inbound.push(s);
+                    }
+                    if drain {
+                        fetch_signals(p);
+                        assert!(!p.mbox.is_empty());
+                    }
+                    let before = fetch_local_state(p);
+                    let answer = crate::bif::call(p, idx, &args);
+                    assert_eq!(fetch_local_state(p), before, "row {i} (drained {drain}): the call changed the process");
+                    if args[0].is_tuple() || args[0] == crate::atom::atom("monitor_nodes") {
+                        // the subscriptions are the node's, by pid: leave none to the next process
+                        assert!(crate::bif::call(p, idx, &[args[0], Eterm::FALSE]).is_ok());
+                    }
+                    // atoms and small integers: they outlive the process
+                    answer.expect("an admitted call returns")
+                };
+                let (undrained, drained) = (answer(false), answer(true));
+                assert!(undrained.is_atom() || undrained.is_small());
+                assert_eq!(undrained, drained, "row {i} {}:{} (trap_exit {trap_exit})", row.module, row.function);
+            }
+        }
+    }
+
     /// The differential catches builtins that are not fetch-local: `group_leader/0` answers the
     /// leader a queued `group_leader/3` request installs (the answers differ), `process_info(self(),
     /// message_queue_len)` handles the queued signals itself (the call changes the process).
