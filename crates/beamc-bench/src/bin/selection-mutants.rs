@@ -15,7 +15,7 @@
 //! transfer deleted, or a mutated register move / symbol address (`LeaSym`) / load / store whose straight-line segment,
 //! run symbolically in both, ends with the same stores and the same registers (at `Ret`, the
 //! ones the caller can see), or, failing that, whose whole function, run symbolically on every
-//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield` call), ends every
+//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield` and `CallBifDirect` calls), ends every
 //! path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
 //! and the offset) and the number of stores before it in the segment. Escapes and equivalent mutants are both listed (`--escapes`), with
 //! their context. The number that must be 0 is `escapes`.
@@ -30,6 +30,8 @@
 //! stdout: one JSON object per target.
 
 use beamc_bench::headline::selected_program;
+use beamc_core::abi_names::direct_bif;
+use beamc_core::abi_names::native_thunk::native_thunk_symbol;
 use beamc_core::lower_rt::LowProgram;
 use beamc_core::mach::{self, negate_cond, MachOp, PhysMachFunction, SwitchTableKind};
 use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
@@ -316,12 +318,25 @@ fn g_is_moves(kind: &str) -> bool {
 #[derive(Default)]
 struct Interner {
     ids: BTreeMap<(String, Vec<u32>), u32>,
+    imms: BTreeMap<u32, u64>,
 }
 
 impl Interner {
     fn node(&mut self, tag: String, kids: Vec<u32>) -> u32 {
         let n = self.ids.len() as u32;
         *self.ids.entry((tag, kids)).or_insert(n)
+    }
+
+    /// The leaf node of immediate `imm` (`MovRI`), remembered so that `imm_of` reads it back.
+    fn imm(&mut self, imm: u64) -> u32 {
+        let v = self.node(format!("imm{imm}"), vec![]);
+        self.imms.insert(v, imm);
+        v
+    }
+
+    /// The immediate node `v` stands for, if it is one.
+    fn imm_of(&self, v: u32) -> Option<u64> {
+        self.imms.get(&v).copied()
     }
 }
 
@@ -332,7 +347,7 @@ type PathEnd = (MachOp, Vec<(u8, u32)>, Vec<((u32, i32), u32)>, Vec<u32>);
 
 /// Every path of `f` from its entry, run symbolically. `None` when an op outside the modelled
 /// set is met (moves, `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
-/// `Yield` runtime call and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
+/// `Yield` runtime call, the `CallBifDirect` thunk call with an immediate key, and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
 /// alias another slot, or the function has too many paths or steps (a loop).
 fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner) -> Result<BTreeMap<Vec<bool>, PathEnd>, String> {
     use beamc_core::mach::{AluOp, RtSym};
@@ -393,7 +408,7 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     st.regs.insert(dst, v);
                 }
                 MachOp::MovRI { dst, imm } => {
-                    let v = it.node(format!("imm{imm}"), vec![]);
+                    let v = it.imm(imm);
                     st.regs.insert(dst, v);
                 }
                 // Writes `dst` only: no flags, no memory.
@@ -492,6 +507,47 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     st.trace.push(c);
                     st.calls += 1;
                     // The stack pointer is the same on return (a moved stack moves its slots too).
+                    let regs: Vec<u8> = (0..32).filter(|&r| r != ri.sp).collect();
+                    for r in regs {
+                        let prev = get(it, &st, r);
+                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
+                        st.regs.insert(r, v);
+                    }
+                    let keys: Vec<(u32, i32)> = st.mem.keys().copied().collect();
+                    for k in keys {
+                        let prev = st.mem[&k];
+                        let v = it.node(format!("after{}", st.calls), vec![c, prev]);
+                        st.mem.insert(k, v);
+                    }
+                    st.flags = None;
+                }
+                // `CallBifDirect` (`beamrt_call_bif_direct`): reads `A(1)`, the direct key, and
+                // `A(2 + i)` for the arity its registry row gives (`direct_bif::split_key`,
+                // `MFAS`), the pinned registers (ctx implicit on x86-64, `A(0)` on AArch64, as
+                // the matcher's `Sync::BifDirect` asks) and (GC) the frame; afterwards, as at
+                // `Yield`, every register but the stack pointer and every slot is some function
+                // of what it held.
+                MachOp::CallFunc { func, safepoint }
+                    if native_thunk_symbol(func) == Some("beamrt_call_bif_direct") =>
+                {
+                    let key = get(it, &st, ri.args[1]);
+                    let w = it.imm_of(key).ok_or("CallBifDirect without an immediate key")?;
+                    let (_, id) = direct_bif::split_key(u32::try_from(w).map_err(|_| "key above u32")?);
+                    let arity = direct_bif::MFAS.get(id).ok_or("key outside the registry")?.2 as usize;
+                    let mut ins: Vec<u32> = pinned.iter().map(|&r| get(it, &st, r)).collect();
+                    if t != Target::LinuxX86_64 {
+                        ins.push(get(it, &st, ri.args[0]));
+                    }
+                    for &r in &ri.args[1..2 + arity] {
+                        ins.push(get(it, &st, r));
+                    }
+                    for (&(b, o), &v) in &st.mem {
+                        let a = it.node(format!("slot{o}"), vec![b, v]);
+                        ins.push(a);
+                    }
+                    let c = it.node(format!("bifdirect{safepoint}"), ins);
+                    st.trace.push(c);
+                    st.calls += 1;
                     let regs: Vec<u8> = (0..32).filter(|&r| r != ri.sp).collect();
                     for r in regs {
                         let prev = get(it, &st, r);
