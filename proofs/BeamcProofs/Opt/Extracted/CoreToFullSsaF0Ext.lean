@@ -69,19 +69,49 @@ def CmpRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
 def RefInstrNif (link : Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
   RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i
 
-/-- A function of F0 rows and NifStart queries `programExt` accepts. -/
+/-- A multi-way switch of at least two cases (`select_val`, `SELECT-ONE-PAIR`) whose case and
+fallback edges name blocks of matching arity: `termBlockExt` lowers it to the extended `select`
+whatever its pc (`lowerSelect_many`). -/
+def SwitchTerm (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
+  | .Switch _ _ cases target args =>
+    2 ≤ cases.val.length ∧
+      (∀ c ∈ cases.val, ∃ b, f.blocks.val[c.target.val]? = some b ∧ b.params.val.length = c.args.val.length) ∧
+      ∃ b, f.blocks.val[target.val]? = some b ∧ b.params.val.length = args.val.length
+  | _ => False
+
+/-- A terminator `programExt` accepts on F0 functions: the reference ones, the `func_info` raise, or a
+switch of at least two cases. -/
+def RefTermNif (link : Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
+  RefTermExt link f t ∨ SwitchTerm f t
+
+/-- With two or more cases and a parameter operand, `lowerSelect` is the extended `select` at every pc. -/
+theorem lowerSelect_many {kind : SelectKind} {slot : Nat} {cs : List (FullVal × Edge)} {fallback : Edge}
+    (pc : Nat) (two : 2 ≤ cs.length) :
+    lowerSelect kind (.param slot) cs fallback pc = .ext (.select kind (.param slot) cs fallback) := by
+  match cs, two with
+  | _ :: _ :: _, _ => cases kind <;> rfl
+
+/-- A function of F0 rows, NifStart queries, comparison rows and switches `programExt` accepts. -/
 def RefFunctionNif (link : Link) (f : ssa.SsaFunction) : Prop :=
-  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermExt link f b.term
+  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermNif link f b.term
 
 theorem RefFunctionExt.nif {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionExt link f) :
     RefFunctionNif link f :=
-  ⟨ok.1, fun b member => ⟨fun ins inside => .inl ((ok.2 b member).1 ins inside), (ok.2 b member).2⟩⟩
+  ⟨ok.1, fun b member => ⟨fun ins inside => .inl ((ok.2 b member).1 ins inside), .inl (ok.2 b member).2⟩⟩
 
-/-- A `RefFunctionNif` function with no primitive row is `RefFunctionExt`. -/
+/-- A `RefFunctionNif` function with no primitive row and no switch is `RefFunctionExt`. -/
 theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionNif link f)
-    (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc, ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
+    (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc, ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val)
+    (noSwitch : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term ≠ .Switch v k cases d args) :
     RefFunctionExt link f := by
-  refine ⟨ok.1, fun b member => ⟨fun ins inside => ?_, (ok.2 b member).2⟩⟩
+  refine ⟨ok.1, fun b member => ⟨fun ins inside => ?_, ?_⟩⟩
+  rotate_left
+  · rcases (ok.2 b member).2 with t | sw
+    · exact t
+    · have nsw := noSwitch b member
+      generalize b.term = t at sw nsw
+      cases t <;> simp only [SwitchTerm] at sw
+      exact absurd rfl (nsw _ _ _ _ _)
   rcases (ok.2 b member).1 ins inside with ref | query | cmp
   · exact ref
   · cases ins with

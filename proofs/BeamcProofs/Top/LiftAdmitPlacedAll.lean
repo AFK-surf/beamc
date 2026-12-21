@@ -5,6 +5,7 @@ import BeamcProofs.Top.LiftAdmitPlacedFrame
 import BeamcProofs.Top.LiftM1Frames
 import BeamcProofs.Top.LiftB0Tuples
 import BeamcProofs.Top.LiftB0Arms
+import BeamcProofs.Top.LiftB0Select
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -226,12 +227,78 @@ theorem placed_eqExact : PlacedOk LiftAdmit.specEqExact := by
         (try split at hstep) <;>
         (try (obtain ⟨_, _, hj⟩ := jumpNext _ failure; rw [hj] at hstep)) <;> simp_all [TracedStep.prepend]
 
+/-- `select_val` (59, a `.select` opcode): the select site (`LiftB0Select.select_val_site`) on an x
+register subject with table keys. A placed `select_val` continues (to a case label or the fail
+label) or is stuck on an unreadable operand, which `SafeFrom` excludes. -/
+theorem placed_selectVal : PlacedOk LiftAdmit.specSelectVal := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
+    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched
+  simp only [LiftAdmit.specSelectVal] at op
+  obtain ⟨r, f, items, args, _, _, _, pairs⟩ := shape
+  obtain ⟨sel, decoded, hlow⟩ := lowered_select op lowered
+  obtain ⟨rfl, rfl⟩ := List.cons.inj hlow
+  have isSel : instruction = .select sel := by
+    rw [image]; simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.resolveRecords]
+  subst isSel
+  have opcode16 : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  have notStuck := safe_not_stuck safe reached
+  obtain ⟨_, _, operandEq, _, _⟩ := LiftB0Select.decode_select_val opcode16 args decoded
+  have jumpNext : ∀ (st : State World) (target : Nat),
+      ∃ tr s', FullMachine.jump runtime st target = .next tr s' := by
+    intro st target
+    unfold FullMachine.jump
+    split
+    · cases st.charge runtime 1 with | mk tr nxt => exact ⟨_, _, rfl⟩
+    · exact ⟨_, _, rfl⟩
+  refine ⟨fun events s' moves => ?_, fun noNext => ?_⟩
+  · obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode16]; with_unfolding_all decide)
+    have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have srcRange : r.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using regs (.XReg r) (by simp [args])
+    rw [LiftGuard.source_fetch_select runtime folded s fetched] at moves
+    obtain ⟨value, read⟩ : ∃ v, s.frame.regs r.val = some v := by
+      cases hv : s.frame.regs r.val with
+      | none => simp [LiftGuard.SourceSelect.step, operandEq, FullBeam.Src.read, hv] at moves
+      | some v => exact ⟨v, rfl⟩
+    have keys : LiftB0Select.SwitchKeys items.val := by
+      intro m a even _ found'
+      obtain ⟨hm, rfl⟩ := List.getElem?_eq_some_iff.mp found'
+      have key := (pairs m hm).1 even
+      cases h : items.val[m] <;> rw [h] at key <;>
+        simp_all [LiftAdmit.F0SwitchKey, LiftB0Select.SwitchKeyShape]
+    exact LiftB0Select.select_val_site setting site setting.links (pi.inputs.uniqueIds core real)
+      (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found
+      opcode16 args keys srcRange decoded fetched read LiftHopGeneric.edgeArgsRead tailBif.codeFits
+  · -- a `select_val` continues or is stuck
+    exfalso
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [LiftGuard.source_fetch_select runtime folded s fetched] at hstep
+      simp only [LiftGuard.SourceSelect.step] at hstep
+      split at hstep
+      · obtain ⟨_, _, hj⟩ := jumpNext s _
+        rw [hj] at hstep
+        cases hstep
+      · cases hstep
+    | blocked e s' =>
+      rw [LiftGuard.source_fetch_select runtime folded s fetched] at hstep
+      simp only [LiftGuard.SourceSelect.step] at hstep
+      split at hstep
+      · obtain ⟨_, _, hj⟩ := jumpNext s _
+        rw [hj] at hstep
+        cases hstep
+      · cases hstep
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
-    placed_deallocate placed_initYregs placed_swap placed_getHd placed_eqExact
+    placed_deallocate placed_initYregs placed_swap placed_getHd placed_eqExact placed_selectVal
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

@@ -308,7 +308,7 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
         ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
-        ⟨fn, args, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
+        ⟨fn, args, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨sel, rfl⟩ | ⟨fn, args, rfl⟩ | rfl
     rotate_left 8
     · rw [LiftGuard.source_fetch_data runtime folded s fetched] at stepped
       simp only [LiftGuard.SourceData.step] at stepped
@@ -316,6 +316,11 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
       · cases stepped
         exact clear.of_same (by simp [State.advance, State.atPc, State.withRegs])
           (by simp [State.advance, State.atPc, State.withRegs])
+      · cases stepped
+    · rw [LiftGuard.source_fetch_select runtime folded s fetched] at stepped
+      simp only [LiftGuard.SourceSelect.step] at stepped
+      split at stepped
+      · exact jump_uncaught clear stepped
       · cases stepped
     · rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at stepped
       simp only [FullBeam.exec] at stepped

@@ -1235,9 +1235,10 @@ fn assemble_program(
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
 /// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
 /// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `get_hd` 162 from an x register into
-/// an x register (`LiftAdmit.specGetHd`).
+/// an x register (`LiftAdmit.specGetHd`), and `is_eq_exact` 43 (`LiftAdmit.specEqExact`), and `select_val` 59
+/// with at least two key / label pairs (`LiftAdmit.specSelectVal`, `SELECT-ONE-PAIR`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 22] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 23] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 59, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1339,6 +1340,10 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
         // free variables (narrow operands, `makeFunShape`), into an x register.
         make_fun_narrow(&ins.args)
+    } else if ins.opcode == 59 {
+        // `select_val Src Fail [Key, Label, ...]`: the other narrow instruction with a list operand
+        // (`LiftAdmit.selectValShape`); `select_pairs_narrow` checks its pairs.
+        select_val_narrow(&ins.args)
     } else if !opcode_allowed(ins.opcode) {
         false
     } else if ins.opcode == 172 {
@@ -1436,6 +1441,38 @@ fn make_fun_narrow(args: &[BeamArg]) -> bool {
             BeamArg::List(l) => narrow_srcs(l),
             _ => false,
         }
+}
+
+/// `select_val Src Fail [Key, Label, ...]` (`LiftAdmit.selectValShape`): an x register subject, a
+/// non-zero fail label, and a list of at least two key / label pairs whose keys have
+/// `switch_key_shape` and whose labels are non-zero (each names a block; `select_pairs_narrow`).
+fn select_val_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3
+        && matches!(args[0], BeamArg::XReg(_))
+        && nonzero_label(&args[1])
+        && match &args[2] {
+            BeamArg::List(l) => select_pairs_narrow(l),
+            _ => false,
+        }
+}
+
+/// An even number of items, at least two pairs: every key (even position) has `switch_key_shape`,
+/// every label (odd position) is a non-zero label. Scope narrowing (`SELECT-ONE-PAIR`): a one-pair
+/// `select_val` lowers by its fallthrough pc (`CoreToFullSsa.lowerSelect`), so it stays outside.
+fn select_pairs_narrow(items: &[BeamArg]) -> bool {
+    let mut all = items.len() % 2 == 0 && items.len() >= 4;
+    let mut k = 0;
+    while k < items.len() {
+        if k % 2 == 0 {
+            if !switch_key_shape(&items[k]) {
+                all = false;
+            }
+        } else if !nonzero_label(&items[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
 }
 
 /// Every operand is a narrow source (`make_fun3`'s free variables, read like `move` sources).
@@ -1889,6 +1926,9 @@ fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock
             args,
         } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
         SsaTerm::TailCallDirect { callee, .. } => bif_named_callee(lifted, *callee),
+        // A switch of fewer than two cases lowers by its fallthrough pc (`SELECT-ONE-PAIR`,
+        // `CoreToFullSsaF0Ext.SwitchTerm`); `select_val_narrow` admits only two pairs or more.
+        SsaTerm::Switch { cases, .. } => cases.len() < 2,
         _ => false,
     };
     let mut k = 0;
@@ -2679,6 +2719,7 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every comparison (`Prim Cmp`) writes one `Bool` value and has no exception edge (`cmp_row_ok`);
+/// - every switch has at least two cases (`SELECT-ONE-PAIR`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
 ///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no
@@ -3375,6 +3416,31 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+
+    /// `select_val` on an x register with a non-zero fail label and at least two key / label pairs is
+    /// in the narrow fragment; every other shape is refused (`SELECT-ONE-PAIR` for a single pair).
+    #[test]
+    fn select_val_in_the_narrow_fragment() {
+        let sel = |src: BeamArg, fail: u32, items: Vec<BeamArg>| BeamInstr {
+            opcode: 59,
+            args: alloc::vec![src, BeamArg::Label(fail), BeamArg::List(items)],
+        };
+        let pair = |key: BeamArg, label: u32| alloc::vec![BeamArg::Atom(1), BeamArg::Label(2), key, BeamArg::Label(label)];
+        assert!(narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::LiteralInt(5), 3))));
+        assert!(narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::Unsigned(5), 3))));
+        // One pair, no pair, an odd number of items.
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, alloc::vec![BeamArg::Atom(1), BeamArg::Label(2)])));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, alloc::vec![])));
+        let mut odd = pair(BeamArg::LiteralInt(5), 3);
+        odd.push(BeamArg::Atom(3));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, odd)));
+        // A zero label, a zero fail label, a key outside `switch_key_shape`.
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::LiteralInt(5), 0))));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 0, pair(BeamArg::LiteralInt(5), 3))));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::LiteralRef(0), 3))));
+        // A y register subject.
+        assert!(!narrow_instr(&sel(BeamArg::YReg(0), 7, pair(BeamArg::LiteralInt(5), 3))));
     }
 }
 

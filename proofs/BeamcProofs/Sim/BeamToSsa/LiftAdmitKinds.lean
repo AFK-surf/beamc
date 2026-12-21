@@ -63,6 +63,9 @@ inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
   tail call of `M:F(Args)`, else the next row (`FullBeam.exec`'s `nifStart`). -/
   | nifStart (m f : Nat) (args : List FullBeam.Src) :
       AdmittedSource (.reference (.nifStart m f args))
+  /-- `select_val` (59): decoded by `LiftGuard.decodeSelect`, not by the reference front end; it
+  reads its subject and the case keys, then jumps to the matching label or the fallback. -/
+  | select (sel : LiftGuard.SourceSelect) : AdmittedSource (.select sel)
 
 /-- What the folded source fetches at an admitted instruction: an admitted kind, a folded closure
 tail call, or a closure the name table does not resolve (`missingClosure`, stuck). -/

@@ -26,7 +26,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals first
     | (have h169 : ins.opcode.val ∈ LiftAdmit.dataOpcodes := by simp [LiftAdmit.dataOpcodes, h]
        exact absurd h169 notData)
@@ -358,7 +358,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
       LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specGetHd,
-      LiftAdmit.specEqExact] at op
+      LiftAdmit.specEqExact, LiftAdmit.specSelectVal] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by simp [LiftAdmit.dataOpcodes, op]) lowered))
 
@@ -498,6 +498,34 @@ theorem lowered_swap {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.
       exact ⟨left, right, _, _, by first | exact hargs | rfl, hl, hr, rfl⟩
     · simp at hd
 
+/-- `select_val` (59): the reference front end does not lower it; it lowers only through
+`decodeSelect`, to one `.select` source instruction. -/
+theorem lowered_select {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {l : List LiftGuard.SourceInstruction} (op : ins.opcode.val = 59)
+    (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
+    ∃ sel, LiftGuard.decodeSelect ctx ins = some sel ∧ l = [.select sel] := by
+  have ref : Frontend.lowerInstruction ctx pc ins = none := by
+    simp only [Frontend.lowerInstruction, op]
+    generalize ins.args.val = args
+    simp [lowerSingle, lowerComparison, lowerBits, lowerStructured, lowerFloat, lowerBitsExtra,
+      lowerRecords, lowerFrameAndTypes]
+    repeat' apply And.intro
+    all_goals first | rfl | (split <;> simp_all [comparison, floatOp])
+  have guard : LiftGuard.decodeTypeGuard ctx ins = none := by
+    simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op]
+  have data : LiftGuard.decodeData ctx ins = none := by simp [LiftGuard.decodeData, op]
+  cases hs : LiftGuard.decodeSelect ctx ins with
+  | none =>
+    simp [LiftGuard.lowerSource, ref, guard, data, hs, LiftGuard.decodeRaise, LiftGuard.decodeTrim, op] at lowered
+  | some sel =>
+    simp only [LiftGuard.lowerSource, ref, guard, data, hs, Option.some.injEq] at lowered
+    exact ⟨sel, rfl, lowered.symm⟩
+
+theorem lowers_selectVal : LowersOk LiftAdmit.specSelectVal := by
+  intro ctx pc ins l op _shape lowered
+  obtain ⟨sel, _, rfl⟩ := lowered_select op lowered
+  exact ⟨_, rfl, .select _⟩
+
 theorem lowers_swap : LowersOk LiftAdmit.specSwap := by
   intro ctx pc ins l op _shape lowered
   obtain ⟨_, _, la, lb, _, _, _, rfl⟩ := lowered_swap op lowered
@@ -561,7 +589,7 @@ theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
     lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
     lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap lowers_getHd
-    lowers_eqExact
+    lowers_eqExact lowers_selectVal
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

@@ -84,6 +84,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
   | callExtTail m f args => exact .source (.callExtTail _ _ _)
   | data d hd => exact .source (.data d hd)
   | nifStart m f args => exact .source (.nifStart _ _ _)
+  | select sel => exact .source (.select _)
 
 /-- `SourceImage` form of `image_fetched`. -/
 theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
@@ -102,7 +103,7 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ target args mode, si = .reference (.callLocal target args mode)) ∨
     (∃ fn args, si = .reference (.callFun fn args (.keep 0))) ∨
     (∃ m f args, si = .reference (.nifStart m f args)) ∨
-    (∃ d, si = .data d ∧ AdmittedDataOp d.op) := by
+    (∃ d, si = .data d ∧ AdmittedDataOp d.op) ∨ (∃ sel, si = .select sel) := by
   cases h with
   | jump pc => exact .inl ⟨_, rfl⟩
   | raiseFunctionClause => exact .inr (.inl ⟨_, _, _, rfl⟩)
@@ -115,13 +116,15 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
   | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
   | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))
   | nifStart m f args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))))
-  | data d hd => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, rfl, hd⟩)))))))
+  | data d hd => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨d, rfl, hd⟩))))))))
+  | select sel => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩))))))))
 
 /-- An admitted kind is a reference instruction or an admitted data instruction. -/
 theorem reference_or_data {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
-    (∃ ins, si = .reference ins) ∨ ∃ d, si = .data d ∧ AdmittedDataOp d.op := by
+    (∃ ins, si = .reference ins) ∨ (∃ d, si = .data d ∧ AdmittedDataOp d.op) ∨ ∃ sel, si = .select sel := by
   cases h with
-  | data d hd => exact .inr ⟨d, rfl, hd⟩
+  | data d hd => exact .inr (.inl ⟨d, rfl, hd⟩)
+  | select sel => exact .inr (.inr ⟨_, rfl⟩)
   | _ => exact .inl ⟨_, rfl⟩
 
 end AdmittedSource

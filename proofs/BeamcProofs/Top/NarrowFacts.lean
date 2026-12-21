@@ -302,6 +302,13 @@ theorem cmpTyped_of_narrow {prog : beam.BeamProgram}
   rw [Narrow.deref_val'] at r
   exact ⟨d, hd, r⟩
 
+/-- **Every switch has at least two cases** from the narrow check (`SELECT-ONE-PAIR`). -/
+theorem switchTwo_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
+      b.term = .Switch v k cases d args → 2 ≤ cases.val.length :=
+  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2.2
+
 /-- **`noApplyBif`** from the narrow check. -/
 theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
@@ -309,7 +316,7 @@ theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
       ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2
+  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2.1
 
 /-- **No builtin call of `erlang:apply/2,3`** (`CALL-NO-APPLY-BIF`) from the narrow check. -/
 theorem noApplyCall_of_narrow {prog : beam.BeamProgram}
