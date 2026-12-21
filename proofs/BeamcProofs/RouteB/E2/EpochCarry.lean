@@ -45,7 +45,11 @@ theorem epochCarry_sound {H : Nat → HeapView} {i j : Nat} (hij : i ≤ j)
 /-- **EPOCH-CARRY-SOUND along the target walk**: with the walk's step premises `p k` (VIEW-PIN,
 `StepPrem.vle`) at the views `H k`, and no `Gc` step between the call and the decision (the
 checker's floor: `ps.gc_epochs` records every collection), an operand word represents at the
-decision the value it represented at the call. -/
+decision the value it represented at the call. The chain is one walk's `StepPrem`s: a barrier
+event ends it (the walk's `Barrier` step only resolves the arguments; the call, and a collection,
+is `finish_barrier` at `tgt_event`, outside `StepPrem`). Carrying past an event needs that event's
+`Le`, which a collecting barrier does not give, so no carry crosses a collection, as the Rust
+floor counts collecting barriers (reviewer B 12-19). -/
 theorem epochCarry_walk {Zn : Nat → BeamcProofs.CertCheck.Region.Zones}
     {R : Nat → BeamcProofs.SsaSym.W.Reads} {H : Nat → HeapView}
     {ma : Nat → Option Memory} {P : Nat → Nat → Option (BitVec 64)}

@@ -1,0 +1,220 @@
+import BeamcProofs.CertCheck.FinishBarrierCollect
+import BeamcProofs.CertCheck.BarResHeld
+
+/-!
+# FINISH-BARRIER-SORTED (P1, 12-19): the register table stays sorted across `barrier_gc_step`
+
+`finish_barrier_spec`'s premise `sorted`: the register table after `barrier_gc_step` is sorted.
+Non-collecting: the state is unchanged. Collecting (`gc_boundary`): loop 0's substitutions only
+bind registers through `reg_get` (sorted insertion, `RegFile.reg_get_spec`), loop 1 keeps the
+state, the register loop keeps every register's id (`RegOK`), the fact filter keeps the
+registers. So the table is sorted whenever it was before: the walk's `CohAt` gives that
+(`Below`).
+
+* `subst_sorted`, `loop0_sorted`, `gcBoundary_sorted`, `barrierGc_sorted`;
+* `cohAt_finishBarrier_c'` / `results_held'`: the collecting barrier's theorems with `sorted`
+  discharged from the state before the barrier.
+-/
+
+namespace BeamcProofs.CertCheck.BarrierSorted
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.RegFile (Sorted)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+local macro "okc " h:ident : tactic =>
+  `(tactic| first
+    | (have h' := Result.ok_injective $h:ident; cases h')
+    | (simp at $h:ident))
+
+/-- `rebuild` keeps the register table sorted. -/
+theorem rebuild_sorted {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U32)} {x r : U32}
+    (h : certcheck_mach.rebuild ar st memo x = ok (r, ar', st')) (hs : Sorted st.regs.val) :
+    Sorted st'.regs.val := by
+  rcases BeamcProofs.CertCheck.SubstState.rebuild_state h with rfl | ⟨rg, hg⟩ | ⟨-, -, rfl⟩
+  · exact hs
+  · exact (BeamcProofs.CertCheck.RegFile.reg_get_spec hs hg).1
+  · exact hs
+
+/-- `subst` keeps the register table sorted. -/
+theorem subst_sorted {ar ar' : Arena} {st st' : MState} {n r : U32}
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (hs : Sorted st.regs.val) :
+    Sorted st'.regs.val :=
+  (BeamcProofs.CertCheck.SubstMemo.subst_sound (Good := fun _ _ _ _ => True)
+    (Step := fun a b => Sorted a.2.regs.val → Sorted b.2.regs.val)
+    (fun _ h0 => h0) (fun _ _ _ h1 h2 h0 => h2 (h1 h0)) (fun _ _ _ _ _ _ _ _ => trivial)
+    (fun _ _ _ _ _ _ _ hr => ⟨fun h0 => rebuild_sorted hr h0, fun _ _ _ => trivial⟩) h).1 hs
+
+/-- `gc_boundary`'s loop 0 keeps the register table sorted. -/
+theorem loop0_sorted {ar ar' : Arena} {st st' : MState} {ep : U32} {ok1 ok' : Bool}
+    {carry carry' : alloc.vec.Vec (U32 × U8 × U32)} {rs : alloc.vec.Vec (U32 × U8)} {i : Usize}
+    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok1 carry rs i = ok (ar', st', ok', carry'))
+    (hs : Sorted st.regs.val) : Sorted st'.regs.val := by
+  unfold certcheck_mach.gc_boundary_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
+      certcheck_mach.gc_boundary_loop0.body ep rs x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2)
+    (fun x => Sorted x.2.1.regs.val)
+    (fun (y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) => Sorted y.2.1.regs.val)
+    ?_ ?_ _ _ hs h
+  · rintro ⟨a1, s1, o1, c1, i1⟩ ⟨a2, s2, o2, c2, i2⟩ I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.gc_boundary_loop0.body at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, ar1, st1⟩, hsub, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar2, st2, ok2, carry1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e
+        have hs1 := subst_sorted hsub I
+        have est : st2 = st1 := by
+          split at hb
+          · have e := Result.ok_injective hb
+            simp only [Prod.mk.injEq] at e
+            exact e.2.1.symm
+          · obtain ⟨b, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨⟨a1', b1, v⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            have e := Result.ok_injective hb
+            simp only [Prod.mk.injEq] at e
+            exact e.2.1.symm
+        rw [est]; exact hs1
+      · okc step
+    · okc step
+  · rintro ⟨a1, s1, o1, c1, i1⟩ y I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.gc_boundary_loop0.body at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, ar1, st1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar2, st2, ok2, carry1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+      · have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e; exact I
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e; exact I
+
+set_option maxHeartbeats 3000000 in
+/-- **`gc_boundary` keeps the register table sorted.** -/
+theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
+    {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {o : Option (alloc.vec.Vec (U32 × U8 × U32))}
+    (h : certcheck_mach.gc_boundary ar st roots saved en = ok (o, ar2, st2))
+    (hs : Sorted st.regs.val) : Sorted st2.regs.val := by
+  unfold certcheck_mach.gc_boundary at h
+  obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact hs
+  obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
+    (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
+  obtain ⟨stF, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  have hs1 := loop0_sorted h0 hs
+  obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
+    BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
+  obtain ⟨-, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
+  have hv8 : Sorted v8.val := by
+    show List.Pairwise (fun a b => a.1.val < b.1.val) v8.val
+    rw [List.pairwise_iff_getElem]
+    intro a b ha hb hab
+    have k1 := (hreg a (hlen ▸ ha) ha).1
+    have k2 := (hreg b (hlen ▸ hb) hb).1
+    rw [k1, k2]
+    exact BeamcProofs.CertCheck.RegFile.sorted_lt hs1 _ _ hab
+  unfold certcheck_mach.gc_filter_facts at hf
+  obtain ⟨G, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  obtain ⟨T, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  okc hf
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact hv8
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact hv8
+
+/-- **FINISH-BARRIER-SORTED**: `barrier_gc_step` keeps the register table sorted. -/
+theorem barrierGc_sorted (R : Reads) {ar ar1 : Arena} {st st1 : MState}
+    {kind : opt_verify.seg.StepKind} {ws : Slice SegWrite} {o : Option (alloc.vec.Vec (U32 × U8 × U32))}
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (o, ar1, st1))
+    (hs : Sorted st.regs.val) : Sorted st1.regs.val := by
+  unfold certcheck_mach.barrier_gc_step at h
+  cases kind with
+  | Barrier op imm args roots =>
+    try dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact gcBoundary_sorted R h hs
+    · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h <;>
+      (have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨-, -, rfl⟩ := e
+       exact hs)
+  | _ =>
+    try dsimp only at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact hs
+
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
+variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+variable {pin : Nat → Option (BitVec 64)}
+variable {lits : certcheck_word.Lits}
+
+/-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**: the register
+table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
+theorem cohAt_finishBarrier_c' (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
+    (col : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true)
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k))
+    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
+      step ar st results terms ar' st') :
+    CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
+  BeamcProofs.CertCheck.FinishBarrierCollect.cohAt_finishBarrier_c R R' h c fa nnv sia col
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
+
+/-- **BAR-RES-HELD with FINISH-BARRIER-SORTED discharged** (the register table before the barrier
+sorted). -/
+theorem results_held' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (hs : Sorted st.regs.val)
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
+  BeamcProofs.CertCheck.BarResHeld.results_held h
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
+
+end BeamcProofs.CertCheck.BarrierSorted
