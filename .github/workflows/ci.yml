@@ -214,6 +214,21 @@ jobs:
               echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
             fi
           fi
+      # The planner tests use clippy in a temporary workspace. Give them their own
+      # Cargo home while the cache restores, and keep the lock in the reporting shell.
+      - name: Start CI planner tests
+        id: start-planner
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/planner"
+          rm -f "$RUNNER_TEMP/planner/status"
+          exec 9>"$RUNNER_TEMP/planner/lock"
+          flock 9
+          nohup setsid bash > "$RUNNER_TEMP/planner/log" 2>&1 <<'WORK' &
+            rc=0
+            CARGO_HOME="$RUNNER_TEMP/planner/home" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py < /dev/null 9>&- || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/planner/status"
+          WORK
       - name: Restore Cargo registry and build artifacts
         if: steps.check-paths.outputs.skip != 'true'
         id: check-cargo-cache
@@ -245,7 +260,13 @@ jobs:
         run: bash scripts/check-beamrt-ssot.sh
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
-        run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py
+        run: |
+          dir="$RUNNER_TEMP/planner"
+          flock "$dir/lock" true
+          rc=$(cat "$dir/status" 2>/dev/null || echo missing)
+          echo "CI planner tests (exit $rc):"
+          cat "$dir/log"
+          [[ $rc == 0 ]]
       # The driver runs inside the corpus tests and as the CLI they invoke.
       # Optimize both, retaining dev assertions. Keep the same package overrides
       # on all workspace commands to reuse their Cargo units.
@@ -381,6 +402,21 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "No changed path is built or run by the Rust checks. Skipping them."
+      # Overlap apt with toolchain setup and cache restore. Take the lock before
+      # spawning so even a fast cache miss cannot race the background shell.
+      - name: Start x86-64 binutils installation
+        id: start-binutils
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/binutils"
+          rm -f "$RUNNER_TEMP/binutils/status"
+          exec 9>"$RUNNER_TEMP/binutils/lock"
+          flock 9
+          nohup setsid bash > "$RUNNER_TEMP/binutils/log" 2>&1 <<'WORK' &
+            rc=0
+            (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils-x86-64-linux-gnu) < /dev/null 9>&- || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/binutils/status"
+          WORK
       - id: rust
         if: steps.check-paths.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
@@ -435,16 +471,14 @@ jobs:
       - name: Install x86-64 binutils, and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils-x86-64-linux-gnu) \
-            > "$RUNNER_TEMP/apt.log" 2>&1 &
-          apt=$!
           clippy=0
           cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || clippy=$?
-          binutils=0
-          wait "$apt" || binutils=$?
+          dir="$RUNNER_TEMP/binutils"
+          flock "$dir/lock" true
+          binutils=$(cat "$dir/status" 2>/dev/null || echo missing)
           echo "x86-64 binutils (exit $binutils):"
-          cat "$RUNNER_TEMP/apt.log"
-          [[ $clippy -eq 0 && $binutils -eq 0 ]]
+          cat "$dir/log"
+          [[ $clippy -eq 0 && $binutils == 0 ]]
       - name: Test
         if: steps.check-paths.outputs.skip != 'true'
         run: |
