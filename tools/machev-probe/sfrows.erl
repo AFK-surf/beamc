@@ -141,9 +141,22 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
+%% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
+%% erlang:alias/1, os:system_time/1), each in a tail position
+bif_direct_rows2() ->
+    sf_bd_tab = ets:new(sf_bd_tab, [named_table, public, set]),
+    W = {ets_whereis_tail(id(no_such_table)), ets_whereis_tail(id(sf_bd_tab)) =/= undefined},
+    F = ets_safe_fixtable_tail(id(sf_bd_tab), true),
+    A = is_reference(alias_tail(id([]))),
+    ST = is_integer(os_system_time_tail(id(millisecond))),
+    {bif_direct_rows2, W, F, A, ST}.
+ets_whereis_tail(T) -> ets:whereis(T).
+ets_safe_fixtable_tail(T, B) -> ets:safe_fixtable(T, B).
+alias_tail(O) -> erlang:alias(O).
+os_system_time_tail(U) -> os:system_time(U).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
