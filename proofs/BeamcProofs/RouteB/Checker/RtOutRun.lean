@@ -545,8 +545,8 @@ end Here
 
 /-- **The stack relation after a direct builtin call the source went on from**, by a value or by an exception edge, the
 source from `σs` silently at its row `σ1` and,
-the call made, at `σ'`. `t`: the machine at the call's op;
-`adm`: the site's builtin is admitted by name (`direct_pair`). -/
+the call made, at `σ'`. `t`: the machine at the call's op; `adm`: the site's
+builtin is admitted by name (`direct_pair`; the row alone runs an argument row's call too, `F0BifCall`). -/
 theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {names : List String}
@@ -584,11 +584,11 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
       (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a)
       (by rw [ahead.pid, own]; exact BL.commute) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
-    obtain ⟨m', f', a', us, outcome, key', -, -, repr, step, -⟩ := hh
+    obtain ⟨m', f', a', us, outcome, key', -, call, repr, step, -⟩ := hh
     rw [key] at key'
     cases key'
     exact effect_of_call pk called
-      ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩ hmod same BL.atoms
+      ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩ adm hmod same BL.atoms
   · rw [fn']
     exact rc
   · exact (nh.keep pk.handlers pk.stack).keep shand sstack
@@ -688,7 +688,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, h, -⟩ := h
     rw [sem] at h
     exact ⟨w₁, h⟩
-  obtain ⟨m', f', a', us, outcome, key', -, -, repr, hstep, ans⟩ := holds
+  obtain ⟨m', f', a', us, outcome, key', -, call, repr, hstep, ans⟩ := holds
   have e := key.symm.trans key'
   simp only [Option.some.injEq, Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3⟩ := e
@@ -842,7 +842,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     have back : BifBack P.arch P.prog P.runtime (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) tr w₁
         (fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) ((R.T.st k'.1).m.regs P.arch.retReg) m.val
         fn.val nr.val us v :=
-      ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep, hv⟩
+      ⟨by simpa using (List.Forall₂.length_eq repr).symm, call, repr, hstep, hv⟩
     have backX : BifBack (P.X g).arch (P.X g).prog (P.X g).runtime (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) tr w₁
         (fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) ((R.T.st k'.1).m.regs P.arch.retReg) m.val
         fn.val nr.val us v := by
