@@ -521,15 +521,23 @@ theorem is_map_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond subject : ssa.ValId}
     {instruction : ssa.SsaInstr}
     (made : ssa.lift.result_primitive cond (.TypeTest .Map) (LiftGuard.singletonArgument subject) none =
-      ok instruction) :
+      ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool) :
     LiftSsaExt.instr names f base entry instruction link =
       some (.primitive .isMap [CoreToFullSsa.operand entry subject] [CoreToFullSsa.slot entry cond] none) := by
   obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec made
-  change some (LiftSsaExt.Block.primitive _
+  -- The condition is `Bool`-typed, so `boxResult` keeps the test raw.
+  have raw : CoreToFullSsa.boxedFor f dsts.val = false := by
+    rw [outputs]
+    simp only [CoreToFullSsa.boxedFor]
+    rw [condType]
+  change some (primitiveBlock f base (LiftSsaExt.boxResult f dsts.val _)
     ((LiftGuard.singletonArgument subject).val.map (CoreToFullSsa.operand entry))
-    (dsts.val.map (CoreToFullSsa.slot entry)) none) = _
-  rw [outputs]
-  rfl
+    (dsts.val.map (CoreToFullSsa.slot entry)) none none) = _
+  rw [LiftSsaExt.boxResult_raw raw, outputs]
+  · rfl
+  · intro _ h
+    cases h
 
 /-- `ArgInRange` reads only the register layout. -/
 theorem argInRange_of_lay {st st' : FnLift} (same : st'.lay = st.lay) {arg : beam.BeamArg}

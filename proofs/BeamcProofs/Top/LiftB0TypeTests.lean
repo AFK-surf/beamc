@@ -300,7 +300,7 @@ theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     linked range decoded read (P := .isMap) (passes := LiftB0Test.isMapValue value) ?_ ?_
     (LiftB0Test.is_map_source_step runtime source s fetched read) nextPc argsRead setting codeFits labelOf
     failPc
-  · intro op cond subject instruction chosen made _ body lowered
+  · intro op cond subject instruction chosen made condType body lowered
     have opIs : op = .TypeTest .Map := by
       simp [guardPrimitive] at chosen
       exact chosen.symm
@@ -312,7 +312,7 @@ theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
     | extended tables code =>
       simp only [LiftSsaExt.Program.lowerInstr] at lowered
-      rw [LiftB0Test.is_map_body made] at lowered
+      rw [LiftB0Test.is_map_body made condType] at lowered
       exact (Option.some.inj lowered).symm
   · intro caller proc
     cases value <;> rfl
@@ -457,7 +457,7 @@ theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   refine unary_guard_site site projected unique fits stopAt within found opcode' args
     linked range decoded read (P := test.guard.primitive) (passes := passes) ?_ agree sourceStep nextPc
     argsRead setting codeFits labelOf failPc
-  intro op cond subject instruction chosen made _ body lowered
+  intro op cond subject instruction chosen made condType body lowered
   have opIs : op = test.guard.operation := by
     cases hg : test.guard with
     | tupleArity a =>
@@ -480,7 +480,7 @@ theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProg
         CoreToFullSsa.prim] at lowered
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
-    rw [LiftGuard.type_guard_instruction made] at lowered
+    rw [LiftGuard.type_guard_instruction made condType] at lowered
     exact (Option.some.inj lowered).symm
 
 /-! ### L7: `has_map_fields` (157) -/

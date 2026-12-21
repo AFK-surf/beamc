@@ -159,6 +159,8 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
   have target := target_projection rows base
   have types := congrArg ssa.SsaFunction.val_types rows.1
   change g.val_types = f.val_types at types
+  have boxSame : ∀ d p, boxResult f d p = boxResult g d p := fun d p =>
+    boxResult_of_boxedFor (by unfold CoreToFullSsa.boxedFor; rw [types]) p
   have standard (i : ssa.SsaInstr) := instruction_projection rows links base entry
     (show SameOperands i i from rfl)
   unfold instr
@@ -184,7 +186,7 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
           | simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows,
               CoreToFullSsa.boolRep]
       all_goals simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows,
-        CoreToFullSsa.boolRep, nifArgs_flag_projection rows]
+        CoreToFullSsa.boolRep, nifArgs_flag_projection rows, boxSame]
 
 theorem terminator_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (links : SameLink a b)

@@ -24,6 +24,7 @@ import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.External
 import BeamcProofs.Top.F0.RuntimeLinked
 import BeamcProofs.Top.FunIndexDef
+import BeamcProofs.Sim.BeamToSsa.LiftProjectExt
 
 namespace BeamcProofs.Top
 
@@ -306,14 +307,9 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the domain of the
   full-form translation `CoreToFullSsa.programExt`. -/
   inputLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input
-  /-- [O] `LIFT-PROJECT` (Front C, part of L1): the lifter's rows, projected to `FullSsa`, are
-  the full-form translation of the lifter output (`project lifted = input`, i.e.
-  `programExt = project ∘ LiftSsaExt.program`). Inside the domain of the reference translation
-  `CoreToFullSsa.program` it follows from `LiftVertical.linked_project_eq` and
-  `CoreToFullSsa.programExt_of_program` (`liftProject_of_program`), so programs such as F0 owe
-  nothing here; a program with extended rows (any `func_info` fail block, select, handler or
-  receive) needs the L1 equivalence. Weight 1 pending Front C's split of L1. -/
-  liftProject : LiftVertical.project lifted = input
+  -- `LIFT-PROJECT` (L1, proved): the lifter's rows, projected to `FullSsa`, are the full-form
+  -- translation of the lifter output, `project lifted = input`, from `liftLinks` and `inputLinks`
+  -- (`LiftProjectExt.liftProject_ext`).
   -- The lifter output's atom table agrees with the runtime's (`FullSsa.Program.RuntimeLinked`):
   -- `runtimeLinked_of_interned` from the premises `LinkAgrees` and `InternedAtomsAgree` (F0 row 10,
   -- which discharges the former `OPT-RTLINK`).
@@ -414,7 +410,7 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
   obtain ⟨point, hp⟩ := Option.isSome_iff_exists.mp present
   have chain := hop call process s point
     (runtimeLinked_of_interned interned names obligations.inputLinks) valid hs hp
-  rw [← obligations.liftProject, ← linked] at chain
+  rw [← LiftProjectExt.liftProject_ext obligations.liftLinks obligations.inputLinks, ← linked] at chain
   exact ⟨point, hp, chain⟩
 
 /-! ## From the driver's output to one compilation -/

@@ -128,7 +128,8 @@ def binaryEnsureExactlyProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : s
   guardedProgram p f b (.exact width true) input context flag matchesTail onMiss
 
 private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (external : Exports) (test : BitGuard) (input context flag yesValue noValue : ssa.ValId) :
+    (external : Exports) (test : BitGuard) (input context flag yesValue noValue : ssa.ValId)
+    (flagBool : f.val_types.val[flag.val]? = some .Bool) :
     let core := guardedProgram p f b test input context flag yesValue noValue
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
@@ -155,12 +156,29 @@ private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
   let noRow : LiftSsaExt.Block := .reference (.control (.retMany [operand noValue]))
   have loweredStart : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val (start input context) link =
       some initRow := rfl
+  -- The test's flag is `Bool`-typed (it feeds the branch), so its result stays raw (`boxResult`).
+  have raw : CoreToFullSsa.boxedFor fn [flag] = false := by
+    simp only [CoreToFullSsa.boxedFor]
+    rw [show fn.val_types.val[flag.val]? = some .Bool from flagBool]
   have loweredTest :
       LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val (test.instruction context flag) link =
         some testRow := by
     cases test with
-    | unit => rfl
-    | exact _ compound => cases compound <;> rfl
+    | unit size =>
+      have row : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val
+          ((BitGuard.unit size).instruction context flag) link =
+          some (.reference (.prim ⟨.bsEnsureAtLeast 0 size.val (CoreToFullSsa.boxedFor fn [flag]),
+            [operand context], [slot flag], none⟩)) := rfl
+      rw [raw] at row
+      exact row
+    | exact width compound =>
+      have row : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val
+          ((BitGuard.exact width compound).instruction context flag) link =
+          some ((liftLowering primitiveBlock) fn 0
+            (LiftSsaExt.boxResult fn [flag] (.bsTestTail width.val)) [operand context] [slot flag] none none) := by
+        cases compound <;> rfl
+      rw [LiftSsaExt.boxResult_raw (p := .bsTestTail width.val) raw (fun _ h => by cases h)] at row
+      exact row
   have rejectedTest : CoreToFullSsa.instr fn 0 entry.params.val (test.instruction context flag) link =
       none := by
     cases test with
@@ -211,7 +229,8 @@ private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
 /-- The production Boolean row and its conditional branch are kept at
 distinct PC slots, and the two exits have the actual linked addresses. -/
 theorem binary_unit_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (external : Exports) (unit : U32) (input context flag aligned unaligned : ssa.ValId) :
+    (external : Exports) (unit : U32) (input context flag aligned unaligned : ssa.ValId)
+    (flagBool : f.val_types.val[flag.val]? = some .Bool) :
     let core := binaryUnitProgram p f b unit input context flag aligned unaligned
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
@@ -229,13 +248,14 @@ theorem binary_unit_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand unaligned]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    guarded_link p f b external (.unit unit) input context flag aligned unaligned
+    guarded_link p f b external (.unit unit) input context flag aligned unaligned flagBool
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
 
 /-- Keep the extended tail test and both successors in the actual linked rows.
 A failed start targets the mismatch return directly. -/
 theorem binary_test_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId) :
+    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId)
+    (flagBool : f.val_types.val[flag.val]? = some .Bool) :
     let core := binaryTestTailProgram p f b width input context flag matchesTail onMiss
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
@@ -253,13 +273,14 @@ theorem binary_test_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ss
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand onMiss]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    guarded_link p f b external (.exact width false) input context flag matchesTail onMiss
+    guarded_link p f b external (.exact width false) input context flag matchesTail onMiss flagBool
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
 
 /-- The actual BS_MATCH exact-width test feeds the Boolean branch and
 preserves both successor addresses. -/
 theorem binary_ensure_exactly_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId) :
+    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId)
+    (flagBool : f.val_types.val[flag.val]? = some .Bool) :
     let core := binaryEnsureExactlyProgram p f b width input context flag matchesTail onMiss
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
@@ -277,7 +298,7 @@ theorem binary_ensure_exactly_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand onMiss]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    guarded_link p f b external (.exact width true) input context flag matchesTail onMiss
+    guarded_link p f b external (.exact width true) input context flag matchesTail onMiss flagBool
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
 
 /-- The source BS_MATCH guard selects the same outcome as its Boolean

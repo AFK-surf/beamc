@@ -833,15 +833,11 @@ theorem inputLinks_all : Stmt.inputLinks := by
   obtain ⟨input, _, full, _⟩ := ext_of_run run (linkExternal model.link)
   exact ⟨input, full⟩
 
-/-- **`LIFT-PROJECT` for every certified run** (narrow build): the projection of the lifter's
-linked program is `programExt`'s under the run's table (`ext_of_run`; inside the reference
-translation's domain it is `FunIndexTable.liftProject_of_program_with`). -/
+/-- **`LIFT-PROJECT` for every certified run**: the projection of the lifter's linked program is
+`programExt`'s, for any program both accept (`LiftProjectExt.liftProject_ext`, no narrow premise). -/
 theorem liftProject_all : Stmt.liftProject := by
   intro World isa model prod raw target witness st img run lifted input linked full
-  obtain ⟨input', lifted', full', linked', _, projected⟩ := ext_of_run run (linkExternal model.link)
-  obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
-  obtain rfl : input' = input := Option.some.inj (full'.symm.trans full)
-  exact projected
+  exact LiftProjectExt.liftProject_ext linked full
 
 /-- **`LIFT-HOP` for every certified run** (narrow build): `liftHop_f0_wired` at the run's own
 `RealLift` (`realLiftOfRun`, whose beam program is the run's), narrow from the run's
@@ -875,8 +871,7 @@ theorem inputLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw
     ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input :=
   inputLinks_all World isa model prod raw target witness st img run
 
-/-- `LIFT-PROJECT` (D, Front C, L1; proved inside `CoreToFullSsa.program`'s domain:
-`liftProject_of_program`). -/
+/-- `LIFT-PROJECT` (L1, proved: `LiftProjectExt.liftProject_ext`). -/
 theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted)
@@ -1108,7 +1103,6 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
       (liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
-    liftProject := liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks
     entries := entries
     optimizer := optimizer_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model)
     backend := parts
