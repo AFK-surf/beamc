@@ -1837,8 +1837,8 @@ into register roots and `kept` (`RegSplit`), its roots the register roots and th
 Named premises (each a fact of the row or the producer, discharged by the caller):
 the stub's call is the `CallRt` at `s` (its row the stub's safepoint, `MfIn`), so a save whose slot is a stack-slot root of the row has its slot in `machRoots` (`rowSlot_mach`; `hnn` from `scan_saves_nonneg`);
 `keptOk` a `kept` register's slot is an aligned stack word no root names;
-`hmore` / `noNone` the row's other roots are `RootOf` the row (`gc_roots_row`) and no `Reg NONE`
-(`check_segment`), so a register one is in `machRoots` (`rootOf_reg_mach`); such a register is a CSR
+`hmore` / `noNone` the row's other roots are `RootOf` the row (`gc_roots_row`), and the `Gc` step has no `Reg NONE` root
+(`check_segment`, `roots_ok_noNone`), so a register one is in `machRoots` (`rootOf_reg_mach`); such a register is a CSR
 (`rootOf_reg_csr`), no argument register (`argsNotCsr`, the x86 register table) and no restore
 writes it (`hnc`: the stub saves no CSR, `scan_saves_noncsr`, and every restore is a save); `slotApart` a slot root's address is in `machRoots` and apart from every
 save slot (`StubRoots` leaves the save slots out, `stub_slots_ok` wants the rest apart:
@@ -1892,7 +1892,7 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     (hok : ∀ e ∈ (mf.safepoints.val[stub.sp.val]).roots.val, e.loc_kind = .StackSlot →
       ∀ y ∈ stub.slots.val, BeamcProofs.CertCheck.SegprodGcStub.SlotOkWith
         (IScalar.cast .I64 e.reg_or_slot) (IScalar.cast .I64 y))
-    (noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ more.val)
+    (noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val)
     (argsNotCsr : ∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true →
       d.val ≠ 3 ∧ d.val ≠ 5 ∧ d.val ≠ 12)
     (hnc : ∀ x ∈ scF.saves.val, x.1.val ≠ 3 ∧ x.1.val ≠ 5 ∧ x.1.val ≠ 12)
@@ -2024,7 +2024,7 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
         hreg hslots hsplit (fun x hx hrow => ⟨_, by
           rw [← hspC, ← hspR]
           exact rowSlot_mach hin hop hn hl (hnn x hx) hrow, (hregs x hx).1, (hregs x hx).2⟩) r h
-    · have hne : r ≠ opt_verify.seg.NONE := fun e => noNone (e ▸ h)
+    · have hne : r ≠ opt_verify.seg.NONE := by intro e; subst e; exact noNone (loc_in_reg hr)
       have hcsr := rootOf_reg_csr (hmore _ h).1 hne
       have harg : ∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true → d.val ≠ r.val := by
         intro d hd e; have := argsNotCsr d hd; omega

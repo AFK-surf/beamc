@@ -1080,7 +1080,7 @@ of the row as `stub_row_roots` builds them: without the row's stack slots at a s
 def StubRoots (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
     (ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (stub : mach_verify.segprod.Stub)
     (roots kept : alloc.vec.Vec opt_verify.seg.Loc) : Prop :=
-  ∃ rr, RegSplit mf stub rr kept ∧
+  ∃ rr, mach_verify.segprod.stub_reg_split mf stub = ok (rr, kept) ∧ RegSplit mf stub rr kept ∧
   ((stub.sp = opt_verify.seg.NONE ∧
       mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s = ok (roots, ar')) ∨
   (stub.sp ≠ opt_verify.seg.NONE ∧ ∃ more,
@@ -1132,7 +1132,7 @@ theorem jcc_stub_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
       ar' = ar1 → StubRoots p mf ar ar' s stub roots kept := by
     intro rr kept ar1 roots hsplit hroots e
     subst e
-    refine ⟨rr, stub_reg_split_spec hsplit, ?_⟩
+    refine ⟨rr, hsplit, stub_reg_split_spec hsplit, ?_⟩
     unfold mach_verify.segprod.stub_roots at hroots
     split at hroots
     · rename_i hn
