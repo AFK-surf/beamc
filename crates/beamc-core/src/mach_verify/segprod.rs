@@ -1340,6 +1340,16 @@ fn stub_reg_split(mf: &PhysMachFunction, stub: &Stub) -> (Vec<Loc>, Vec<Loc>) {
     (roots, kept)
 }
 
+/// A stub's `Gc` roots: for a stack growth (`NONE`) the argument registers (`gc_roots NONE`), at
+/// a safepoint `stub_gc_roots`.
+fn stub_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &Stub, reg_roots: Vec<Loc>) -> Vec<Loc> {
+    if stub.sp == NONE {
+        gc_roots(p, mf, ar, NONE, s)
+    } else {
+        stub_gc_roots(p, mf, ar, s, stub, reg_roots)
+    }
+}
+
 /// A stub's `Gc` roots at a safepoint: its root registers (`stub_reg_split`), then the safepoint's
 /// own roots in their order, without the stub's registers, without the save slots' own addresses
 /// (the stub overwrites them, so no word is carried there) and without duplicates.
@@ -2168,7 +2178,7 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
         let (reg_roots, kept) = stub_reg_split(mf, &stub);
-        let roots = if stub.sp == NONE { gc_roots(p, mf, ar, NONE, s) } else { stub_gc_roots(p, mf, ar, s, &stub, reg_roots) };
+        let roots = stub_roots(p, mf, ar, s, &stub, reg_roots);
         let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
         push_rt_clobbers(p, first, prev, &keep)?;
         let room = heap_room(p, mf, pos, &stub);
