@@ -49,7 +49,7 @@ theorem NotBif.same {a b : SymStep} (h : NotBif a) (s : Same a b) : NotBif b := 
   cases ha : a.kind with
   | Barrier o i ar r =>
     rw [ha] at hs
-    simp only [skel, StepKind.Barrier.injEq] at hs
+    simp only [skel, opt_verify.seg.StepKind.Barrier.injEq] at hs
     obtain ⟨rfl, -, -, -⟩ := hs
     exact h _ _ _ _ ha
   | Branch c t e => rw [ha] at hs; simp [skel] at hs
@@ -228,9 +228,8 @@ theorem b_send_ne : mach_verify.segprod.B_SEND ≠ mach_verify.segprod.B_BIFCMP 
 set_option hygiene false in
 macro "nb_tac" : tactic => `(tactic| (
   intro _ _ _ _ hk
-  first
-    | cases hk
-    | (cases hk; first | exact b_call_bif_ne | exact b_call_direct_ne | exact b_send_ne)))
+  cases hk
+  all_goals first | exact b_call_bif_ne | exact b_call_direct_ne | exact b_send_ne))
 
 set_option hygiene false in
 macro "extb_step" : tactic => `(tactic| (
@@ -342,9 +341,9 @@ theorem one_op_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
 /-! ## The step an op returns -/
 
 /-- `RT_ENTRIES`' rows that are a `Fresh` barrier (`MakeFun`) are not `B_BIFCMP`. -/
-theorem rt_entry_fresh_ne {i : Usize} {e : mach_verify.linear.table.RtEntry}
+theorem rt_entry_fresh_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     (h : mach_verify.linear.table.rt_entry_at i = ok e)
-    (hf : e.result = .Fresh) : e.barrier ≠ mach_verify.segprod.B_BIFCMP := by
+    (hf : e.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh) : e.barrier ≠ mach_verify.segprod.B_BIFCMP := by
   unfold mach_verify.linear.table.rt_entry_at at h
   obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   unfold Array.index_usize at h
@@ -364,12 +363,12 @@ theorem rt_entry_fresh_ne {i : Usize} {e : mach_verify.linear.table.RtEntry}
       mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY]
 
 theorem rt_row_fresh_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
-    {r : mach_verify.linear.table.RtEntry}
+    {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     (h : mach_verify.linear.table.rt_row nt = ok (some r))
-    (hf : r.result = .Fresh) : r.barrier ≠ mach_verify.segprod.B_BIFCMP := by
+    (hf : r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh) : r.barrier ≠ mach_verify.segprod.B_BIFCMP := by
   unfold mach_verify.linear.table.rt_row mach_verify.linear.table.rt_row_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-    (fun o => ∀ r, o = some r → r.result = .Fresh → r.barrier ≠ mach_verify.segprod.B_BIFCMP)
+    (fun o => ∀ r, o = some r → r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh → r.barrier ≠ mach_verify.segprod.B_BIFCMP)
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h r rfl hf
   intro i y _ step
   unfold mach_verify.linear.table.rt_row_loop.body at step
@@ -461,25 +460,29 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   case CallRt sym k =>
     by_cases hr : RowSym' sym
     · have hrc := one_op_callRt_row' hr h
-      obtain ⟨nt, r, -, hrow, -, -, -, -, -, -, -, -, -, hres⟩ :=
+      obtain ⟨_nt, r, -, hrow, -, -, -, -, _ra, _k, -, -, -, hres⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok hrc
       rcases hres with ⟨hf, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
         ⟨-, -, _, _, _, _, -, -, hp, -⟩
       · exact absurd (bar_op_eq ho).symm (rt_row_fresh_ne hrow hf)
       · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
-    cases sym <;> simp only [RowSym', BeamcProofs.RouteB.E2.RowSym] at hr
-    · obtain ⟨_, _, -, -, -, hk, -⟩ :=
+    cases sym <;> simp [RowSym', BeamcProofs.RouteB.E2.RowSym] at hr
+    case Yield =>
+      obtain ⟨_, _, -, -, -, hk, -⟩ :=
         SegprodGcInline.one_op_callRtGc (sym := .Yield) trivial h
       cases hk
-    · obtain ⟨_, _, -, -, -, hk, -⟩ :=
+    case GcAlloc =>
+      obtain ⟨_, _, -, -, -, hk, -⟩ :=
         SegprodGcInline.one_op_callRtGc (sym := .GcAlloc) trivial h
       cases hk
-    · obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
+    case Raise =>
+      obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
       cases ho
-    · obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, ho⟩ :=
+    case BifCmp => exact ⟨k, rfl⟩
+    case Send =>
+      obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, ho⟩ :=
         BeamcProofs.RouteB.E2.one_op_send h
       exact absurd (bar_op_eq ho).symm b_send_ne
-    · exact ⟨k, rfl⟩
 
 /-! ## The origin of a `B_BIFCMP` step -/
 
@@ -565,16 +568,21 @@ theorem keep_of_rowSat {W : Type} {abi : BeamcProofs.Sim.MachEv.Abi}
   refine RowKeep.rowSat_keeps h hres hc q.val ?_
   have cv : ∀ x : U8, (UScalar.cast .U32 x : U32).val = x.val := fun x =>
     UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  obtain ⟨-, xs, xc⟩ := SegprodGcSite.x86_regs_arch
+  have xh : beamc_core.mach.X86_REGS.heap.val = BeamcProofs.Sim.MachEv.Arch.x86.heapReg := by
+    unfold beamc_core.mach.X86_REGS; rfl
+  have xr : beamc_core.mach.X86_REGS.reds.val = BeamcProofs.Sim.MachEv.Arch.x86.redsReg := by
+    unfold beamc_core.mach.X86_REGS; rfl
   rcases hq with hq | rfl | rfl | rfl | rfl
   · exact .inl (RowKeep.csr_x86 hq)
   · right; right; left
-    rw [cv, hs]; rfl
+    rw [cv, hs]; exact xs
   · right; left
-    rw [cv, hcx]; rfl
+    rw [cv, hcx]; exact xc
   · right; right; right
-    rw [cv, hh]; exact hk.1
+    rw [cv, hh, xh]; exact hk.1
   · right; right; right
-    rw [cv, hr]; exact hk.2
+    rw [cv, hr, xr]; exact hk.2
 
 /-- **BAR-NC-KEEP at a `B_BIFCMP` barrier of the producer's segment** (`BarNcRegs.regsOld_nc`'s
 `keepW`): the walk state `st` (of an accepted `check_mach` with `cut_abi`'s roles: `hin`) holds a
