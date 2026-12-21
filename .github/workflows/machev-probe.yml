@@ -156,14 +156,14 @@ jobs:
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
-        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
+        if: (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
         uses: dtolnay/rust-toolchain@stable
       # beamc links the probed executables like the check job's tests (`link::select_linker`:
       # LLD when `ld.lld` is on PATH): rust-lld's `ld.lld` only, not the directory's `wasm-ld` /
       # `ld64.lld`. The Rust builds keep the system linker (no RUSTFLAGS), so the restored Cargo
       # caches stay fresh.
       - name: Configure rust-lld linker
-        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
+        if: (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
         run: |
           rust_root="$(rustc --print sysroot)"
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -180,7 +180,7 @@ jobs:
       # (bench-v4-linux-x86_64-*: registry, target/release, target-runtime/runtime) is a fallback.
       - name: Restore Cargo registry and build artifacts
         id: cargo-cache
-        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
+        if: (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -202,25 +202,45 @@ jobs:
       # without this, Cargo rebuilds every workspace crate. One manifest (target/) covers the
       # three target directories, all built from this checkout before it is saved.
       - name: Restore the mtimes of sources unchanged since the cache
-        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
+        if: (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore
+      # Only the probes need OTP. Acquire the lock before forking so even an
+      # immediate reader (main reusing a PR result) waits for this build.
+      - name: Start the Rust build
+        id: start-build
+        if: (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
+        env:
+          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+        run: |
+          mkdir "$RUNNER_TEMP/machev-build"
+          exec 9>"$RUNNER_TEMP/machev-build/lock"
+          flock 9
+          nohup setsid bash > "$RUNNER_TEMP/machev-build/log" 2>&1 <<'BUILD' &
+            rc=0
+            bash tools/machev-probe/run.sh --build-only < /dev/null || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/machev-build/status"
+          BUILD
       - uses: erlef/setup-beam@v1
         if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Build beamc, sm-dump and the runtimes
-        if: (steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main') && steps.paths.outputs.hv_only != 'true'
-        env:
-          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
-        run: bash tools/machev-probe/run.sh --build-only
+        if: >-
+          !cancelled() && steps.start-build.outcome == 'success' &&
+          (steps.reuse.outputs.skip != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && steps.paths.outputs.hv_only != 'true'
+        run: |
+          build="$RUNNER_TEMP/machev-build"
+          flock "$build/lock" cat "$build/log"
+          rc=$(cat "$build/status")
+          exit "$rc"
       - name: Record the source mtimes of this build (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
         # a cache problem, not the probe not running
         continue-on-error: true
         run: python3 scripts/ci-cargo-mtime.py save
       - name: Save Cargo registry and build artifacts (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.paths.outputs.hv_only != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
