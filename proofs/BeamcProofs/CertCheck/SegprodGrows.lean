@@ -86,14 +86,14 @@ theorem loop_grows {σ τ : Type} {body : XA × σ → Result (ControlFlow (XA �
     (fun a a' ha hb => ha.trans (hc a a' hb)) (fun a b ha hb => ha.trans (hd a b hb)) x y
     (Grows.refl _) h
 
-/-- `jcc`'s save-slot address loop (STUB-SLOT) only grows the arena (`sp_node` per slot). -/
-theorem jcc_loop1_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
+/-- `stub_gc_roots`' save-slot address loop (STUB-SLOT) only grows the arena (`sp_node` per slot). -/
+theorem stub_gc_roots_loop0_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
     {sa sa' : alloc.vec.Vec U32} {q : Usize}
-    (h : mach_verify.segprod.jcc_loop1 ar s v sa q = ok (ar', sa')) : Grows ar ar' := by
-  unfold mach_verify.segprod.jcc_loop1 at h
+    (h : mach_verify.segprod.stub_gc_roots_loop0 ar s v sa q = ok (ar', sa')) : Grows ar ar' := by
+  unfold mach_verify.segprod.stub_gc_roots_loop0 at h
   refine loop_grows (x := (ar, sa, q)) (y := (ar', sa')) ?_ ?_ h
   · rintro ⟨a0, sa0, q0⟩ x' hx
-    unfold mach_verify.segprod.jcc_loop1.body at hx
+    unfold mach_verify.segprod.stub_gc_roots_loop0.body at hx
     dsimp only at hx
     split at hx
     · obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
@@ -108,7 +108,7 @@ theorem jcc_loop1_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
       exact sp_node_grows hsp
     · simp at hx
   · rintro ⟨a0, sa0, q0⟩ y hy
-    unfold mach_verify.segprod.jcc_loop1.body at hy
+    unfold mach_verify.segprod.stub_gc_roots_loop0.body at hy
     dsimp only at hy
     split at hy
     · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
@@ -123,14 +123,18 @@ theorem jcc_loop1_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
       subst e
       exact Grows.refl _
 
-/-- The same loop's second copy (`jcc`'s non-collecting arm). -/
-theorem jcc_loop4_grows {ar ar' : XA} {s : I64} {v : alloc.vec.Vec I32}
-    {sa sa' : alloc.vec.Vec U32} {q : Usize}
-    (h : mach_verify.segprod.jcc_loop4 ar s v sa q = ok (ar', sa')) : Grows ar ar' := by
-  have e : mach_verify.segprod.jcc_loop4 ar s v sa q = mach_verify.segprod.jcc_loop1 ar s v sa q := by
-    unfold mach_verify.segprod.jcc_loop4 mach_verify.segprod.jcc_loop1; rfl
-  rw [e] at h
-  exact jcc_loop1_grows h
+/-- **`stub_gc_roots`** (a cold stub's `Gc` roots) only grows the arena. -/
+theorem stub_gc_roots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {s : I64} {stub : mach_verify.segprod.Stub} {rr roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.stub_gc_roots p mf ar s stub rr = ok (roots, ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.stub_gc_roots at h
+  obtain ⟨⟨more, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar2, sa⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl⟩ := e
+  exact (gc_roots_grows h1).trans (stub_gc_roots_loop0_grows h2)
 
 syntax "gstep0" : tactic
 syntax "gtail0" : tactic
@@ -175,8 +179,7 @@ macro_rules | `(tactic| gstep0) => `(tactic| (
     | refine (sp_node_grows hx).trans ?_
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
-    | refine (jcc_loop1_grows hx).trans ?_
-    | refine (jcc_loop4_grows hx).trans ?_
+    | refine (stub_gc_roots_grows hx).trans ?_
     | (refine Grows.trans (b := x.1) ?_ ?_
        · have h := hx
          clear hx
@@ -225,8 +228,7 @@ macro_rules | `(tactic| gstep1) => `(tactic| (
     | refine (sp_node_grows hx).trans ?_
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
-    | refine (jcc_loop1_grows hx).trans ?_
-    | refine (jcc_loop4_grows hx).trans ?_
+    | refine (stub_gc_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -291,8 +293,7 @@ macro_rules | `(tactic| gstep2) => `(tactic| (
     | refine (sp_node_grows hx).trans ?_
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
-    | refine (jcc_loop1_grows hx).trans ?_
-    | refine (jcc_loop4_grows hx).trans ?_
+    | refine (stub_gc_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -365,8 +366,7 @@ macro_rules | `(tactic| gstep3) => `(tactic| (
     | refine (sp_node_grows hx).trans ?_
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
-    | refine (jcc_loop1_grows hx).trans ?_
-    | refine (jcc_loop4_grows hx).trans ?_
+    | refine (stub_gc_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
@@ -447,8 +447,7 @@ macro_rules | `(tactic| gstep4) => `(tactic| (
     | refine (sp_node_grows hx).trans ?_
     | refine (gc_roots_grows hx).trans ?_
     | refine (call_roots_grows hx).trans ?_
-    | refine (jcc_loop1_grows hx).trans ?_
-    | refine (jcc_loop4_grows hx).trans ?_
+    | refine (stub_gc_roots_grows hx).trans ?_
     | refine (shift_grows hx).trans ?_
     | refine (flags_of_grows hx).trans ?_
     | refine (xreg_word_grows hx).trans ?_
