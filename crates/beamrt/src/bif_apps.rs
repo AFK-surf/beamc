@@ -1323,20 +1323,18 @@ pub fn fun_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
     printed(p, x[0], x[0].is_fun())
 }
 
-/// `erlang:list_to_pid/1` of a local pid `"<0.N.0>"`.
+/// `erlang:list_to_pid/1` of a local pid `"<0.N.S>"`, as OTP 29.1.2: `N` below 2^28
+/// (OTP's internal pid number width) and `S` any serial the local pid payload holds
+/// (`Eterm::pid_id` keeps `N` in the low 32 bits and `S` above, as `pid_to_list` prints it).
 pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let s = crate::bif::text_of(x[0])
-        .filter(|_| x[0].is_list())
-        .ok_or_else(Exc::badarg)?;
-    let inner = s.strip_prefix("<0.").and_then(|r| r.strip_suffix(".0>"));
-    inner
-        .and_then(|n| n.parse::<u64>().ok())
-        .filter(|&n| {
-            n < (1u64 << (64 - abi::IMMED2_SHIFT))
-                && inner.is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
-        })
-        .map(Eterm::from_pid)
-        .ok_or_else(Exc::badarg)
+    const PID_NUMBER_LIMIT: u64 = 1 << 28;
+    const PID_SERIAL_LIMIT: u64 = 1 << (64 - abi::IMMED2_SHIFT - 32);
+    match local_id_parts(x[0], "<")?.as_slice() {
+        [n, s] if *n < PID_NUMBER_LIMIT && *s < PID_SERIAL_LIMIT => {
+            Ok(Eterm::from_pid(s << 32 | n))
+        }
+        _ => Err(Exc::badarg()),
+    }
 }
 
 /// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}` and `{tag, Tag}`.

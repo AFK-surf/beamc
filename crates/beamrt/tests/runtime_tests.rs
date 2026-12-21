@@ -4765,6 +4765,21 @@ fn t11a_review_boundary_guards() {
         // 2. list_to_pid rejects ids exceeding immediate pid payload bits.
         let huge_pid = beamrt::heap::make_charlist(p.process(), "<0.18446744073709551615.0>");
         assert!(bif(p, "erlang", "list_to_pid", &[huge_pid]).is_err());
+        // list_to_pid takes OTP 29.1.2's "<0.N.S>": N below 2^28, a non-zero serial,
+        // leading zeros; it round-trips through pid_to_list.
+        for (text, printed) in [
+            ("<0.5.1>", "\"<0.5.1>\""),
+            ("<0.05.01>", "\"<0.5.1>\""),
+            ("<0.268435455.0>", "\"<0.268435455.0>\""),
+        ] {
+            let l = beamrt::heap::make_charlist(p.process(), text);
+            let pid = p.call_bif("erlang", "list_to_pid", &[l]).unwrap();
+            assert_eq!(ok(p, "erlang", "pid_to_list", &[pid]), printed, "{text}");
+        }
+        for text in ["<0.268435456.0>", "<0.5.1.>", "<0.5>", "<1.5.0>", "<0.5.67108864>"] {
+            let l = beamrt::heap::make_charlist(p.process(), text);
+            assert!(bif(p, "erlang", "list_to_pid", &[l]).is_err(), "{text}");
+        }
         // 3. Datetime conversions reject huge years without overflow/wrap.
         let big_d = p.tuple(&[
             Eterm::small(999_999_999_999_999),
