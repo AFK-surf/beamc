@@ -141,8 +141,8 @@ theorem applyMfa_builtin_ret {sig} {row : AbiRow} {s s' : State W} {tr : Trace}
   simp only [Option.some.injEq, Prod.mk.injEq] at hm'
   obtain ⟨rfl, rfl, rfl⟩ := hm'
   by_cases ha : a < abi.xMax
-  · simp only [ha, ↓reduceIte, resolveMfa, hb] at hs
-    obtain ⟨-, -, vals, outcome, -, -, hout⟩ := hs
+  · simp only [ha, ↓reduceIte, resolveMfa, hb, true_or] at hs
+    obtain ⟨-, -, vals, outcome, -, -, -, hout⟩ := hs
     cases outcome with
     | returned v => exact .inl ⟨hout.1, v, hout.2⟩
     | raised e => exact .inr ⟨hout.1, e, hout.2⟩
