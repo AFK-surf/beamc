@@ -4,6 +4,7 @@ one JSON line per call with the registers, ProcessCtx words and stack top before
 import collections, gdb, json, os, re, struct, traceback, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
+import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -1311,6 +1312,15 @@ class Entry(gdb.Breakpoint):
                 s["fun_in"]["fun_value"] = value(a1)
             if self.callee == "rt.ApplyMfa":
                 s["fun_in"]["m_value"], s["fun_in"]["f_value"] = value(a1), value(a2)
+        if self.callee == "rt.BifCmp":
+            # C29 (U-RT-BIFCMP): beamrt_bif_cmp_thunk(ctx, a, b, exact): the operands as values
+            # (cmpval.py, compared with compareTerm / exactEq at the return) and as node kinds
+            # (FullRepr, as C9), read at the call
+            word = term_reader()
+            s["bifcmp"] = {"exact": s["regs"]["rcx"],
+                           "a": cmpval.tree(s["regs"]["rsi"], word, rd, DEC_LIMIT),
+                           "b": cmpval.tree(s["regs"]["rdx"], word, rd, DEC_LIMIT),
+                           "da": decode(s["regs"]["rsi"]), "db": decode(s["regs"]["rdx"])}
         purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:

@@ -87,7 +87,15 @@ bifcmp_rows() ->
     wait_queued(),
     R2 = [cmpb(id({Old, T1}), id({Old, T2})), cmpb(id(Old), id(B2)), cmpb(id({B2}), id({B3}))],
     Q = receive {sf_queued, Q2, Q3} -> byte_size(Q2) + byte_size(Q3) end,
-    {R1, R2, Q}.
+    %% C29 (U-RT-BIFCMP): the result word against compareTerm / exactEq on the decoded operands,
+    %% over more kinds: atoms by name, bignums of both signs, a reference against a pid (rank),
+    %% improper lists, bitstrings of odd sizes, a map against a tuple (rank), nil against a list,
+    %% a list one element longer, a float against a bignum
+    R3 = [cmpb(id({foo}), id({bar})), cmpb(id(1 bsl 70), id(1 bsl 71)), cmpb(id(-(1 bsl 70)), id({3})),
+          cmpb(id({make_ref()}), id({self()})), cmpb(id([1 | 2]), id([1 | 3])), cmpb(id(<<1:3>>), id(<<1:4>>)),
+          cmpb(id({[]}), id({[a]})), cmpb(id(#{a => 1}), id({x})), cmpb(id(lists_seq(1, 300)), id(lists_seq(1, 301))),
+          cmpb(id(1.0e30), id(1 bsl 100)), cmpb(id({zebra, 1}), id({apple, 2}))],
+    {R1, R2, Q, R3}.
 wait_queued() ->
     case erlang:process_info(self(), message_queue_len) of
         {message_queue_len, N} when N > 0 -> ok;

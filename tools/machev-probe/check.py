@@ -1012,6 +1012,77 @@ def c28_check(e, stats, add_fail):
         if size > used.get(rc, -1):
             fail("refc cell %#x: byte size %d past its binary %#x's used %r" % (cell, size, rc, used.get(rc)))
 
+# C29 (U-RT-BIFCMP, `RowSem.termCmp`): the four `ProcessCtx` fields `cmp_on_os` (the slow path of
+# `beamrt_bif_cmp_thunk`, asm_ctx.rs) stores; the fast path stores none
+C29_CTX = ("savedPc", "savedSp", "heapTop", "redsLeft")
+
+def c29_check(e, names, off, stats, fail):
+    """C29 (U-RT-BIFCMP, BIFCMP-ROW-TRUSTED (d)): at the return of `beamrt_bif_cmp_thunk(ctx, a, b,
+    exact)` (`RowSem.termCmp`), with the operands read as values at the call (cmpval.py):
+    - exact = 0: the result word is canonical (-1, 0 or 1, `cmp_impl`'s `Ordering as i64`) and,
+      where `compareTerm names a b` is decided (`names` the linked atom table), it is
+      `termCmpCanon` of it (the clause's sign, zero and canonical conjuncts);
+    - exact != 0: the word is 0 or 1 and, where `exactEq a b` is decided, 0 exactly when they are
+      equal (`if va.exactEq vb then 0 else 1`);
+    - the stack at and above the call's SP (the words from the return address up, PROBE_STACK
+      bytes) reads the same after the call: no stack word of the caller is written;
+    - every `ProcessCtx` word but the four the slow path stores (`C29_CTX`) is unchanged.
+    The operands' FullRepr (`RowSem.termCmp.4`) is main's (`fr_allows`), the registers the row keeps
+    (r13 / r14, the callee-saved ones, `ctx`) and the resume are C1-C4 on the row."""
+    import cmpval
+    c = e["pre"].get("bifcmp")
+    if c is None:
+        stats[(e["callee"], "c29-undecided(no operands)")] += 1
+        return
+    r = e["post"]["regs"]["rax"]
+    if c["exact"] == 0:
+        stats[(e["callee"], "c29-order")] += 1
+        if r not in (0, 1, (1 << 64) - 1):
+            fail("C29 GATE canonical", "order result %#x not -1/0/1" % r)
+        o = cmpval.compare(c["a"], c["b"], names or [])
+        if o is None:
+            stats[(e["callee"], "c29-order-undecided")] += 1
+        else:
+            stats[(e["callee"], "c29-order-" + o)] += 1
+            if r != cmpval.canon(o):
+                fail("C29 GATE compareTerm", "result %#x, compareTerm says %s (%#x)" % (r, o, cmpval.canon(o)))
+    else:
+        stats[(e["callee"], "c29-exact")] += 1
+        if r not in (0, 1):
+            fail("C29 GATE canonical", "exact result %#x not 0/1" % r)
+        q = cmpval.exact_eq(c["a"], c["b"])
+        if q is None:
+            stats[(e["callee"], "c29-exact-undecided")] += 1
+        else:
+            stats[(e["callee"], "c29-exact-%s" % ("eq" if q else "ne"))] += 1
+            if (r == 0) != q:
+                fail("C29 GATE exactEq", "result %#x, exactEq says %s" % (r, q))
+    sa, sb = e["pre"].get("stack"), e["post"].get("stack")
+    if sa is None or sb is None or e["post"]["regs"]["rsp"] != e["pre"]["regs"]["rsp"] + 8:
+        stats[(e["callee"], "c29-stack-undecided")] += 1
+    else:
+        a, b = bytes.fromhex(sa)[8:], bytes.fromhex(sb)
+        n = min(len(a), len(b))
+        if a[:n] != b[:n]:
+            i = next(j for j in range(n) if a[j] != b[j]) // 8 * 8
+            fail("C29 GATE stack kept", "word at SP+%d (from the return address on) changed %s -> %s"
+                 % (i, a[i:i + 8].hex(), b[i:i + 8].hex()))
+        stats[(e["callee"], "c29-stack-bytes")] += n
+    ca, cb = e["pre"].get("ctx"), e["post"].get("ctx")
+    if ca is None or cb is None:
+        stats[(e["callee"], "c29-ctx-undecided")] += 1
+        return
+    wa, wb = words(ca), words(cb)
+    # the slow path ran (`cmp_on_os` stored the return address into `saved_pc`): counted, so the
+    # run shows both paths were measured
+    spc = off["savedPc"] // 8
+    stats[(e["callee"], "c29-slow" if wb[spc] == e["ra"] and wa[spc] != e["ra"] else "c29-fast-or-same-pc")] += 1
+    keep = {off[f] // 8 for f in C29_CTX}
+    name_at = {v // 8: k for k, v in off.items()}
+    for i in range(min(len(wa), len(wb))):
+        if i not in keep and wa[i] != wb[i]:
+            fail("C29 GATE ctx kept", "%s %#x -> %#x" % (name_at.get(i, "off%d" % (8 * i)), wa[i], wb[i]))
+
 def c24_check(callee, pre, post, stats, fail):
     """C24 (HEAP-ALIGN, R-RT-SEPARATED, `MachEv.HeapAlignKept`): a heap register 8-aligned at the
     call is 8-aligned at the return. Counts the returns where it moved and those entered misaligned
@@ -1362,6 +1433,19 @@ def main():
                     fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
         if row["collects"]:
             c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
+        # C29 (U-RT-BIFCMP): RowSem.termCmp's result word and operands, the stack and ctx kept
+        if row["sem"] == "termCmp":
+            c29_check(e, atoms, off, stats, fail)
+            cb29 = e["pre"].get("bifcmp") or {}
+            for tag in ("a", "b"):
+                d = cb29.get("d" + tag)
+                if fr is None or d is None or d.get("truncated"):
+                    stats[(e["callee"], "c29-repr-undecided")] += 1
+                    continue
+                bad = sorted({k[0] for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])})
+                stats[(e["callee"], "c29-repr-" + ("no" if bad else "ok"))] += 1
+                if bad:
+                    fail("C29 GATE operands FullRepr", "operand %s without a FullRepr: %s" % (tag, ", ".join(bad)))
         # C6
         if row["sem"] == "raise":
             cls, rsn = a[args[1]], a[args[2]]
@@ -1667,6 +1751,26 @@ def main():
             stats[(c, "c28-words")], stats[(c, "c28-bins")], stats[(c, "c28-bin-bytes")], stats[(c, "c28-msg-chunks")],
             stats[(c, "c28-mso-heap")], stats[(c, "c28-mso-old")], stats[(c, "c28-mso-chunk")], stats[(c, "c28-mso-chunk_many")],
             len(fails.get((c, "C28 GATE nc-view"), []))))
+    # C29 (U-RT-BIFCMP): every BifCmp call decided against compareTerm / exactEq where the model
+    # defines it; the run must decide each answer (lt, eq, gt; equal, not equal) on both paths of
+    # the thunk, or C29 is a probe error (run.sh), never an empty green
+    tc = [c for c, v in R.items() if v["sem"] == "termCmp"]
+    for c in tc:
+        g = lambda k: stats[(c, k)]
+        print("- C29 termCmp %-10s calls %d: order %d (lt %d, eq %d, gt %d, undecided %d), exact %d (eq %d, ne %d, undecided %d), "
+              "slow path %d, operands FullRepr %d (undecided %d), stack bytes compared %d (undecided %d), ctx undecided %d, failures %d" % (
+                  c, g("events") - noret[c], g("c29-order"), g("c29-order-lt"), g("c29-order-eq"), g("c29-order-gt"), g("c29-order-undecided"),
+                  g("c29-exact"), g("c29-exact-eq"), g("c29-exact-ne"), g("c29-exact-undecided"), g("c29-slow"),
+                  g("c29-repr-ok"), g("c29-repr-undecided"), g("c29-stack-bytes"), g("c29-stack-undecided"), g("c29-ctx-undecided"),
+                  sum(len(v) for k, v in fails.items() if k[0] == c and k[1].startswith("C29"))))
+    if "--entity-rows" in sys.argv:
+        g = lambda k: sum(stats[(c, k)] for c in tc)
+        need = ["c29-order-lt", "c29-order-eq", "c29-order-gt", "c29-exact-eq", "c29-exact-ne", "c29-slow"]
+        missing = [k[4:] for k in need if not g(k)]
+        if not tc:
+            print("C29 not observed: probe error (rows.json has no termCmp row)")
+        elif missing or g("c29-undecided(no operands)") or g("c29-repr-undecided") or g("c29-stack-undecided") or g("c29-ctx-undecided"):
+            print("C29 not observed: probe error (%s)" % ", ".join(missing + [k for k in ("c29-undecided(no operands)", "c29-repr-undecided", "c29-stack-undecided", "c29-ctx-undecided") if g(k)]))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     else:

@@ -55,7 +55,7 @@ def sfJson (rmw : Bool) (fr : String) : String :=
     ("thunk.bifDirect", sfTbl.row (.thunk .bifDirect)),
     ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow),
     ("rt.MakeFun", sfTbl.row (.rt .MakeFun)), ("rt.ApplyFun", sfTbl.row (.rt .ApplyFun)),
-    ("rt.GcAlloc", sfTbl.row (.rt .GcAlloc))]
+    ("rt.GcAlloc", sfTbl.row (.rt .GcAlloc)), ("rt.BifCmp", sfTbl.row (.rt .BifCmp))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))
   "{\"arch\": {\"spReg\": " ++ toString Arch.x86.spReg ++ ", \"retReg\": " ++ toString Arch.x86.retReg ++
     ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"heapReg\": " ++ toString Arch.x86.heapReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++

@@ -38,6 +38,7 @@ python3 "$here/test_c24_check.py"
 python3 "$here/test_c26_check.py"
 python3 "$here/test_map_nodup_check.py"
 python3 "$here/test_c28_check.py"
+python3 "$here/test_c29_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -126,6 +127,12 @@ fi
 # B1 (RT-BLOCKING-THUNK) must have checked a RecvWait call that blocked, none undecided: else a probe failure
 if grep -q "B1 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'B1 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
+# C29 (U-RT-BIFCMP) must have decided BifCmp calls: every answer (lt / eq / gt, =:= / =/=) on
+# both paths of the thunk, every operand, stack and ctx read; else a probe failure
+if grep -q "C29 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C29 not observed: .*' "$out/check.txt")"
   exit 2
 fi
 # R-RT-BIF-APPLYFREE: C9 must have checked an admitted builtin's result
