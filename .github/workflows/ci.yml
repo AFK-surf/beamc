@@ -28,6 +28,7 @@ on:
       - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
       - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
       - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledDataLit.lean'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -51,6 +52,7 @@ on:
       - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
       - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
       - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledDataLit.lean'
   workflow_dispatch:
 
 concurrency:
@@ -177,8 +179,8 @@ jobs:
             case "$path" in
               # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
               # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
-              # CompiledData (f0_compiled_data.rs) and MachEv (#1742's test).
-              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean) exit 0 ;;
+              # CompiledData / CompiledDataLit (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean|proofs/BeamcProofs/Top/F0/CompiledDataLit.lean) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
               # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
@@ -368,8 +370,8 @@ jobs:
             case "$path" in
               # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
               # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
-              # CompiledData (f0_compiled_data.rs) and MachEv (#1742's test).
-              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean) exit 0 ;;
+              # CompiledData / CompiledDataLit (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean|proofs/BeamcProofs/Top/F0/CompiledDataLit.lean) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
               # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
