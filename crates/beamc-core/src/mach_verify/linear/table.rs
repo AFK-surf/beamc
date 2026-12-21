@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 8;
+pub const ADMITTED_COUNT: usize = 12;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -95,6 +95,19 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Reads the monotonic clock, converted to the unit asked for (`b_monotonic_time`).
     Admitted { module: "erlang", function: "monotonic_time", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the named-table registry (`ets_whereis`).
+    Admitted { module: "ets", function: "whereis", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Checks the table and the flag, fixes nothing (`ets_safe_fixtable`).
+    Admitted { module: "ets", function: "safe_fixtable", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Records a new alias on the calling process and returns its reference (`b_alias`,
+    // `scheduler::alias`).
+    Admitted { module: "erlang", function: "alias", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the system clock, converted to the unit asked for (`b_system_time`).
+    Admitted { module: "os", function: "system_time", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

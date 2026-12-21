@@ -230,6 +230,8 @@ Checked against OTP 29.1.2 by calling each function with every combination of a 
 | `ets:new(T, [compressed])` | objects are stored compressed | stored as they are; `ets:info(T, compressed)` is `true` |
 | traversal of a `set`, `bag` or `duplicate_bag` (`first`, `next`, `tab2list`, `select`, ...) | ERTS's hash order | another order; ETS leaves it open |
 | `ets:info(T, memory)` | ERTS's allocation | beamrt's own |
+| `ets:safe_fixtable(T, true)`, then `ets:info(T, fixed)` | `true` | `false`: no fixation is recorded (tables are never rehashed under a traversal) |
+| `ets:safe_fixtable(T, true)` on another process's `private` table | `badarg` | `true`: access is not checked |
 | `ets:info/1,2` of a reference that never was a table | `badarg`; `undefined` for a deleted table | `undefined` for both |
 | `binary:compile_pattern/1` of one pattern | `{bm, Reference}` | `{bm, Pattern}`; the type is opaque |
 | `binary:referenced_byte_size/1` of a binary that was appended to | the size of the allocation | the bytes in use |
