@@ -32,6 +32,9 @@ open BeamcProofs.RouteB.E2
 open BeamcProofs.CertCheck.SegprodTrace (Ext push_rt_clobbers_ext push_step_ext link_ext)
 open BeamcProofs.CertCheck.SegprodGcInline (cast_usize_u32)
 
+/-- A `Gc` step kind. -/
+def IsGc (k : opt_verify.seg.StepKind) : Prop := ∃ a r kp rm, k = .Gc a r kp rm
+
 /-- What the `jcc` stub arm leaves, with the `Gc` step's fields: the Float step `push_rt_clobbers`
 pushed (at the old length of `p.steps`) has `next` the returned `prev'`, a step of kind
 `Gc stub.sp roots kept room`, `room` what `heap_room` gives on `p`'s register roles. -/
@@ -43,7 +46,9 @@ def StubGc (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachF
       st.kind = .Float ∧ st.next = prev') ∧
     ∃ sg : opt_verify.seg.SymStep, p'.steps.val[prev'.val]? = some sg ∧
       ∃ room, mach_verify.segprod.heap_room p mf pos stub = ok room ∧
-        sg.kind = .Gc stub.sp roots kept room
+        sg.kind = .Gc stub.sp roots kept room ∧
+  ∀ j (b : opt_verify.seg.SymStep), p.steps.val.length ≤ j → p'.steps.val[j]? = some b →
+    IsGc b.kind → j = prev'.val
 
 /-- `heap_room` reads only the producer's register roles. -/
 theorem heap_room_ri {p p1 : mach_verify.segprod.Prod} (hri : p1.ri = p.ri)
@@ -108,6 +113,223 @@ theorem has_u32_false {v : Slice Std.U32} {x : Std.U32}
         · subst hki; exact hne
         · exact hI hf k (by omega) hk'
     · simp at hz
+
+/-- `has_u32 v x = ok true`: `x` is in `v`. -/
+theorem has_u32_true {v : Slice Std.U32} {x : Std.U32}
+    (h : mach_verify.segprod.has_u32 v x = ok true) : x ∈ v.val := by
+  unfold mach_verify.segprod.has_u32 mach_verify.segprod.has_u32_loop at h
+  refine loop_ind _ (fun z => v.val.length - z.2.val) (fun z => z.1 = true → x ∈ v.val)
+    (fun z => z = true → x ∈ v.val) ?_ _ _ (by simp) h rfl
+  rintro ⟨fd, i⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.has_u32_loop.body
+  constructor
+  · intro y hy
+    dsimp only at hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      exact hI
+  · intro z' hz
+    dsimp only at hz
+    split at hz
+    · rename_i hlt
+      have hlt' : i.val < v.val.length := by simpa [Slice.len] using hlt
+      obtain ⟨y, hy, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨_, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
+      obtain ⟨f1, hf1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨i3, hi3, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      have := Result.ok_injective hz
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e3 := add1_ok _ _ hi3
+      refine ⟨fun hf => ?_, by simp only; omega⟩
+      dsimp only at hf
+      split at hf1
+      · rename_i heq
+        first
+          | (rw [← heq]; exact List.getElem_mem _)
+          | (simp only [beq_iff_eq] at heq; rw [← heq]; exact List.getElem_mem _)
+          | (simp_all)
+      · cases Result.ok_injective hf1
+        exact hI hf
+    · simp at hz
+
+/-- `stub_gc_roots`' duplicate test finds a register only when `rs` lists it. -/
+theorem stub_dup_reg {rs more : alloc.vec.Vec opt_verify.seg.Loc} {j : Std.Usize} {r : Std.U32}
+    (hl : ∀ h : j.val < more.val.length, more.val[j.val] = .Reg r)
+    (h : mach_verify.segprod.stub_gc_roots_loop0_loop0 rs more j false 0#usize = ok true) :
+    opt_verify.seg.Loc.Reg r ∈ rs.val := by
+  unfold mach_verify.segprod.stub_gc_roots_loop0_loop0 at h
+  refine loop_ind _ (fun z => rs.val.length - z.2.val)
+    (fun z => z.1 = true → opt_verify.seg.Loc.Reg r ∈ rs.val)
+    (fun y => y = true → opt_verify.seg.Loc.Reg r ∈ rs.val) ?_ _ _ (by simp) h rfl
+  rintro ⟨dp, k⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.stub_gc_roots_loop0_loop0.body
+  constructor
+  · intro y hy
+    dsimp only at hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      exact hI
+  · intro z' hz
+    dsimp only at hz
+    split at hz
+    · rename_i hlt
+      have hlt' : k.val < rs.val.length := by simpa using hlt
+      obtain ⟨l0, h0, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨_, rfl⟩ := vidx_ok _ _ _ h0
+      obtain ⟨l1, h1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨hj, rfl⟩ := vidx_ok _ _ _ h1
+      obtain ⟨b, hb, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨d1, hd1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨k1, hk1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      have := Result.ok_injective hz
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e3 := add1_ok _ _ hk1
+      refine ⟨fun hf => ?_, by simp only; omega⟩
+      dsimp only at hf
+      split at hd1
+      · rename_i hbt
+        rw [hbt, hl hj] at hb
+        rw [← BeamcProofs.CertCheck.SegprodGcInline.loc_eq_reg_true hb]
+        exact List.getElem_mem _
+      · cases Result.ok_injective hd1
+        exact hI hf
+    · simp at hz
+
+/-- **`stub_gc_roots`' merge loop keeps a `Reg NONE` of `more`** (no stub register is `NONE`):
+it is skipped only for a stub register, and dropped only as a duplicate of one already listed. -/
+theorem stub_gc_roots_loop0_none {v : alloc.vec.Vec Std.U32} {rs more y : alloc.vec.Vec opt_verify.seg.Loc}
+    (hv : opt_verify.seg.NONE ∉ v.val)
+    (hm : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ more.val)
+    (h : mach_verify.segprod.stub_gc_roots_loop0 v rs more 0#usize = ok y) :
+    opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ y.val := by
+  unfold mach_verify.segprod.stub_gc_roots_loop0 at h
+  obtain ⟨k0, hk0, hk0e⟩ := List.getElem_of_mem hm
+  refine loop_ind _ (fun x => more.val.length - x.2.val)
+    (fun x => ∀ k (hk : k < more.val.length), k < x.2.val →
+      more.val[k] = .Reg opt_verify.seg.NONE → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ x.1.val)
+    (fun y => opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ y.val) ?_ _ _
+    (fun k _ hk => absurd hk (by simp)) h
+  rintro ⟨rs1, j⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.stub_gc_roots_loop0.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy; simp at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        simp at hy
+    · rename_i hn
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      have : ¬ j.val < more.val.length := by simpa using hn
+      exact hI k0 hk0 (by omega) hk0e
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hlt' : j.val < more.val.length := by simpa using hlt
+      obtain ⟨l, hl, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hl
+      obtain ⟨skip, hskip, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have here : more.val[j.val] = .Reg opt_verify.seg.NONE → skip = false := by
+        intro e
+        rw [e] at hskip
+        dsimp only at hskip
+        cases skip
+        · rfl
+        · exact absurd (by simpa [alloc.vec.Vec.deref] using has_u32_true hskip) hv
+      split at hx
+      · rename_i hsk
+        obtain ⟨j1, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have := Result.ok_injective hx
+        simp only [ControlFlow.cont.injEq] at this
+        subst this
+        have e4 := add1_ok _ _ h5
+        refine ⟨fun k hk hkj e => ?_, by simp only; omega⟩
+        dsimp only at hkj ⊢
+        by_cases hkj' : k = j.val
+        · subst hkj'
+          have := here e
+          rw [hsk] at this
+          cases this
+        · exact hI k hk (by omega) e
+      · rename_i hsk
+        obtain ⟨dup, hdup, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨rs2, hrs2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨j1, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have := Result.ok_injective hx
+        simp only [ControlFlow.cont.injEq] at this
+        subst this
+        have e4 := add1_ok _ _ h5
+        have mono : ∀ l, l ∈ rs1.val → l ∈ rs2.val := by
+          split at hrs2
+          · cases Result.ok_injective hrs2; exact fun _ h => h
+          · obtain ⟨l1, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            obtain ⟨l2, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            intro l hm
+            rw [push_ok _ _ _ hrs2]
+            exact List.mem_append_left _ hm
+        refine ⟨fun k hk hkj e => ?_, by simp only; omega⟩
+        dsimp only at hkj ⊢
+        by_cases hkj' : k = j.val
+        · subst hkj'
+          split at hrs2
+          · rename_i hd
+            cases Result.ok_injective hrs2
+            rw [hd] at hdup
+            exact stub_dup_reg (fun _ => e) hdup
+          · obtain ⟨l1, hl1, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hl1
+            obtain ⟨l2, hl2, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            rw [loc_clone] at hl2
+            cases Result.ok_injective hl2
+            rw [push_ok _ _ _ hrs2]
+            exact List.mem_append_right _ (List.mem_singleton.mpr e.symm)
+        · exact mono _ (hI k hk (by omega) e)
+    · simp at hx
+
+/-- **An unframed stub's row roots are `[Reg NONE]`** (`collects_where_framed` false). -/
+theorem stub_row_roots_unframed {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {safepoint : Std.U32} {sp : Std.I64}
+    {slots : alloc.vec.Vec Std.I32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.stub_row_roots mf ar safepoint sp slots = ok (roots, ar'))
+    (hf : ¬ BeamcProofs.CertCheck.SegprodGcInline.Framed mf safepoint sp) :
+    opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ roots.val := by
+  unfold mach_verify.segprod.stub_row_roots at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [BeamcProofs.CertCheck.SegprodGcInline.cwf_false hf] at hb
+  cases Result.ok_injective hb
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  rw [push_ok _ _ _ hrs]
+  simp
 
 /-- `stub_gc_roots`' merge loop (the safepoint's roots after the stub's registers, without the
 registers already listed and without duplicates): every root it adds is one of `more`, and it drops
@@ -183,6 +405,163 @@ theorem stub_gc_roots_loop0_spec {v : alloc.vec.Vec Std.U32} {rs more y : alloc.
             rw [push_ok _ _ _ hrs2]
             exact List.mem_append_left _ (hk l hm)
     · simp at hx
+
+/-! ## The stub arm pushes one `Gc` step (the walk's index is `prev'`) -/
+
+/-- `p'` extends `p`'s step list: every step of `p'` is one of `p` with the same kind, or a new
+one (past `p`'s length) that is not a `Gc`. -/
+def NewNonGc (p p' : mach_verify.segprod.Prod) : Prop :=
+  p.steps.val.length ≤ p'.steps.val.length ∧
+  ∀ b (st' : opt_verify.seg.SymStep), p'.steps.val[b]? = some st' →
+    (∃ st, p.steps.val[b]? = some st ∧ st.kind = st'.kind) ∨
+    (p.steps.val.length ≤ b ∧ ¬ IsGc st'.kind)
+
+theorem NewNonGc.refl (p : mach_verify.segprod.Prod) : NewNonGc p p :=
+  ⟨le_refl _, fun _ st' hb => .inl ⟨st', hb, rfl⟩⟩
+
+theorem NewNonGc.trans {p1 p2 p3 : mach_verify.segprod.Prod} (h1 : NewNonGc p1 p2)
+    (h2 : NewNonGc p2 p3) : NewNonGc p1 p3 := by
+  refine ⟨h1.1.trans h2.1, fun b st' hb => ?_⟩
+  rcases h2.2 b st' hb with ⟨st, hst, hk⟩ | ⟨hl, hng⟩
+  · rcases h1.2 b st hst with ⟨st0, h0, hk0⟩ | ⟨hl0, hng0⟩
+    · exact .inl ⟨st0, h0, hk0.trans hk⟩
+    · exact .inr ⟨hl0, by rw [← hk]; exact hng0⟩
+  · exact .inr ⟨le_trans h1.1 hl, hng⟩
+
+theorem link_nng {p : mach_verify.segprod.Prod} {first prev i p1 first1}
+    (h : mach_verify.segprod.link p first prev i = ok (p1, first1)) : NewNonGc p p1 := by
+  unfold mach_verify.segprod.link at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨i1, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    obtain ⟨hi, hset⟩ := vec_index_mut_ok hm
+    obtain ⟨hi', hss⟩ := vec_index_mut_val hm
+    have hss' : ss = p.steps.val[i1.val]'hi' := hss
+    have hset' := hset { ss with next := i }
+    simp only at hset'
+    refine ⟨?_, fun b st' hb => .inl ?_⟩
+    · show p.steps.val.length ≤ (back { ss with next := i }).val.length
+      rw [hset', List.length_set]
+    · change (back { ss with next := i }).val[b]? = some st' at hb
+      rw [hset'] at hb
+      by_cases e : b = i1.val
+      · subst e
+        have hself : (p.steps.val.set i1.val { ss with next := i })[i1.val]? =
+            some { ss with next := i } := by simp [hi]
+        rw [hself] at hb
+        cases Option.some.inj hb
+        exact ⟨ss, by rw [hss', List.getElem?_eq_getElem hi'], rfl⟩
+      · rw [List.getElem?_set_ne (Ne.symm e)] at hb
+        exact ⟨st', hb, rfl⟩
+  · cases Result.ok_injective h
+    exact NewNonGc.refl _
+
+theorem push_step_nng {p : mach_verify.segprod.Prod} {kind ws r p1}
+    (h : mach_verify.segprod.push_step p kind ws = ok (r, p1)) (hk : ¬ IsGc kind) :
+    NewNonGc p p1 := by
+  unfold mach_verify.segprod.push_step at h
+  try simp only [] at h
+  split at h
+  · cases Result.ok_injective h; exact NewNonGc.refl _
+  · obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    have vv := vec_push_val hv
+    refine ⟨?_, fun b st' hb => ?_⟩
+    · show p.steps.val.length ≤ v.val.length
+      rw [vv]; simp
+    · change v.val[b]? = some st' at hb
+      rw [vv] at hb
+      by_cases hlt : b < p.steps.val.length
+      · left
+        rw [List.getElem?_append_left hlt] at hb
+        exact ⟨st', hb, rfl⟩
+      · right
+        refine ⟨by omega, ?_⟩
+        rw [List.getElem?_append_right (by omega)] at hb
+        have h0 : b - p.steps.val.length = 0 := by
+          have := (List.getElem?_eq_some_iff.mp hb).1
+          simp at this
+          omega
+        rw [h0] at hb
+        simp at hb
+        rw [← hb]
+        exact hk
+
+theorem end_not_gc : ¬ IsGc opt_verify.seg.StepKind.End := by
+  rintro ⟨_, _, _, _, h⟩
+  cases h
+
+theorem float_not_gc : ¬ IsGc opt_verify.seg.StepKind.Float := by
+  rintro ⟨_, _, _, _, h⟩
+  cases h
+
+theorem push_end_nng {p : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd} {r p1}
+    (h : mach_verify.segprod.push_end p e = ok (r, p1)) : NewNonGc p p1 := by
+  unfold mach_verify.segprod.push_end at h
+  obtain ⟨⟨r0, p0⟩, hps, h⟩ := (bind_eq_ok _ _ _).mp h
+  have A := push_step_nng hps end_not_gc
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  · obtain ⟨w, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    exact A
+  · obtain ⟨r1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    exact A
+
+theorem push_edge_nng {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {block : Std.U32} {s : Std.I64} {r p1}
+    (h : mach_verify.segprod.push_edge p mf block s = ok (r, p1)) : NewNonGc p p1 := by
+  unfold mach_verify.segprod.push_edge at h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h; exact NewNonGc.refl _
+  · exact push_end_nng h
+
+theorem push_rt_clobbers_nng {p : mach_verify.segprod.Prod} {first prev keep p1 first1 prev1}
+    (h : mach_verify.segprod.push_rt_clobbers p first prev keep = ok (.Ok (), p1, first1, prev1)) :
+    NewNonGc p p1 := by
+  unfold mach_verify.segprod.push_rt_clobbers at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws1, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, p0⟩, hps, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  · dsimp only at h
+    obtain ⟨⟨p2, f2⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    exact (push_step_nng hps float_not_gc).trans (link_nng hl)
+  · dsimp only at h
+    obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr
+    simp at h
+
+/-- **One `Gc` step**: steps `p → p1` that add no `Gc`, one `push_step` (at `g`), then steps that
+add no `Gc`: the only new `Gc` step is at `g`. -/
+theorem gc_unique {p p1 p2 p3 : mach_verify.segprod.Prod} {k ws} {g : Std.U32}
+    (h1 : NewNonGc p p1) (h2 : mach_verify.segprod.push_step p1 k ws = ok (.Ok g, p2))
+    (h3 : NewNonGc p2 p3) :
+    ∀ j (b : opt_verify.seg.SymStep), p.steps.val.length ≤ j → p3.steps.val[j]? = some b →
+      IsGc b.kind → j = g.val := by
+  intro j b hj hb hg
+  obtain ⟨hv, hgv, -, -⟩ := push_step_ok h2
+  rcases h3.2 j b hb with ⟨st2, h2b, hk⟩ | ⟨-, hng⟩
+  · rw [hv] at h2b
+    by_cases hlt : j < p1.steps.val.length
+    · rw [List.getElem?_append_left hlt] at h2b
+      rcases h1.2 j st2 h2b with ⟨st, hst, -⟩ | ⟨-, hng⟩
+      · have := (List.getElem?_eq_some_iff.mp hst).1
+        omega
+      · exact absurd (by rw [hk]; exact hg) hng
+    · have := (List.getElem?_eq_some_iff.mp h2b).1
+      simp at this
+      omega
+  · exact absurd hg hng
 
 set_option maxHeartbeats 1000000 in
 /-- The stub arm of `jcc` from `push_rt_clobbers` on (`RtStub.stub_tail` with the `Gc` step's
@@ -282,7 +661,9 @@ theorem stub_tail_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           refine ⟨⟨q1, hq, ⟨st, ?_, h2, h3⟩, ?_⟩, rfl⟩
           · rw [link_ne hl2 _ hqg]; exact pre _ _ h1
           · obtain ⟨sg', hsg', hk'⟩ := link_kind hl2 _ _ (pre _ _ h4)
-            exact ⟨sg', hsg', room, hroomp, by rw [hk', h5]⟩
+            exact ⟨sg', hsg', room, hroomp, by rw [hk', h5],
+              gc_unique (push_rt_clobbers_nng hpr) hps
+                ((link_nng hl).trans ((push_edge_nng hpe).trans (link_nng hl2)))⟩
         · dsimp only at h
           obtain ⟨r3, hr, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨c', rfl⟩ := residual_err hr
@@ -293,7 +674,8 @@ theorem stub_tail_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         · have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl, -, rfl, -⟩ := e
-          exact ⟨⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, room, hroomp, h5⟩, rfl⟩
+          exact ⟨⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, room, hroomp, h5,
+            gc_unique (push_rt_clobbers_nng hpr) hps (link_nng hl)⟩, rfl⟩
     · dsimp only at h
       obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨c', rfl⟩ := residual_err hr
@@ -1085,14 +1467,18 @@ def StubRoots (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachF
       mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s = ok (roots, ar')) ∨
   (stub.sp ≠ opt_verify.seg.NONE ∧ ∃ more,
     mach_verify.segprod.stub_row_roots mf ar stub.sp s stub.slots = ok (more, ar') ∧
-    (∀ l ∈ roots.val, l ∈ rr.val ∨ l ∈ more.val) ∧ ∀ l ∈ rr.val, l ∈ roots.val))
+    (∀ l ∈ roots.val, l ∈ rr.val ∨ l ∈ more.val) ∧ (∀ l ∈ rr.val, l ∈ roots.val) ∧
+    (opt_verify.seg.NONE ∉ stub.regs.val → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ more.val →
+      opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ roots.val)))
 
 theorem stub_gc_roots_spec {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64} {stub : mach_verify.segprod.Stub}
     {rr roots : alloc.vec.Vec opt_verify.seg.Loc}
     (h : mach_verify.segprod.stub_gc_roots mf ar s stub rr = ok (roots, ar')) :
     ∃ more, mach_verify.segprod.stub_row_roots mf ar stub.sp s stub.slots = ok (more, ar') ∧
-    (∀ l ∈ roots.val, l ∈ rr.val ∨ l ∈ more.val) ∧ ∀ l ∈ rr.val, l ∈ roots.val := by
+    (∀ l ∈ roots.val, l ∈ rr.val ∨ l ∈ more.val) ∧ (∀ l ∈ rr.val, l ∈ roots.val) ∧
+    (opt_verify.seg.NONE ∉ stub.regs.val → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ more.val →
+      opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ roots.val) := by
   unfold mach_verify.segprod.stub_gc_roots at h
   obtain ⟨⟨more, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, h3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1100,7 +1486,7 @@ theorem stub_gc_roots_spec {mf : BeamcCore.Mach.mach.PhysMachFunction}
   simp only [Prod.mk.injEq] at e
   obtain ⟨rfl, rfl⟩ := e
   obtain ⟨m1, m2⟩ := stub_gc_roots_loop0_spec h3
-  exact ⟨more, h1, m1, m2⟩
+  exact ⟨more, h1, m1, m2, fun hv hm => stub_gc_roots_loop0_none hv hm h3⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **T6, the `jcc` stub arm** (`segprod.rs` `jcc`, `stub_at` finds a stub at `label`): when `jcc`

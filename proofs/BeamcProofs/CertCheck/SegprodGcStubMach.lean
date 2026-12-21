@@ -1078,6 +1078,36 @@ theorem scan_saves_noncsr {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     | Jmp label => obtain ⟨-, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
     | _ => exact hso.elim
 
+/-- A stub's saved registers are register bytes (`Store`'s `src`, a `u8`). -/
+theorem scan_saves_small {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {frame : Std.I64} {sc0 sc : mach_verify.segprod.StubScan}
+    (h : Relation.ReflTransGen (ScanStep p mf frame) sc0 sc) (h0 : sc0.saves.val = []) :
+    ∀ x ∈ sc.saves.val, x.1.val < 256 := by
+  induction h with
+  | refl => rw [h0]; simp
+  | @tail a b _ hs ih =>
+    obtain ⟨-, op, -, hso⟩ := hs
+    cases op with
+    | Label x => obtain ⟨-, keep, -⟩ := hso; rw [keep.saves]; exact ih
+    | MovRR d s => obtain ⟨-, -, keep, -⟩ := hso; rw [keep.saves]; exact ih
+    | MovRI d imm => obtain ⟨-, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | Store src base off =>
+      obtain ⟨-, -, -, -, hsv, -⟩ := hso
+      rw [hsv]
+      intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact ih x hx
+      · rw [List.mem_singleton.mp hx]
+        simp only [cast_u8_u32]
+        have hb := src.hBounds
+        simp only [UScalarTy.numBits] at hb
+        omega
+    | Load dst base off => obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | CallRt sym safepoint => obtain ⟨-, -, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | GrowStack fr => obtain ⟨-, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | Jmp label => obtain ⟨-, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | _ => exact hso.elim
+
 /-- A register `RootOf` a row, other than `NONE`, is an x86 callee-saved register. -/
 theorem rootOf_reg_csr {sp : Std.I64} {rs : List beamc_core.abi.StackMapRoot}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {r : Std.U32}
