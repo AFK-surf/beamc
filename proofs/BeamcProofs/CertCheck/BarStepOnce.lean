@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutEndLabel
 import BeamcProofs.CertCheck.EventBarrier
+import BeamcProofs.CertCheck.SegCheckSound
 
 /-! # BAR-STEP-ONCE: a walk passes a barrier step once (LV, for BAR-RES-NEW)
 
@@ -12,8 +13,7 @@ run's later steps larger (`armRun_tail_gt`), a walk iteration moves the cursor a
 passed barrier's step stays below the cursor (`BarsBelow`), and an event's barrier sits at the
 cursor (`RunInv`).
 
-Named premise: `SegFwd` (rule 1, `check_mach_listed`'s `check_segment`; owner of rule 1's
-`listed_ok`).
+`SegFwd` (rule 1's `fwd`) comes from `check_segment`'s acceptance: `segFwd_of_check_segment`.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -24,6 +24,8 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.ArmsReach
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.CutEndLabel
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Opt.Escape (loop_success)
 
 /-- **`check_segment`'s forward successors** (rule 1, `fwd`): a `Branch`'s arms and the successor
 of every plain or float step are later steps. -/
@@ -292,5 +294,190 @@ theorem barStep_once {s : opt_verify.seg.Segment} (sf : SegFwd s) {ch : Slice St
     rw [hbs, hev.1] at this
     exact lt_irrefl _ this
   · cases hev
+
+
+/-! ## `SegFwd` from acceptance (Fable P2 on #1986) -/
+
+/-- `fwd t i n` accepts only a later index. -/
+theorem fwd_lt {t : Std.U32} {i n : Std.Usize} (h : opt_verify.seg.fwd t i n = ok true) :
+    i.val < t.val := by
+  unfold opt_verify.seg.fwd at h
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e1 : i1 = UScalar.cast .Usize t := (Result.ok_injective hi1).symm
+    subst e1
+    split at h
+    · rename_i hgt
+      have hcv : (UScalar.cast .Usize t).val = t.val :=
+        UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      have : i.val < (UScalar.cast .Usize t).val := by
+        first | exact hgt | scalar_tac
+      omega
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
+/-- The forward condition of one step, as `SegFwd` states it. -/
+def StepFwd (i : Nat) (stp : opt_verify.seg.SymStep) : Prop :=
+  ((Plain stp.kind ∨ stp.kind = opt_verify.seg.StepKind.Float) → i < stp.next.val) ∧
+    ∀ (c th el : Std.U32), stp.kind = opt_verify.seg.StepKind.Branch c th el → i < th.val ∧ i < el.val
+
+/-- `check_segment_loop1.body`'s shape test (`ok2`), verbatim from the extraction. -/
+def shapeOk (ss : opt_verify.seg.SymStep) (li : Std.U32) (i n : Std.Usize) (shape : Std.U8)
+    (t e2 : Std.U32) : Result Bool :=
+  if shape = 0#u8
+  then
+    if ss.next = opt_verify.seg.NONE
+    then ok (li = 1#u32)
+    else ok false
+  else
+    if shape = 1#u8
+    then
+      if ss.next = opt_verify.seg.NONE
+      then
+        if li = 0#u32
+        then
+          do
+          let b ← opt_verify.seg.fwd t i n
+          if b
+          then opt_verify.seg.fwd e2 i n
+          else ok false
+        else ok false
+      else ok false
+    else if li = 0#u32
+         then opt_verify.seg.fwd ss.next i n
+         else ok false
+
+/-- **`check_segment`'s shape test gives the step's forward condition.** -/
+theorem stepFwd_of_shape {i n : Std.Usize} {li : Std.U32} {ss : opt_verify.seg.SymStep}
+    {r : Std.U8 × Std.U32 × Std.U32}
+    (hs : opt_verify.seg.step_shape ss.kind = ok r)
+    (h2 : shapeOk ss li i n r.1 r.2.1 r.2.2 = ok true) : StepFwd i.val ss := by
+  unfold opt_verify.seg.step_shape at hs
+  refine ⟨fun hk => ?_, fun c th el hk => ?_⟩
+  · have h3 : r = (2#u8, opt_verify.seg.NONE, opt_verify.seg.NONE) := by
+      rcases hk with hk | hk
+      · revert hs; cases hkk : ss.kind <;> simp_all [Plain] <;> intro hs <;> exact (Result.ok_injective hs).symm
+      · rw [hk] at hs; exact (Result.ok_injective hs).symm
+    subst h3
+    unfold shapeOk at h2
+    rw [if_neg (by decide), if_neg (by decide)] at h2
+    split at h2
+    · exact fwd_lt h2
+    · cases Result.ok_injective h2
+  · rw [hk] at hs
+    have h3 := (Result.ok_injective hs).symm
+    subst h3
+    unfold shapeOk at h2
+    dsimp only at h2
+    rw [if_neg (show ¬ (1#u8 = 0#u8) by decide), if_pos rfl] at h2
+    split at h2
+    · split at h2
+      · obtain ⟨b, hb, h2⟩ := (bind_eq_ok _ _ _).mp h2
+        split at h2
+        · rename_i hbt
+          subst hbt
+          exact ⟨fwd_lt hb, fwd_lt h2⟩
+        · cases Result.ok_injective h2
+      · cases Result.ok_injective h2
+    · cases Result.ok_injective h2
+
+set_option maxHeartbeats 1000000 in
+/-- **`SegFwd` of an accepted segment** (rule 1's `fwd`, `check_segment`'s step loop; Fable P2 on
+#1986): every step of a segment `check_segment` accepts meets the forward condition. -/
+theorem segFwd_of_check_segment {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Segment}
+    (h : opt_verify.seg.check_segment ar s = ok true) : SegFwd s := by
+  unfold opt_verify.seg.check_segment at h
+  obtain ⟨listed, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ok1, listed1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try simp only at h
+  obtain ⟨ok2, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hok2 : ok2 = true := by
+    by_contra hn
+    have : ok2 = false := by simpa using hn
+    subst this
+    exact absurd (BeamcProofs.CertCheck.SegCheckSound.loop2_false h) (by simp)
+  subst hok2
+  unfold opt_verify.seg.check_segment_loop1 at hl
+  have main : ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      StepFwd j stp := by
+    refine loop_success
+      (fun (y : Bool × Usize) => opt_verify.seg.check_segment_loop1.body ar s.steps
+        (alloc.vec.Vec.len s.steps) listed1 y.1 y.2)
+      (fun y => y.1 = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), j < y.2.val →
+        s.steps.val[j]? = some stp → StepFwd j stp)
+      (fun b => b = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+        StepFwd j stp)
+      ?_ ?_ (ok1, 0#usize) true (fun _ j _ hj => by simp at hj) hl rfl
+    · rintro ⟨okb, i⟩ y' hy hb
+      try dsimp only at hy hb ⊢
+      unfold opt_verify.seg.check_segment_loop1.body at hb
+      by_cases hi : i < alloc.vec.Vec.len s.steps
+      · rw [if_pos hi] at hb
+        by_cases hok : okb = true
+        · rw [if_pos hok] at hb
+          obtain ⟨li, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨ss, hss, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨r, hr, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          try simp only at hb
+          obtain ⟨o2, ho2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨o3, ho3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨o4, ho4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          have e := Result.ok_injective hb
+          simp only [ControlFlow.cont.injEq] at e
+          subst e
+          obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hss
+          have hi2v : i2.val = i.val + 1 := by
+            have := UScalar.add_equiv i 1#usize
+            rw [hi2] at this; simp at this; omega
+          intro ho4t j stp hj hjs
+          simp only at ho4t hj
+          subst ho4t
+          rw [hi2v] at hj
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
+          · exact hy hok j stp hj hjs
+          · rw [List.getElem?_eq_getElem hlt] at hjs
+            cases hjs
+            have h3 : o3 = true := by
+              by_contra hn; rw [if_neg hn] at ho4; exact hn (Result.ok_injective ho4)
+            have h2 : o2 = true := by
+              by_contra hn; rw [if_neg hn] at ho3; rw [← Result.ok_injective ho3] at h3
+              exact hn h3
+            subst h2
+            exact stepFwd_of_shape hr ho2
+        · rw [if_neg hok] at hb; cases Result.ok_injective hb
+      · rw [if_neg hi] at hb; cases Result.ok_injective hb
+    · rintro ⟨okb, i⟩ b hy hb
+      try dsimp only at hy hb ⊢
+      unfold opt_verify.seg.check_segment_loop1.body at hb
+      by_cases hi : i < alloc.vec.Vec.len s.steps
+      · rw [if_pos hi] at hb
+        by_cases hok : okb = true
+        · rw [if_pos hok] at hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          try simp only at hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          cases Result.ok_injective hb
+        · rw [if_neg hok] at hb
+          have e := Result.ok_injective hb
+          simp only [ControlFlow.done.injEq] at e
+          subst e
+          intro ht; exact absurd ht hok
+      · rw [if_neg hi] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro ht j stp hjs
+        have hjl : j < s.steps.val.length := (List.getElem?_eq_some_iff.mp hjs).1
+        have : ¬ i.val < (alloc.vec.Vec.len s.steps).val := hi
+        simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
+        exact hy ht j stp (by omega) hjs
+  intro i stp hs
+  exact main i stp hs
 
 end BeamcProofs.CertCheck.BarStepOnce
