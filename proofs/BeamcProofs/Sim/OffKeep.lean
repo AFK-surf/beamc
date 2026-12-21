@@ -298,6 +298,12 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     dsimp only
     rw [hmem]; exact keepsOff_refl
   | xretTop => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+  | callXret _ hop _ _ _ hpost hret =>
+    have k := call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))
+    obtain ⟨-, -, hmem, -⟩ := hret
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact k
   | frameNop => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
   | frameEnter _ hop _ _ hpost =>
     unfold FrameEnterPost at hpost

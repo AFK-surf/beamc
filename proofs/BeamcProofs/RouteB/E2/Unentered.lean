@@ -54,6 +54,7 @@ theorem entered_false_step {s s' : State W} {tr : Trace}
   | tailInd => rfl
   | xret _ h1 => exact absurd h1 (nT _)
   | xretTop => exact he
+  | callXret => exact he
   | frameNop _ h1 =>
     rcases h1 with h1 | h1
     · exact absurd h1 (nE _)

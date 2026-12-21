@@ -436,6 +436,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb zone
     exact xretNested_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hx hfr hsp hra
       hb hd zone xload xret xzone xoff
+  | callXret _ hop => exact ((guard.2.2.2.2 running).1 _ _ hop).elim
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
