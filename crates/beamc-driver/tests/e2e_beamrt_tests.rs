@@ -1518,7 +1518,14 @@ fn e2e_user_io_restarted_user_refuses_input() {
         let line = line.unwrap();
         if line == "ready" {
             let mut w = stdin.take().unwrap();
-            w.write_all(b"second\n").unwrap();
+            // Nothing reads `second`: the restarted `user` refuses without reading, so the
+            // program can print its last two lines, exit and close the pipe before this write.
+            // That write then fails with `BrokenPipe`; any other error is a failure.
+            match w.write_all(b"second\n") {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(e) => panic!("writing `second`: {e}"),
+            }
         }
         out.push(line);
     }
