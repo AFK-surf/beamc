@@ -72,15 +72,12 @@ def LSeen (v : alloc.vec.Vec beamc_core.mach.MachOp) (N : Nat) (lp : alloc.vec.V
     l.val < N ∧ ∃ x : Usize, lp.val[l.val]? = some x ∧ x.val = k) ∧
   (∀ (l : Nat) (x : Usize), lp.val[l]? = some x → x ≠ mach_verify.segprod.NOPOS → x.val < idx)
 
-theorem nopos_val : mach_verify.segprod.NOPOS.val = 18446744073709551615 := by
-  unfold mach_verify.segprod.NOPOS; first | rfl | (unfold core.num.Usize.MAX; rfl) | simp
-
 /-- **One scan step keeps `LP` and `LSeen`.** -/
 theorem produce_loop0_body_lp {N : U32} {v : alloc.vec.Vec beamc_core.mach.MachOp} {n : Nat}
-    {lp lp' : alloc.vec.Vec Usize} {ok ok' : Bool} {i i' : Usize}
-    (inv : LPs v n lp ∧ LSeen v N.val lp ok i.val)
-    (h : mach_verify.segprod.produce_loop0.body N v lp ok i = ok (cont (lp', ok', i'))) :
-    LPs v n lp' ∧ LSeen v N.val lp' ok' i'.val := by
+    {lp lp' : alloc.vec.Vec Usize} {okb okb' : Bool} {i i' : Usize}
+    (inv : LPs v n lp ∧ LSeen v N.val lp okb i.val)
+    (h : mach_verify.segprod.produce_loop0.body N v lp okb i = ok (cont (lp', okb', i'))) :
+    LPs v n lp' ∧ LSeen v N.val lp' okb' i'.val := by
   unfold mach_verify.segprod.produce_loop0.body at h
   by_cases hi : i < alloc.vec.Vec.len v
   · rw [if_pos hi] at h
@@ -98,9 +95,13 @@ theorem produce_loop0_body_lp {N : U32} {v : alloc.vec.Vec beamc_core.mach.MachO
     rw [hi2v]
     obtain ⟨⟨hlen, hent⟩, hseen, hbelow⟩ := inv
     have hiN : i.val < mach_verify.segprod.NOPOS.val := by
-      rw [nopos_val]; scalar_tac
+      have h1 : v.val.length ≤ Usize.max := v.property
+      have h2 : mach_verify.segprod.NOPOS.val = Usize.max := by
+        unfold mach_verify.segprod.NOPOS
+        first | rfl | simp [core.num.Usize.MAX] | scalar_tac
+      omega
     -- a step that keeps the table and clears the flag, or keeps both and sees no label
-    have keep : ∀ (okk : Bool), (okk = true → ok = true ∧
+    have keep : ∀ (okk : Bool), (okk = true → okb = true ∧
         ∀ l : U32, v.val[i.val]? = some (.Label l) → False) →
         LPs v n lp ∧ LSeen v N.val lp okk (i.val + 1) := by
       intro okk hk
@@ -201,7 +202,7 @@ theorem produce_loop0_body_lp {N : U32} {v : alloc.vec.Vec beamc_core.mach.MachO
                have e := Result.ok_injective hlp1
                simp only [Prod.mk.injEq] at e
                obtain ⟨rfl, rfl⟩ := e
-               exact keep ok (fun ht => ⟨ht, fun l hl => by rw [hvi] at hl; cases hl⟩))
+               exact keep okb (fun ht => ⟨ht, fun l hl => by rw [hvi] at hl; cases hl⟩))
   · rw [if_neg hi] at h
     cases Result.ok_injective h
 
@@ -224,6 +225,7 @@ theorem produce_loop0_lp {N : U32} {v : alloc.vec.Vec beamc_core.mach.MachOp} {n
   · rintro ⟨a, b, c⟩ ⟨a', b', c'⟩ ha hs
     exact produce_loop0_body_lp ha hs
   · rintro ⟨a, b, c⟩ y ha hs
+    try dsimp only at ha
     unfold mach_verify.segprod.produce_loop0.body at hs
     try simp only at hs
     split at hs
