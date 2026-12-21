@@ -24,7 +24,9 @@ so an assertion whose text changes, or a new one, has no verdict until someone g
   untested                 no probe decides it and no row registers it: hello-vacuous should count it
                            but does not yet (listed under "unregistered");
   model                    a statement about the model alone (the machine state's own bookkeeping,
-                           with no beamrt counterpart a run could falsify).
+                           with no beamrt counterpart a run could falsify), or a branch a Lean proof
+                           shows a certified image never takes (the note names the proof): a run of
+                           hello88 cannot reach it, so it cannot falsify it.
 Output: one line per assertion (id, verdict, source file:line, text), then the counts and the
 unregistered list. --check exits 1 when an assertion has no verdict (new, or its text changed) or
 a verdict cites an id that does not exist in HELLO_VACUOUS / TCB_UNTESTED.
@@ -93,15 +95,15 @@ VERDICTS = {
     "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
     "RowSem.applyMfa.packed.2": ("if arity < abi.xMax then", "probe:C9,C11,C25", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured), sfrows none past x15; 17 and 20 arguments by C25 on sfxx (xxrun.sh), all below xMax"),
     "RowSem.applyMfa.packed.2.then": ("resolveMfa arch abi prog runtime exportOf", "probe:C9,C11", "the MFA loop's own clauses: resolveMfa.* below"),
-    "RowSem.applyMfa.packed.2.else": ("tr = [] ∧ w₁ = s.proc.world", "untested:U-RT-APPLYMFA-TERMS", "undef past CTX_X_MAX_ARGS (exports.rs:1625), shared with .terms; never taken by a certified packed call (arity ≤ xRegs < xMax)"),
-    "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "untested:U-RT-APPLYMFA-TERMS", "CallRt ApplyMfa (dynamic M:F(Args)) is not admitted and no probe clause reads it yet"),
-    "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "untested:U-RT-APPLYMFA-TERMS", ""),
-    "RowSem.applyMfa.terms.3": ("match vm, vf with", "untested:U-RT-APPLYMFA-TERMS", "badarg / undef / the MFA loop"),
+    "RowSem.applyMfa.packed.2.else": ("tr = [] ∧ w₁ = s.proc.world", "model", "dead on a certified image: a certified packed call has arity ≤ xRegs < xMax (TailMfaRowOk.xlt, decide on abiReal), so no hello88 run takes this branch; C26 (1) checks it word by word should one occur (0 on sfrows / sfxx)"),
+    "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "probe:C26", "C26 (2): the probe decodes M at every CallRt ApplyMfa call (a non-atom M is badarg)"),
+    "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "probe:C26", "the badarg arm compares a non-atom F; an atom F is the MFA loop's"),
+    "RowSem.applyMfa.terms.3": ("match vm, vf with", "probe:C26", "badarg / undef past xMax / the MFA loop, in resolve_call's order (sfrows 9 calls, sfxx 181)"),
     "resolveMfa.1": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first (ROW-APPLY-NIF)"),
     "resolveMfa.2": ("¬ (prog.atomName modAtom = \"erlang\"", "probe:C11", "apply/2,3 never reaches the packed thunk's resolver as a builtin on hello88"),
     "resolveMfa.3": ("if F0Builtin", "probe:C11", "the gate / ADMITTED check"),
     "resolveMfa.3.then": ("∃ vals outcome", "probe:C9", "C9 arguments by arity (x_extra included) / result: applyMfa 635 calls on hello88, all FullRepr"),
-    "resolveMfa.3.else": ("match exportOf", "untested:U-RT-APPLYMFA-TERMS", "exportOf = none: error:undef 2 times on hello88 (erlang:apply/3), its retReg / excClass / excReason not compared by a probe (lead 12-20)"),
+    "resolveMfa.3.else": ("match exportOf", "probe:C26", "both arms: some = the export's x-entry with x0..x(A-1) unchanged (C17 / C26 export entry, sfxx 124), none = 0 with error:undef word by word (C26 against the image's export table and beamrt's builtin indexes: the dynamic source 4 times on sfrows / sfxx, the packed source 0 times, pack_apply_mfa packs only immediate operands; 10 builtin modules counted whole, an over-approximation)"),
     "RowSem.gcAlloc.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.gcAlloc.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.gcAlloc.3": ("(s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat", "probe:C23", "heap_top + 8·words <= heap_limit at every beamrt_gc_alloc_thunk return (sfrows, hello88)"),
