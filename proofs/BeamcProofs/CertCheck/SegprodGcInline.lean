@@ -830,7 +830,8 @@ theorem e2_gcGrow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     exact ⟨roots, hk, hw, ha, hs, fun h1 => absurd h1 h0, fun _ => hr⟩
 
 /-- **E2 T6, inline `CallRt Yield | GcAlloc`**: one `Gc{safepoint, roots, [], 0}`
-step with no writes; the arena only grows, the stack offset is unchanged. Placed where `segprod`
+step with no writes; the arena only grows, the stack offset is unchanged. With no safepoint row
+(`NONE`) at offset 0 the roots are the argument registers (as for a growth); placed where `segprod`
 places a collection (`Framed`) with a safepoint row, every root is a `RootOf` the row (`GcSite.move`
 (a) through `rootOf_reg_loc_in` / `rootOf_slot_evalC`); a point not `Framed`, or a safepoint index out of range, has `[Reg NONE]`, which
 `check_segment` refuses. -/
@@ -846,6 +847,7 @@ theorem e2_gcCallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     ∃ roots : alloc.vec.Vec opt_verify.seg.Loc,
       kind = .Gc safepoint roots (alloc.vec.Vec.new _) 0#u32 ∧ ws.val = [] ∧ sp' = sp ∧
       BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧
+      (safepoint = opt_verify.seg.NONE → sp = 0#i64 → roots.val = argLocs p') ∧
       (∀ hl : safepoint.val < mf.safepoints.val.length, safepoint ≠ opt_verify.seg.NONE →
         Framed mf safepoint sp →
         ∀ l ∈ roots.val, RootOf sp (mf.safepoints.val[safepoint.val]).roots.val ar' l) ∧
@@ -853,8 +855,8 @@ theorem e2_gcCallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
           (safepoint ≠ opt_verify.seg.NONE ∧ mf.safepoints.val.length ≤ safepoint.val) →
         roots.val = [.Reg opt_verify.seg.NONE] ∧ ar' = ar) := by
   obtain ⟨-, roots, -, -, hg, hk, hw, hsp, -, -⟩ := one_op_callRtGc hs h
-  refine ⟨roots, hk, hw, hsp, ?_, fun hl hn hf => (gc_roots_row hg hn hl hf).2,
-    fun hn => gc_roots_refused hg hn⟩
+  refine ⟨roots, hk, hw, hsp, ?_, fun hn h0 => by subst hn; exact (gc_roots_args hg h0).1,
+    fun hl hn hf => (gc_roots_row hg hn hl hf).2, fun hn => gc_roots_refused hg hn⟩
   by_cases hf : Framed mf safepoint sp
   · by_cases hn : safepoint = opt_verify.seg.NONE
     · subst hn
