@@ -126,6 +126,16 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st (Image.ofProgram final) obj bootRet literals := by
+  have bifKeys : directBifKey obj = directBifKeyOf st.mach.atom_table.val := by
+    obtain ⟨a, b, e, hm⟩ :=
+      Orch.verify_encoded_layout_meta st.mach out w _ (certified_layout_same _ _ _ _ hv)
+    have hout := EncodeVerify.Atoms.check_atoms_sound st.mach out (Orch.meta_check_atoms st.mach out a b e hm)
+    have hobj : obj.atoms = st.mach.atom_table.val := by
+      rw [agrees.2.2.2.1, ← hout, ← hatoms]
+      simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram]
+    funext key
+    unfold directBifKey
+    rw [hobj]
   have progOf := ProgOfImageX86.instX86_progOfImage (W := World) (bootRet := bootRet)
     (literals := literals) (dataAddr := model.link.dataAddr) ht (certified_layout_same _ _ _ _ hv) hsmaps
     hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
@@ -154,7 +164,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   rw [hpad, hrel] at th
   have inner := nativeMachEvConcl_x86_of (dataAddr := model.link.dataAddr) (funs := funs) (code := (Image.ofProgram final).text)
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
-    (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
+    (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits bifKeys))
     rfl rfl progOf litSees boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 ahead

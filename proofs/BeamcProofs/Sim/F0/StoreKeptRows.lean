@@ -229,14 +229,21 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     refine boundaryOp_moves laid movesOk (fun ne => ⟨.CallRt .Raise sym, ?_, .inl ?_⟩)
     · subst ne; simpa using hcall
     · simp [PlainOp]
-  · -- `tail_mfa`
-    obtain ⟨ops', k', moves, thunk, sym, -, -, -, -, -, -, -, -, -, hops', hk', laid, movesOk, hcall, -⟩ :=
-      rok.ops
-    obtain rfl := funcs hops'
-    obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
-    refine boundaryOp_moves laid movesOk (fun ne => ⟨.CallFunc thunk sym, ?_, .inl ?_⟩)
-    · subst ne; simpa using hcall
-    · simp [PlainOp]
+  · -- `tail_mfa` / `tail_bif_direct`
+    rcases rok with rok | rok
+    · obtain ⟨ops', k', moves, thunk, sym, -, -, -, -, -, -, -, -, -, hops', hk', laid, movesOk, hcall, -⟩ :=
+        rok.ops
+      obtain rfl := funcs hops'
+      obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
+      refine boundaryOp_moves laid movesOk (fun ne => ⟨.CallFunc thunk sym, ?_, .inl ?_⟩)
+      · subst ne; simpa using hcall
+      · simp [PlainOp]
+    · obtain ⟨ops', k', moves, thunk, sym, -, -, -, hops', hk', laid, movesOk, hcall, -⟩ := rok.ops
+      obtain rfl := funcs hops'
+      obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
+      refine boundaryOp_moves laid movesOk (fun ne => ⟨.CallFunc thunk sym, ?_, .inl ?_⟩)
+      · subst ne; simpa using hcall
+      · simp [PlainOp]
   · -- `tail_direct`
     obtain ⟨ops', k', moves, kTail, f, hops', hk', laid, movesOk, exit, htail, -⟩ := rok.ops
     obtain rfl := funcs hops'

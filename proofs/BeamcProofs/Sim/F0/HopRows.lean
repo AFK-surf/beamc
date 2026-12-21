@@ -45,6 +45,7 @@ import BeamcProofs.Sim.F0.Jump
 import BeamcProofs.Sim.F0.Return
 import BeamcProofs.Sim.F0.Raise
 import BeamcProofs.Sim.F0.TailMfa
+import BeamcProofs.Sim.F0.TailBifDirect
 import BeamcProofs.Sim.F0.CertWF
 import BeamcProofs.Sim.F0.Entry
 import BeamcProofs.Sim.F0.EntryProbe
@@ -100,9 +101,10 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
   -- `raise`
   (∃ tag reason cls, fc.TermAt pc (.Raise tag reason) ∧ exceptionClass tag = some cls ∧
     RaiseRowOk arch abi prog tbl g fc pc cls reason) ∨
-  -- `tail_mfa`
+  -- `tail_mfa` / `tail_bif_direct`
   (∃ m f args, fc.TermAt pc (.TailCallBif m f args) ∧
-    TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∧
+    (TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∨
+      TailBifDirectRowOk arch abi prog tbl g fc pc m.val f.val args.val) ∧
     F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length ∧
     code.exports m.val f.val args.val.length = .builtin)
 
@@ -771,14 +773,16 @@ theorem owed_ends' {trc : Trace} (htrc : eraseInternalEvents trc = []) (owed res
     eraseInternalEvents ([] ++ (trc ++ owed ++ rest)) = eraseInternalEvents (([] ++ owed) ++ rest) := by
   simp only [List.nil_append, eraseInternalEvents_append, htrc]
 
-/-- **`tail_mfa`.** -/
+/-- **`tail_mfa` / `tail_bif_direct`.** -/
 theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {m f : Nat} {args : List ssa.ValId}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
     (rok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
-      t.frame.point.pc m f args unpack)
+        t.frame.point.pc m f args unpack ∨
+      TailBifDirectRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
+        t.frame.point.pc m f args)
     (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
     (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (builtin : code.exports m f args.length = .builtin) :
@@ -790,8 +794,8 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have hlen : vals.length = args.length := by
     rw [mapM_some_length _ _ reads, List.length_map]
   have wf := (ok.certWf s.func fc at_.hfc).2
-  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, pre, post⟩ :=
-    tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
+  obtain ⟨⟨trc, htrc, step⟩, c, exh, sc, run, callee, site, chain, pre, post⟩ :=
+    tail_bif_any_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
       wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 applyFree exportsFree row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
@@ -799,7 +803,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site chain pre noExit (fun h => (h rfl).elim)
-    (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
+    (.inr (hHalt sc ⟨running, _, callee, site, exh⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
       have noExit2 : se.proc.pendingExit = none := by

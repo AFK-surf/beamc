@@ -140,6 +140,9 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
   atomCount := by
     show objF0.atoms.length = _
     rw [atoms_eq]
+  bifOfKey := by
+    show directBifKey objF0 = _
+    funext k; unfold directBifKey; rw [atoms_eq]
   stackRoots g k := (stackRoots_eq g k).symm
   denseTables g d := by
     have none : ∀ g (hg : g < stF0.mach.functions.val.length),
@@ -417,6 +420,38 @@ theorem gmiBuiltin2 : loweredLive.exports 25 34 2 = .builtin := by
   have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 34 2 = none := by decide
   rw [hn]
   simp [BeamcProofs.Top.linkExternal, gmi_builtin2]
+
+private theorem deref_exit :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "exit" = .ok (toStr "exit") := by
+  have l1 : (toStr "exit").val = beamc_core.utf8Bytes "exit" := by
+    decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "exit").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
+/-- `erlang:exit/1` is a builtin of `linkF0` (the program's table has the atom `exit`, 21). -/
+theorem exit_builtin : linkF0.builtin 25 21 1 = true := by
+  refine (linkF0_bifTable 25 21 1).mpr ⟨⟨toStr "erlang", toStr "exit", 1#u32,
+    ⟨"erlang", "exit", rfl, by decide, by decide, deref_erlang, deref_exit⟩,
+    .inl (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩, ?_, ?_⟩
+  · rintro ⟨-, hf, -⟩
+    revert hf; decide
+  · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
+      ⟨toStr "erlang", toStr "exit", 1#u32,
+        ⟨"erlang", "exit", rfl, by decide, by decide, deref_erlang, deref_exit⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
+          (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+theorem exitBuiltin : loweredLive.exports 25 21 1 = .builtin := by
+  show (match (programLink (funIndex := none) (lowOf stF0)).exportId 25 21 1 with
+    | some _ => code0.exports 25 21 1
+    | none => BeamcProofs.Top.linkExternal linkF0 25 21 1) = _
+  have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 21 1 = none := by decide
+  rw [hn]
+  simp [BeamcProofs.Top.linkExternal, exit_builtin]
 
 open FullSsa in
 theorem safeLive (runtime : Runtime Unit) :

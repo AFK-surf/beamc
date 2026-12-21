@@ -1580,13 +1580,15 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 6] = [
+    const COVERED: [&str; 8] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
         "erlang:halt/2",
         "erlang:load_nif/2",
         "erlang:nif_error/1",
+        "erlang:exit/1",
+        "erlang:monotonic_time/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -1624,6 +1626,9 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{load_nif_2,true}",
             "{load_nif_2_badarg,true}",
             "{nif_error_1,true}",
+            "{exit_1,true}",
+            "{monotonic_time_1,true}",
+            "{monotonic_time_1_badarg,true}",
             "{drained,true}",
         ]
     );

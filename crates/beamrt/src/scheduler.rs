@@ -7267,6 +7267,8 @@ mod tests {
                 ("halt", 2) => vec![crate::atom::atom("not_a_status"), Eterm::NIL],
                 ("load_nif", 2) => vec![crate::atom::atom("not_a_path"), Eterm::small(0)],
                 ("nif_error", 1) => vec![Eterm::small(7)],
+                ("exit", 1) => vec![Eterm::small(7)],
+                ("monotonic_time", 1) => vec![crate::atom::atom("not_a_unit")],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

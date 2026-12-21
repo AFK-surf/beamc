@@ -1343,6 +1343,120 @@ fn raise_row(fx: &Fx, i: usize, class: u64, reason: ValId) -> Result<(), u16> {
     }
 }
 
+/// A BIF tail call: `tail_bif_direct` when the call after the moves is `CallBifDirect` (the
+/// selector's `call_direct`, for a builtin with a direct key), else `tail_mfa`.
+fn tail_bif_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[ValId]) -> Result<(), u16> {
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let direct = match fx.op(mend) {
+        Some(MachOp::CallFunc { func, .. }) => func == NativeThunk::CallBifDirect.func_id(),
+        _ => false,
+    };
+    if direct {
+        tail_bif_direct_row(fx, prog, i, m, fu, args)
+    } else {
+        tail_mfa_row(fx, prog, i, m, fu, args)
+    }
+}
+
+/// `atoms[f]` is the first atom of its name (`atoms.idxOf? atoms[f] = some f`): the runtime
+/// resolves a direct key's function by name (`prog.bifOfKey`, `directBifKeyOf`), so the call's
+/// function atom is that first one.
+fn first_of_name(atoms: &[alloc::string::String], f: usize) -> bool {
+    let mut ok = f < atoms.len();
+    let mut j = 0;
+    while ok && j < f {
+        let a: &str = &atoms[j];
+        let b: &str = &atoms[f];
+        if crate::beam::keys::cmp_bytes(a.as_bytes(), b.as_bytes()) == 0 {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// The direct-BIF key `w` names `atoms[m]:atoms[f]/n` as beamrt reads it (`bif_fast::call_direct`
+/// after `split_key`): a `u32` whose low `MODULE_BITS` are `m` and whose registry row
+/// (`direct_bif::MFAS`) has those names and arity. `m` and `f` index `atoms`.
+fn direct_key_names(atoms: &[alloc::string::String], m: u32, f: u32, n: usize, w: u64) -> bool {
+    let limit = crate::abi_names::direct_bif::MODULE_LIMIT as u64;
+    let id = (w / limit) as usize;
+    if w >= 1u64 << 32 || w % limit != m as u64 || id >= crate::abi_names::direct_bif::MFAS_COUNT {
+        return false;
+    }
+    mfa_names_row(crate::abi_names::direct_bif::MFA_ROWS[id], &atoms[m as usize], &atoms[f as usize], n)
+}
+
+/// Registry row `e` names `module:function/n` (the shape of `table::admitted_row`).
+fn mfa_names_row(e: crate::abi_names::direct_bif::MfaRow, module: &str, function: &str, n: usize) -> bool {
+    e.arity as usize == n
+        && crate::beam::keys::cmp_bytes(e.module.as_bytes(), module.as_bytes()) == 0
+        && crate::beam::keys::cmp_bytes(e.function.as_bytes(), function.as_bytes()) == 0
+}
+
+/// `TailBifDirectRowOk` (`TailBifDirect.lean`): `tail_bif_direct`, an F0 builtin's tail call
+/// through `CallBifDirect` (R-RT-CallBifDirect, `RowSem.bifDirect`): `A(1)` a direct key naming
+/// the builtin (`direct_key_names`, with its function the first atom of its name), `A(2 + i)`
+/// argument `i` (so `2 + arity <= |cArgs|`), the call a safepoint; then the frame left and `Ret`
+/// with the thunk's answer in `R(0)` (the result, or the non-value with the exception pending).
+fn tail_bif_direct_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[ValId]) -> Result<(), u16> {
+    // `F0Builtin (prog.atomName m) (prog.atomName f) args.length`.
+    let atoms = &prog.atom_table;
+    if (m as usize) >= atoms.len()
+        || (fu as usize) >= atoms.len()
+        || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[fu as usize], args.len())
+        || !first_of_name(atoms, fu as usize)
+    {
+        return Err(81);
+    }
+    if args.len() > fx.a.c_args.len() || fx.a.c_args.len() - args.len() < 2 {
+        return Err(82);
+    }
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let thunk_ok = match fx.op(mend) {
+        Some(MachOp::CallFunc { func, .. }) => func == NativeThunk::CallBifDirect.func_id(),
+        _ => false,
+    };
+    if !thunk_ok {
+        return Err(83);
+    }
+    let kret = match fx.exit_ops(mend + 1) {
+        Some(x) => x,
+        None => return Err(84),
+    };
+    let ret_ok = matches!(fx.op(kret), Some(MachOp::Ret));
+    let key_ok = match fx.msrc(k, mend, Src::Reg(fx.a.c_args[1])) {
+        Src::Imm(w) => direct_key_names(atoms, m, fu, args.len(), w),
+        _ => false,
+    };
+    let mut j = 0;
+    let mut args_ok = true;
+    while args_ok && j < args.len() {
+        let here = match fx.loc(i, args[j].0) {
+            Some(l) => fx.msrc(k, mend, Src::Reg(fx.a.c_args[2 + j])) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.ty_is(args[j], ValType::Term) && here) {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    if fx.moves_ok(k, mend)
+        && ret_ok
+        && key_ok
+        && args_ok
+        && call_cert(fx, mend, 16)
+        && roots_in_frame(fx)
+        && ra_frame(fx)
+    {
+        Ok(())
+    } else {
+        Err(85)
+    }
+}
+
 /// `TailMfaRowOk` (`TailMfa.lean`): `tail_mfa` and its `cold_propagate`.
 fn tail_mfa_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[ValId]) -> Result<(), u16> {
     // `F0Builtin (prog.atomName m) (prog.atomName f) args.length`.
@@ -2061,7 +2175,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
                 mod_atom,
                 fun_atom,
                 args,
-            } => tail_mfa_row(fx, prog, i, *mod_atom, *fun_atom, args),
+            } => tail_bif_row(fx, prog, i, *mod_atom, *fun_atom, args),
             SsaTerm::TailCallDirect { callee, args } => tail_direct_row(fx, prog, i, callee.0, args),
             _ => Err(50),
         }

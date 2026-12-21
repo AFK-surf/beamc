@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 6;
+pub const ADMITTED_COUNT: usize = 8;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -87,6 +87,14 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // (`attach_bif_stacktrace`), so it may collect. `may_exit` and the footprint are the
     // conservative values (it leaves no pending exit and touches no world state).
     Admitted { module: "erlang", function: "nif_error", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Tail-called BIFs of hello88 (`tail_bif_direct`, through `CallBifDirect`), the
+    // conservative columns; RC's rt-rows audit in `F0Builtins.lean`.
+    // Always raises `exit:Reason` in the caller, no exit signal (`b_exit1`).
+    Admitted { module: "erlang", function: "exit", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the monotonic clock, converted to the unit asked for (`b_monotonic_time`).
+    Admitted { module: "erlang", function: "monotonic_time", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
@@ -230,9 +238,9 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `CallBifDirect` (`tail_bif_direct` calls it but has no
-    /// Lean row lemma, `CALLBIFDIRECT-NOT-ADMITTED`),
-    /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack` (`CERTIFIED-NO-GROW` until `STACK-EXIT`).
+    /// in the model before it is admitted: `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack`
+    /// (`CERTIFIED-NO-GROW` until `STACK-EXIT`). `CallBifDirect` is admitted with
+    /// `cert::tail_bif_direct_row` and its Lean row lemma (`Sim/F0/TailBifDirect.lean`).
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
@@ -307,7 +315,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
     // sfenv4/5).
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,

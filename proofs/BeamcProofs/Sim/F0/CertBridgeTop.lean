@@ -168,7 +168,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     | TailCallBif m fu args =>
       rw [ht] at h
       simp only at h
-      have := tail_mfa_row_ok ar asc h
+      have := tail_bif_row_ok ar asc h
       rwa [BeamcProofs.Ssa.deref_val] at this
     | TailCallDirect callee args =>
       rw [ht] at h

@@ -3128,6 +3128,515 @@ theorem tail_mfa_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     hthv, hca, ← ar.ret, himm0, hcl', htj, hpk2, hl16, hall, hcoldf, hmo, hcc, hb4', ← hb5',
     decide_true, ne_eq, not_false_eq_true, Bool.true_and, Bool.and_true]
 
+/-! ## `tail_bif_row`, `tail_bif_direct_row` -/
+
+theorem cbd_func_id {v : U32}
+    (h : BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.func_id
+      BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect = .ok v) :
+    v.val = bifDirectId := by
+  have c25 : ∀ p, (UScalar.cast .U32 (Usize.ofNatCore 25 p) : U32) = 25#u32 := fun p => by
+    apply UScalar.eq_of_val_eq
+    rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simp [Usize.ofNatCore] <;> decide)]
+    first | rfl | simp [Usize.ofNatCore]
+  have s1 : (25#u32 - 1#u32 : Result U32) = .ok 24#u32 := rfl
+  have s2 : (core.num.U32.MAX - 24#u32 : Result U32) = .ok 4294967271#u32 := by
+    first | rfl | (unfold core.num.U32.MAX; rfl) | decide
+  have dv : (IScalar.hcast .U32
+      (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant
+        .CallBifDirect) : U32) = 20#u32 := by
+    apply UScalar.eq_of_val_eq
+    rw [IScalar.hcast_val_eq]
+    first
+      | rfl
+      | simp [BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]
+      | (simp [BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]; rfl)
+  have s3 : (4294967271#u32 + 20#u32 : Result U32) = .ok 4294967291#u32 := rfl
+  have e : BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.func_id
+      BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect = .ok 4294967291#u32 := by
+    unfold BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.func_id
+      BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+      BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.ALL
+    simp [lift, read_discriminant, Array.to_slice, Slice.len]
+    simp only [c25, s1, bind_ok, s2, dv, s3]
+  rw [e] at h
+  have := Result.ok_injective h
+  subst this
+  rfl
+
+/-- `first_of_name`'s loop: accepting means no atom from `j` below `f` has `atoms[f]`'s name. -/
+theorem first_of_name_loop_ok {atoms : Slice String} {f : Usize} :
+    ∀ k (j : Usize) (ok1 : Bool), f.val - j.val = k →
+      mach_verify.cert.first_of_name_loop atoms f ok1 j = .ok true →
+      ok1 = true ∧ ∀ q, j.val ≤ q → q < f.val → atoms.val[q]? ≠ atoms.val[f.val]? := by
+  intro k
+  induction k with
+  | zero =>
+    intro j ok1 hk h
+    unfold mach_verify.cert.first_of_name_loop at h
+    cases ok1
+    · simp at h
+    simp only [↓reduceIte] at h
+    rw [if_neg (by scalar_tac)] at h
+    exact ⟨rfl, fun q hq hq' => by omega⟩
+  | succ k ih =>
+    intro j ok1 hk h
+    unfold mach_verify.cert.first_of_name_loop at h
+    cases ok1
+    · simp at h
+    simp only [↓reduceIte] at h
+    rw [if_pos (by scalar_tac)] at h
+    obtain ⟨s, hs, h⟩ := bind_ok_iff.mp h
+    obtain ⟨a, ha, h⟩ := bind_ok_iff.mp h
+    obtain ⟨s1, hs1, h⟩ := bind_ok_iff.mp h
+    obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
+    obtain ⟨s2, hs2, h⟩ := bind_ok_iff.mp h
+    obtain ⟨s3, hs3, h⟩ := bind_ok_iff.mp h
+    simp only [BeamcCore.MachVerify.core.str.Str.as_bytes, _root_.core.str.Str.as_bytes] at hs2 hs3
+    obtain rfl := Result.ok_injective hs2
+    obtain rfl := Result.ok_injective hs3
+    obtain ⟨c, hc, h⟩ := bind_ok_iff.mp h
+    obtain ⟨ok2, hok2, h⟩ := bind_ok_iff.mp h
+    obtain ⟨j1, hj1, h⟩ := bind_ok_iff.mp h
+    have hj1v := add_one_ok hj1
+    obtain ⟨hok, hrest⟩ := ih j1 ok2 (by omega) h
+    obtain ⟨hsl, hsv⟩ := slice_index_ok' hs
+    obtain ⟨hs1l, hs1v⟩ := slice_index_ok' hs1
+    have hcne : c ≠ 0#i32 := by
+      intro hc0
+      rw [if_pos hc0] at hok2
+      have := Result.ok_injective hok2
+      rw [← this] at hok; cases hok
+    refine ⟨rfl, fun q hq hq' => ?_⟩
+    rcases Nat.eq_or_lt_of_le hq with e | e
+    · subst e
+      rw [List.getElem?_eq_getElem hsl, List.getElem?_eq_getElem hs1l]
+      intro heq
+      apply hcne
+      simp only [Option.some.injEq] at heq
+      rw [keys_cmp_zero hc, deref_val ha, deref_val hb, hsv, hs1v]
+      exact congrArg _ heq
+    · exact hrest q (by omega) hq'
+
+theorem first_of_name_ok {atoms : Slice String} {f : Usize}
+    (h : mach_verify.cert.first_of_name atoms f = .ok true) :
+    firstOfName atoms.val f.val = true := by
+  unfold mach_verify.cert.first_of_name at h
+  obtain ⟨hok, hall⟩ := first_of_name_loop_ok _ 0#usize _ rfl h
+  have hf : f.val < atoms.val.length := by
+    have : (f < Slice.len atoms) = True := by simpa using hok
+    simp [Slice.len] at hok; scalar_tac
+  simp only [firstOfName, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range]
+  exact ⟨hf, fun j hj => hall j (Nat.zero_le _) hj⟩
+
+/-- A row of the extracted `MFA_ROWS` names the registry row `t`. -/
+def MfaRowOf (e : abi_names.direct_bif.MfaRow) (t : String × String × Nat) : Prop :=
+  e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧
+    e.arity.val = t.2.2
+
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 100000 in
+/-- **The extracted `MFA_ROWS` is `directBifMfas`, row for row** (INST-BIFKEY: both read off
+`direct_bif.rs`'s rows, `gen-direct-bif.py --check`). -/
+theorem mfa_rows_index {i : Usize} (hi : i.val < BeamcProofs.Top.directBifMfas.length) :
+    ∃ e, Array.index_usize abi_names.direct_bif.MFA_ROWS i = .ok e ∧
+      ∃ t, BeamcProofs.Top.directBifMfas[i.val]? = some t ∧ MfaRowOf e t := by
+  simp only [Array.index_usize, Array.getElem?_Usize_eq, abi_names.direct_bif.MFA_ROWS,
+    Array.make_val]
+  generalize i.val = k at hi ⊢
+  have hlen : BeamcProofs.Top.directBifMfas.length = 309 := by
+    simp [BeamcProofs.Top.directBifMfas]
+  rw [hlen] at hi
+  interval_cases k <;>
+    exact ⟨_, rfl, _, rfl, by
+      refine ⟨?_, ?_, rfl⟩ <;> first | rfl | decide +kernel⟩
+
+/-- `mfa_names_row` accepting: the row names `sm:sf/n`. -/
+theorem mfa_names_row_ok {e : abi_names.direct_bif.MfaRow} {t : String × String × Nat}
+    {sm sf : String} {s1 s3 : Str} {n : Usize} (row : MfaRowOf e t)
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf)
+    (h : mach_verify.cert.mfa_names_row e s1 s3 n = .ok true) :
+    t = (sm, sf, n.val) := by
+  obtain ⟨rm, rf, ra⟩ := row
+  unfold mach_verify.cert.mfa_names_row at h
+  simp only [lift, bind_ok, BeamcCore.MachVerify.core.str.Str.as_bytes,
+    _root_.core.str.Str.as_bytes] at h
+  split at h
+  · rename_i ha
+    obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
+    obtain rfl := Result.ok_injective ha1
+    obtain ⟨a2, ha2, h⟩ := bind_ok_iff.mp h
+    obtain rfl := Result.ok_injective ha2
+    obtain ⟨c1, hc1, h⟩ := bind_ok_iff.mp h
+    split at h
+    · rename_i hc10
+      obtain ⟨a3, ha3, h⟩ := bind_ok_iff.mp h
+      obtain rfl := Result.ok_injective ha3
+      obtain ⟨a4, ha4, h⟩ := bind_ok_iff.mp h
+      obtain rfl := Result.ok_injective ha4
+      obtain ⟨c2, hc2, h⟩ := bind_ok_iff.mp h
+      have hc20 : c2 = 0#i32 := by simpa using h
+      have e1 := (str_cmp_iff rm v1 hc1).mp hc10
+      have e2 := (str_cmp_iff rf v3 hc2).mp hc20
+      have e3 : t.2.2 = n.val := by
+        rw [← ra, ← ha]
+        exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).symm
+      obtain ⟨t1, t2, t3⟩ := t
+      simp only at e1 e2 e3
+      rw [e1, e2, e3]
+    · simp at h
+  · simp at h
+
+set_option maxRecDepth 100000 in
+/-- `direct_key_names` accepting: the mirror's `directKeyNames`. -/
+theorem direct_key_names_ok {atoms : Slice String} {m f : U32} {n : Usize} {w : U64}
+    (h : mach_verify.cert.direct_key_names atoms m f n w = .ok true) :
+    directKeyNames atoms.val m.val f.val n.val w.bv = true := by
+  unfold mach_verify.cert.direct_key_names at h
+  have hlim : abi_names.direct_bif.MODULE_LIMIT = .ok 1048576#u32 := by
+    unfold abi_names.direct_bif.MODULE_LIMIT abi_names.direct_bif.MODULE_BITS
+    first | rfl | decide | simp
+  rw [hlim] at h
+  simp only [bind_ok, lift] at h
+  have hl : (UScalar.cast .U64 (1048576#u32 : U32) : U64) = 1048576#u64 :=
+    UScalar.eq_of_val_eq (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by decide))
+  rw [hl] at h
+  obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+  have hi1v : i1.val = w.val / 1048576 := by
+    obtain ⟨z, hz, ez⟩ := UScalar.div_spec w (y := 1048576#u64) (by decide)
+    rw [hi1] at hz; cases Result.ok_injective hz; rw [ez]; rfl
+  generalize hid : (UScalar.cast .Usize i1 : Usize) = id at h
+  obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
+  have hi2v : i2 = 4294967296#u64 := by
+    simp (disch := decide) only [BeamcProofs.ushl_lit] at hi2
+    have := Result.ok_injective hi2; rw [← this]; rfl
+  subst hi2v
+  split at h
+  · simp at h
+  rename_i hw
+  have hw' : w.val < 2 ^ 32 := by have := hw; scalar_tac
+  obtain ⟨i3, hi3, h⟩ := bind_ok_iff.mp h
+  have hi3v : i3.val = w.val % 1048576 := by
+    have e := UScalar.rem_spec w (y := 1048576#u64) (by decide)
+    rw [hi3] at e
+    simpa using e
+  split at h
+  · simp at h
+  rename_i hne
+  have hmod : w.val % 1048576 = m.val := by
+    have : i3.val = m.val := by simpa using hne
+    rw [← hi3v, this]
+  split at h
+  · simp at h
+  rename_i hidl
+  have hidv : id.val = w.val / 1048576 := by
+    rw [← hid, ← hi1v]
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hlen : BeamcProofs.Top.directBifMfas.length = 309 := rfl
+  have hidlt : id.val < BeamcProofs.Top.directBifMfas.length := by
+    have : ¬ id.val ≥ 309 := by
+      intro c; apply hidl
+      unfold abi_names.direct_bif.MFAS_COUNT; scalar_tac
+    omega
+  obtain ⟨mr, hmr, h⟩ := bind_ok_iff.mp h
+  obtain ⟨e, he, t, ht, row⟩ := mfa_rows_index hidlt
+  rw [he] at hmr
+  obtain rfl := Result.ok_injective hmr
+  obtain ⟨s, hs, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hsl, hsv⟩ := slice_index_ok' hs
+  obtain ⟨s1, hs1, h⟩ := bind_ok_iff.mp h
+  obtain ⟨s2, hs2, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hs2l, hs2v⟩ := slice_index_ok' hs2
+  obtain ⟨s3, hs3, h⟩ := bind_ok_iff.mp h
+  have ht' := mfa_names_row_ok row (deref_val hs1) (deref_val hs3) h
+  subst ht'
+  have hsm : atoms.val[m.val]? = some s := by
+    rw [← u32_usize m, hsv]; exact List.getElem?_eq_getElem hsl
+  have hsf : atoms.val[f.val]? = some s2 := by
+    rw [← u32_usize f, hs2v]; exact List.getElem?_eq_getElem hs2l
+  have hwbv : w.bv.toNat = w.val := rfl
+  have hkey : BeamcProofs.Top.directBifMfas[w.bv.toNat / 2 ^ BeamcProofs.Top.directBifModuleBits]? =
+      some (s, s2, n.val) := by
+    rw [hwbv, show BeamcProofs.Top.directBifModuleBits = 20 from rfl,
+      show w.val / 2 ^ 20 = id.val by rw [hidv]; rfl]
+    exact ht
+  unfold directKeyNames
+  rw [hkey]
+  simp only [hsm, hsf, hwbv, show BeamcProofs.Top.directBifModuleBits = 20 from rfl,
+    decide_true, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨hw', by omega⟩
+
+/-- `tail_bif_direct_row`'s argument loop on `x`'s fields. -/
+theorem tail_bif_loop (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k mend : Usize}
+    {args : Slice ssa.ValId} :
+    ∀ j ok1, mach_verify.cert.tail_bif_direct_row_loop x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra
+      x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity
+      x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops
+      x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims x.frame
+      x.save x.label_at x.block_row x.cert i args k mend j ok1 = .ok true →
+      ok1 = true ∧ ∀ q, j.val ≤ q → q < args.val.length →
+        tailBifArg (absFx x arch) i.val k.val mend.val args.val q = true := by
+  apply loop_all_of args.val.length _ (fun j ok1 => mach_verify.cert.tail_bif_direct_row_loop
+      x.a.sp x.a.ret x.a.ctx x.a.heap x.a.ra x.a.ra_push x.a.lr x.a.c_args x.a.csrs x.f
+      x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size
+      x.mf.saved_csr_mask x.mf.num_labels x.mf.ops x.mf.jump_tables x.mf.safepoints
+      x.mf.regalloc x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row
+      x.cert i args k mend j ok1)
+  · intro j ok1 r hge h
+    unfold mach_verify.cert.tail_bif_direct_row_loop at h
+    simp only [Slice.len] at h
+    split at h
+    · rw [if_neg (by scalar_tac)] at h
+      simpa using h.symm
+    · simpa using h.symm
+  · intro j ok1 hlt h
+    unfold mach_verify.cert.tail_bif_direct_row_loop at h
+    simp only [Slice.len] at h
+    cases ok1
+    · simp at h
+    simp only [↓reduceIte] at h
+    rw [if_pos (by scalar_tac)] at h
+    obtain ⟨vi, hvi, h⟩ := bind_ok_iff.mp h
+    obtain ⟨hvl, hvv⟩ := slice_index_ok' hvi
+    obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+    have ho' := loc_ok' (arch := arch) asc ho
+    obtain ⟨here, hhere, h⟩ := bind_ok_iff.mp h
+    obtain ⟨b1, hb1, h⟩ := bind_ok_iff.mp h
+    have hb1' := ty_is_ok (arch := arch) hb1
+    obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
+    obtain ⟨j1, hj1, h⟩ := bind_ok_iff.mp h
+    refine ⟨j1, a1, add_one_ok hj1, h, fun ht => ?_⟩
+    subst ht
+    cases b1
+    · simp at ha1
+    cases here
+    · simp at ha1
+    refine ⟨rfl, ?_⟩
+    cases o with
+    | none => simp at hhere
+    | some l =>
+      simp only at hhere
+      obtain ⟨i18, hi18, hhere⟩ := bind_ok_iff.mp hhere
+      have hi18v : i18.val = 2 + j.val := by
+        have e := UScalar.add_equiv 2#usize j; rw [hi18] at e; simpa using e.2.1
+      obtain ⟨r, hr, hhere⟩ := bind_ok_iff.mp hhere
+      obtain ⟨hrl, hrv⟩ := vec_index_ok hr
+      obtain ⟨s1, hs1, hhere⟩ := bind_ok_iff.mp hhere
+      have hs1' := msrc_ok ar hs1
+      obtain ⟨s2, hs2, hhere⟩ := bind_ok_iff.mp hhere
+      have hs2' := src_of_vloc_ok hs2
+      have e := src_eq_ok hhere
+      have e' : s1 = s2 := by simpa using e.symm
+      have hloc : (absFx x arch).loc i.val vi = some (vlocAbs l) := by rw [← ho']; rfl
+      have hca : arch.cArgs[2 + j.val]? = some r.val := by
+        rw [← ar.cArgs, ← hi18v, hrv]; simp
+        exact ⟨_, List.getElem?_eq_getElem hrl, rfl⟩
+      simp only [tailBifArg, List.getElem?_eq_getElem hvl, ← hvv, absFx_arch, hca, ← hb1',
+        Bool.true_and, hloc, decide_eq_true_eq]
+      rw [← hs2', ← e', hs1']
+      rfl
+
+set_option maxHeartbeats 2000000 in
+theorem tail_bif_direct_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    {prog : BeamcCore.Mach.lower_rt.LowProgram} {i : Usize} {m fu : U32}
+    {args : Slice ssa.ValId}
+    (h : mach_verify.cert.tail_bif_direct_row x prog i m fu args = .ok (.Ok ())) :
+    tailBifDirectRow (absFx x arch) prog.atom_table.val i.val m.val fu.val args.val = true := by
+  unfold mach_verify.cert.tail_bif_direct_row at h
+  simp only [lift, bind_ok, alloc.vec.Vec.len] at h
+  by_cases hm1 : (UScalar.cast .Usize m : Usize) ≥ Usize.ofNatCore prog.atom_table.val.length (by scalar_tac)
+  · rw [if_pos hm1] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_neg hm1] at h
+  by_cases hf1 : (UScalar.cast .Usize fu : Usize) ≥ Usize.ofNatCore prog.atom_table.val.length (by scalar_tac)
+  · rw [if_pos hf1] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_neg hf1] at h
+  obtain ⟨sm, hsm, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hsml, hsmv⟩ := vec_index_ok hsm
+  obtain ⟨s1, hs1, h⟩ := bind_ok_iff.mp h
+  obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hsfl, hsfv⟩ := vec_index_ok hsf
+  obtain ⟨s3, hs3, h⟩ := bind_ok_iff.mp h
+  obtain ⟨bb, hbb, h⟩ := bind_ok_iff.mp h
+  have hbb' := f0_builtin_ok (atoms := prog.atom_table.val) (mi := m.val) (fi := fu.val)
+    (by rw [hsmv]; simp at hsml ⊢; try exact List.getElem?_eq_getElem hsml)
+    (by rw [hsfv]; simp at hsfl ⊢; try exact List.getElem?_eq_getElem hsfl) hs1 hs3 hbb
+  cases bb
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  obtain ⟨bf, hbf, h⟩ := bind_ok_iff.mp h
+  cases bf
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  have hfirst : firstOfName prog.atom_table.val fu.val = true := by
+    have := first_of_name_ok hbf
+    simpa [alloc.vec.Vec.deref, u32_usize] using this
+  split at h
+  · simp only [Result.ok.injEq, reduceCtorEq] at h
+  rename_i hca1
+  obtain ⟨i13, hi13, h⟩ := bind_ok_iff.mp h
+  split at h
+  · simp only [Result.ok.injEq, reduceCtorEq] at h
+  rename_i hca2
+  have hcargs : 2 + args.val.length ≤ x.a.c_args.val.length := by
+    simp only [Slice.len] at hca1 hca2 hi13
+    have e := UScalar.sub_equiv (Usize.ofNatCore x.a.c_args.val.length (by scalar_tac))
+      (Usize.ofNatCore args.val.length (by scalar_tac))
+    rw [hi13] at e
+    simp at e hca1 hca2
+    scalar_tac
+  obtain ⟨i14, hi14, h⟩ := bind_ok_iff.mp h
+  have hi14' := op_at_ok (arch := arch) hi14
+  obtain ⟨mend, hmend, h⟩ := bind_ok_iff.mp h
+  have hk : (UScalar.cast .Usize i14 : Usize).val = (absFx x arch).opAtR i.val := by
+    rw [u32_usize]; exact hi14'
+  have hmv : mend.val = movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val) := by
+    rw [← hk]; simpa [alloc.vec.Vec.deref] using moves_end_ok hmend
+  obtain ⟨o1, ho1, h⟩ := bind_ok_iff.mp h
+  have ho1' := op_ok ho1
+  obtain ⟨tk, htk, h⟩ := bind_ok_iff.mp h
+  cases tk
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  obtain ⟨th, sp, hth, hthv⟩ : ∃ th sp, o1 = some (.CallFunc th sp) ∧ th.val = bifDirectId := by
+    cases o1 with
+    | none => simp at htk
+    | some mo =>
+      cases mo <;> simp at htk
+      rename_i th sp
+      obtain ⟨v, hv, htk⟩ := bind_ok_iff.mp htk
+      have := cbd_func_id hv
+      simp at htk
+      exact ⟨th, sp, rfl, by rw [htk, this]⟩
+  obtain ⟨i15, hi15, h⟩ := bind_ok_iff.mp h
+  have hi15v := add_one_ok hi15
+  obtain ⟨o2, ho2, h⟩ := bind_ok_iff.mp h
+  have ho2' := exit_ops_ok (arch := arch) ho2
+  cases o2 with
+  | none => simp only at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  | some kret =>
+  simp only at h
+  obtain ⟨o3, ho3, h⟩ := bind_ok_iff.mp h
+  have ho3' := op_ok ho3
+  obtain ⟨rok, hrok, h⟩ := bind_ok_iff.mp h
+  obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
+  obtain ⟨ha1l, ha1v⟩ := vec_index_ok ha1
+  obtain ⟨s6, hs6, h⟩ := bind_ok_iff.mp h
+  have hs6' := msrc_ok ar hs6
+  obtain ⟨kok, hkok, h⟩ := bind_ok_iff.mp h
+  obtain ⟨aok, haok, h⟩ := bind_ok_iff.mp h
+  obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h
+  have hb2' := moves_ok_ok ar hb2
+  cases b2
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  cases rok
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  cases kok
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  cases aok
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
+  have hb3' := call_cert_ok ar hb3
+  cases b3
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  obtain ⟨b4, hb4, h⟩ := bind_ok_iff.mp h
+  cases b4
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  rw [if_pos rfl] at h
+  have hb4' := roots_in_frame_ok (arch := arch) hb4
+  obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+  have hb5' := ra_frame_ok ar hb5
+  cases b5
+  · rw [if_neg (by decide)] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+  have hargs := (tail_bif_loop (arch := arch) ar asc 0#usize _ haok).2
+  have hret : x.mf.ops.val[kret.val]? = some .Ret := by
+    rw [← ho3']
+    cases o3 with
+    | none => simp at hrok
+    | some mo => cases mo <;> simp at hrok <;> rfl
+  obtain ⟨w, hw, hkn⟩ : ∃ w, s6 = .Imm w ∧
+      directKeyNames prog.atom_table.val m.val fu.val args.val.length w.bv = true := by
+    cases s6 <;> simp at hkok
+    rename_i w
+    refine ⟨w, rfl, ?_⟩
+    have := direct_key_names_ok hkok
+    simpa [alloc.vec.Vec.deref, Slice.len] using this
+  have hops0 : x.mf.ops.val[movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val)]? =
+      some (.CallFunc th sp) := by rw [← hmv, ← ho1', hth]
+  have hex1 : (absFx x arch).exitOps (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val) + 1) =
+      some kret.val := by rw [← hmv, ← hi15v, ← ho2']; rfl
+  have hca1' : arch.cArgs[1]? = some a1.val := by
+    rw [← ar.cArgs, ha1v]; simp
+    exact ⟨_, List.getElem?_eq_getElem ha1l, rfl⟩
+  have hkey : (absFx x arch).msrc ((absFx x arch).opAtR i.val)
+      (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val)) (.reg a1.val) = .imm w.bv := by
+    rw [hw] at hs6'
+    rw [← hmv, ← hk, show (Src.reg a1.val : Src) = srcAbs (.Reg a1) from rfl, ← hs6']
+    rfl
+  have hcl : 2 + args.val.length ≤ arch.cArgs.length := by
+    rw [← ar.cArgs]; simpa using hcargs
+  have hall : (List.range args.val.length).all (tailBifArg (absFx x arch) i.val
+      ((absFx x arch).opAtR i.val) (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val))
+      args.val) = true := by
+    simp only [List.all_eq_true, List.mem_range]; intro j hj
+    have := hargs j (Nat.zero_le _) hj
+    rw [hk, hmv] at this; exact this
+  have hmo : (absFx x arch).movesOk ((absFx x arch).opAtR i.val)
+      (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val)) = true := by
+    rw [← hmv, ← hk]; exact hb2'.symm
+  have hcc : (absFx x arch).callCert (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val)) 16 =
+      true := by rw [← hmv]; exact hb3'.symm
+  have hlen' : (Slice.len args).val = args.val.length := by simp [Slice.len]
+  rw [hlen'] at hbb'
+  simp only [tailBifDirectRow, absFx_ops, absFx_arch, hops0, hex1, hca1', ← hbb', hfirst, hcl,
+    hthv, hret, hkey, hkn, hall, hmo, hcc, hb4', ← hb5', decide_true, Bool.true_and,
+    Bool.and_true]
+
+theorem tail_bif_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    {prog : BeamcCore.Mach.lower_rt.LowProgram} {i : Usize} {m fu : U32}
+    {args : Slice ssa.ValId}
+    (h : mach_verify.cert.tail_bif_row x prog i m fu args = .ok (.Ok ())) :
+    tailBifRow (absFx x arch) prog.atom_table.val i.val m.val fu.val args.val = true := by
+  unfold mach_verify.cert.tail_bif_row at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+  have hi1' := op_at_ok (arch := arch) hi1
+  obtain ⟨mend, hmend, h⟩ := bind_ok_iff.mp h
+  have hk : (UScalar.cast .Usize i1 : Usize).val = (absFx x arch).opAtR i.val := by
+    rw [u32_usize]; exact hi1'
+  have hmv : mend.val = movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val) := by
+    rw [← hk]; simpa [alloc.vec.Vec.deref] using moves_end_ok hmend
+  obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+  have ho' := op_ok ho
+  obtain ⟨d, hd, h⟩ := bind_ok_iff.mp h
+  have hdv : d = isBifDirectCall (absFx x arch) (movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val)) := by
+    unfold isBifDirectCall
+    rw [absFx_ops, ← hmv, ← ho']
+    cases o with
+    | none => simpa using hd.symm
+    | some mo =>
+      cases mo <;> simp at hd <;> (try simpa using hd.symm)
+      rename_i th sp
+      obtain ⟨v, hv, hd⟩ := bind_ok_iff.mp hd
+      have := cbd_func_id hv
+      simp at hd
+      subst hd
+      simp only [Option.some.injEq]
+      rw [decide_eq_decide]
+      constructor
+      · intro e; rw [e, this]
+      · intro e; exact UScalar.eq_of_val_eq (by rw [e, this])
+  unfold tailBifRow
+  rw [absFx_ops, ← hdv]
+  cases d
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    exact tail_mfa_row_ok ar asc h
+  · simp only [↓reduceIte] at h ⊢
+    exact tail_bif_direct_row_ok ar asc h
+
 /-! ## `moves_locs`, `call_safe` -/
 
 /-- `NO_REG` as "no register to avoid". -/

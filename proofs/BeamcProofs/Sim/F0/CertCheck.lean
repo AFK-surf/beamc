@@ -17,6 +17,7 @@ over naturals, so the Bridge reads each `u64` comparison as the natural one.
 import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Sim.F0.TailDirectRow
+import BeamcProofs.Top.DirectBifKey
 
 open Aeneas Aeneas.Std
 
@@ -1438,22 +1439,30 @@ def packedMfa (m f n : Nat) : Option Nat :=
 /-- `NativeThunk::ApplyMfaPacked.func_id()`. -/
 def applyMfaPackedId : Nat := 4294967292
 
-/-- What the `tail_mfa` check reads of the whole program, in the Lean program and ABI table: the
-atom table, the `ApplyMfaPacked` thunk id, and the unpacking of a packed MFA. -/
-structure ProgFits (atoms : List String) (prog : Prog) (thunkOf : Nat → Option ThunkKind)
+/-- `NativeThunk::CallBifDirect.func_id()`. -/
+def bifDirectId : Nat := 4294967291
+
+/-- What the `tail_mfa` / `tail_bif_direct` checks read of the whole program, in the Lean program
+and ABI table: the atom table, the `ApplyMfaPacked` and `CallBifDirect` thunk ids, the unpacking
+of a packed MFA, and the direct-BIF keys as beamrt reads them (INST-BIFKEY: `directBifKeyOf` of
+the same atom table). -/
+structure ProgFits (atomsL : List String) (prog : Prog) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat)) : Prop where
-  atoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s
+  atoms : ∀ i s, atomsL[i]? = some s → prog.atomName i = s
   mfaThunk : thunkOf applyMfaPackedId = some .applyMfaPacked
   unpack : ∀ m f n p, packedMfa m f n = some p → unpack (BitVec.ofNat 64 p) = some (m, f, n)
+  bifThunk : thunkOf bifDirectId = some .bifDirect
+  bifOfKey : ∀ key, prog.bifOfKey key = BeamcProofs.Top.directBifKeyOf atomsL key
 
 /-- The linear checker's MFA unpacking (`matcher::packed_mfa` read back): module, function and
 arity in the low three 16-bit fields. -/
 def unpackLinear (w : BitVec 64) : Option (Nat × Nat × Nat) :=
   some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536)
 
-/-- The linear checker's thunk table: `ApplyMfaPacked` only. -/
+/-- The linear checker's thunk table: `ApplyMfaPacked` and `CallBifDirect`. -/
 def thunkOfLinear (n : Nat) : Option ThunkKind :=
-  if n = applyMfaPackedId then some .applyMfaPacked else none
+  if n = applyMfaPackedId then some .applyMfaPacked
+  else if n = bifDirectId then some .bifDirect else none
 
 theorem unpackLinear_packed {m f n p : Nat} (h : packedMfa m f n = some p) :
     unpackLinear (BitVec.ofNat 64 p) = some (m, f, n) := by
@@ -1467,11 +1476,14 @@ theorem unpackLinear_packed {m f n p : Nat} (h : packedMfa m f n = some p) :
     omega
   · cases h
 
-/-- **`ProgFits` with the linear tables** needs only the atom table. -/
+/-- **`ProgFits` with the linear tables** needs only the atom table and the program's direct-BIF
+keys. -/
 theorem progFits_linear {atoms : List String}
-    (hatoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s) :
+    (hatoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s)
+    (hkeys : ∀ key, prog.bifOfKey key = BeamcProofs.Top.directBifKeyOf atoms key) :
     ProgFits atoms prog thunkOfLinear unpackLinear :=
-  ⟨hatoms, by simp [thunkOfLinear], fun _ _ _ _ h => unpackLinear_packed h⟩
+  ⟨hatoms, by simp [thunkOfLinear], fun _ _ _ _ h => unpackLinear_packed h,
+    by simp [thunkOfLinear, applyMfaPackedId, bifDirectId], hkeys⟩
 
 theorem isF0Builtin_of {atoms : List String} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} (pf : ProgFits atoms prog thunkOf unpack)
@@ -1615,6 +1627,152 @@ theorem tailMfaRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
       exact callCert_of fits (align_mfa fits) (.inr rfl) hcc
   · cases h
 
+/-! ## `tail_bif_direct` -/
+
+/-- `first_of_name(atoms, f)`: `atoms[f]` exists and no earlier atom has its name. -/
+def firstOfName (atoms : List String) (f : Nat) : Bool :=
+  decide (f < atoms.length) && (List.range f).all (fun j => decide (atoms[j]? ≠ atoms[f]?))
+
+/-- `direct_key_names(atoms, m, f, n, w)`: the key `w` is a `u32` whose low `MODULE_BITS` are `m`
+and whose registry row (`directBifMfas`, `direct_bif::MFAS`) names `atoms[m]:atoms[f]/n`. -/
+def directKeyNames (atoms : List String) (m f n : Nat) (w : BitVec 64) : Bool :=
+  decide (w.toNat < 2 ^ 32) && decide (w.toNat % 2 ^ BeamcProofs.Top.directBifModuleBits = m) &&
+    match BeamcProofs.Top.directBifMfas[w.toNat / 2 ^ BeamcProofs.Top.directBifModuleBits]? with
+    | some (sm, sf, a) => decide (a = n) && decide (atoms[m]? = some sm) && decide (atoms[f]? = some sf)
+    | none => false
+
+/-- `tail_bif_direct_row`'s argument loop body: argument `j` is a `Term` whose row location the
+moves leave in `A(2 + j)`. -/
+def tailBifArg (fx : Fx) (i k mend : Nat) (args : List ssa.ValId) (j : Nat) : Bool :=
+  match args[j]?, fx.arch.cArgs[2 + j]? with
+  | some a, some r =>
+    fx.tyIs a .Term &&
+      match fx.loc i a with
+      | some l => decide (fx.msrc k mend (.reg r) = Src.ofVLoc l)
+      | none => false
+  | _, _ => false
+
+/-- `tail_bif_direct_row`. -/
+def tailBifDirectRow (fx : Fx) (atoms : List String) (i m f : Nat) (args : List ssa.ValId) : Bool :=
+  isF0Builtin atoms m f args.length && firstOfName atoms f &&
+    decide (2 + args.length ≤ fx.arch.cArgs.length) &&
+    match fx.ops[movesEnd fx.ops (fx.opAtR i)]?, fx.exitOps (movesEnd fx.ops (fx.opAtR i) + 1),
+      fx.arch.cArgs[1]? with
+    | some (.CallFunc th _), some kret, some a1 =>
+      decide (th.val = bifDirectId) && decide (fx.ops[kret]? = some .Ret) &&
+        (match fx.msrc (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) (.reg a1) with
+          | .imm w => directKeyNames atoms m f args.length w
+          | _ => false) &&
+        (List.range args.length).all
+          (tailBifArg fx i (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) args) &&
+        fx.movesOk (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) &&
+        fx.callCert (movesEnd fx.ops (fx.opAtR i)) 16 && rootsInFrameB fx && fx.raFrame
+    | _, _, _ => false
+
+/-- `matches!(op(mend), Some(CallFunc { func, .. }) if func == CallBifDirect)`. -/
+def isBifDirectCall (fx : Fx) (k : Nat) : Bool :=
+  match fx.ops[k]? with
+  | some (.CallFunc th _) => decide (th.val = bifDirectId)
+  | _ => false
+
+/-- `tail_bif_row`: `tail_bif_direct` when the call after the moves is `CallBifDirect`, else
+`tail_mfa`. -/
+def tailBifRow (fx : Fx) (atoms : List String) (i m f : Nat) (args : List ssa.ValId) : Bool :=
+  if isBifDirectCall fx (movesEnd fx.ops (fx.opAtR i)) then tailBifDirectRow fx atoms i m f args
+  else tailMfaRow fx atoms i m f args
+
+theorem firstOfName_idxOf {atoms : List String} {f : Nat} (h : firstOfName atoms f = true) :
+    ∃ s, atoms[f]? = some s ∧ atoms.idxOf? s = some f := by
+  simp only [firstOfName, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range]
+    at h
+  obtain ⟨hf, hall⟩ := h
+  refine ⟨atoms[f], List.getElem?_eq_getElem hf, ?_⟩
+  rw [List.idxOf?_eq_some_iff]
+  refine ⟨hf, rfl, fun j hj => ?_⟩
+  have := hall j hj
+  rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem hf] at this
+  intro e; exact this (by rw [e])
+
+/-- **A direct key names its builtin**: a key `direct_key_names` accepts for
+`atoms[m]:atoms[f]/n`, with `atoms[f]` the first atom of its name, is read back by beamrt
+(`directBifKeyOf`) as `(m, f, n)`. -/
+theorem directBifKeyOf_of_names {atoms : List String} {m f n : Nat} {w : BitVec 64}
+    (hk : directKeyNames atoms m f n w = true) (hfirst : firstOfName atoms f = true) :
+    BeamcProofs.Top.directBifKeyOf atoms w.toNat = some (m, f, n) := by
+  unfold directKeyNames at hk
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hk
+  obtain ⟨⟨-, hmod⟩, hk⟩ := hk
+  split at hk
+  · rename_i sm sf a he
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hk
+    obtain ⟨⟨rfl, -⟩, hsf⟩ := hk
+    obtain ⟨s', hs', hidx⟩ := firstOfName_idxOf hfirst
+    have : s' = sf := Option.some.inj (hs'.symm.trans hsf)
+    subst this
+    unfold BeamcProofs.Top.directBifKeyOf
+    rw [he, hmod]
+    simp [hidx]
+  · cases hk
+
+/-- `NativeThunk::CallBifDirect`'s call alignment: a thunk call, 16 on both targets. -/
+theorem align_bifDirect (fits : Fits fx prog g) :
+    fx.arch.callAlign (.thunk .bifDirect) = 16 := by
+  rcases fits.real with h | h <;> simp [h, Arch.x86, Arch.a64]
+
+theorem tailBifDirectRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    {atoms : List String} (fits : Fits fx prog g) (pf : ProgFits atoms prog thunkOf unpack)
+    {i m f : Nat} {args : List ssa.ValId} (hk : fx.opAtR i ≠ NONE)
+    (h : tailBifDirectRow fx atoms i m f args = true) :
+    TailBifDirectRowOk fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
+        (toFuncCert fx.f modAtom base entry fx.rows) (base + i) m f args ∧
+      F0Builtin (prog.atomName m) (prog.atomName f) args.length := by
+  simp only [tailBifDirectRow, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hb, hfirst⟩, hcargs⟩, h⟩ := h
+  refine ⟨?_, isF0Builtin_of pf hb⟩
+  have start := opAt_cert (fx := fx) (modAtom := modAtom) (base := base) (entry := entry) hk
+  generalize hkdef : fx.opAtR i = k at h hk start
+  generalize hmend : movesEnd fx.ops k = mend at h
+  have hkm : k ≤ mend := hmend ▸ le_movesEnd _ _
+  split at h
+  · rename_i th sym kret a1 hcall hx ha1
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hth, hret⟩, hkeyb⟩, hargs⟩, hmo⟩, hcc⟩, hroots⟩, hra⟩ := h
+    obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+    have len := seg_length hkm hl
+    have hkl : k + (seg fx.ops k mend).length = mend := by rw [len]; omega
+    split at hkeyb
+    · rename_i w hw
+      refine ⟨⟨fx.ops, k, seg fx.ops k mend, th, sym, kret, a1, w, fits.hops,
+        start, seg_laid, mok, by rw [hkl]; exact hcall, by rw [hth]; exact pf.bifThunk,
+        by rw [hkl]; exact exitOps_of fits.frame hx, hret, hcargs, ha1,
+        by simpa [Fx.msrc] using hw, ?_, ?_, ?_⟩,
+        rootsInFrame_of fits hroots, raFrame_of fits hra⟩
+      · rw [pf.bifOfKey]
+        exact directBifKeyOf_of_names hkeyb hfirst
+      · intro j a' hj
+        have hjl : j < args.length := by
+          apply Classical.byContradiction; intro hn
+          rw [List.getElem?_eq_none (by omega)] at hj; cases hj
+        have hc := hargs j hjl
+        unfold tailBifArg at hc
+        split at hc
+        · rename_i a0 r ha hr
+          have : a0 = a' := Option.some.inj (ha.symm.trans hj)
+          subst this
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨hty, hc⟩ := hc
+          split at hc
+          · rename_i l hl'
+            simp only [decide_eq_true_eq] at hc
+            exact ⟨tyIs_of hty, r, l, hr, by rw [loc_cert]; exact hl', by simpa [Fx.msrc] using hc⟩
+          · cases hc
+        · cases hc
+      · rw [hkl]
+        exact callCert_of fits (align_bifDirect fits) (.inr rfl) hcc
+    · cases hkeyb
+  · cases h
+
 /-! ## `tail_direct` -/
 
 /-- `ty_of`. -/
@@ -1687,9 +1845,12 @@ def tailDirectRow (fx : Fx) (fns : List ssa.SsaFunction) (i callee : Nat) (args 
   | none => false
 
 /-- **`FuncsFit` with the linear thunk table**: fewer functions than the first thunk id. -/
-theorem funcsFit_linear {fns : List ssa.SsaFunction} (h : fns.length ≤ applyMfaPackedId) :
+theorem funcsFit_linear {fns : List ssa.SsaFunction} (h : fns.length ≤ bifDirectId) :
     FuncsFit fns thunkOfLinear :=
-  ⟨fun n hn => by simp only [thunkOfLinear]; rw [if_neg (by omega)]⟩
+  ⟨fun n hn => by
+    simp only [thunkOfLinear]
+    rw [if_neg (by simp only [applyMfaPackedId, bifDirectId] at h ⊢; omega),
+      if_neg (by simp only [bifDirectId] at h ⊢; omega)]⟩
 
 theorem lt_of_get?_some {α} {l : List α} {j : Nat} {a : α} (h : l[j]? = some a) : j < l.length := by
   apply Classical.byContradiction
@@ -2029,7 +2190,7 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
               | _, _ => false)
           | ssa.SsaTerm.Return vs => returnRow fx i vs.val
           | ssa.SsaTerm.Raise tag reason => raiseRow fx i tag.val reason
-          | ssa.SsaTerm.TailCallBif m f args => tailMfaRow fx atoms i m.val f.val args.val
+          | ssa.SsaTerm.TailCallBif m f args => tailBifRow fx atoms i m.val f.val args.val
           | ssa.SsaTerm.TailCallDirect callee args => tailDirectRow fx fns i callee.val args.val
           | _ => false
   | _, _ => false
@@ -2240,10 +2401,16 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
         exact .inl (.inr (.inr (.inr (.inr (.inr (.inl ⟨tag, reason, c, termAt _ ht, hc,
           raiseRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 hc h⟩))))))
       · rename_i m f args ht
-        obtain ⟨tok, fb⟩ := tailMfaRowOk_of (W := W) (exportOf := exportOf) (modAtom := modAtom)
-          (base := base) (entry := entry) fits pf hk0 h
-        exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, tok, fb,
-          hexp _ _ _ fb⟩))))))
+        unfold tailBifRow at h
+        split at h
+        · obtain ⟨tok, fb⟩ := tailBifDirectRowOk_of (W := W) (exportOf := exportOf)
+            (modAtom := modAtom) (base := base) (entry := entry) fits pf hk0 h
+          exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, .inr tok, fb,
+            hexp _ _ _ fb⟩))))))
+        · obtain ⟨tok, fb⟩ := tailMfaRowOk_of (W := W) (exportOf := exportOf) (modAtom := modAtom)
+            (base := base) (entry := entry) fits pf hk0 h
+          exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, .inl tok, fb,
+            hexp _ _ _ fb⟩))))))
       · rename_i callee args ht
         exact .inr (.inl ⟨callee, args, termAt _ ht, fun fc' hfn hent =>
           tailDirectRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits ff hk0 hfn hent h⟩)

@@ -34,8 +34,9 @@ main() ->
     EN = entity_rows(),
     MR = mfa_rows(),
     BC = bifcmp_rows(),
+    BD = bif_direct_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -99,6 +100,18 @@ cmpb(_, _) -> greater.
 lists_seq(N, M) when N > M -> [];
 lists_seq(N, M) -> [N | lists_seq(N + 1, M)].
 
+%% #2079 (R-RT-ROW-DATA (3)(4) for the CALLBIFDIRECT batch): erlang:exit/1 and monotonic_time/1
+%% under the probe, each in a tail position (tail_bif_direct: CallBifDirect with the
+%% direct key) and monotonic_time/1 also with a unit it refuses (badarg) and in a body position
+bif_direct_rows() ->
+    MT = is_integer(mono_tail(id(native))),
+    %% try without the stacktrace (a catch would build one, whose error_info map has no FullRepr)
+    MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
+    MN = is_integer(erlang:monotonic_time(id(millisecond))),
+    XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
+    {bif_direct_rows, MT, MB, MN, XT}.
+mono_tail(U) -> erlang:monotonic_time(U).
+exit_tail(R) -> erlang:exit(R).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

@@ -669,7 +669,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 6);
+    assert_eq!(ADMITTED.len(), 8);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -1920,15 +1920,18 @@ fn rt_entries_invariants() {
     // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
     // the thunk's or the builtin's.
     let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
+    let direct = RT_ENTRIES.iter().find(|e| e.key == T::CallBifDirect).copied().unwrap();
     for b in ADMITTED.iter() {
         assert!(!b.suspends, "{}:{}/{} suspends", b.module, b.function, b.arity);
         assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
         assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
         assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
         assert!(!call_suspends(packed, *b));
+        assert_eq!(call_collects(direct, *b), direct.collects || b.collects);
+        assert!(!call_suspends(direct, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
+    assert_eq!(admitted, [T::Yield, T::Raise, T::CallBifDirect, T::ApplyMfaPacked]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

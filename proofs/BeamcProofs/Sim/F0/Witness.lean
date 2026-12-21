@@ -517,7 +517,7 @@ theorem rows0 : F0Rows Arch.x86 abi0 prog0 (tbl0 W) unpack0 code0 cert0 := by
     exact .inr (.inl ⟨1#u32, .ConstAtom 1#u32 31#u32, sigs0, .inr (.inl ⟨31#u32, rfl⟩), rfl,
       instrAt6, silentOk6, by decide⟩)
   · subst h7
-    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termAt7, tailOk7, by decide,
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termAt7, .inl tailOk7, by decide,
       rfl⟩)))))
 
 theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where

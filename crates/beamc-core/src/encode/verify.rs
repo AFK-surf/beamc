@@ -1818,11 +1818,9 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
 /// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
-/// Today that is `Yield`, `Raise` and `ApplyMfaPacked`, the rows the certified row templates call
-/// (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`). `CallBifDirect` has a
-/// row and the strict checker's `tail_bif_direct` template calls it (`linear/table.rs`, form 5),
-/// but that template has no Lean row lemma, so `admitted = false` is what keeps such objects out
-/// of the certified build (`CALLBIFDIRECT-NOT-ADMITTED`); `GcAlloc`'s row is not instantiated yet
+/// Today that is `Yield`, `Raise`, `CallBifDirect` and `ApplyMfaPacked`, the rows the certified row
+/// templates call (`mach_verify::cert`: the reduction check, `raise_row`, `tail_bif_direct_row`,
+/// `tail_mfa_row`); `GcAlloc`'s row is not instantiated yet
 /// (`GCALLOC-NOT-INSTANTIATED`); `GrowStack` is left out until `STACK-EXIT` closes (on stack
 /// exhaustion beamrt ends the process with `system_limit` while the instance runs on, which the
 /// trusted thunk-return clause cannot express; `SCOPE_REJECT` `CERTIFIED-NO-GROW`). The symbol of

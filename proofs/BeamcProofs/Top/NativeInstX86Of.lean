@@ -55,6 +55,8 @@ structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgra
   exportsAtEntries : ∀ m f a e, img.entries m f a = some e →
     ∃ g, g < st.mach.functions.val.length ∧ BitVec.ofNat 64 e = BitVec.ofNat 64 (x86XEntryOf out g)
   frameFits : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.FrameFits Arch.x86
+  /-- The key table is beamrt's reading against the selected program's atom table (INST-BIFKEY). -/
+  bifKeys : bifOfKey = directBifKeyOf st.mach.atom_table.val
 
 /-- **`instX86` is the instance of the run.** -/
 theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledProgram}
@@ -73,6 +75,7 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   modAtom := fun _ => rfl
   atomName := fun _ => rfl
   atomCount := rfl
+  bifOfKey := L.bifKeys
   stackRoots := fun _ _ => rfl
   denseTables := fun _ _ => rfl
   consts := fun _ => ⟨rfl, rfl, rfl, rfl⟩

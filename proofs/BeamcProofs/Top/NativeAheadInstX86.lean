@@ -50,9 +50,11 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 
 /-- `instX86` has the value fields of a run's instance, by definition. -/
-theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey} :
+theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey}
+    (bk : bifOfKey = directBifKeyOf st.mach.atom_table.val) :
     InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) :=
-  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+    bk⟩
 
 /-- A function an export resolves to is a selected function. -/
 theorem machFuncOfExport_lt {mach : mach.PhysMachProgram} {m f a g : Nat}
@@ -111,6 +113,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
   have cert := certified_certifiedMode
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
     (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
+    (by funext k; unfold directBifKey; rw [atomsOf_layout hv agrees hatoms rfl])
   have mirror := strictMirror_of_compileSpec cs cert inst
   obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
   -- the BIF table over the lowered program's atoms

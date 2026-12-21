@@ -150,11 +150,12 @@ structure InstVals (target : Target) (st : Stages) (i : MachEvInst) : Prop where
     i.prog.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
   denseTables : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d
+  bifOfKey : i.prog.bifOfKey = directBifKeyOf st.mach.atom_table.val
 
 theorem _root_.BeamcProofs.Top.InstanceOf.vals {target : Target} {st : Stages} {img : Image} {i : MachEvInst}
     (h : InstanceOf target st img i) : InstVals target st i :=
   ⟨h.thunkOf, h.unpack, h.funcs, h.frameSize, h.modAtom, h.atomName, h.savedCsrMask, h.stackRoots,
-    h.denseTables⟩
+    h.denseTables, h.bifOfKey⟩
 
 /-- **`ProgChecked` for a certified run** in K2's instance. -/
 theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
@@ -213,7 +214,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     rfl
   · -- ProgFits (K2)
     rw [inst.thunkOf, inst.unpack]
-    refine progFits_reserved fun n s h => ?_
+    refine progFits_reserved (fun n s h => ?_) (fun key => by rw [inst.bifOfKey])
     rw [inst.atomName n, List.getD_eq_getElem?_getD, h]
     rfl
   · -- FuncsFit (K2)

@@ -101,13 +101,31 @@ of `ets`, `binary`, `maps`, `os`, `lists`, `prim_file`, … are `erlang:nif_erro
   frame, for `R` an atom, a 200,000-element list (the frame holds the same list: `flat_size` 400,000,
   not copied), a fun and a pid; a stub `f(_) -> erlang:nif_error(undef)` raises `error:undef` with
   the frame on top of `{q, f, 1, _}`. `nif_error/2` (OTP: frame args `[Reason, Args]`) is not admitted.
+Tail-called BIFs (CALLBIFDIRECT batch, lead 12-21 05:02; hello88 functions whose only refusal was
+the tail call: `erlang:exit/1` 3, `monotonic_time/1` 2). Each has a direct-BIF
+key, so a tail call reaches it through `CallBifDirect` (`RowSem.bifDirect`, the `tail_bif_direct`
+template). Probe evidence: `tools/machev-probe/sfrows.erl` `bif_direct_rows/0` (each in a tail
+position). RC's rt-rows (`data/rc-rt-rows`):
+* `erlang:exit/1` (`b_exit1`, `bif.rs:2648-2650`): always `Err(Exc::exit(Reason))`, an exception of
+  the **calling** process (class `exit`, by reference); it builds nothing, sends no exit signal
+  (that is `exit/2`, `exit_signal`), links, monitors, spawns, registers or hibernates, reads no
+  mailbox. rt-rows: collects 0, suspends no, may_exit 0, raises 1, footprint none.
+* `erlang:monotonic_time/1` (`b_monotonic_time`, `bif.rs:2881-2884`, `bif_apps::native_time_in`):
+  reads the clock (a world read the oracle answers) and converts to the unit asked for; a bad unit
+  raises `badarg`. rt-rows: collects 0, suspends no, may_exit 0, footprint world (the clock).
+Not admitted: `erlang:group_leader/0` (not fetch-local: `erts_internal:group_leader/3` sets the
+target's leader through a `Signal::ProcessRequest` the target runs when it drains its inbound
+queue, `process_request.rs:106-130`, `scheduler.rs` `handle_signal`; so the answer differs before
+and after an early drain; lead 12-21 08:05 on E's review); `erlang:system_info/1` (rt-rows footprint `world,mailbox`: `memory_internal` enqueues
+aux-thread replies to the caller; results with references; a per-key row is needed).
 -/
 namespace BeamcProofs.Spec
 
 /-- `(module, function, arity)` of every builtin F0 may call. -/
 def f0Builtins : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
-    ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1)]
+    ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1),
+    ("erlang", "exit", 1), ("erlang", "monotonic_time", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

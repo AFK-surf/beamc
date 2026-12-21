@@ -1,6 +1,7 @@
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.F0.AbiWitness
+import BeamcProofs.Top.DirectBifKey
 
 /-!
 # The `MachEv` instance of a certified run (workflow A, SHAPE-2 interface; owner K2)
@@ -171,6 +172,9 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   modAtom : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
   atomCount : i.prog.atomCount = st.mach.atom_table.val.length
+  /-- The direct-BIF keys as beamrt reads them, against the selected program's atom table
+  (INST-BIFKEY). -/
+  bifOfKey : i.prog.bifOfKey = directBifKeyOf st.mach.atom_table.val
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
   /-- The dense jump tables are the selected program's (MACHEV-JUMP-TABLE). -/
   denseTables : ∀ g d, i.prog.denseTables g d = machDenseTables st.mach.functions.val g d

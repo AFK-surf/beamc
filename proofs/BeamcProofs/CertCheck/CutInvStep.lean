@@ -117,7 +117,7 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
       CohAtK Zn (Reads.ofState σt'.m) lits (BeamcProofs.RouteB.Checker.Walk.pair y') K)
   /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
   direct-BIF call (by the image's table `X.tbl`) passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
-  consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
+  consumer on the cut route yet (Route A's `tail_bif_direct` reads the keys through `ProgFits.bifOfKey`). -/
   bifKey : ∀ (stp : opt_verify.seg.SymStep)
     (op : Std.U32) (imm : alloc.vec.Vec Std.U64) (args : alloc.vec.Vec Std.U32) roots,
     s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Barrier op imm args roots →

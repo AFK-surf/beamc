@@ -140,6 +140,12 @@ def abi_names.direct_bif.MODULE_LIMIT : Result Std.U32 :=
 @[global_simps, irreducible]
 def abi_names.direct_bif.MAX_ARITY : Std.Usize := 3#usize
 
+/-- [beamc_core::abi_names::direct_bif::MFAS_COUNT]
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.direct_bif.MFAS_COUNT : Std.Usize := 309#usize
+
 /-- [beamc_core::abi_names::direct_bif::bif_is]:
     Source: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.bif_is
@@ -247,6 +253,1085 @@ def abi_names.direct_bif.is_inline_bif
     b7) || b8) || b9) || b10) || b11) || b12) || b13) || b14) || b15) || b16)
     || b17) || b18) || b19) || b20) || b21) || b22) || b23) || b24) || b25) ||
     b26) || b27)
+
+/-- [beamc_core::abi_names::direct_bif::MFA_ROWS]
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
+@[global_simps, irreducible]
+def abi_names.direct_bif.MFA_ROWS
+  : Array abi_names.direct_bif.MfaRow 309#usize :=
+  Array.make 309#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "integer_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "integer_to_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_integer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_integer"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "iolist_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "iolist_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "iolist_to_iovec"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "monotonic_time"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "monotonic_time"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "convert_time_unit"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "system_time"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "system_time"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "length"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "++"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "--"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "+"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "-"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "-"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "*"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "div"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "rem"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "=/="), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "=:="), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "=="), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "/="), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "<"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "=<"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr ">"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr ">="), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "not"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "and"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "or"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "map_get"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_map_key"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "element"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "setelement"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "size"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "self"), arity := 0#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "make_ref"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "get"), arity := 0#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "get"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "put"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "erase"), arity := 0#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "erase"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "send"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "send"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "!"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "atom_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "atom_to_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_atom"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_atom"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "atom_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_atom"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_existing_atom"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "integer_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "integer_to_list"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "tuple_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_tuple"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "system_info"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_term"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_term"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "decode_packet"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "lists"), function := (toStr "reverse"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "lists"), function := (toStr "reverse"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "lists"), function := (toStr "member"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "lists"), function := (toStr "keyfind"), arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "lists"),
+       function := (toStr "keymember"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "lists"),
+       function := (toStr "keysearch"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "get"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "get"), arity := 3#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "find"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "is_key"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "put"), arity := 3#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "update"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "remove"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "take"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "keys"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "values"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "to_list"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "from_list"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "new"), arity := 0#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "merge"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "size"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "maps"), function := (toStr "from_keys"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "split"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "split"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "match"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "match"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "matches"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "matches"), arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "compile_pattern"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "at"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "first"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "last"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "copy"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "copy"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "part"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "part"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "new"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "insert"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "insert_new"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "lookup"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "lookup_element"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "member"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "delete"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "delete"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "delete_object"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "delete_all_objects"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "take"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "update_counter"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "update_element"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "info"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "info"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "tab2list"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "first"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "last"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "next"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "prev"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "first_lookup"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "last_lookup"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "next_lookup"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "prev_lookup"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "select"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "select"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "select"), arity := 3#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_reverse"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_reverse"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_reverse"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_replace"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_count"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "select_delete"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "match"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "match"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "match"), arity := 3#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_object"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_object"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_object"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_spec_compile"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "is_compiled_ms"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_spec_run_r"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "rename"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "setopts"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "slot"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "whereis"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "ets"), function := (toStr "all"), arity := 0#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "safe_fixtable"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "persistent_term"),
+       function := (toStr "get"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "persistent_term"),
+       function := (toStr "get"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "binary_to_integer"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "map_next"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "cmp_term"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "re"), function := (toStr "import"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "re"), function := (toStr "run"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "re"), function := (toStr "run"), arity := 3#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "byte_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "bit_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "tuple_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "map_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "hd"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "tl"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "node"), arity := 0#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "node"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "is_atom"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_bitstring"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_boolean"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_float"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_function"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_function"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_integer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_integer"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "is_list"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "is_map"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_number"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "is_pid"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "is_port"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_reference"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_tuple"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_record"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_record"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "band"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "bor"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "bxor"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "bsl"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "bsr"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "bnot"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "+"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "/"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "abs"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "float"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "trunc"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "round"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "ceil"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "floor"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "max"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "min"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "xor"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "make_tuple"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "make_tuple"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "append_element"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "insert_element"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "delete_element"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_existing_atom"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_existing_atom"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_integer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_integer"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_float"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_float"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "float_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "float_to_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "float_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "float_to_list"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_list"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "bitstring_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_part"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_part"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "split_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "external_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "external_size"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_iovec"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_iovec"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "unique_integer"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "unique_integer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "phash2"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "phash2"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "phash"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "whereis"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_process_alive"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "group_leader"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "monitor"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "monitor"), arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "demonitor"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "demonitor"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "link"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "unlink"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "alias"), arity := 0#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "alias"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "unalias"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "send_after"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "start_timer"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "cancel_timer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "cancel_timer"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "read_timer"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "read_timer"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "error"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "error"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "error"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "exit"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "exit"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "throw"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "timestamp"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "time_offset"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "time_offset"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "md5"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "crc32"), arity := 1#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "crc32"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "adler32"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "erlang"), function := (toStr "adler32"), arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "port_command"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "port_command"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "port_control"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "port_info"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "list_to_bin"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "decode_unsigned"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "decode_unsigned"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "encode_unsigned"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "encode_unsigned"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "referenced_byte_size"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "binary"), function := (toStr "replace"), arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_binary"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_binary"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_binary"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_list"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_list"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "bin_is_7bit"),
+       arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "os"), function := (toStr "system_time"), arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "os"), function := (toStr "system_time"), arity := 1#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "os"), function := (toStr "timestamp"), arity := 0#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "os"),
+       function := (toStr "perf_counter"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "atomics"), function := (toStr "get"), arity := 2#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "atomics"), function := (toStr "put"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "atomics"), function := (toStr "add"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "atomics"),
+       function := (toStr "add_get"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "atomics"), function := (toStr "sub"), arity := 3#u8 }
+    : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "atomics"),
+       function := (toStr "sub_get"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "atomics"),
+       function := (toStr "exchange"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "counters_add"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "counters_get"),
+       arity := 2#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "counters_put"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "port_command"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "port_control"),
+       arity := 3#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "time_unit"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "perf_counter_unit"),
+       arity := 0#u8
+     } : abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "sqrt"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "floor"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "ceil"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "log"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "log2"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "log10"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "exp"), arity := 1#u8 } :
+    abi_names.direct_bif.MfaRow),
+    ({ module := (toStr "math"), function := (toStr "pow"), arity := 2#u8 } :
+    abi_names.direct_bif.MfaRow)
+    ]
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
@@ -11277,8 +12362,8 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array mach_verify.linear.table.Admitted 6#usize :=
-  Array.make 6#usize [
+  : Array mach_verify.linear.table.Admitted 8#usize :=
+  Array.make 8#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -11338,6 +12423,26 @@ def mach_verify.linear.table.ADMITTED
        suspends := false,
        may_exit := true,
        fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "exit"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "monotonic_time"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted)
     ]
 
@@ -11354,7 +12459,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 6#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 8#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -11973,6 +13078,529 @@ def mach_verify.cert.tail_mfa_row
             else ok (core.result.Result.Err 31#u16)
           else ok (core.result.Result.Err 31#u16)
       else ok (core.result.Result.Err 29#u16)
+
+/-- [beamc_core::mach_verify::cert::mfa_names_row]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.mfa_names_row
+  (e : abi_names.direct_bif.MfaRow) (module : Str) (function : Str)
+  (n : Std.Usize) :
+  Result Bool
+  := do
+  let i ← lift (UScalar.cast .Usize e.arity)
+  if i = n
+  then
+    let s ← core.str.Str.as_bytes e.module
+    let s1 ← core.str.Str.as_bytes module
+    let i1 ← beam.keys.cmp_bytes s s1
+    if i1 = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes e.function
+      let s3 ← core.str.Str.as_bytes function
+      let i2 ← beam.keys.cmp_bytes s2 s3
+      ok (i2 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::cert::direct_key_names]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.direct_key_names
+  (atoms : Slice String) (m : Std.U32) (f : Std.U32) (n : Std.Usize)
+  (w : Std.U64) :
+  Result Bool
+  := do
+  let i ← abi_names.direct_bif.MODULE_LIMIT
+  let limit ← lift (UScalar.cast .U64 i)
+  let i1 ← w / limit
+  let id ← lift (UScalar.cast .Usize i1)
+  let i2 ← 1#u64 <<< 32#i32
+  if w >= i2
+  then ok false
+  else
+    let i3 ← w % limit
+    let i4 ← lift (UScalar.cast .U64 m)
+    if i3 != i4
+    then ok false
+    else
+      if id >= abi_names.direct_bif.MFAS_COUNT
+      then ok false
+      else
+        let mr ← Array.index_usize abi_names.direct_bif.MFA_ROWS id
+        let i5 ← lift (UScalar.cast .Usize m)
+        let s ← Slice.index_usize atoms i5
+        let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+        let i6 ← lift (UScalar.cast .Usize f)
+        let s2 ← Slice.index_usize atoms i6
+        let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+        mach_verify.cert.mfa_names_row mr s1 s3 n
+
+/-- [beamc_core::mach_verify::cert::first_of_name]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.first_of_name_loop
+  (atoms : Slice String) (f : Std.Usize) (ok1 : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  if ok1
+  then
+    if j < f
+    then
+      let s ← Slice.index_usize atoms j
+      let a ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+      let s1 ← Slice.index_usize atoms f
+      let b ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+      let s2 ← core.str.Str.as_bytes a
+      let s3 ← core.str.Str.as_bytes b
+      let i ← beam.keys.cmp_bytes s2 s3
+      let ok2 ← if i = 0#i32
+                  then ok false
+                  else ok ok1
+      let j1 ← j + 1#usize
+      mach_verify.cert.first_of_name_loop atoms f ok2 j1
+    else ok ok1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::first_of_name]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.first_of_name
+  (atoms : Slice String) (f : Std.Usize) : Result Bool := do
+  let i := Slice.len atoms
+  mach_verify.cert.first_of_name_loop atoms f (f < i) 0#usize
+
+/-- [beamc_core::mach_verify::cert::tail_bif_direct_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[rust_loop]
+def mach_verify.cert.tail_bif_direct_row_loop
+  (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8)
+  (i5 : Std.U32) (b : Bool) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec Std.U8) (sf : BeamcCore.Opt.ssa.SsaFunction) (fi : BeamcCore.Opt.ssa.FuncId)
+  (i6 : Std.U32) (i7 : Std.U32) (i8 : Std.U16) (i9 : Std.U32) (i10 : Std.U32)
+  (i11 : Std.U32) (i12 : Std.U8) (i13 : Std.U32)
+  (v2 : alloc.vec.Vec beamc_core.mach.MachOp) (v3 : alloc.vec.Vec BeamcCore.Mach.mach.JumpTable)
+  (v4 : alloc.vec.Vec BeamcCore.Mach.mach.MachSafepoint) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : BeamcCore.Mach.mach.RegAllocSource) (v5 : alloc.vec.Vec BeamcCore.Opt.ssa.PrimOp) (i14 : Std.U64)
+  (i15 : Std.U64) (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Std.U32)
+  (fc : mach_verify.cert.FuncCert) (i16 : Std.Usize) (args : Slice BeamcCore.Opt.ssa.ValId)
+  (k : Std.Usize) (mend : Std.Usize) (j : Std.Usize) (args_ok : Bool) :
+  Result Bool
+  := do
+  if args_ok
+  then
+    let i17 := Slice.len args
+    if j < i17
+    then
+      let vi ← Slice.index_usize args j
+      let o ←
+        mach_verify.cert.Fx.loc
+          {
+            a :=
+              {
+                sp := i,
+                ret := i1,
+                ctx := i2,
+                heap := i3,
+                ra := i4,
+                ra_push := i5,
+                lr := b,
+                c_args := v,
+                csrs := v1
+              },
+            f := sf,
+            mf :=
+              {
+                id := fi,
+                mod_atom := i6,
+                fun_atom := i7,
+                arity := i8,
+                nparams := i9,
+                nrets := i10,
+                frame_size := i11,
+                saved_csr_mask := i12,
+                num_labels := i13,
+                ops := v2,
+                jump_tables := v3,
+                safepoints := v4,
+                regalloc := fraw,
+                regalloc_source := ras,
+                prims := v5
+              },
+            frame := i14,
+            save := i15,
+            label_at := v6,
+            block_row := v7,
+            cert := fc
+          } i16 vi
+      let here ←
+        match o with
+        | none => ok false
+        | some l =>
+          do
+          let i18 ← 2#usize + j
+          let i19 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              v i18
+          let s ←
+            mach_verify.cert.Fx.msrc
+              {
+                a :=
+                  {
+                    sp := i,
+                    ret := i1,
+                    ctx := i2,
+                    heap := i3,
+                    ra := i4,
+                    ra_push := i5,
+                    lr := b,
+                    c_args := v,
+                    csrs := v1
+                  },
+                f := sf,
+                mf :=
+                  {
+                    id := fi,
+                    mod_atom := i6,
+                    fun_atom := i7,
+                    arity := i8,
+                    nparams := i9,
+                    nrets := i10,
+                    frame_size := i11,
+                    saved_csr_mask := i12,
+                    num_labels := i13,
+                    ops := v2,
+                    jump_tables := v3,
+                    safepoints := v4,
+                    regalloc := fraw,
+                    regalloc_source := ras,
+                    prims := v5
+                  },
+                frame := i14,
+                save := i15,
+                label_at := v6,
+                block_row := v7,
+                cert := fc
+              } k mend (mach_verify.cert.Src.Reg i19)
+          let s1 ← mach_verify.cert.src_of_vloc l
+          mach_verify.cert.Src.Insts.CoreCmpPartialEqSrc.eq s s1
+      let b1 ←
+        mach_verify.cert.Fx.ty_is
+          {
+            a :=
+              {
+                sp := i,
+                ret := i1,
+                ctx := i2,
+                heap := i3,
+                ra := i4,
+                ra_push := i5,
+                lr := b,
+                c_args := v,
+                csrs := v1
+              },
+            f := sf,
+            mf :=
+              {
+                id := fi,
+                mod_atom := i6,
+                fun_atom := i7,
+                arity := i8,
+                nparams := i9,
+                nrets := i10,
+                frame_size := i11,
+                saved_csr_mask := i12,
+                num_labels := i13,
+                ops := v2,
+                jump_tables := v3,
+                safepoints := v4,
+                regalloc := fraw,
+                regalloc_source := ras,
+                prims := v5
+              },
+            frame := i14,
+            save := i15,
+            label_at := v6,
+            block_row := v7,
+            cert := fc
+          } vi BeamcCore.Opt.ssa.ValType.Term
+      let args_ok1 ←
+        if b1
+        then if here
+             then ok args_ok
+             else ok false
+        else ok false
+      let j1 ← j + 1#usize
+      mach_verify.cert.tail_bif_direct_row_loop i i1 i2 i3 i4 i5 b v v1 sf fi
+        i6 i7 i8 i9 i10 i11 i12 i13 v2 v3 v4 fraw ras v5 i14 i15 v6 v7 fc i16
+        args k mend j1 args_ok1
+    else ok args_ok
+  else ok args_ok
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::cert::tail_bif_direct_row]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.tail_bif_direct_row
+  (fx : mach_verify.cert.Fx) (prog : BeamcCore.Mach.lower_rt.LowProgram) (i : Std.Usize)
+  (m : Std.U32) (fu : Std.U32) (args : Slice BeamcCore.Opt.ssa.ValId) :
+  Result (core.result.Result Unit Std.U16)
+  := do
+  let i1 ← lift (UScalar.cast .Usize m)
+  let i2 := alloc.vec.Vec.len prog.atom_table
+  if i1 >= i2
+  then ok (core.result.Result.Err 81#u16)
+  else
+    let i3 ← lift (UScalar.cast .Usize fu)
+    let i4 := alloc.vec.Vec.len prog.atom_table
+    if i3 >= i4
+    then ok (core.result.Result.Err 81#u16)
+    else
+      let i5 ← lift (UScalar.cast .Usize m)
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          prog.atom_table i5
+      let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+      let i6 ← lift (UScalar.cast .Usize fu)
+      let s2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          prog.atom_table i6
+      let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+      let i7 := Slice.len args
+      let b ← mach_verify.linear.table.f0_builtin s1 s3 i7
+      if b
+      then
+        let s4 := alloc.vec.Vec.deref prog.atom_table
+        let i8 ← lift (UScalar.cast .Usize fu)
+        let b1 ← mach_verify.cert.first_of_name s4 i8
+        if b1
+        then
+          let i9 := Slice.len args
+          let i10 := alloc.vec.Vec.len fx.a.c_args
+          if i9 > i10
+          then ok (core.result.Result.Err 82#u16)
+          else
+            let i11 := alloc.vec.Vec.len fx.a.c_args
+            let i12 := Slice.len args
+            let i13 ← i11 - i12
+            if i13 < 2#usize
+            then ok (core.result.Result.Err 82#u16)
+            else
+              let i14 ← mach_verify.cert.Fx.op_at fx i
+              let k ← lift (UScalar.cast .Usize i14)
+              let s5 := alloc.vec.Vec.deref fx.mf.ops
+              let mend ← mach_verify.cert.moves_end s5 k
+              let o ← mach_verify.cert.Fx.op fx mend
+              let thunk_ok ←
+                match o with
+                | none => ok false
+                | some mo =>
+                  match mo with
+                  | beamc_core.mach.MachOp.Label _ => ok false
+                  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+                  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+                  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+                  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+                  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+                  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+                  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+                  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+                  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+                  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+                  | beamc_core.mach.MachOp.Jmp _ => ok false
+                  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+                  | beamc_core.mach.MachOp.DivRem _ => ok false
+                  | beamc_core.mach.MachOp.CallFunc func _ =>
+                    do
+                    let i15 ←
+                      abi_names.native_thunk.NativeThunk.func_id
+                        BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect
+                    ok (func = i15)
+                  | beamc_core.mach.MachOp.CallRt _ _ => ok false
+                  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+                  | beamc_core.mach.MachOp.GrowStack _ => ok false
+                  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+                  | beamc_core.mach.MachOp.FrameExit _ => ok false
+                  | beamc_core.mach.MachOp.Ret => ok false
+                  | beamc_core.mach.MachOp.Trap => ok false
+                  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+                  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+                  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+                  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+                  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+                  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+                  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+              if thunk_ok
+              then
+                let i15 ← mend + 1#usize
+                let o1 ← mach_verify.cert.Fx.exit_ops fx i15
+                match o1 with
+                | none => ok (core.result.Result.Err 84#u16)
+                | some x =>
+                  let o2 ← mach_verify.cert.Fx.op fx x
+                  let ret_ok ←
+                    match o2 with
+                    | none => ok false
+                    | some mo =>
+                      match mo with
+                      | beamc_core.mach.MachOp.Label _ => ok false
+                      | beamc_core.mach.MachOp.MovRR _ _ => ok false
+                      | beamc_core.mach.MachOp.MovRI _ _ => ok false
+                      | beamc_core.mach.MachOp.Load _ _ _ => ok false
+                      | beamc_core.mach.MachOp.Store _ _ _ => ok false
+                      | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+                      | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+                      | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+                      | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+                      | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+                      | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+                      | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+                      | beamc_core.mach.MachOp.SetCC _ _ => ok false
+                      | beamc_core.mach.MachOp.Jmp _ => ok false
+                      | beamc_core.mach.MachOp.Jcc _ _ => ok false
+                      | beamc_core.mach.MachOp.DivRem _ => ok false
+                      | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+                      | beamc_core.mach.MachOp.CallRt _ _ => ok false
+                      | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+                      | beamc_core.mach.MachOp.GrowStack _ => ok false
+                      | beamc_core.mach.MachOp.FrameEnter _ => ok false
+                      | beamc_core.mach.MachOp.FrameExit _ => ok false
+                      | beamc_core.mach.MachOp.Ret => ok true
+                      | beamc_core.mach.MachOp.Trap => ok false
+                      | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+                      | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+                      | beamc_core.mach.MachOp.CallInd _ _ => ok false
+                      | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+                      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+                      | beamc_core.mach.MachOp.Bswap _ _ => ok false
+                      | beamc_core.mach.MachOp.RorRI _ _ => ok false
+                      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+                      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+                      | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+                      | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+                      | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+                      | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+                  let i16 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) fx.a.c_args 1#usize
+                  let s6 ←
+                    mach_verify.cert.Fx.msrc fx k mend
+                      (mach_verify.cert.Src.Reg i16)
+                  let key_ok ←
+                    match s6 with
+                    | mach_verify.cert.Src.Reg _ => ok false
+                    | mach_verify.cert.Src.Slot _ => ok false
+                    | mach_verify.cert.Src.Ctxw _ => ok false
+                    | mach_verify.cert.Src.Imm w =>
+                      let s7 := alloc.vec.Vec.deref prog.atom_table
+                      let i17 := Slice.len args
+                      mach_verify.cert.direct_key_names s7 m fu i17 w
+                    | mach_verify.cert.Src.None => ok false
+                  let args_ok ←
+                    mach_verify.cert.tail_bif_direct_row_loop fx.a.sp
+                      fx.a.ret fx.a.ctx fx.a.heap fx.a.ra fx.a.ra_push
+                      fx.a.lr fx.a.c_args fx.a.csrs fx.f fx.mf.id
+                      fx.mf.mod_atom fx.mf.fun_atom fx.mf.arity fx.mf.nparams
+                      fx.mf.nrets fx.mf.frame_size fx.mf.saved_csr_mask
+                      fx.mf.num_labels fx.mf.ops fx.mf.jump_tables
+                      fx.mf.safepoints fx.mf.regalloc fx.mf.regalloc_source
+                      fx.mf.prims fx.frame fx.save fx.label_at fx.block_row
+                      fx.cert i args k mend 0#usize true
+                  let b2 ← mach_verify.cert.Fx.moves_ok fx k mend
+                  if b2
+                  then
+                    if ret_ok
+                    then
+                      if key_ok
+                      then
+                        if args_ok
+                        then
+                          let b3 ← mach_verify.cert.call_cert fx mend 16#u32
+                          if b3
+                          then
+                            let b4 ← mach_verify.cert.roots_in_frame fx
+                            if b4
+                            then
+                              let b5 ← mach_verify.cert.ra_frame fx
+                              if b5
+                              then ok (core.result.Result.Ok ())
+                              else ok (core.result.Result.Err 85#u16)
+                            else ok (core.result.Result.Err 85#u16)
+                          else ok (core.result.Result.Err 85#u16)
+                        else ok (core.result.Result.Err 85#u16)
+                      else ok (core.result.Result.Err 85#u16)
+                    else ok (core.result.Result.Err 85#u16)
+                  else ok (core.result.Result.Err 85#u16)
+              else ok (core.result.Result.Err 83#u16)
+        else ok (core.result.Result.Err 81#u16)
+      else ok (core.result.Result.Err 81#u16)
+
+/-- [beamc_core::mach_verify::cert::tail_bif_row]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.tail_bif_row
+  (fx : mach_verify.cert.Fx) (prog : BeamcCore.Mach.lower_rt.LowProgram) (i : Std.Usize)
+  (m : Std.U32) (fu : Std.U32) (args : Slice BeamcCore.Opt.ssa.ValId) :
+  Result (core.result.Result Unit Std.U16)
+  := do
+  let i1 ← mach_verify.cert.Fx.op_at fx i
+  let k ← lift (UScalar.cast .Usize i1)
+  let s := alloc.vec.Vec.deref fx.mf.ops
+  let mend ← mach_verify.cert.moves_end s k
+  let o ← mach_verify.cert.Fx.op fx mend
+  let direct ←
+    match o with
+    | none => ok false
+    | some mo =>
+      match mo with
+      | beamc_core.mach.MachOp.Label _ => ok false
+      | beamc_core.mach.MachOp.MovRR _ _ => ok false
+      | beamc_core.mach.MachOp.MovRI _ _ => ok false
+      | beamc_core.mach.MachOp.Load _ _ _ => ok false
+      | beamc_core.mach.MachOp.Store _ _ _ => ok false
+      | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+      | beamc_core.mach.MachOp.SetCC _ _ => ok false
+      | beamc_core.mach.MachOp.Jmp _ => ok false
+      | beamc_core.mach.MachOp.Jcc _ _ => ok false
+      | beamc_core.mach.MachOp.DivRem _ => ok false
+      | beamc_core.mach.MachOp.CallFunc func _ =>
+        do
+        let i2 ←
+          abi_names.native_thunk.NativeThunk.func_id
+            BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect
+        ok (func = i2)
+      | beamc_core.mach.MachOp.CallRt _ _ => ok false
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+      | beamc_core.mach.MachOp.GrowStack _ => ok false
+      | beamc_core.mach.MachOp.FrameEnter _ => ok false
+      | beamc_core.mach.MachOp.FrameExit _ => ok false
+      | beamc_core.mach.MachOp.Ret => ok false
+      | beamc_core.mach.MachOp.Trap => ok false
+      | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+      | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+      | beamc_core.mach.MachOp.CallInd _ _ => ok false
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.Bswap _ _ => ok false
+      | beamc_core.mach.MachOp.RorRI _ _ => ok false
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+  if direct
+  then mach_verify.cert.tail_bif_direct_row fx prog i m fu args
+  else mach_verify.cert.tail_mfa_row fx prog i m fu args
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::CallConv> for beamc_core::ssa::CallConv}::eq]:
     Source: 'crates/beamc-core/src/ssa/mod.rs'
@@ -14131,7 +15759,7 @@ def mach_verify.cert.check_row
                     ok (core.result.Result.Err 50#u16)
                   | BeamcCore.Opt.ssa.SsaTerm.TailCallBif mod_atom fun_atom args =>
                     let s := alloc.vec.Vec.deref args
-                    mach_verify.cert.tail_mfa_row fx prog i mod_atom fun_atom s
+                    mach_verify.cert.tail_bif_row fx prog i mod_atom fun_atom s
                 else ok (core.result.Result.Err 47#u16)
             else ok (core.result.Result.Err 44#u16)
           else ok (core.result.Result.Err 43#u16)
@@ -31241,7 +32869,7 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := false,
+        admitted := true,
         fetch_local := true,
         args := 0#u8,
         results := 0#u8,

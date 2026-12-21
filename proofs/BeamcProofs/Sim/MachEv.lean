@@ -1359,9 +1359,10 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
 and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Builtin` (=
 `certified.rs` `ADMITTED`): the **instance** fail-stops (R-RT-BIF-GATE, `bif_fast.rs` `gate_direct`
-→ `fatal::gated`, exit 78, META-RT `failStopAt`). Once #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
-beamrt returns at such keys outside `F0Builtin` (OPEN ARG-ROW-NOT-IN-ROWSEM, owner K2): this arm must then admit them
-(C2's #1790 interface) in the PR that admits `CallBifDirect`, which today is not admitted. `grow`, no room for the frame: the **process**
+→ `fatal::gated`, exit 78, META-RT `failStopAt`); a certified call site is never there (`tail_bif_direct`'s
+certificate gives `F0Builtin`, `TailBifDirect.lean`). If #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
+beamrt returns at such keys outside `F0Builtin` (ARG-ROW-NOT-IN-ROWSEM, triggered by #1772 landing): this arm then admits
+them (C2's #1790 interface), K2's #1864; #1772 must not land before #1864 (or lands in the same train). `grow`, no room for the frame: the **process**
 ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), which is not
 a modelled terminal yet (OPEN STACK-EXIT / THUNK-RETURN-GROW-STACKEXIT; grow is refused in the
 certified build, CERTIFIED-NO-GROW). Every other row: `True`. `holds` implies `pre ∧ gate`
@@ -1793,7 +1794,7 @@ def entryOf : Callee → Option RtEntry
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
   | .rt .Raise => some ⟨.rt .Raise, .rtRaise, 0, false, excFields, false, false, true⟩
   | .thunk .bifDirect =>
-    some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, false⟩
+    some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, true⟩
   | .thunk .applyMfaPacked =>
     some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true, true⟩
   | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, false⟩

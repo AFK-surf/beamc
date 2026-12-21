@@ -211,15 +211,20 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kh := not_getD (l := objF0.atoms) (s := "halt") (by decide) (by decide)
   have kl := not_getD (l := objF0.atoms) (s := "load_nif") (by decide) (by decide)
   have kn := not_getD (l := objF0.atoms) (s := "nif_error") (by decide) (by decide)
+  have kx := getD_unique (l := objF0.atoms) (s := "exit") (k := 21) (by decide) (by decide)
+  have kt := not_getD (l := objF0.atoms) (s := "monotonic_time") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
-  rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+  rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
   · exact absurd hf (kh f)
   · exact absurd hf (kl f)
   · exact absurd hf (kn f)
+  · rw [km m hm, kx f hf]; exact exitBuiltin
+  · exact absurd hf (kt f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/

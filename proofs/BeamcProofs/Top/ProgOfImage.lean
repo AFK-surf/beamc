@@ -1,6 +1,6 @@
 import BeamcProofs.Top.ThunkReturn
 import BeamcProofs.Top.MachEvInst
-import BeamcProofs.Top.DirectBif
+import BeamcProofs.Top.DirectBifKey
 
 /-!
 # The `MachEv` programs an object describes (owner K2, ruling V5 12-13 03:32)
@@ -44,9 +44,7 @@ module atom (the low `MODULE_BITS`) and the registry id; the registry names the 
 atom in the object's table is the first with that name (the compiler interned it when it emitted
 the call). -/
 def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
-  match directBifMfas[key / 2 ^ directBifModuleBits]? with
-  | some (_, f, a) => (obj.atoms.idxOf? f).map fun fa => (key % 2 ^ directBifModuleBits, fa, a)
-  | none => none
+  directBifKeyOf obj.atoms key
 
 -- `noSafepoint` and `SafepointCallAt` are `MachEv`'s (`Sim/MachEvFrameChain.lean`).
 

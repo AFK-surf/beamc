@@ -154,7 +154,8 @@ structure CutCtx (World : Type) where
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
 compiled function's defining module is the cut's module. The BIF-key half is stated where the
 machine call is related to its segment barrier, `Hop.bifKey` (`CutInvStep`); it has no certified
-consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
+consumer on the cut route yet (Route A's `tail_bif_direct` reads the keys through
+`ProgFits.bifOfKey`, INST-BIFKEY). -/
 structure CutCtx.LinkOk (X : CutCtx World) : Prop where
   modm : X.prog.modAtom X.func = X.m
 

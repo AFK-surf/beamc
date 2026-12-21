@@ -24,12 +24,16 @@ theorem reservedThunk_of_linear {n : Nat} {k : ThunkKind} (h : thunkOfLinear n =
   unfold thunkOfLinear at h
   split at h
   · cases h; subst_vars; simp [reservedThunk, applyMfaPackedId]
-  · cases h
+  · split at h
+    · cases h; subst_vars; simp [reservedThunk, bifDirectId]
+    · cases h
 
 theorem progFits_reserved {prog : Prog} {atoms : List String}
-    (hatoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s) :
+    (hatoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s)
+    (hkeys : ∀ key, prog.bifOfKey key = directBifKeyOf atoms key) :
     ProgFits atoms prog reservedThunk unpackMfa :=
-  ⟨hatoms, by simp [reservedThunk, applyMfaPackedId], fun _ _ _ _ h => unpackLinear_packed h⟩
+  ⟨hatoms, by simp [reservedThunk, applyMfaPackedId], fun _ _ _ _ h => unpackLinear_packed h,
+    by simp [reservedThunk, bifDirectId], hkeys⟩
 
 /-- Fewer functions than the first `@native` thunk id (the same bound as `funcsFit_linear`
 with `applyMfaPackedId - 1`). -/
@@ -40,8 +44,10 @@ theorem funcsFit_reserved {fns : List BeamcCore.Opt.ssa.SsaFunction} (h : fns.le
 /-- An instance's tables fit the `CertCheck` lemmas. -/
 theorem InstanceOf.progFits {target : BeamcCore.Opt.Target} {st : Stages} {img : Image}
     {i : MachEvInst} (hi : InstanceOf target st img i) {atoms : List String}
-    (hatoms : ∀ j s, atoms[j]? = some s → i.prog.atomName j = s) :
+    (hatoms : ∀ j s, atoms[j]? = some s → i.prog.atomName j = s)
+    (hkeys : atoms = st.mach.atom_table.val) :
     ProgFits atoms i.prog i.thunkOf i.unpack := by
-  rw [hi.thunkOf, hi.unpack]; exact progFits_reserved hatoms
+  rw [hi.thunkOf, hi.unpack]
+  exact progFits_reserved hatoms (fun key => by rw [hi.bifOfKey, hkeys])
 
 end BeamcProofs.Top

@@ -38,7 +38,8 @@ theorem instX86Layout_of_finish {E : Type} {ends : BeamcCore.Orch.PipelineEnds E
     (xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0)
     -- Front B over L1 #1377
     (frameFits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog.FrameFits
-      Arch.x86) :
+      Arch.x86)
+    (bifKeys : bifOfKey = directBifKeyOf st.mach.atom_table.val) :
     InstX86Layout st (Image.ofProgram final) out w addrs bootRet literals bifOfKey where
   xretNotEntry := xretNotEntry
   xretNe := xretNe
@@ -48,5 +49,6 @@ theorem instX86Layout_of_finish {E : Type} {ends : BeamcCore.Orch.PipelineEnds E
       m f a e he
     exact ⟨g, hg, by rw [hx, x86XEntryOf_funcs hfun]⟩
   frameFits := frameFits
+  bifKeys := bifKeys
 
 end BeamcProofs.Top

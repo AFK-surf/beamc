@@ -1,6 +1,7 @@
 %% R-RT-FETCH-LOCAL differential (TCB_UNTESTED U-RT-FETCH-LOCAL): every admitted builtin
 %% (`mach_verify::linear::table::ADMITTED`, all `fetch_local = true`) answers the same, and changes
-%% the world the same, with and without an early drain of the inbound queue. For each case the
+%% the world the same, with and without an early drain of the inbound queue (`monotonic_time/1`'s
+%% answer changes between calls: its case compares the answer's kind). For each case the
 %% process first puts signals on its own inbound queue (messages to itself are delivered there and
 %% wait for a fetch), calls the builtin (signals not drained), then drains (`receive` with no
 %% matching clause and `after 0` fetches the signals into the mailbox and leaves them there) and
@@ -24,7 +25,10 @@ main() ->
         {halt_2_badarg, fun() -> erlang:halt(id(not_a_status), []) end},
         {load_nif_2, fun() -> erlang:load_nif(id("/nonexistent/e2e_fetch_local_nif"), 0) end},
         {load_nif_2_badarg, fun() -> erlang:load_nif(id(not_a_path), 0) end},
-        {nif_error_1, fun() -> erlang:nif_error(id({reason, 1})) end}
+        {nif_error_1, fun() -> erlang:nif_error(id({reason, 1})) end},
+        {exit_1, fun() -> erlang:exit(id({reason, 2})) end},
+        {monotonic_time_1, fun() -> is_integer(erlang:monotonic_time(id(nanosecond))) end},
+        {monotonic_time_1_badarg, fun() -> erlang:monotonic_time(id(not_a_unit)) end}
     ],
     run(Cases, 0).
 

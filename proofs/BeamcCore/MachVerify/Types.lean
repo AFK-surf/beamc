@@ -24,6 +24,13 @@ set_option maxRecDepth 2048
 
 namespace BeamcCore.MachVerify
 
+/-- [beamc_core::abi_names::direct_bif::MfaRow]
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
+structure abi_names.direct_bif.MfaRow where
+  module : Str
+  function : Str
+  arity : Std.U8
+
 /-- [beamc_core::mach_verify::cert::VLoc]
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
     Visibility: public -/

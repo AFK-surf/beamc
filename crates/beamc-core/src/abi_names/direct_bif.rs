@@ -7,6 +7,17 @@
 const MODULE_BITS: u32 = 20;
 pub const MODULE_LIMIT: u32 = 1 << MODULE_BITS;
 pub const MAX_ARITY: usize = 3;
+/// One registry row (`MFA_ROWS`): module, function and arity of a direct BIF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MfaRow {
+    pub(crate) module: &'static str,
+    pub(crate) function: &'static str,
+    pub(crate) arity: u8,
+}
+
+/// Number of registry rows (`MFAS`; a literal so that Aeneas reads the array type, checked
+/// against the rows at compile time).
+pub const MFAS_COUNT: usize = 309;
 
 /// Fits a program atom id and a stable direct BIF id in one immediate.
 pub(crate) const fn call_key(module: u32, id: u16) -> u32 {
@@ -470,7 +481,12 @@ macro_rules! define_lookup_arity {
 
 macro_rules! define_direct_bifs {
     ($($id:literal => $module:literal, $function:literal, $arity:tt;)*) => {
-        pub const MFAS: &[(&str, &str, u8)] = &[$(($module, $function, $arity)),*];
+        /// The registry, by id (an array, not a slice: Aeneas extracts a constant array).
+        pub const MFAS: [(&str, &str, u8); MFAS_COUNT] = [$(($module, $function, $arity)),*];
+        /// `MFAS` as rows of a struct, from the same macro rows (what `mach_verify::cert` reads:
+        /// Aeneas translates an array of structs, not of tuples of string slices).
+        pub(crate) const MFA_ROWS: [MfaRow; MFAS_COUNT] =
+            [$(MfaRow { module: $module, function: $function, arity: $arity }),*];
 
         define_lookup_arity!(lookup_0, 0; $($id => $module, $function, $arity;)*);
         define_lookup_arity!(lookup_1, 1; $($id => $module, $function, $arity;)*);
@@ -489,6 +505,7 @@ macro_rules! define_direct_bifs {
 
         const _: () = {
             let ids = [$($id),*];
+            assert!(ids.len() == MFAS_COUNT);
             assert!(ids.len() <= (u32::MAX >> MODULE_BITS) as usize + 1);
             let mut i = 0;
             while i < ids.len() {
@@ -504,7 +521,14 @@ direct_bifs!(define_direct_bifs);
 
 #[cfg(test)]
 mod tests {
-    use super::{lookup, MAX_ARITY, MFAS};
+    use super::{lookup, MAX_ARITY, MFAS, MFA_ROWS};
+
+    #[test]
+    fn mfa_rows_are_mfas() {
+        for (row, &(module, function, arity)) in MFA_ROWS.iter().zip(MFAS.iter()) {
+            assert_eq!((row.module, row.function, row.arity), (module, function, arity));
+        }
+    }
 
     #[test]
     fn lookup_matches_each_mfa_and_rejects_misses() {

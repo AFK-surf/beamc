@@ -644,7 +644,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "267eeff21f1e1cf663e636d478ca0bbcf52371a3892b50607e0a1d616b85e1cc",  # FunT switch #1823: C2 e7d1d8ec1 gives FuncCert.WellFormed / Placed / HopOk the FunT table as a parameter; the witness passes none (wfA / wfB / wfC / certWfS / hopOkS signatures only)
+    "sha256": "7262d6e5dc2debc02cdf0b8bf6386e55c1e88df0acbd8fd69132cae28300c15e",  # #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk; the witness's two tail rows (tailB / tailC) are wrapped in `.inl`, nothing else changed. Before: FunT switch #1823 (C2 e7d1d8ec1, FuncCert.WellFormed / Placed / HopOk take the FunT table; the witness passes none)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
