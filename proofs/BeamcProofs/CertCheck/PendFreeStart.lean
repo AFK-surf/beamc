@@ -91,7 +91,7 @@ theorem pendFree_start {X : CutCtx World} {c : Nat} (hs : StartReads X c) :
   · refine ⟨fun x _ T gT no _ _ => ?_, fun p _ T gT no _ _ => ?_⟩ <;>
       (have := gT.2 hov; simp_all)
 
-/-- **BAR-TERMS-FRESH** (`EventBarrier.NcPrem.valsVal`) at a walk state of the run: a barrier's
+/-- **BAR-TERMS-FRESH** (`EventBarrier.CPrem`'s `valsVal`) at a walk state of the run: a barrier's
 paired values (its `bar_res` entry, or none) are `Val` leaves of the walk's arena (`ResVal` from the
 start, `resVal_start`, kept along the walk, `resVal_run`). -/
 theorem valsVal_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx World}

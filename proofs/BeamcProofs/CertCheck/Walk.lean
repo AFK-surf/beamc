@@ -413,16 +413,6 @@ def CohAtP (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Re
       BeamcProofs.CertCheck.TermCmpCoh.CmpInv (wArena a.1) E ρ ∧ E.cmpMem = cm ∧
       E.memAt = ma ∧ E.valNode = vn ∧ Pinned pin a.1.nodes.val.length ρ ∧ P E
 
-/-- **`CohAt` with the environment's frame fixed** (`Frame`): what the cut walk's invariant needs
-of the environment across a hop (P4 `CutInv`, LV `EventBarrier`). The steps keep it by the
-`cohAtP_*` lemmas with `frameStable_frame`. -/
-def CohAtF (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
-    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
-    (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
-    (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (a : Arena × MState) : Prop :=
-  CohAtP (Frame entryCsr sp ctx) Zn R hv cm ma vn pin lits a
-
 theorem CohAtP.toCohAt {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Option BeamcProofs.Sim.Memory}
@@ -460,25 +450,6 @@ theorem CohAtP.imp {P Q : WEnv → Prop} (h : ∀ E, P E → Q E)
     (c : CohAtP P Zn R hv cm ma vn pin lits a) : CohAtP Q Zn R hv cm ma vn pin lits a :=
   let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h E hp⟩
-
-theorem CohAtW.toCohAtF {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
-    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
-    {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64} {Y : Syms} {a : Arena × MState}
-    (c : CohAtW Zn R hv cm ma vn pin lits entryCsr sp ctx Y a) :
-    CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx a :=
-  CohAtP.imp (fun _ h => h.1) c
-
-theorem CohAtF.toCohAt {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
-    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {entryCsr : Nat → BitVec 64}
-    {sp ctx : BitVec 64} {a : Arena × MState}
-    (c : CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx a) : CohAt Zn R hv cm ma vn pin lits a :=
-  CohAtP.toCohAt c
 
 variable {lits : certcheck_word.Lits}
 
