@@ -12,10 +12,10 @@
 //! swapped with the next op), one mutation per mutant, and each mutant is checked again. A
 //! mutant the checker still accepts is an escape, unless `equivalent` proves it has the same
 //! behaviour as the original by one of two rules: a `Trap` right after an unconditional
-//! transfer deleted, or a mutated register move / load / store whose straight-line segment,
+//! transfer deleted, or a mutated register move / symbol address (`LeaSym`) / load / store whose straight-line segment,
 //! run symbolically in both, ends with the same stores and the same registers (at `Ret`, the
 //! ones the caller can see), or, failing that, whose whole function, run symbolically on every
-//! path (`same_paths`: moves, loads, stores, ALU, branches, frame, the `Yield` call), ends every
+//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield` call), ends every
 //! path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
 //! and the offset) and the number of stores before it in the segment. Escapes and equivalent mutants are both listed (`--escapes`), with
 //! their context. The number that must be 0 is `escapes`.
@@ -209,11 +209,13 @@ enum Sym {
     /// how many stores of the segment came before it (a load sees the same value only at the
     /// same address after the same stores).
     Load(u8, i32, u32),
+    /// What `LeaSym` wrote: the symbol's address (a link-time constant).
+    Addr(mach::SymRef),
 }
 
 type Stores = Vec<(Sym, i32, Sym)>;
 
-/// Symbolic run of the register moves, loads and stores from `start` to the first other op
+/// Symbolic run of the register moves, `LeaSym`, loads and stores from `start` to the first other op
 /// (or a load whose base is not a start value): the final registers (written ones only), the
 /// stores in order, whether a load ran, and where it stopped.
 fn run_moves(ops: &[MachOp], start: usize) -> (BTreeMap<u8, Sym>, Stores, bool, usize) {
@@ -231,6 +233,11 @@ fn run_moves(ops: &[MachOp], start: usize) -> (BTreeMap<u8, Sym>, Stores, bool, 
             MachOp::MovRI { dst, imm } => {
                 regs.insert(dst, Sym::Imm(imm));
             }
+            // `dst = &sym`: writes `dst` only (x86-64 `lea rip`, AArch64 `adrp` + `add` into
+            // `dst`; no flags, no memory).
+            MachOp::LeaSym { dst, sym } => {
+                regs.insert(dst, Sym::Addr(sym));
+            }
             MachOp::Store { src, base, off } => stores.push((get(&regs, base), off, get(&regs, src))),
             MachOp::Load { dst, base, off } => match get(&regs, base) {
                 Sym::Init(b) => {
@@ -247,7 +254,10 @@ fn run_moves(ops: &[MachOp], start: usize) -> (BTreeMap<u8, Sym>, Stores, bool, 
 }
 
 fn is_move(op: &MachOp) -> bool {
-    matches!(op, MachOp::MovRR { .. } | MachOp::MovRI { .. } | MachOp::Store { .. } | MachOp::Load { .. })
+    matches!(
+        op,
+        MachOp::MovRR { .. } | MachOp::MovRI { .. } | MachOp::LeaSym { .. } | MachOp::Store { .. } | MachOp::Load { .. }
+    )
 }
 
 /// The same memory effect: the same stores in the same order, or, when every store goes to the
@@ -294,9 +304,10 @@ fn same_segment(f: &PhysMachFunction, g: &PhysMachFunction, j: usize, ri: &mach:
     ra.keys().chain(rb.keys()).all(|&r| !visible(r) || get(&ra, r) == get(&rb, r))
 }
 
-/// Mutation kinds of register moves, loads and stores (the only ones `same_segment` can decide).
+/// Mutation kinds of register moves, symbol addresses, loads and stores (the only ones
+/// `same_segment` can decide).
 fn g_is_moves(kind: &str) -> bool {
-    const OPS: [&str; 4] = ["MovRR", "MovRI", "Store", "Load"];
+    const OPS: [&str; 5] = ["MovRR", "MovRI", "LeaSym", "Store", "Load"];
     OPS.iter().any(|m| kind.starts_with(&format!("{m}.")) || kind == format!("delete.{m}"))
         || (kind.starts_with("swap.") && kind[5..].split('.').all(|m| OPS.contains(&m)))
 }
@@ -320,7 +331,7 @@ impl Interner {
 type PathEnd = (MachOp, Vec<(u8, u32)>, Vec<((u32, i32), u32)>, Vec<u32>);
 
 /// Every path of `f` from its entry, run symbolically. `None` when an op outside the modelled
-/// set is met (moves, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
+/// set is met (moves, `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
 /// `Yield` runtime call and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
 /// alias another slot, or the function has too many paths or steps (a loop).
 fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner) -> Result<BTreeMap<Vec<bool>, PathEnd>, String> {
@@ -383,6 +394,11 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 }
                 MachOp::MovRI { dst, imm } => {
                     let v = it.node(format!("imm{imm}"), vec![]);
+                    st.regs.insert(dst, v);
+                }
+                // Writes `dst` only: no flags, no memory.
+                MachOp::LeaSym { dst, sym } => {
+                    let v = it.node(format!("sym{sym:?}"), vec![]);
                     st.regs.insert(dst, v);
                 }
                 MachOp::Load { dst, base, off } | MachOp::Store { src: dst, base, off } => {
