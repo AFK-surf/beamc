@@ -161,7 +161,7 @@ theorem rowSat_frame {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs
         s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox)) := by
     split
     · next h => simp only [h, ↓reduceIte] at hcol; exact ⟨hcol.1 xg, hcol.2.1 xg, hcol.2.2⟩
-    · next h => simp only [h, Bool.false_eq_true, ↓reduceIte] at hcol; exact ⟨hcol.1, hcol.2.1, hcol.2.2.1 xg, hcol.2.2.2⟩
+    · next h => simp only [h, Bool.false_eq_true, ↓reduceIte] at hcol; exact ⟨hcol.1, hcol.2.1, hcol.2.2.1 xg, hcol.2.2.2.1, hcol.2.2.2.2.1, hcol.2.2.2.2.2.1⟩
   refine ⟨hsp, hctx, hkept, hcw, fun a ha h8 => ?_, hcol'⟩
   rcases hst trivial a ha h8 with hw | h | h
   · exfalso
