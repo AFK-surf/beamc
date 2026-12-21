@@ -165,6 +165,147 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
 
 open BeamcProofs.CertCheck.FinishBarrier (WritesInv loop0_spec loop1_zero loop2_spec new_epoch_eq)
 
+/-- **Loop 0 binds the results in order** (BAR-RES-NEW `resOne`): write `j` with a value takes
+result `f j`, and later valued writes take later results. -/
+def Mono (results : Slice U32) (ws : List SegWrite) (k : Nat) : Prop :=
+  ∃ f : Nat → Nat, ∀ j (hj : j < ws.length), ws[j].val ≠ ssa_sym.sym.NONE →
+    f j < k ∧ (∃ hm : f j < results.val.length, ws[j].val = results.val[f j]) ∧
+    ∀ j' (hj' : j' < ws.length), j' < j → ws[j'].val ≠ ssa_sym.sym.NONE → f j' < f j
+
+theorem mono_append {results : Slice U32} {ws : List SegWrite} {k : Nat} (I : Mono results ws k)
+    (x : SegWrite) (hx : x.val = ssa_sym.sym.NONE) : Mono results (ws ++ [x]) k := by
+  obtain ⟨f, hf⟩ := I
+  refine ⟨f, fun j hj hn => ?_⟩
+  by_cases hjl : j < ws.length
+  · simp only [List.getElem_append_left hjl] at hn ⊢
+    obtain ⟨h1, h2, h3⟩ := hf j hjl hn
+    refine ⟨h1, h2, fun j' hj' hlt hn' => ?_⟩
+    simp only [List.getElem_append_left (show j' < ws.length by omega)] at hn'
+    exact h3 j' (by omega) hlt hn'
+  · have : j = ws.length := by simp at hj; omega
+    subst this
+    simp [hx] at hn
+
+theorem mono_append_res {results : Slice U32} {ws : List SegWrite} {k : Nat} (I : Mono results ws k)
+    (x : SegWrite) (hk : k < results.val.length) (hx : x.val = results.val[k]) :
+    Mono results (ws ++ [x]) (k + 1) := by
+  obtain ⟨f, hf⟩ := I
+  refine ⟨fun j => if j = ws.length then k else f j, fun j hj hn => ?_⟩
+  by_cases hjl : j < ws.length
+  · simp only [List.getElem_append_left hjl] at hn ⊢
+    obtain ⟨h1, ⟨hm, h2⟩, h3⟩ := hf j hjl hn
+    have hne : j ≠ ws.length := by omega
+    simp only [hne, ↓reduceIte]
+    refine ⟨by omega, ⟨hm, h2⟩, fun j' hj' hlt hn' => ?_⟩
+    have hne' : j' ≠ ws.length := by omega
+    simp only [hne', ↓reduceIte]
+    simp only [List.getElem_append_left (show j' < ws.length by omega)] at hn'
+    exact h3 j' (by omega) hlt hn'
+  · have : j = ws.length := by simp at hj; omega
+    subst this
+    have hv : (ws ++ [x])[ws.length].val = results.val[k] := by simp [hx]
+    simp only [↓reduceIte]
+    refine ⟨by omega, ⟨hk, hv⟩, fun j' hj' hlt hn' => ?_⟩
+    have hne' : j' ≠ ws.length := by omega
+    simp only [hne', ↓reduceIte]
+    simp only [List.getElem_append_left hlt] at hn'
+    exact (hf j' hlt hn').1
+
+theorem Mono.inj {results : Slice U32} {ws : List SegWrite} {k : Nat} (I : Mono results ws k)
+    {P : U32 → Prop}
+    (nd : ∀ m1 m2 (h1 : m1 < results.val.length) (h2 : m2 < results.val.length),
+      results.val[m1] = results.val[m2] → P results.val[m1] → m1 = m2)
+    {j1 j2 : Nat} (h1 : j1 < ws.length) (h2 : j2 < ws.length)
+    (hn : ws[j1].val ≠ ssa_sym.sym.NONE) (hp : P ws[j1].val) (he : ws[j1].val = ws[j2].val) :
+    j1 = j2 := by
+  obtain ⟨f, hf⟩ := I
+  have hn2 : ws[j2].val ≠ ssa_sym.sym.NONE := he ▸ hn
+  obtain ⟨-, ⟨m1, e1⟩, -⟩ := hf j1 h1 hn
+  obtain ⟨-, ⟨m2, e2⟩, -⟩ := hf j2 h2 hn2
+  have hv : results.val[f j1] = results.val[f j2] := by rw [← e1, ← e2, he]
+  have hp' : P results.val[f j1] := e1 ▸ hp
+  have hfeq := nd _ _ m1 m2 hv hp'
+  rcases Nat.lt_trichotomy j1 j2 with hlt | heq | hgt
+  · have := (hf j2 h2 hn2).2.2 j1 h1 hlt hn
+    omega
+  · exact heq
+  · have := (hf j1 h1 hn).2.2 j2 h2 hgt hn2
+    omega
+
+/-- Loop 0 of `finish_barrier` is `Mono`. -/
+theorem loop0_mono {results : Slice U32} {stp : opt_verify.seg.SymStep}
+    {ws : alloc.vec.Vec SegWrite} {k : Usize}
+    (h : certcheck_mach.finish_barrier_loop0 results stp.writes (alloc.vec.Vec.new _) 0#usize 0#usize true =
+      ok (ws, k, true)) :
+    Mono results ws.val k.val := by
+  unfold certcheck_mach.finish_barrier_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec SegWrite × Usize × Usize × Bool) =>
+      certcheck_mach.finish_barrier_loop0.body results stp.writes x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun x => Mono results x.1.val x.2.1.val)
+    (fun (y : alloc.vec.Vec SegWrite × Usize × Bool) => Mono results y.1.val y.2.1.val)
+    ?_ ?_ _ _ ⟨fun _ => 0, fun j hj => by simp at hj⟩ h
+  · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, i2, ok2⟩ I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.finish_barrier_loop0.body at step
+    dsimp only at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ws3, k3, ok3⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        split at hb
+        · obtain ⟨l, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨ws4, hws4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          have e := Result.ok_injective hb
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl⟩ := e
+          rw [BeamcProofs.Ssa.push_ok _ _ _ hws4]
+          exact mono_append I _ rfl
+        · split at hb
+          · rename_i _ hkl
+            obtain ⟨l, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨ws4, hws4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨k4, hk4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            have e := Result.ok_injective hb
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, rfl⟩ := e
+            obtain ⟨hxl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+            have ek := BeamcProofs.Ssa.add1_ok _ _ hk4
+            rw [BeamcProofs.Ssa.push_ok _ _ _ hws4, ek]
+            exact mono_append_res I _ hxl rfl
+          · have e := Result.ok_injective hb
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, rfl⟩ := e
+            exact I
+      · have e := Result.ok_injective step
+        simp at e
+    · have e := Result.ok_injective step
+      simp at e
+  · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, ok2⟩ I step
+    dsimp only at I ⊢
+    unfold certcheck_mach.finish_barrier_loop0.body at step
+    dsimp only at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ws3, k3, ok3⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp at e
+      · have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact I
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e
+      exact I
+
 /-- **One accepted `finish_barrier` run**, by its parts (`FinishOut`'s, and the write loop's
 equation, which `freshOne` reads). -/
 def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U32)
@@ -187,7 +328,9 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
   certcheck_mach.finish_barrier_loop2 ar1
     { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }
     ws true 0#usize = ok (ar', st3, true) ∧
-  Sorted st1.regs.val
+  Sorted st1.regs.val ∧
+  -- loop 0 binds the results in order (BAR-RES-NEW `resOne`)
+  ∃ k, Mono results ws.val k
 
 /-- A run is a `FinishOut`. -/
 theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
@@ -258,7 +401,8 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
         have w := loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) rfl (by rw [est2]; exact srt1) h2 rfl
         exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, hst2, loop1_zero hv, w,
-          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, h2, srt1⟩
+          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, h2, srt1,
+          k.val, loop0_mono h0⟩
     · have e := Result.ok_injective h
       simp at e
   · have e := Result.ok_injective h

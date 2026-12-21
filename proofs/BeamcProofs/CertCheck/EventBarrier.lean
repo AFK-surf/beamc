@@ -1,0 +1,427 @@
+import BeamcProofs.CertCheck.BarrierSorted
+import BeamcProofs.CertCheck.TgtBarrier
+import BeamcProofs.CertCheck.CutTrace
+import BeamcProofs.CertCheck.PendPin
+
+/-! # The tgt walk across an accepted `Barrier` event (LV, CUT-P-BARRIER composition)
+
+`tgt_event` on a `Barrier` makes the barrier's results (the paired source values' `Val` nodes, or
+new `Fresh` nodes), picks the term facts among them and runs `finish_barrier` on the grown arena.
+This file chains P1's barrier walk onto it, for `CohAtP P` with any `FrameStable P` (so `CohAt`
+and the cut walk's `CohAtF`):
+
+* the growth with the state fixed pins the new `Fresh` results to the words `fz` the composer
+  takes from the run (`FinishBarrierWalk.cohAtP_grow_pin`);
+* a non-collecting barrier keeps `CohAtP` (`FinishBarrierWalk.cohAtP_finishBarrier_nc`);
+* a collecting barrier keeps `CohAtP` with the pins dropped (`BarrierSorted.cohAtP_finishBarrier_c'`,
+  FINISH-BARRIER-SORTED discharged).
+
+The premises on the arena `finish_barrier` runs on (`ar1`, which only `tgt_event` sees) are asked
+over the event's parts `BarParts`, which carry `tgt_event`'s own equations: the decomposition is
+unique, so a premise over it is a premise over the event's actual parts.
+
+Named premises (rows of `RULES.md`; the scoreboard's CUT-P-BARRIER sub-item lists them):
+* `regsOld` / `freshOne`: BAR-NC-REGS (LV);
+* `fz` / `fzNew`: the words the call returns, on the result nodes the event made: a prophecy of the
+  run like `cm` / `ma` (the composer takes them from the trajectory), part of BAR-NC-REGS;
+* `valsVal`: BAR-TERMS-FRESH (LV): the paired source values are `Val` nodes;
+* `pairRepr` (and, collecting, `BarGcPrem`'s results half): BAR-RES-REPR (LV). A paired `Val`
+  result is an old node, so its pin is `npin y`; after an earlier collection on the path the pins
+  are dropped (`StepPrem.pins`), so **the caller re-pins the paired results first** (BAR-RES-REPR's
+  re-pin lemma: `y` is not live, so `ρ y` is free) and then applies these theorems;
+* `memOpen`: MEMAT-PROPHECY at the barrier's epoch opening (P1 / LV);
+* `region`, `vle`: BAR-REGION (RC, with `R-RT-NC-VIEW`);
+* `gcPrem`: BAR-GC-MACH (P3) with BAR-RES-REPR / BAR-RES-NEW (LV) and BAR-RES-HELD (proved);
+* `nnvR`: NO-NEW-VALUE (R3's `no_value_since` scans the whole round `next_event` + `tgt_event`,
+  `certcheck_mach.rs:4735-4742`; the event's part by prefix monotonicity).
+
+Proved here: the results' growth adds only `Fresh` nodes (`NoNewVal`), `Facts` of the grown arena,
+the results and the term facts are `Fresh` or `Val` nodes (`resNodes`, `termsRes`), the pinned
+words sit on new `Fresh` nodes, and the collecting branch's `NoNewVal`.
+-/
+
+namespace BeamcProofs.CertCheck.EventBarrier
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.Extend
+open BeamcProofs.CertCheck.Walk
+
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
+variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+variable {pin : Nat → Option (BitVec 64)}
+variable {lits : certcheck_word.Lits}
+
+/-- **The parts of one accepted `Barrier` event** (`TgtBarrier.tgtEvent_barrier`): the paired
+source values `vals` (none, or the barrier's `bar_res` entry), the results `res` on the grown arena
+`ar1` (a paired value or a new `Fresh` node), the term facts among the results, and the accepted
+`finish_barrier` on `ar1`; and the equations that compute them (`tgt_event`'s own: the step's result
+count, `tgt_event_loop0`'s pairing lookup, `tgt_event_loop1`, `term_subset`), so the parts are the
+event's only decomposition and a premise over `BarParts` is a premise over those parts alone
+(review B P2-1 on `57aa7451`). -/
+def BarParts (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState)
+    (ps : certcheck_mach.path_check.P) (cur : certcheck_mach.Cursor) (step : U32)
+    (vals : alloc.vec.Vec U32) (ar1 : Arena) (res terms : alloc.vec.Vec U32) (ar2 : Arena)
+    (st2 : MState) (cur2 : certcheck_mach.Cursor) : Prop :=
+  (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
+  TgtBarrier.L1Inv ar vals.val ar1 res.val ∧
+  (∀ t ∈ (alloc.vec.Vec.deref terms).val, t ∈ (alloc.vec.Vec.deref res).val) ∧
+  certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
+    (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st2, cur2) ∧
+  ∃ (i : Std.Usize) (ss : opt_verify.seg.SymStep) (nres : Std.Usize) (t0 : _),
+    lift (UScalar.cast .Usize step) = ok i ∧
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice opt_verify.seg.SymStep)
+      seg.steps i = ok ss ∧
+    certcheck_mach.path_check.result_count (alloc.vec.Vec.deref ss.writes) = ok nres ∧
+    certcheck_mach.path_check.tgt_event_loop0 ps step (alloc.vec.Vec.new Std.U32) 0#usize =
+      ok t0 ∧
+    t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = vals ∧
+    certcheck_mach.path_check.tgt_event_loop1 ar nres (alloc.vec.Vec.new Std.U32) vals 0#usize =
+      ok (ar1, res) ∧
+    certcheck_mach.path_check.term_subset ar1 (alloc.vec.Vec.deref res)
+      (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) = ok terms
+
+theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    ∃ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  peel_bind h as i with hi
+  peel_bind h as ss with hss
+  peel_bind h as nres with hn
+  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, vals⟩ with h0
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar1, res⟩ with h1
+  change (Std.bind _ _) = _ at h
+  peel_bind h as terms with ht
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · rename_i hb
+    subst hb
+    peel_bind h
+    peel_bind h as ⟨st3, l1, gce⟩ with hst
+    peel_bind h
+    ok_inj h
+    obtain ⟨-, rfl, hst2, -, rfl⟩ := h
+    have hs3 : st3 = st1 := by
+      split at hst
+      · peel_bind hst; peel_bind hst; ok_inj hst; exact hst.1.symm
+      · ok_inj hst; exact hst.1.symm
+    subst hs3; subst hst2
+    have tsub := TgtBarrier.termSubset_sub ht
+    exact ⟨vals, ar1, res, terms, by simpa using TgtBarrier.loop0_vals h0 (.inl rfl),
+      TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
+        first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
+      i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
+  · ok_inj h
+    exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
+
+/-- What the event's parts give on the grown arena `ar1`, for the barrier lemmas: the growth only
+adds `Fresh` nodes, `Facts ar1`, the term facts are results, and the composer's words `fz` (on
+nodes the growth made) sit on `Fresh` nodes. -/
+theorem barParts_grow (bgc : CutWalk.BarrierGcGrowsP) {ar ar1 ar2 : Arena}
+    {seg : opt_verify.seg.Segment} {st st2 : MState} {ps : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step : U32} {vals res terms : alloc.vec.Vec U32}
+    (bp : BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2) (fa : Facts ar2)
+    (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    (fz : Nat → Option (BitVec 64))
+    (fzNew : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) :
+    Grow (ar, st) (ar1, st) ∧ Facts ar1 ∧ NoNewVal (wArena ar) (wArena ar1) ∧
+    (∀ t ∈ (alloc.vec.Vec.deref terms).val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar1.nodes.val[t.val]? = some (.Val k)) ∧
+    (∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧
+      ∃ k, ar1.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) ∧
+    (∀ y ∈ (alloc.vec.Vec.deref res).val, (∃ k, ar1.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar1.nodes.val[y.val]? = some (.Val k)) := by
+  obtain ⟨-, ⟨pre, ovf, fr, mem⟩, tsub, hf, -⟩ := bp
+  have g12 := CutWalk.finishBarrier_grow bgc hf
+  have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (ar2, st2)) g12 fa
+  have no1 : ar1.overflow = false := fa1.2.2.1
+  have newFresh : ∀ x, ar.nodes.val.length ≤ x → ∀ nd, ar1.nodes.val[x]? = some nd →
+      ∃ k, nd = .Fresh k := fun x hx nd hnd => fr no1 x nd hx hnd
+  have ofRes : ∀ t ∈ res.val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar1.nodes.val[t.val]? = some (.Val k) := fun t hres => by
+    rcases mem t hres with hv | hn
+    · obtain ⟨k, hk⟩ := valsVal t hv
+      exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+    · obtain ⟨h1, h2⟩ := hn no1
+      obtain ⟨k, hk⟩ := newFresh t.val h1 _ (List.getElem?_eq_getElem h2)
+      exact .inl ⟨k, by rw [List.getElem?_eq_getElem h2, hk]⟩
+  refine ⟨⟨pre, ovf⟩, fa1, FinishBarrierWalk.nnvOfFresh pre newFresh, fun t ht => ?_,
+    fun x w hx => ?_, fun y hy => ofRes y (by
+      first | exact hy | simpa [alloc.vec.Vec.deref] using hy)⟩
+  · have hres : t ∈ res.val := by
+      have := tsub t ht
+      first | exact this | simpa [alloc.vec.Vec.deref] using this
+    rcases mem t hres with hv | hn
+    · obtain ⟨k, hk⟩ := valsVal t hv
+      exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+    · obtain ⟨h1, h2⟩ := hn no1
+      obtain ⟨k, hk⟩ := newFresh t.val h1 _ (List.getElem?_eq_getElem h2)
+      exact .inl ⟨k, by rw [List.getElem?_eq_getElem h2, hk]⟩
+  · obtain ⟨h1, h2⟩ := fzNew x w hx
+    obtain ⟨k, hk⟩ := newFresh x h1 _ (List.getElem?_eq_getElem h2)
+    exact ⟨h1, k, by rw [List.getElem?_eq_getElem h2, hk]⟩
+
+local macro "okc " h:ident : tactic =>
+  `(tactic| first
+    | (have h' := Result.ok_injective $h:ident; injection h' with e; subst e)
+    | (simp at $h:ident))
+
+/-- `tgt_event_loop0` returns the record's own `bars` and `bar_res`. -/
+theorem loop0_ps {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.Usize}
+    {v0 : alloc.vec.Vec Std.U32} {out : _}
+    (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 j = ok out) :
+    out.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res := by
+  unfold certcheck_mach.path_check.tgt_event_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
+    (fun _ => True)
+    (fun out => out.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res)
+    ?_ ?_ _ _ trivial h
+  · rintro ⟨vs, jj⟩ y - step0
+    unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
+    try dsimp only at step0
+    split at step0
+    · obtain ⟨⟨i1, v⟩, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      obtain ⟨vs1, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      obtain ⟨j1, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      okc step0
+      all_goals trivial
+    · okc step0
+  · rintro ⟨vs, jj⟩ y - step0
+    unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
+    try dsimp only at step0
+    split at step0
+    · obtain ⟨⟨i1, v⟩, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      obtain ⟨vs1, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      obtain ⟨j1, -, step0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step0
+      okc step0
+    · okc step0
+      all_goals exact ⟨rfl, rfl⟩
+
+/-- **An accepted `Barrier` event keeps the pairing table and only adds a passed barrier**:
+`bar_res` is the record's, and every `Bar` already passed stays (`Pend` only shrinks). -/
+theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    ps1.bar_res = ps.bar_res ∧ ∀ b ∈ ps.bars.val, b ∈ ps1.bars.val := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  peel_bind h
+  peel_bind h
+  peel_bind h
+  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, vals⟩ with h0
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar1, res⟩
+  change (Std.bind _ _) = _ at h
+  peel_bind h as terms
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨b, ar3, st1, cur1⟩
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · peel_bind h
+    peel_bind h as ⟨st3, l1, gce⟩
+    peel_bind h as v11 with hpush
+    ok_inj h
+    obtain ⟨-, -, -, rfl, -⟩ := h
+    obtain ⟨hb3, hr6⟩ := loop0_ps h0
+    dsimp only at hb3 hr6
+    have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
+    refine ⟨hr6, fun b hb => ?_⟩
+    show b ∈ v11.val
+    rw [hv11, hb3]
+    exact List.mem_append_left _ hb
+  · ok_inj h
+    exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
+
+/-- **The premises of a non-collecting barrier** on the event's parts (`cohAt_finishBarrier_nc`'s,
+with the pins `cohAt_grow_pin` adds: `pin x` or the composer's word `fz x`). -/
+def NcPrem (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (pin : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64))
+    (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState) (ps : certcheck_mach.path_check.P)
+    (cur : certcheck_mach.Cursor) (step : U32) (ar2 : Arena) (st2 : MState)
+    (cur2 : certcheck_mach.Cursor) : Prop :=
+  ∀ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 →
+    (∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∧
+    (∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) ∧
+    (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false) ∧
+    ma (st.epoch.val + 1) = some R'.mem ∧
+    (∀ r y, RegHolds st2 r y → y < ar1.nodes.val.length →
+      (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
+      (((pin y).or (fz y)) = some (R'.reg r) ∧ ((∃ k, ar1.nodes.val[y]? = some (.Fresh k)) ∨
+        ∃ k, ar1.nodes.val[y]? = some (.Val k)))) ∧
+    (∀ r r' y, RegHolds st2 r y → RegHolds st2 r' y → ar1.nodes.val.length ≤ y → r = r') ∧
+    (∀ E ρ φ, Coh Zn R ar1 st E ρ φ → E.memAt = ma →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn'
+        (Ex (wArena ar2) ar1.nodes.val.length E ρ φ
+          (moveWord R' ar1.nodes.val.length st2) (fun _ => (none, none)))
+        (BeamcProofs.CertCheck.Extend.ρx (wArena ar2) ar1.nodes.val.length E ρ φ
+          (moveWord R' ar1.nodes.val.length st2) (fun _ => (none, none))) st2) ∧
+    (∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      ∃ t v w, vn y = some (t, v) ∧ ((pin y).or (fz y)) = some w ∧
+        BeamcProofs.Sim.LaneRepr hv' t w v)
+
+/-- **The tgt walk across a non-collecting `Barrier` event keeps `CohAtP`**, with the new `Fresh`
+results pinned to the composer's words `fz` (the words the call returns, from the run). A paired
+result's pin is `pin y`: after an earlier collection the caller re-pins it first (BAR-RES-REPR). -/
+theorem cohAtP_event_barrier_nc {P : WEnv → Prop} (hP : FrameStable P)
+    (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
+    {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2) (sia : InArena (ar2, st2))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (vle : hv.Le hv') (fz : Nat → Option (BitVec 64))
+    (prem : NcPrem (Zn := Zn) R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
+    CohAtP P Zn' R' hv' cm ma vn (fun x => (pin x).or (fz x)) lits (ar2, st2) := by
+  obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
+  obtain ⟨valsVal, fzNew, nc, memOpen, regsOld, freshOne, region, pairRepr⟩ :=
+    prem vals ar1 res terms bp
+  obtain ⟨g01, fa1, nnv, termsRes, hfz, -⟩ := barParts_grow bgc bp fa valsVal fz fzNew
+  have c1 := FinishBarrierWalk.cohAtP_grow_pin hP R c g01 fa1 nnv fz hfz
+  exact FinishBarrierWalk.cohAtP_finishBarrier_nc hP R R' bp.2.2.2.1 c1 fa sia nc memOpen regsOld
+    freshOne termsRes region vle pairRepr
+
+/-- **The premises of a collecting barrier** on the event's parts (`cohAt_finishBarrier_c`'s). -/
+def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (pin : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
+    (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState) (ps : certcheck_mach.path_check.P)
+    (cur : certcheck_mach.Cursor) (step : U32) (ar2 : Arena) (st2 : MState)
+    (cur2 : certcheck_mach.Cursor) : Prop :=
+  ∀ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 →
+    (∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∧
+    (∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) ∧
+    (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true) ∧
+    FinishBarrierCollect.BarGcPremK K Zn Zn' R R' hv hv' ma (fun x => (pin x).or (fz x)) vn lits seg
+      step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st2 ∧
+    FinishBarrierCollect.BarPendOK K R lits seg step ar1 st (alloc.vec.Vec.deref res)
+      (alloc.vec.Vec.deref terms) ar2 st2
+
+/-- **The tgt walk across a collecting `Barrier` event keeps `CohAtP`**, the pins dropped (as at
+every collection) except on the kept nodes `K` (the pending paired results, P1's `keepPend`, #1988). As for `_nc`, the caller re-pins the paired results first (BAR-RES-REPR). -/
+theorem cohAtP_event_barrier_c {P : WEnv → Prop} (hP : FrameStable P)
+    (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
+    {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2) (sia : InArena (ar2, st2))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
+    (K : Nat → Prop) [DecidablePred K]
+    (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2) :
+    CohAtP P Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits (ar2, st2) := by
+  obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
+  obtain ⟨valsVal, fzNew, col, gcPrem, pok⟩ := prem vals ar1 res terms bp
+  obtain ⟨g01, fa1, nnv, termsRes, hfz, resNodes⟩ := barParts_grow bgc bp fa valsVal fz fzNew
+  have c1 := FinishBarrierWalk.cohAtP_grow_pin hP R c g01 fa1 nnv fz hfz
+  have nnv2 : NoNewVal (wArena ar1) (wArena ar2) :=
+    nnvR.right (by simpa [wArena] using g01.1.length_le)
+  exact BarrierSorted.cohAtP_finishBarrier_c'_keepPend hP R R' bp.2.2.2.1 c1 fa nnv2 sia col
+    resNodes termsRes K gcPrem pok
+
+/-- `cohAtP_event_barrier_nc` for the cut walk's `CohAtF` (the frame kept). -/
+theorem cohAtF_event_barrier_nc (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64)
+    (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
+    {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (c : CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx (ar, st)) (fa : Facts ar2)
+    (sia : InArena (ar2, st2))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (vle : hv.Le hv') (fz : Nat → Option (BitVec 64))
+    (prem : NcPrem (Zn := Zn) R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
+    CohAtF Zn' R' hv' cm ma vn (fun x => (pin x).or (fz x)) lits entryCsr sp ctx (ar2, st2) :=
+  cohAtP_event_barrier_nc (frameStable_frame entryCsr sp ctx) bgc R R' h c fa sia vle fz prem
+
+/-- `cohAtP_event_barrier_c` for the cut walk's `CohAtF` (the frame kept: `GcMach`'s `EnvAgree`). -/
+theorem cohAtF_event_barrier_c (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64)
+    (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
+    {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (c : CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx (ar, st)) (fa : Facts ar2)
+    (sia : InArena (ar2, st2))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
+    (K : Nat → Prop) [DecidablePred K]
+    (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2) :
+    CohAtF Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr sp ctx
+      (ar2, st2) :=
+  cohAtP_event_barrier_c (frameStable_frame entryCsr sp ctx) bgc R R' h c fa sia nnvR fz K prem
+
+/-! ### BAR-RES-REPR at the barrier: the paired results' pins
+
+A paired result the barrier names is pending before it (its `bar_res` entry's step is the one being
+passed), so `PendPinned` gives its pin: the prophecy word `pw y`, the word the call returns. The two
+other parts of `pairRepr` (lead 12-19 15:43): `vn y` is the src call's returned value (EVENT-STEP,
+P1 / P2) and that word represents it in the view after the call (CALLPOST, LV); here they are
+`retRepr`. -/
+
+/-- **`pairRepr` from the pending pins.** -/
+theorem pairRepr_of_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {hv' : BeamcProofs.Sim.HeapView} {ar1 : Arena} {st2 : MState} {terms : alloc.vec.Vec U32}
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw psT npin)
+    (pend : ∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      BeamcProofs.CertCheck.PendPin.Pend psT y)
+    (retRepr : ∀ (y : Nat) k w, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      pw y = some w → ∃ t v, vn y = some (t, v) ∧ BeamcProofs.Sim.LaneRepr hv' t w v) :
+    ∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
+      ∃ t v w, vn y = some (t, v) ∧ ((npin y).or (fz y)) = some w ∧
+        BeamcProofs.Sim.LaneRepr hv' t w v := by
+  intro y k hk hn
+  obtain ⟨w, hpw, hnp⟩ := pp y (pend y k hk hn)
+  obtain ⟨t, v, hvn, hr⟩ := retRepr y k w hk hn hpw
+  exact ⟨t, v, w, hvn, by simp [hnp], hr⟩
+
+/-- **`regsOld`'s paired branch from the pending pins**: a register after the barrier holding a
+pending paired result holds its prophecy word (`pwRet`: the trajectory's returned word is what the
+call left in that register), so its pin is that register's word. -/
+theorem regsOld_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
+    {R' : Reads} {ar1 : Arena} {st2 : MState}
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw psT npin)
+    (pwRet : ∀ r y w, RegHolds st2 r y → BeamcProofs.CertCheck.PendPin.Pend psT y →
+      pw y = some w → R'.reg r = w)
+    {r y : Nat} (hr : RegHolds st2 r y) (hp : BeamcProofs.CertCheck.PendPin.Pend psT y) {k : U32}
+    (hk : ar1.nodes.val[y]? = some (.Val k)) :
+    ((npin y).or (fz y)) = some (R'.reg r) ∧ ((∃ k, ar1.nodes.val[y]? = some (.Fresh k)) ∨
+      ∃ k, ar1.nodes.val[y]? = some (.Val k)) := by
+  obtain ⟨w, hpw, hnp⟩ := pp y hp
+  refine ⟨?_, .inr ⟨k, hk⟩⟩
+  rw [pwRet r y w hr hp hpw]
+  simp [hnp]
+
+end BeamcProofs.CertCheck.EventBarrier

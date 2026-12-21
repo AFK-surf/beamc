@@ -136,6 +136,113 @@ theorem loop1_spec {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {nres r : Std.Usiz
     · dsimp only at hn hx; have := (List.getElem?_eq_some_iff.mp hn).1; omega
     · dsimp only at ht; rw [h0] at ht; cases ht
 
+/-- The shape invariant of `tgt_event_loop1`: with as many paired values as results, the results
+so far are the first `r` paired values; otherwise every result is a new node. -/
+def L1Shape (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (nres : Std.Usize) (vals : alloc.vec.Vec Std.U32)
+    (y : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × Std.Usize) : Prop :=
+  ar0.nodes.val <+: y.1.nodes.val ∧ y.2.2.val ≤ nres.val ∧
+  (vals.val.length = nres.val → y.2.1.val = vals.val.take y.2.2.val) ∧
+  (vals.val.length ≠ nres.val → ∀ t ∈ y.2.1.val, y.1.overflow = false →
+    ar0.nodes.val.length ≤ t.val ∧ t.val < y.1.nodes.val.length) ∧
+  (vals.val.length ≠ nres.val → y.1.overflow = false → y.2.1.val.Nodup)
+
+/-- **`tgt_event_loop1`'s results**: the paired values themselves (as many as results), or only
+new nodes. -/
+theorem loop1_shape {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {nres : Std.Usize}
+    {vals res : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.tgt_event_loop1 ar nres (alloc.vec.Vec.new Std.U32) vals 0#usize =
+      ok (ar', res)) :
+    res.val = vals.val ∨ ((∀ t ∈ res.val, ar'.overflow = false →
+      ar.nodes.val.length ≤ t.val ∧ t.val < ar'.nodes.val.length) ∧
+      (ar'.overflow = false → res.val.Nodup)) := by
+  unfold certcheck_mach.path_check.tgt_event_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.path_check.tgt_event_loop1.body nres vals y.1 y.2.1 y.2.2)
+    (fun y => L1Shape ar nres vals y)
+    (fun y => y.2.val = vals.val ∨ ((∀ t ∈ y.2.val, y.1.overflow = false →
+      ar.nodes.val.length ≤ t.val ∧ t.val < y.1.nodes.val.length) ∧
+      (y.1.overflow = false → y.2.val.Nodup)))
+    ?_ ?_ _ _ ?_ h
+  · rintro ⟨ar1, res1, r1⟩ y ⟨hpre, hle, hv, hf, hnd⟩ step
+    unfold certcheck_mach.path_check.tgt_event_loop1.body at step
+    try dsimp only at step hpre hle hv hf hnd
+    split at step
+    · rename_i hlt
+      have hlt' : r1.val < nres.val := by simpa using hlt
+      obtain ⟨⟨ar2, res2⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r2, hr2, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      have er := BeamcProofs.Ssa.add1_ok _ _ hr2
+      split at h2
+      · rename_i heq
+        obtain ⟨x, hx, h2⟩ := (bind_eq_ok _ _ _).mp h2
+        obtain ⟨v2, hv2, h2⟩ := (bind_eq_ok _ _ _).mp h2
+        okp h2
+        obtain ⟨hl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+        have heq' : vals.val.length = nres.val := by
+          have := congrArg (·.val) heq
+          simpa [alloc.vec.Vec.len] using this
+        refine ⟨hpre, (show r2.val ≤ nres.val by omega), fun _ => ?_, fun hne => absurd heq' hne,
+          fun hne => absurd heq' hne⟩
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hv2, hv heq', er, List.take_succ,
+          List.getElem?_eq_getElem hl]
+        rfl
+      · rename_i hne
+        obtain ⟨⟨id, ar3⟩, hfr, h2⟩ := (bind_eq_ok _ _ _).mp h2
+        obtain ⟨v2, hv2, h2⟩ := (bind_eq_ok _ _ _).mp h2
+        okp h2
+        have hne' : vals.val.length ≠ nres.val := by
+          intro e; apply hne
+          exact UScalar.eq_of_val_eq (by simpa [alloc.vec.Vec.len] using e)
+        obtain ⟨pre', ovf', -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hfr
+        have ho1' : ar3.overflow = false → ar1.overflow = false := fun ho => by
+          cases hh : ar1.overflow
+          · rfl
+          · rw [ovf' hh] at ho; cases ho
+        refine ⟨hpre.trans pre', (show r2.val ≤ nres.val by omega), fun e => absurd e hne', fun _ t ht ho => ?_,
+          fun _ ho => ?_⟩
+        rotate_left
+        · rw [BeamcProofs.Ssa.push_ok _ _ _ hv2]
+          obtain ⟨hid, -⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hfr ho
+          refine List.nodup_append.mpr ⟨hnd hne' (ho1' ho), List.nodup_singleton _, ?_⟩
+          intro x hx z hz
+          simp only [List.mem_singleton] at hz
+          subst hz
+          intro e
+          subst e
+          have := (hf hne' x hx (ho1' ho)).2
+          omega
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hv2] at ht
+        have ho1 : ar1.overflow = false := ho1' ho
+        rcases List.mem_append.mp ht with ht | ht
+        · obtain ⟨h1, h2⟩ := hf hne' t ht ho1
+          exact ⟨h1, lt_of_lt_of_le h2 pre'.length_le⟩
+        · simp only [List.mem_singleton] at ht
+          subst ht
+          obtain ⟨hid, hnodes⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hfr ho
+          rw [hid, hnodes]
+          exact ⟨hpre.length_le, by simp⟩
+    · okc step
+  · rintro ⟨ar1, res1, r1⟩ y ⟨-, hle, hv, hf, hnd⟩ step
+    unfold certcheck_mach.path_check.tgt_event_loop1.body at step
+    try dsimp only at step hle hv hf hnd
+    split at step
+    · obtain ⟨⟨ar2, res2⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · rename_i hge
+      okc step
+      have hr : r1.val = nres.val := by
+        have : ¬ r1.val < nres.val := by simpa using hge
+        omega
+      by_cases hl : vals.val.length = nres.val
+      · left
+        rw [hv hl, hr, ← hl, List.take_length]
+      · exact .inr ⟨hf hl, hnd hl⟩
+  · refine ⟨List.prefix_refl _, by simp, fun _ => by simp, fun _ t ht => by simp at ht,
+      fun _ _ => by simp⟩
+
 /-- **`term_subset`'s facts are among the results.** -/
 theorem termSubset_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Slice Std.U32}
     {out : alloc.vec.Vec Std.U32}

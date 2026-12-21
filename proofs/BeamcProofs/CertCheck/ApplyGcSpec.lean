@@ -222,7 +222,13 @@ def BoundaryOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MSta
       RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j]) ∧
     (∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1) ∧
     (∀ e ∈ T.val, e ∈ st1.terms.val ∧ RootHeld ar2 roots v.val carry.val e) ∧
-    (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ RootHeld ar2 roots v.val carry.val e.1)
+    (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ RootHeld ar2 roots v.val carry.val e.1) ∧
+    -- the base keeps the walk's cover for any predicate (`PendFree` at the base: BAR-RES-NEW,
+    -- `BarPendOK`), and `Below`
+    (∀ L : Nat → Prop, (ar.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar, st)) →
+      BeamcProofs.CertCheck.LiveWalk.Cov L ar st →
+      (ar1.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar1, st1)) ∧
+        BeamcProofs.CertCheck.LiveWalk.Cov L ar1 st1)
 
 set_option maxHeartbeats 3000000 in
 /-- **`gc_boundary`'s result** (`BoundaryOut`), whether it accepted or not. -/
@@ -289,10 +295,14 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
       exact ⟨by rw [if_neg hk]; exact e1.symm, e2.symm, e3.symm⟩
   obtain ⟨ho1, rfl, rfl⟩ := ho
   refine ⟨carry1, ok1, ar2', st1, ho1, v8, T, G, Z, rfl, h2', ch, hep1, hub1, hcar, fg, hlen, hreg,
-    fun e he => ?_, fun e he => ?_, fun e he => ?_⟩
+    fun e he => ?_, fun e he => ?_, fun e he => ?_, fun L ba cv => ?_⟩
   · simpa [BeamcProofs.Ssa.deref_val] using fG e he
   · simpa [BeamcProofs.Ssa.deref_val] using fT e he
   · simpa [BeamcProofs.Ssa.deref_val] using fZ e he
+  · obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
+    exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1
+      (BeamcProofs.CertCheck.SubstState.sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g1) rfl),
+      BeamcProofs.CertCheck.LiveWalk.Cov.mono g1 cv1⟩
 
 /-- **`gc_boundary` only grows the arena** (`gcBoundary_grow`). -/
 theorem gcBoundary_grow (R : Reads) {ar ar2 : Arena} {st st2 : MState}

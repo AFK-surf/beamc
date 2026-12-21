@@ -451,6 +451,100 @@ theorem loop0_spec (R : Reads) {roots : Slice Loc} {rs : alloc.vec.Vec (U32 × U
     · okc step; exact ⟨ch, hc⟩
   · okc step; exact ⟨ch, hc⟩
 
+/-- Loop 0's cover invariant: `Below` (without overflow) and the cover for `L`. -/
+def CovInv0 (L : Nat → Prop) (s : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize) :
+    Prop :=
+  (s.1.overflow = false → Below (s.1, s.2.1)) ∧ BeamcProofs.CertCheck.LiveWalk.Cov L s.1 s.2.1
+
+set_option maxHeartbeats 3000000 in
+theorem loop0_cov_step (R : Reads) {L : Nat → Prop} {ep : U32} {rs : alloc.vec.Vec (U32 × U8)}
+    (s s' : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize)
+    (inv : CovInv0 L s) (step : body0 ep rs s = ok (cont s')) : CovInv0 L s' := by
+  obtain ⟨ar, st, o, carry, i⟩ := s
+  obtain ⟨ba, cv⟩ := inv
+  dsimp only at ba cv
+  unfold body0 certcheck_mach.gc_boundary_loop0.body at step
+  try dsimp only at step
+  split at step
+  case isFalse => okc step
+  split at step
+  case isFalse => okc step
+  obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok (α := U32 × U8) _ _ _).mp step
+  try simp only [bind_ok] at step
+  obtain ⟨⟨a, ar1, st1⟩, hs, step⟩ := (bind_eq_ok (α := U32 × Arena × MState) _ _ _).mp step
+  try simp only [bind_ok] at step
+  obtain ⟨⟨ar2, st2, ok2, c1⟩, hm, step⟩ := (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp step
+  try simp only [bind_ok] at step
+  obtain ⟨i2, -, step⟩ := (bind_eq_ok (α := Usize) _ _ _).mp step
+  okc step
+  have ss1 := (substS R hs).1
+  have ba1 := BeamcProofs.CertCheck.LiveWalk.below_next ba ss1
+  have cv1 := (BeamcProofs.CertCheck.LiveWalk.cov_subst R ba hs cv).1
+  split at hm
+  · have e := Result.ok_injective hm
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    exact ⟨ba1, cv1⟩
+  obtain ⟨b, -, hm⟩ := (bind_eq_ok (α := Bool) _ _ _).mp hm
+  obtain ⟨⟨a1, b1, v⟩, hab, hm⟩ := (bind_eq_ok (α := Arena × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hm
+  try simp only [bind_ok] at hm
+  have e := Result.ok_injective hm
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+  cases b
+  · rw [if_neg (by simp)] at hab
+    have e := Result.ok_injective hab
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨ba1, cv1⟩
+  rw [if_pos rfl] at hab
+  obtain ⟨bt, -, hab⟩ := (bind_eq_ok (α := Bool) _ _ _).mp hab
+  cases bt
+  · rw [if_neg (by simp)] at hab
+    have e := Result.ok_injective hab
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨ba1, cv1⟩
+  rw [if_pos rfl] at hab
+  obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (bind_eq_ok (α := U32 × Arena) _ _ _).mp hab
+  try simp only [bind_ok] at hab
+  obtain ⟨⟨b2, v2⟩, -, hab⟩ := (bind_eq_ok (α := Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hab
+  try simp only [bind_ok] at hab
+  have e := Result.ok_injective hab
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  have g3 := mem_read_grows hr
+  have ss3 : SStep (ar1, st1) (ar3, st1) :=
+    sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g3) rfl
+  exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1 ss3,
+    BeamcProofs.CertCheck.LiveWalk.Cov.mono g3 cv1⟩
+
+/-- **Loop 0 keeps the walk's cover** for any predicate `L` (`PendFree` at a barrier's
+boundary base, BAR-RES-NEW / `BarPendOK`), and `Below`. -/
+theorem loop0_cov (R : Reads) {L : Nat → Prop} {rs : alloc.vec.Vec (U32 × U8)}
+    {ar ar1 : Arena} {st st1 : MState} {ep : U32} {o : Bool} {c0 carry : alloc.vec.Vec (U32 × U8 × U32)}
+    {ok1 : Bool}
+    (h : certcheck_mach.gc_boundary_loop0 ar st ep o c0 rs 0#usize = ok (ar1, st1, ok1, carry))
+    (ba : ar.overflow = false → Below (ar, st)) (cv : BeamcProofs.CertCheck.LiveWalk.Cov L ar st) :
+    (ar1.overflow = false → Below (ar1, st1)) ∧ BeamcProofs.CertCheck.LiveWalk.Cov L ar1 st1 := by
+  unfold certcheck_mach.gc_boundary_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success (body0 ep rs) (CovInv0 L)
+    (fun (y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) =>
+      (y.1.overflow = false → Below (y.1, y.2.1)) ∧ BeamcProofs.CertCheck.LiveWalk.Cov L y.1 y.2.1)
+    (fun s s' inv step => loop0_cov_step R s s' inv step) ?_ _ _ ⟨ba, cv⟩ h
+  rintro ⟨ar', st', o', c, i⟩ y ⟨b', c'⟩ step
+  unfold body0 certcheck_mach.gc_boundary_loop0.body at step
+  try dsimp only at step b' c'
+  split at step
+  · split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact ⟨b', c'⟩
+  · okc step; exact ⟨b', c'⟩
+
 /-! ## Loop 1: the CSR home slots -/
 
 /-- A carried CSR home `(address, 8, word)`: the address is `r`'s home slot at this collection
