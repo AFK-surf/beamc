@@ -159,9 +159,15 @@ pub fn why_text(why: u16) -> &'static str {
         78 => "const_lit: not a pointer literal",
         79 => "const_lit template",
         80 => "const_lit locations",
-        81 => "const_lit: a map reachable from the literal",
+        81 => "const_lit: a map of more than 32 keys reachable from the literal",
         82 => "const_lit: an exported fun reachable from the literal",
         83 => "const_lit: a native record reachable from the literal",
+        84 => "tail_bif_direct: not an admitted builtin named by its first atom",
+        85 => "tail_bif_direct: arguments beyond the C argument registers",
+        86 => "tail_bif_direct: call",
+        87 => "tail_bif_direct frame exit",
+        88 => "tail_bif_direct template",
+        89 => "const_lit: a map reachable from the literal whose keys are not checked to be in beamrt's order",
         _ => "unknown",
     }
 }
@@ -761,7 +767,7 @@ fn literal_op_ok(prog: &LowProgram, x86: bool, op: &MachOp) -> bool {
     match op {
         MachOp::LeaSym { sym: SymRef::Literal(n), .. } => {
             if x86 {
-                lit_admitted(&prog.literals, *n) == 0
+                lit_admitted(&prog.literals, &prog.atom_table, *n) == 0
             } else {
                 false
             }
@@ -1490,10 +1496,10 @@ fn tail_bif_direct_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, ar
         || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[fu as usize], args.len())
         || !first_of_name(atoms, fu as usize)
     {
-        return Err(81);
+        return Err(84);
     }
     if args.len() > fx.a.c_args.len() || fx.a.c_args.len() - args.len() < 2 {
-        return Err(82);
+        return Err(85);
     }
     let k = fx.op_at(i) as usize;
     let mend = moves_end(&fx.mf.ops, k);
@@ -1502,11 +1508,11 @@ fn tail_bif_direct_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, ar
         _ => false,
     };
     if !thunk_ok {
-        return Err(83);
+        return Err(86);
     }
     let kret = match fx.exit_ops(mend + 1) {
         Some(x) => x,
-        None => return Err(84),
+        None => return Err(87),
     };
     let ret_ok = matches!(fx.op(kret), Some(MachOp::Ret));
     let key_ok = match fx.msrc(k, mend, Src::Reg(fx.a.c_args[1])) {
@@ -1535,7 +1541,7 @@ fn tail_bif_direct_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, ar
     {
         Ok(())
     } else {
-        Err(85)
+        Err(88)
     }
 }
 
@@ -1989,16 +1995,32 @@ fn lit_pointer(lits: &[LitNode], n: u32) -> bool {
     (n as usize) < lits.len() && !matches!(&lits[n as usize], LitNode::Small(_) | LitNode::Atom(_) | LitNode::Nil)
 }
 
-/// The literal kinds B3's value proof does not cover (`LitKindsCovered p n`, LIT-VALUE-KINDS:
-/// `FullRepr` has no exported-fun or native-record constructor, and a literal map is built in its
-/// own key order, not `canonPairs`). Each kind is its own reason, so each can be lifted alone
-/// (map: after the canonical key order; exported fun / native record: their open rows).
+/// The literal kinds the certified build refuses. Exported funs and native records: B3's value
+/// proof does not cover them (`LitKindsCovered p n`, LIT-VALUE-KINDS-EXPORT-FUN /
+/// LIT-VALUE-KINDS-NATIVE-RECORD: `FullRepr` has no constructor for either). A map of more than
+/// `FLAT_MAX` (32) keys: the encoder emits every literal map flat, in its serialized key order,
+/// while beamrt keeps a map of more than 32 keys as a HAMT, so such a literal iterates
+/// (`maps:to_list/1`, `maps:keys/1`, ...) in another order than the equal map built at run time
+/// (`docs/OTP29_CONFORMANCE.md`, Map iteration order). Its value (`=:=`, compare, hash, lookup,
+/// merge) agrees (`beamrt` test `literal_flat_map_value_matches_runtime_map`). A map of up to
+/// 32 keys iterates as the equal runtime map only when its keys are stored in beamrt's flat-map
+/// order: `lit_maps_ordered` checks that (reason 89). Each kind is its own reason, so each can be
+/// lifted alone.
 fn lit_kind_refused(node: &LitNode) -> u16 {
     match node {
-        LitNode::Map { .. } => 81,
+        LitNode::Map { keys, .. } => lit_map_refused(keys.len()),
         LitNode::ExternalFun { .. } => 82,
         LitNode::NativeRecord { .. } => 83,
         _ => 0,
+    }
+}
+
+/// `81` for a literal map of more than `FLAT_MAX` (32) keys, else `0`.
+fn lit_map_refused(n: usize) -> u16 {
+    if n > 32 {
+        81
+    } else {
+        0
     }
 }
 
@@ -2088,12 +2110,101 @@ fn all_below(ids: &[u32], len: usize) -> bool {
 
 /// The literal `ConstLiteral` / `LeaSym _ (Literal n)` may name in the certified build: a
 /// pointer literal of covered kinds (`0`), else the reason.
-pub fn lit_admitted(lits: &[LitNode], n: u32) -> u16 {
+pub fn lit_admitted(lits: &[LitNode], atoms: &[alloc::string::String], n: u32) -> u16 {
     if !lit_pointer(lits, n) {
         78
     } else {
-        lit_kinds(lits, n)
+        lit_admitted_kinds(lits, atoms, n)
     }
+}
+
+/// `lit_kinds`, then (`89`) every literal map it reaches with its keys in beamrt's flat-map order.
+fn lit_admitted_kinds(lits: &[LitNode], atoms: &[alloc::string::String], n: u32) -> u16 {
+    let why = lit_kinds(lits, n);
+    if why != 0 {
+        why
+    } else if lit_maps_ordered(lits, atoms, n) {
+        0
+    } else {
+        89
+    }
+}
+
+/// Every literal map reachable from literal `n` (`litChildren`, the walk of `lit_kinds`) has its
+/// keys strictly ascending in beamrt's flat-map key order (`map::has_ordered_flat_parts`: a map of
+/// at most one key, or `term::simple_key_order` `Less` between neighbours), so it iterates
+/// (`maps:to_list/1`, ...) as the equal map beamrt builds at run time. Only keys this decides are
+/// accepted (`lit_key_lt`); any other key type refuses (fail-closed).
+fn lit_maps_ordered(lits: &[LitNode], atoms: &[alloc::string::String], n: u32) -> bool {
+    if (n as usize) >= lits.len() {
+        return false;
+    }
+    let mut seen = alloc::vec::Vec::new();
+    seen.resize(lits.len(), false);
+    let mut work = alloc::vec::Vec::new();
+    seen[n as usize] = true;
+    work.push(n);
+    let mut ok = true;
+    let mut cur = 0;
+    while ok && cur < work.len() {
+        let node = &lits[work[cur] as usize];
+        if !lit_map_keys_ordered(lits, atoms, node) || !lit_children_in_range(node, lits.len()) {
+            ok = false;
+        } else {
+            lit_push_children(node, &mut seen, &mut work);
+        }
+        cur += 1;
+    }
+    ok
+}
+
+/// A map node's keys strictly ascend (`lit_key_lt`); other nodes and maps of at most one key pass.
+fn lit_map_keys_ordered(lits: &[LitNode], atoms: &[alloc::string::String], node: &LitNode) -> bool {
+    match node {
+        LitNode::Map { keys, .. } => {
+            let mut ok = true;
+            let mut j = 1;
+            while ok && j < keys.len() {
+                if !lit_key_lt(lits, atoms, keys[j - 1], keys[j]) {
+                    ok = false;
+                }
+                j += 1;
+            }
+            ok
+        }
+        _ => true,
+    }
+}
+
+/// `a < b` in beamrt's order of simple flat-map keys (`term::simple_key_order`): numbers before
+/// atoms, small integers by value, atoms by name bytes (`term::cmp_atoms`). Any other key, or an
+/// index out of range, is `false`.
+fn lit_key_lt(lits: &[LitNode], atoms: &[alloc::string::String], a: u32, b: u32) -> bool {
+    if (a as usize) >= lits.len() || (b as usize) >= lits.len() {
+        return false;
+    }
+    match &lits[a as usize] {
+        LitNode::Small(x) => match &lits[b as usize] {
+            LitNode::Small(y) => *x < *y,
+            LitNode::Atom(_) => true,
+            _ => false,
+        },
+        LitNode::Atom(x) => match &lits[b as usize] {
+            LitNode::Atom(y) => lit_atom_lt(atoms, *x, *y),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Atom `x` before atom `y` by name bytes (both in range).
+fn lit_atom_lt(atoms: &[alloc::string::String], x: u32, y: u32) -> bool {
+    if (x as usize) >= atoms.len() || (y as usize) >= atoms.len() {
+        return false;
+    }
+    let a: &str = &atoms[x as usize];
+    let b: &str = &atoms[y as usize];
+    crate::beam::keys::cmp_bytes(a.as_bytes(), b.as_bytes()) < 0
 }
 
 
@@ -2107,7 +2218,7 @@ fn lit_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, lit: u32) -> Result
     if !fx.ty_is(dst, ValType::Term) {
         return Err(78);
     }
-    let why = lit_admitted(&prog.literals, lit);
+    let why = lit_admitted(&prog.literals, &prog.atom_table, lit);
     if why != 0 {
         return Err(why);
     }
@@ -2307,7 +2418,7 @@ pub fn check_func_cert(
     }
     // A literal-pool address (`LeaSym _ (Literal _)`) is admitted on x86-64 only, where the
     // headline carries its value (LIT-VALUE-FROM-VERIFY: `lit_row` checks the row and refuses the
-    // kinds the value proof does not cover, 78 / 81 / 82 / 83) and its data relocation
+    // kinds the certified build refuses, 78 / 81 / 82 / 83) and its data relocation
     // (ISA-DATA-RELOC); the other targets still refuse it.
     if !literal_lea_ok(prog, target, mf) {
         return Err(CertReject { why: 69, row: 0 });
@@ -2799,12 +2910,14 @@ mod lit_tests {
     use crate::ssa::LitNode;
     use alloc::vec;
 
-    /// `LitKindsCovered` per literal: a map, an exported fun or a native record anywhere in the
-    /// literal's reachable closure is refused with its own reason; a node not reachable from the
-    /// literal is not looked at; immediates and out-of-range indices are refused (`78`).
+    /// `LitKindsCovered` per literal: a map of more than 32 keys, an exported fun or a native
+    /// record anywhere in the literal's reachable closure is refused with its own reason; a node
+    /// not reachable from the literal is not looked at; immediates and out-of-range indices are
+    /// refused (`78`).
     #[test]
     fn literal_kinds_by_reachable_closure() {
-        let lits = vec![
+        let atoms = vec![alloc::string::String::from("a")];
+        let mut lits = vec![
             LitNode::Atom(0),                                      // 0
             LitNode::Small(1),                                     // 1
             LitNode::Tuple(vec![0, 1]),                            // 2
@@ -2818,18 +2931,63 @@ mod lit_tests {
             LitNode::Tuple(vec![6]),                               // 10
             LitNode::Cons { head: 3, tail: 2 },                    // 11
         ];
-        assert_eq!(lit_admitted(&lits, 2), 0);
-        assert_eq!(lit_admitted(&lits, 0), 78);
-        assert_eq!(lit_admitted(&lits, 1), 78);
-        assert_eq!(lit_admitted(&lits, 12), 78);
-        assert_eq!(lit_admitted(&lits, 3), 81);
-        assert_eq!(lit_admitted(&lits, 11), 81);
-        assert_eq!(lit_admitted(&lits, 4), 82);
-        assert_eq!(lit_admitted(&lits, 7), 82);
-        assert_eq!(lit_admitted(&lits, 6), 83);
-        assert_eq!(lit_admitted(&lits, 10), 83);
-        assert_eq!(lit_admitted(&lits, 5), 78);
-        assert_eq!(lit_admitted(&lits, 9), 82);
+        // 12..45: small integers 0..33; 45: 33 keys, 46: a cons reaching it, 47: 32 keys.
+        for i in 0..33 {
+            lits.push(LitNode::Small(i));
+        }
+        lits.push(LitNode::Map { keys: (12..45).collect(), values: vec![1; 33] });
+        lits.push(LitNode::Cons { head: 45, tail: 2 });
+        lits.push(LitNode::Map { keys: (12..44).collect(), values: vec![1; 32] });
+        assert_eq!(lit_admitted(&lits, &atoms, 2), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 0), 78);
+        assert_eq!(lit_admitted(&lits, &atoms, 1), 78);
+        assert_eq!(lit_admitted(&lits, &atoms, 1000), 78);
+        assert_eq!(lit_admitted(&lits, &atoms, 3), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 11), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 47), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 45), 81);
+        assert_eq!(lit_admitted(&lits, &atoms, 46), 81);
+        assert_eq!(lit_admitted(&lits, &atoms, 4), 82);
+        assert_eq!(lit_admitted(&lits, &atoms, 7), 82);
+        assert_eq!(lit_admitted(&lits, &atoms, 6), 83);
+        assert_eq!(lit_admitted(&lits, &atoms, 10), 83);
+        assert_eq!(lit_admitted(&lits, &atoms, 5), 78);
+        assert_eq!(lit_admitted(&lits, &atoms, 9), 82);
+    }
+
+    /// Reason 89: a literal map's keys must strictly ascend in beamrt's flat-map key order
+    /// (`term::simple_key_order`): small integers by value, before atoms, atoms by name; any other
+    /// key type refuses, except in a map of at most one key (`map::has_ordered_flat_parts`).
+    #[test]
+    fn literal_map_keys_in_beamrt_order() {
+        let atoms = vec![alloc::string::String::from("b"), alloc::string::String::from("a")];
+        let lits = vec![
+            LitNode::Small(1),                                     // 0
+            LitNode::Small(2),                                     // 1
+            LitNode::Atom(0),                                      // 2: b
+            LitNode::Atom(1),                                      // 3: a
+            LitNode::Tuple(vec![0]),                               // 4
+            LitNode::Map { keys: vec![0, 1, 3, 2], values: vec![0, 0, 0, 0] }, // 5: 1 < 2 < a < b
+            LitNode::Map { keys: vec![1, 0], values: vec![0, 0] }, // 6: 2, 1
+            LitNode::Map { keys: vec![2, 3], values: vec![0, 0] }, // 7: b, a (atom ids ascend, names do not)
+            LitNode::Map { keys: vec![3, 0], values: vec![0, 0] }, // 8: atom before number
+            LitNode::Map { keys: vec![0, 0], values: vec![0, 0] }, // 9: a repeated key
+            LitNode::Map { keys: vec![4], values: vec![0] },       // 10: one key of any type
+            LitNode::Map { keys: vec![0, 4], values: vec![0, 0] }, // 11: a tuple key
+            LitNode::Tuple(vec![6]),                               // 12: reaches 6
+            LitNode::Map { keys: vec![0], values: vec![6] },       // 13: a value reaching 6
+            LitNode::Cons { head: 0, tail: 7 },                    // 14: a list reaching 7
+        ];
+        assert_eq!(lit_admitted(&lits, &atoms, 5), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 6), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 7), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 8), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 9), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 10), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 11), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 12), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 13), 89);
+        assert_eq!(lit_admitted(&lits, &atoms, 14), 89);
     }
 }
 

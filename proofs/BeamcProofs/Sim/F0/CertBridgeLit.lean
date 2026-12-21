@@ -137,7 +137,8 @@ theorem lit_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     {prog : BeamcCore.Mach.lower_rt.LowProgram} {i : Usize} {dst : ssa.ValId} {lit : U32}
     (h : mach_verify.cert.lit_row x prog i dst lit = .ok (.Ok ())) :
     litRow (absFx x arch) i.val dst lit.val = true ∧
-      mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) lit = .ok 0#u16 := by
+      mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals)
+          (alloc.vec.Vec.deref prog.atom_table) lit = .ok 0#u16 := by
   unfold mach_verify.cert.lit_row at h
   obtain ⟨b, hb, hh1⟩ := bind_ok_iff.mp h
   have hb' := ty_is_ok (arch := arch) hb

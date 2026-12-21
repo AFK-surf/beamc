@@ -5223,6 +5223,84 @@ mod tests {
         assert_eq!(b_unregister(p, &[name]), Ok(Eterm::TRUE));
     }
 
+    /// Reason 81 (`mach_verify/cert.rs`, Fable P2 on #2062): the encoder emits every literal map
+    /// flat, in its serialized key order, while beamrt builds a runtime map of more than
+    /// `FLAT_MAX` keys as a HAMT. A literal flat map of 3 or 40 keys, in reversed key order or in
+    /// the order the equal runtime map iterates in, has that runtime map's value: `=:=`, `==`,
+    /// compare (also against a third map), `hash_term`, `phash2`, lookup, `maps:merge/2` on
+    /// either side, put and remove agree. Iteration (`maps:to_list/1`, `keys/1`, `values/1`)
+    /// follows the stored order, so it agrees only when the literal is stored in the runtime
+    /// map's order (`docs/OTP29_CONFORMANCE.md`, Map iteration order); the certified build
+    /// refuses literal maps of more than 32 keys (reason 81) for that reason.
+    #[test]
+    fn literal_flat_map_value_matches_runtime_map() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        p.ctx.reds_left = i64::MAX / 4;
+        for n in [3usize, 40] {
+            let pairs: Vec<(Eterm, Eterm)> = (0..n as i64)
+                .map(|i| (Eterm::small(i * 7 - 100), Eterm::small(1000 + i)))
+                .collect();
+            let runtime = map::from_pairs(&mut p, &pairs);
+            assert_eq!(map::flat_parts(runtime).is_none(), n > map::FLAT_MAX);
+            let mut reversed = pairs.clone();
+            reversed.reverse();
+            let runtime_order: Vec<_> = map::Entries::new(runtime).collect();
+            for (in_runtime_order, order) in [(false, reversed), (true, runtime_order)] {
+                let label = format!("{n} keys, runtime order {in_runtime_order}");
+                let lit = map::leak_literal_flat(&mut p, &order);
+                assert!(map::flat_parts(lit).is_some());
+                assert!(term::eq_exact(lit, runtime) && term::eq_exact(runtime, lit), "{label}: =:=");
+                assert!(term::eq(lit, runtime), "{label}: ==");
+                assert_eq!(term::cmp(lit, runtime), core::cmp::Ordering::Equal, "{label}: cmp");
+                assert_eq!(term::hash_term(lit, 0), term::hash_term(runtime, 0), "{label}: hash");
+                assert_eq!(
+                    crate::otp_hash::phash2_raw(lit),
+                    crate::otp_hash::phash2_raw(runtime),
+                    "{label}: phash2"
+                );
+                for (k, v) in &pairs {
+                    assert_eq!(map::get(lit, *k), Some(*v), "{label}: get");
+                }
+                assert_eq!(map::get(lit, Eterm::small(1)), None, "{label}: absent key");
+                let mut other = pairs.clone();
+                other[n / 2].1 = Eterm::small(5000);
+                let other = map::from_pairs(&mut p, &other);
+                assert_eq!(term::cmp(lit, other), term::cmp(runtime, other), "{label}: cmp other");
+                let small = map::from_pairs(
+                    &mut p,
+                    &[(Eterm::small(-100), Eterm::NIL), (Eterm::small(1), Eterm::TRUE)],
+                );
+                for (a, b) in [(lit, runtime), (runtime, lit), (lit, small), (small, lit), (lit, lit)] {
+                    let ra = if a == lit { runtime } else { a };
+                    let rb = if b == lit { runtime } else { b };
+                    let got = b_maps_merge(&mut p, &[a, b]).expect("merge");
+                    let want = b_maps_merge(&mut p, &[ra, rb]).expect("merge");
+                    assert!(term::eq_exact(got, want), "{label}: merge");
+                }
+                let put = map::put(&mut p, lit, Eterm::small(2), Eterm::NIL);
+                let put_rt = map::put(&mut p, runtime, Eterm::small(2), Eterm::NIL);
+                assert!(term::eq_exact(put, put_rt), "{label}: put");
+                let rm = map::remove(&mut p, lit, Eterm::small(-100));
+                let rm_rt = map::remove(&mut p, runtime, Eterm::small(-100));
+                assert!(term::eq_exact(rm, rm_rt), "{label}: remove");
+                if in_runtime_order {
+                    let iters: [fn(&mut Process, &[Eterm]) -> BifResult; 3] =
+                        [b_maps_to_list, b_maps_keys, b_maps_values];
+                    for f in iters {
+                        let got = f(&mut p, &[lit]).expect("list");
+                        let want = f(&mut p, &[runtime]).expect("list");
+                        assert!(term::eq_exact(got, want), "{label}: iteration order");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn integer_text_fast_paths_preserve_boundaries() {
         let mut p = Process::new(

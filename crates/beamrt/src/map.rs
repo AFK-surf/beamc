@@ -527,6 +527,17 @@ fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Et
     make_flat_from(a, entries.iter().copied())
 }
 
+/// A flat map of any size with `entries` in the order given, in registered literal storage, as the
+/// compiler emits a literal map. Registration is permanent, so the storage is leaked.
+#[cfg(test)]
+pub(crate) fn leak_literal_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
+    let map = make_flat(a, entries);
+    let words = unsafe { core::slice::from_raw_parts(map.boxed_ptr(), map.payload().len() + 1) };
+    let storage = Box::leak(words.to_vec().into_boxed_slice());
+    heap::register_literal_area(storage.as_ptr() as usize, core::mem::size_of_val(storage));
+    Eterm::make_boxed(storage.as_ptr())
+}
+
 fn make_flat_from<A: TermAlloc + ?Sized>(
     a: &mut A,
     entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,

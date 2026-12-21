@@ -3,7 +3,9 @@
 
 The trusted checker's `lit_kinds lits n` (`cert.rs`) walks the literal nodes reachable from `n`
 over a work list with a read cursor, marking each queued node in `seen`; it returns `0` only when
-no node it reaches is a map, an exported fun or a native record and every child index is in range.
+no node it reaches is an exported fun, a native record or a map of more than 32 keys, and every
+child index is in range. `LitKindsCovered` admits every map (#2062), so the map bound (reason 81,
+an iteration-order matter of beamrt's, `docs/OTP29_CONFORMANCE.md`) is not needed here.
 `litKindsCovered_of_ok`: then B3's `LitKindsCovered p n` (`Top/LitRepr.lean`) holds for a
 program whose literal arena is `lits`.
 
@@ -26,9 +28,9 @@ open BeamcCore.MachVerify BeamcCore.Opt
 open BeamcProofs.Top.LitValue (litChildren LitReach LitKindsCovered)
 open BeamcProofs.Ssa (bind_eq_ok sidx_ok push_ok add1_ok cast_usize)
 
-/-- The covered kinds (`lit_kind_refused` is `0`). -/
+/-- The covered kinds (`lit_kind_refused` is `0`; a map of any size is covered). -/
 def KindOk : ssa.LitNode → Prop
-  | .ExternalFun .. | .NativeRecord .. | .Map .. => False
+  | .ExternalFun .. | .NativeRecord .. => False
   | _ => True
 
 /-- The work-list invariant over `L` nodes. -/

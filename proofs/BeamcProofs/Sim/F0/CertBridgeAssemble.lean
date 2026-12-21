@@ -241,7 +241,8 @@ theorem litAdmitted_of_strict
     ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), mach.functions.val[g]? = some f →
       ∀ (k : Nat) d l, f.ops.val[k]? = some (.LeaSym d (.Literal l)) →
         target = .LinuxX86_64 ∧
-          mach_verify.cert.lit_admitted (alloc.vec.Vec.deref low.literals) l = .ok 0#u16 := by
+          mach_verify.cert.lit_admitted (alloc.vec.Vec.deref low.literals)
+          (alloc.vec.Vec.deref low.atom_table) l = .ok 0#u16 := by
   intro g f hf
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
   have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
