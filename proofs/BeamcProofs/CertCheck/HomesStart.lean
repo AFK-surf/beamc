@@ -11,10 +11,10 @@ changes them: `start_loc` (`start_term`, `reg_set`, a memory push) and the heap 
 `csr_home_nodes`' (named premise `StartGrows`, below) P3's `homesInv_start` gives `HomesInv` at the
 walk's start, and `HomesWalk.homesInv_run` carries it to every state of the run (`homesInv_tgtAt`).
 
-Named premise `StartGrows` (**START-GROWS**, owner LV): the preamble after `csr_home_nodes`
-(`path_loop0`'s `start_loc`s: `meaning_node`, `wexpand`, `start_term`, `loc_node`; the heap
-register read; `start_facts`) only grows the arena. Every function there builds by `intern` /
-`imm` / `add` / `rebuild`; the open part is a growth lemma for `const_node`'s `instr_sym`.
+`StartGrows` (**START-GROWS**): the preamble after `csr_home_nodes` (`path_loop0`'s `start_loc`s:
+`meaning_node`, `wexpand`, `start_term`, `loc_node`; the heap register read; `start_facts`) only
+grows the arena. A premise here, proved for every `X` and cut by `StartGrows.startGrows`
+(`CertCheck/StartGrows.lean`; `homesInv_tgtAt'` is `homesInv_tgtAt` without it).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -236,7 +236,7 @@ theorem startRun_homes {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
   rw [hst]
   exact e2.trans e1
 
-/-- **START-GROWS** (named premise, owner LV): the preamble after `csr_home_nodes` and
+/-- **START-GROWS** (proved: `StartGrows.startGrows`): the preamble after `csr_home_nodes` and
 `paired_results` only grow the arena. -/
 def StartGrows (X : CutCtx World) (c : Nat) : Prop :=
   ∀ ar0 w0 w1 ar3 st env rd lits, StartRun X.f X.cert X.abi X.bifs c ar0 w0 w1 ar3 st env rd lits →
