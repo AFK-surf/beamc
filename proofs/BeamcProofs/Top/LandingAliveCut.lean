@@ -6,7 +6,8 @@ import BeamcProofs.Top.LandingAlive
 
 `landing_alive_x86_cut` is `landing_alive_x86` (`Top/LandingAlive.lean`) for the CUT build. Its
 premises are `Stmt.endToEndCut`'s (`FixedModelCut`, and `FetchCommuteAtBoot`, which the CUT hops
-use), and the same hypothesis on the start: no exit is fetched in the world the process starts in.
+use), and the same two more: a call an argument row admits moves no fetched exit (`F0ArgKeepsExit`,
+trusted, `TCB-ORACLE`), and no exit is fetched in the world the process starts in.
 The hops are the CUT build's (`nativeMachEv_x86_cut`, `selHopX86_cut`); that no call site calls
 `RecvPeek` comes from the validated encoding, which both builds have.
 -/
@@ -46,6 +47,7 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
     {native : EventState (X86StOf obj.text obj.relocs) World}
     (booted : model.boot obj call process native)
     (fresh : model.runtime.fetchedExit process.world = none)
+    (argExit : F0ArgKeepsExit (fun n => model.link.names.getD n "") model.runtime)
     {start : FullMachine.State World} (entry : SourceBoot source call process start)
     (safe : SafeFrom (LiftGuard.sourceStep model.runtime source) start)
     {trace : Trace} {reached : EventState (X86StOf obj.text obj.relocs) World}
@@ -76,12 +78,18 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
     rw [Prog.f0Adm_eq_link (names := model.link.names)
       (fun n => by rw [env.loads]; exact progOf.atomName n)]
     exact env.arrivals
+  have argKept : F0ArgKeepsExit (instX86 st (Image.ofProgram final) out w steps bootRet literals
+      (directBifKey obj) model.link.dataAddr).prog.atomName model.runtime := by
+    rw [show (instX86 st (Image.ofProgram final) out w steps bootRet literals
+        (directBifKey obj) model.link.dataAddr).prog.atomName = fun n => model.link.names.getD n "" from
+      funext fun n => by rw [env.loads]; exact progOf.atomName n]
+    exact argExit
   obtain ⟨s0, rel0, mb⟩ := boot call process native booted obligations.backend.lowered point
     obligations.backend.lowLinks lowEntry lowSafe
   obtain ⟨second, relH, guarded, -⟩ :=
     selHopX86_cut run obligations.backend.lowLinks env agrees law final out w sites steps rets enc call process s0 mb
       ⟨call, native, booted⟩ point lowEntry arr lowSafe
-  exact landing_alive_of_hops env arr (noPeek_of_encoded enc inst) outer worlds second guarded rel0 relH mb
+  exact landing_alive_of_hops env arr argKept (noPeek_of_encoded enc inst) outer worlds second guarded rel0 relH mb
     fresh path landed
 
 end BeamcProofs.Top.General

@@ -396,7 +396,7 @@ and fail-stops at the gate otherwise. The extracted `ARG_ADMITTED` is this list 
 What "matches" means is `F0ArgPat.Admits` below, beamrt's `arg_matches` (`certified.rs:64-76`) case
 for case on atoms of the linked atom table (its comment has the scope);
 `arg_matches` itself is not extracted and is trusted under R-RT-BIF-GATE. The interface
-`RowSem` consumes (owner K2, `ARG-ROW-NOT-IN-ROWSEM`) is `F0ArgCall`.
+`RowSem` consumes is `F0ArgCall`, through `MachEv.F0BifCall` (`Sim/MachEv.lean`).
 
 Rows that subscribe the caller to later messages (F0's concrete table admits no arrival,
 `MachEv.AbiTable.signals`):
@@ -419,11 +419,12 @@ certified build stops at the call (`fatal::gated`). Likewise `system_flag(system
 (lead 12-21 20:01, `SYSTEM-LOGGER-F2`): the receiver gets the runtime's error reports, arrivals the
 caller caused.
 
-A row must also leave a fetched exit alone, for the arguments it admits: `RowSat`'s exit clause
-(`Sim/MachEv.lean`) says of every row but `RecvPeek` that a call entered with no exit pending returns
-with none, and that one already pending stays; `bifDirect` and `applyMfa` are such rows for these calls
-too. `process_flag/2` as a whole is not claimed: with `max_heap_size` it sets a heap limit, for which a
-later collection may end the process. Read for these 8 rows on `18b63d47` (native build; `bif.rs`
+A row must also leave a fetched exit alone, for the arguments it admits (`MachEv.F0ArgKeepsExit`,
+trusted, `TCB-ORACLE`; a premise of `landing_alive_x86`, not of the headline). `bifKeepsExit`, above, does
+not give it: it speaks of names, and `process_flag/2` as a whole does not keep the exit: with `max_heap_size`
+it sets a heap limit, for which a later collection may end the process. The headline trusts
+of these calls, besides, `RowSat`'s exit clause (`Sim/MachEv.lean`, THUNK-RETURN-EXIT): entered with no
+exit pending they return with none. Read for these 8 rows on `main` `a9abb4325` (native build; `bif.rs`
 `b_process_flag`): `finish_loading([])` answers `ok`; `trap_exit`, `async_dist` and
 `priority` swap one field; `message_queue_data` changes the mode and copies mailbox messages (`mailbox.rs`
 `set_data`); `monitor_nodes` counts a subscription (`dist/node_monitor.rs` `subscribe`). None writes
@@ -504,7 +505,7 @@ def F0ArgPat.AdmitsAll (atomName : Nat → String) (self : EntityId) :
 
 /-- **The call `m:f(vals)` by `self` is admitted by an argument row** (beamrt `arg_admitted`,
 `certified.rs:89-91`: some row of `m:f/length vals` admits every argument). The interface for
-`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (K2, `ARG-ROW-NOT-IN-ROWSEM`): a BIF call has a
+`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (`MachEv.F0BifCall`, ARG-ROW-NOT-IN-ROWSEM closed): a BIF call has a
 behaviour when `F0Builtin m f n ∨ F0ArgCall atomName self m f vals`, and fail-stops otherwise. -/
 def F0ArgCall (atomName : Nat → String) (self : EntityId) (m f : String) (vals : List FullVal) :
     Prop :=
