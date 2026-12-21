@@ -997,6 +997,62 @@ def off_chunks(ctx):
         out += [[kind, lo, lo + n] for lo, n in ch[0] if n]
     return out
 
+# C31 (U-RT-SEPARATED, `RowSat`'s BinsInMem / BinsSeparated): the off-heap binaries the process
+# reaches, as the runtime lists them (the MSO walk of C28: `heap.mso`, `heap.old_mso` and every
+# fragment chunk's `CompactFragMso`), each [rc, data, used, static, header readable, payload's
+# first and last byte readable]; `static`: the payload lies inside the executable's own mapping
+# (`EXE_MAP`), which only `RcBinary::from_static` (an embedded file, `prim_file` static_binary)
+# makes. None when the walk could not be read.
+EXE_MAP = []
+
+def exe_mapping():
+    """The address ranges the probed executable's file is mapped at (`info proc mappings`)."""
+    exe = os.path.realpath(gdb.current_progspace().filename)
+    out = []
+    for l in gdb.execute("info proc mappings", to_string=True).splitlines():
+        p = l.split()
+        if len(p) >= 5 and p[0].startswith("0x") and os.path.realpath(p[-1]) == exe:
+            out.append((int(p[0], 16), int(p[1], 16)))
+    return out
+
+def bins_state(ctx):
+    if LAYOUT is None or "mbox_nodes_ptr" not in LAYOUT:
+        return None
+    heap_mso = c28_vec(ctx + LAYOUT["mso_ptr"], ctx + LAYOUT["mso_len"])
+    old_mso = c28_vec(ctx + LAYOUT["old_mso_ptr"], ctx + LAYOUT["old_mso_len"])
+    sv = c28_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
+    mt = mbox_frag_tails(ctx)
+    if heap_mso is None or old_mso is None or sv is None or mt is None:
+        return None
+    mso = heap_mso + old_mso
+    sp = rd64(ctx + LAYOUT["survivors_ptr"])
+    for t in [ctx + LAYOUT["frags"], ctx + LAYOUT["overflow"]] + [sp + 8 * i for i in range(len(sv))] + mt:
+        ch = c28_chain(t)
+        if ch is None:
+            return None
+        mso += ch[1]
+    out, seen = [], set()
+    for e in mso:
+        hw = rd64(e) if e else None
+        if hw is None:
+            return None  # an MSO entry the probe cannot read: undecided, never skipped
+        if hw & 0x3F != 0x20:
+            continue  # a resource, or an entry no longer a refc binary cell
+        rc = rd64(e + 16)
+        if rc is None:
+            return None
+        if not rc or rc in seen:
+            continue
+        seen.add(rc)
+        hdr = rd(rc, 40)
+        data, used = (struct.unpack_from("<Q", hdr, 32)[0], None) if hdr else (None, None)
+        u = rd64(rc + 40)
+        used = None if u is None else u & ~APPENDING
+        ok = data is not None and used is not None and (used == 0 or (rd(data, 1) is not None and rd(data + used - 1, 1) is not None))
+        static = data is not None and any(lo <= data < hi for lo, hi in EXE_MAP)
+        out.append([rc, data, used, static, hdr is not None, ok])
+    return out
+
 class XEntry(gdb.Breakpoint):
     """C30 at the first `beamrt_call_xentry(ctx, entry)`: the literal areas resolved and read, and
     the entered process's regions and `proc.off`."""
@@ -1240,6 +1296,7 @@ class Ret(gdb.Breakpoint):
                     s["regions"]["young_limit"] = struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]
                 if LIT[0] is not None:
                     s["off"] = off_chunks(s["regs"]["r15"])
+                s["bins"] = bins_state(s["regs"]["r15"])
                 ob = s["regions"].get("old")
                 if ob is not None:
                     # OffInMem for the old block: its first and last words are readable
@@ -1576,6 +1633,11 @@ gdb.execute("starti")
 inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
 CODE_START = code_start
+try:
+    EXE_MAP = exe_mapping()
+except Exception as e:
+    ERR.write("C31: no executable mapping (%s)\n" % e); ERR.flush()
+OUT.write(json.dumps({"meta_c31": {"exe_map": EXE_MAP}}) + "\n")
 OUT.write(json.dumps({"meta": {"code_start": code_start}}) + "\n")
 # PROBE_CERT_IMAGE (twin.sh, C30 on a certified image): the link drops every runtime entry the
 # program never calls, so an entry symbol that does not resolve is left out (listed in

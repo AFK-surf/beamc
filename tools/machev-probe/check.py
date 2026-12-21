@@ -309,6 +309,40 @@ def c30_check(lit, regions, off, stats, add_fail, callee):
             if b0 < b1 and not (hi <= b0 or b1 <= lo):
                 add_fail("C30 GATE literal area apart", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (k, lo, hi, name, b0, b1))
 
+def c31_check(regions, bins, stats, add_fail, callee):
+    """C31 (U-RT-SEPARATED, `RowSat`'s `BinsInMem s' ∧ BinsSeparated abi s'`): at a return, every
+    off-heap binary the process reaches (`bins`, probe.py `bins_state`: [rc, data, used, static,
+    header readable, payload ends readable]) has its 40-byte `RcBinary` header and its payload
+    `[data, data + used)` readable and not wrapping (BinsInMem: the header's `data` word and the
+    payload's bytes are in memory), and apart from the young block [young start, max(young end,
+    heap_limit)), the process stack reservation and the ctx words (BinsSeparated). Undecided when
+    the regions or the walk were not read."""
+    if bins is None or not regions or "young" not in regions or "stack" not in regions:
+        stats[(callee, "c31-undecided")] += 1
+        return
+    stats[(callee, "c31")] += 1
+    y = [regions["young"][0], max(regions["young"][1], regions.get("young_limit", regions["young"][1]))]
+    parts = [("young", y), ("stack", regions["stack"]), ("ctx", regions["ctx"])]
+    for rc, data, used, static, hdr_ok, ok in bins:
+        stats[(callee, "c31-bins")] += 1
+        if static:
+            stats[(callee, "c31-static")] += 1
+        if not hdr_ok or data is None or used is None or not ok:
+            add_fail("C31 GATE BinsInMem", "binary %#x: header %s, payload [%s, +%s) %s" % (
+                rc, "readable" if hdr_ok else "unreadable", "%#x" % data if data is not None else "?", used,
+                "readable" if ok else "unreadable"))
+            continue
+        for name, lo, n in (("header", rc, 40), ("payload", data, used)):
+            if n == 0:
+                continue
+            hi = lo + n
+            if hi > 1 << 64:
+                add_fail("C31 GATE BinsSeparated", "binary %#x %s [%#x, +%d) wraps" % (rc, name, lo, n))
+                continue
+            for pn, (b0, b1) in parts:
+                if b0 < b1 and not (hi <= b0 or b1 <= lo):
+                    add_fail("C31 GATE BinsSeparated", "binary %#x %s [%#x, %#x) overlaps %s [%#x, %#x)" % (rc, name, lo, hi, pn, b0, b1))
+
 def pid_check(e, stats, add_fail):
     """C27 (RowSat's `s'.proc.pid = s.proc.pid`): the Process id (layout.py `id`, read through the
     context register at the entry and at the return) is the same at the return of every probed call
@@ -1418,6 +1452,9 @@ def main():
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            if "bins" in e["post"]:
+                c31_check(e["post"].get("regions"), e["post"]["bins"], stats,
+                          lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), e["callee"])
             if c30e is not None:
                 c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats,
                           lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), e["callee"])
@@ -1456,6 +1493,8 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
+        if "bins" in e["post"]:
+            c31_check(e["post"].get("regions"), e["post"]["bins"], stats, fail, e["callee"])
         if c30e is not None:
             c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats, fail, e["callee"])
         pid_check(e, stats, fail)
@@ -1903,6 +1942,16 @@ def main():
             print("C30 not observed: probe error (words read %d, unread %d, entry %s, undecided returns %d)" % (
                 c30e["words"][0], c30e["words"][2], "checked" if stats[("c30-entry", "c30")] else "undecided",
                 sum(v for k, v in stats.items() if k[1] == "c30-undecided" and k[0] != "c30-entry")))
+    # C31 (U-RT-SEPARATED): the reachable off-heap binaries at every probed return; sfrows
+    # (`--entity-rows`) must check at least one binary and sfstatic (`--static-bins`) one static
+    # (embedded-file) binary, with no return undecided, else a probe error (run.sh)
+    g31 = lambda k: sum(v for kk, v in stats.items() if kk[1] == k)
+    print("- C31 off-heap binaries (BinsInMem / BinsSeparated): returns checked %d (undecided %d), binaries checked %d, of them static (embedded file, BlobOwner::Static) %d; failures %d" % (
+        g31("c31"), g31("c31-undecided"), g31("c31-bins"), g31("c31-static"),
+        sum(len(v) for k, v in fails.items() if k[1].startswith("C31"))))
+    if ("--entity-rows" in sys.argv and (not g31("c31-bins") or g31("c31-undecided"))) or \
+            ("--static-bins" in sys.argv and (not g31("c31-static") or g31("c31-undecided"))):
+        print("C31 not observed: probe error (binaries %d, static %d, undecided returns %d)" % (g31("c31-bins"), g31("c31-static"), g31("c31-undecided")))
     # C29 (U-RT-BIFCMP): every BifCmp call decided against compareTerm / exactEq where the model
     # defines it; the run must decide each answer (lt, eq, gt; equal, not equal) on both paths of
     # the thunk, or C29 is a probe error (run.sh), never an empty green

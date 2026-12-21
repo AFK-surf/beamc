@@ -41,6 +41,7 @@ python3 "$here/test_c28_check.py"
 python3 "$here/test_c29_check.py"
 python3 "$here/test_argrow_check.py"
 python3 "$here/test_c30_check.py"
+python3 "$here/test_c31_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -141,6 +142,33 @@ if grep -q "C29 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C29 not observed: .*' "$out/check.txt")"
   exit 2
 fi
+# C31 (U-RT-SEPARATED): off-heap binaries checked, no return undecided
+if grep -q "C31 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C31 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
+# C31 with a BlobOwner::Static binary: sfstatic.erl, linked with OTP's prim_file.beam, reads a
+# 4096-byte file embedded in its priv directory (`--embed sfstatic/priv=`) and keeps the binary
+# reachable across probed calls; its run must check at least one static binary (--static-bins)
+mkdir -p "$out/sfstatic/priv/static"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(i % 251 for i in range(4096)))' "$out/sfstatic/priv/static/big.bin"
+otp_root=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
+prim_file=$(ls "$otp_root"/lib/erts-*/ebin/prim_file.beam 2>/dev/null | head -1)
+[ -n "$prim_file" ] || { echo "run.sh: no OTP prim_file.beam under $otp_root"; exit 2; }
+erlc -o "$out/sfstatic" "$here/sfstatic.erl"
+"$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfstatic:main/0 --runtime "$rt" \
+  --embed "sfstatic/priv=$out/sfstatic/priv" -o "$out/sfstatic/sfstatic.exe" "$out/sfstatic/sfstatic.beam" "$prim_file"
+(cd "$out/sfstatic" && ./sfstatic.exe) | tee "$out/sfstatic/out.txt"
+(cd "$out/sfstatic" && PROBE_OUT="$out/sfstatic/events.jsonl" PROBE_ERR="$out/sfstatic/probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
+  gdb -q -batch -x "$here/probe.py" --args "$out/sfstatic/sfstatic.exe" > "$out/sfstatic/gdb.log" 2>&1)
+if [ -s "$out/sfstatic/probe.err" ]; then cat "$out/sfstatic/probe.err"; exit 2; fi
+st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfstatic/events.jsonl" --static-bins > "$out/sfstatic/check.txt" || st=$?
+grep -E '^- C31|C31 not observed|C31 GATE' "$out/sfstatic/check.txt" | sed 's/^/sfstatic: /'
+if grep -q "C31 not observed" "$out/sfstatic/check.txt"; then
+  echo "::error title=MachEv row check::sfstatic $(grep -o 'C31 not observed: .*' "$out/sfstatic/check.txt")"
+  exit 2
+fi
+[ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfstatic: a gate clause failed, see $out/sfstatic/check.txt"; exit 4; }
 # C30 (U-RT-SEPARATED-LITERALS): literal words measured, the entry and every return decided
 if grep -q "C30 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C30 not observed: .*' "$out/check.txt")"
