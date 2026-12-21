@@ -22,6 +22,26 @@ impl Request {
     pub(crate) fn noop() -> Self {
         Self::new(|_| {})
     }
+
+    /// The request `group_leader(Leader, Pid, Ref)` sends `Pid` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn group_leader(leader: Eterm) -> Self {
+        let install = install_leader(OwnedTerm::copy_of(leader));
+        Self::new(move |target| {
+            install(target);
+        })
+    }
+
+    /// The request `process_flag(Pid, Flag, Value)` sends `Pid` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn process_flag(flag: Eterm, value: Eterm) -> Self {
+        let set = set_flag(OwnedTerm::build(|heap| {
+            heap::make_tuple(heap, &[flag, value])
+        }));
+        Self::new(move |target| {
+            set(target);
+        })
+    }
 }
 
 impl Request {
@@ -116,19 +136,37 @@ pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
     {
         return Err(Exc::badarg());
     }
-    let leader = OwnedTerm::copy_of(leader);
     reply(
         caller.pid(),
         target,
         OwnedTerm::copy_of(reference),
-        move |target| {
-            target.map_or(Eterm::BADARG, |target| {
-                crate::stdio::install_group_leader(target.shared(), leader);
-                Eterm::TRUE
-            })
-        },
+        install_leader(OwnedTerm::copy_of(leader)),
     );
     Ok(Eterm::OK)
+}
+
+/// What `group_leader/3` has the target run when it handles the request: make `leader` its
+/// group leader.
+fn install_leader(
+    leader: OwnedTerm,
+) -> impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static {
+    move |target| {
+        target.map_or(Eterm::BADARG, |target| {
+            crate::stdio::install_group_leader(target.shared(), leader);
+            Eterm::TRUE
+        })
+    }
+}
+
+/// What `process_flag/3` has the target run when it handles the request: set the flag of the
+/// `{Flag, Value}` tuple `flags`.
+fn set_flag(flags: OwnedTerm) -> impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static {
+    move |target| {
+        target.map_or(Eterm::BADARG, |target| {
+            let args = flags.term().tuple_elems();
+            crate::bif::process_flag_shared(target, args[0], args[1]).unwrap_or(Eterm::BADARG)
+        })
+    }
 }
 
 pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
@@ -146,13 +184,7 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
         let value = heap::copy_term(args[2], heap);
         heap::make_tuple(heap, &[flag, value])
     });
-    Ok(rpc(caller, target, move |target| {
-        target.map_or(Eterm::BADARG, |target| {
-            let args = flags.term().tuple_elems();
-            crate::bif::process_flag_shared(target, args[0], args[1]).unwrap_or(Eterm::BADARG)
-        })
-    })
-    .unwrap_or(crate::atom!("badtype")))
+    Ok(rpc(caller, target, set_flag(flags)).unwrap_or(crate::atom!("badtype")))
 }
 
 /// `process_info(Pid, backtrace)`: a text dump in the shape of ERTS's (program counter,

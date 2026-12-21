@@ -7041,13 +7041,211 @@ mod tests {
         }
     }
 
+    /// Which `Signal` variant `s` is: the match has no wildcard, so a new variant fails to compile
+    /// here until `fetch_local_signals` queues one of it.
+    fn signal_variant(s: &Signal) -> &'static str {
+        match s {
+            Signal::Msg(_) => "Msg",
+            Signal::InlineMsg(_) => "InlineMsg",
+            Signal::MsgBatch { .. } => "MsgBatch",
+            Signal::ProcessRequest(_) => "ProcessRequest",
+            Signal::SystemTask(_) => "SystemTask",
+            Signal::LiteralSweep => "LiteralSweep",
+            Signal::RequestComplete => "RequestComplete",
+            Signal::AliasMsg { .. } => "AliasMsg",
+            Signal::PrioMsg { .. } => "PrioMsg",
+            Signal::Exit { .. } => "Exit",
+            Signal::Link { .. } => "Link",
+            Signal::Unlink { .. } => "Unlink",
+            Signal::Monitor { .. } => "Monitor",
+            Signal::MonitorDown { .. } => "MonitorDown",
+            Signal::Demonitor { .. } => "Demonitor",
+            Signal::Remote(r) => match **r {
+                RemoteSignal::Link { .. } => "Remote.Link",
+                RemoteSignal::Unlink { .. } => "Remote.Unlink",
+                RemoteSignal::Exit { .. } => "Remote.Exit",
+                RemoteSignal::SpawnReply { .. } => "Remote.SpawnReply",
+            },
+        }
+    }
+
+    /// Every variant `signal_variant` names.
+    const SIGNAL_VARIANTS: [&str; 19] = [
+        "Msg", "InlineMsg", "MsgBatch", "ProcessRequest", "SystemTask", "LiteralSweep",
+        "RequestComplete", "AliasMsg", "PrioMsg", "Exit", "Link", "Unlink", "Monitor",
+        "MonitorDown", "Demonitor", "Remote.Link", "Remote.Unlink", "Remote.Exit",
+        "Remote.SpawnReply",
+    ];
+
+    const FETCH_LOCAL_LEADER: u64 = 990_101;
+    const FETCH_LOCAL_NEW_LEADER: u64 = 990_102;
+
+    /// Prepares `p` and returns the signals of every `Signal` variant, each one that changes
+    /// `p` when handled (the state `FetchLocalState` reads): messages of every kind, the
+    /// `group_leader/3` and `process_flag/3` requests, a system task, a literal sweep, links
+    /// (local, port-less, remote) and unlinks, monitors and demonitors, a `'DOWN'`, a spawn
+    /// reply, and exit signals (link, remote, direct: under `trap_exit` they become messages;
+    /// without it the first one kills `p`, after the process requests ran).
+    fn fetch_local_signals(p: &mut Process, trap_exit: bool) -> Vec<Signal> {
+        let pid = |n: u64| Eterm::from_pid(990_200 + n);
+        p.trap_exit = trap_exit;
+        crate::stdio::install_group_leader(p.shared(), OwnedTerm::immediate(Eterm::from_pid(FETCH_LOCAL_LEADER)));
+        p.aliases.extend([(17, false), (42, true)]);
+        p.add_link(pid(9), None);
+        p.add_link(pid(10), None);
+        p.monitors.push(MonEntry::Out { ref_id: 70, target: pid(11), registered_name: None, priority: false });
+        p.monitors.push(MonEntry::In { ref_id: 71, watcher: pid(12), priority: false });
+        let mut frag = HeapFrag::new();
+        let tuple = heap::make_tuple(&mut frag, &[Eterm::OK, Eterm::small(5)]);
+        let inline = InlineMessage::from_term(tuple).unwrap();
+        drop(frag);
+        let mut signals = Vec::new();
+        for i in 0..3 {
+            signals.push(Signal::Msg(OwnedTerm::immediate(Eterm::small(i))));
+        }
+        signals.extend([
+            Signal::InlineMsg(inline),
+            Signal::MsgBatch { frag: HeapFrag::new(), terms: vec![Eterm::small(3), Eterm::small(4)] },
+            Signal::ProcessRequest(crate::process_request::Request::group_leader(Eterm::from_pid(FETCH_LOCAL_NEW_LEADER))),
+            Signal::ProcessRequest(crate::process_request::Request::process_flag(crate::atom!("save_calls"), Eterm::small(4))),
+            Signal::SystemTask(crate::process_request::Request::noop()),
+            Signal::LiteralSweep,
+            Signal::RequestComplete,
+            Signal::AliasMsg { alias: 17, msg: OwnedTerm::immediate(Eterm::small(6)) },
+            Signal::PrioMsg { alias: 42, msg: OwnedTerm::immediate(Eterm::small(7)) },
+            Signal::Link { from: pid(1) },
+            Signal::Unlink { from: pid(9) },
+            Signal::Monitor { from: pid(2), ref_id: 72, priority: false },
+            Signal::Demonitor { from: pid(12), ref_id: 71 },
+            Signal::MonitorDown { ref_id: 70, reason: OwnedTerm::immediate(Eterm::NORMAL) },
+            Signal::Exit { from: pid(10), reason: OwnedTerm::immediate(crate::atom!("boom")), kind: ExitKind::Link },
+            Signal::Remote(Box::new(RemoteSignal::Link { from: OwnedTerm::immediate(pid(3)) })),
+            Signal::Remote(Box::new(RemoteSignal::Unlink { from: OwnedTerm::immediate(pid(1)) })),
+            Signal::Remote(Box::new(RemoteSignal::Exit {
+                from: OwnedTerm::immediate(pid(4)),
+                reason: OwnedTerm::immediate(crate::atom!("boom")),
+                link: false,
+            })),
+            Signal::Remote(Box::new(RemoteSignal::SpawnReply {
+                ref_id: 73,
+                result: OwnedTerm::immediate(pid(5)),
+                link: true,
+                monitor: true,
+                monitor_requested: true,
+                priority: false,
+                tag: Some(OwnedTerm::immediate(crate::atom!("spawn_reply"))),
+            })),
+            Signal::Exit {
+                from: pid(6),
+                reason: OwnedTerm::immediate(crate::atom!("boom")),
+                kind: ExitKind::Direct { kill_self_on_normal: false },
+            },
+        ]);
+        signals
+    }
+
+    /// What handling a signal can change in a process.
+    #[derive(Debug, PartialEq)]
+    struct FetchLocalState {
+        inbound: usize,
+        mailbox: usize,
+        group_leader: Option<u64>,
+        save_calls: Option<usize>,
+        system_tasks: usize,
+        literal_sweep: bool,
+        links: Vec<u64>,
+        monitors: Vec<(u64, bool)>,
+        pending_exit: bool,
+    }
+
+    fn fetch_local_state(p: &Process) -> FetchLocalState {
+        let sh = p.shared();
+        let leader = sh.group_leader.lock().unwrap().as_ref().map(|l| l.term.pid_id());
+        let mut links: Vec<u64> = p.links.iter().map(|l| l.peer.pid_id()).collect();
+        links.sort_unstable();
+        let mut monitors: Vec<(u64, bool)> = p
+            .monitors
+            .iter()
+            .map(|m| match *m {
+                MonEntry::Out { ref_id, .. } => (ref_id, true),
+                MonEntry::In { ref_id, .. } => (ref_id, false),
+            })
+            .collect();
+        monitors.sort_unstable();
+        FetchLocalState {
+            inbound: sh.inbound.approx_len(),
+            mailbox: p.mbox.len(),
+            group_leader: leader,
+            save_calls: p.call_history.as_ref().map(|h| h.size),
+            system_tasks: p.system_tasks.len(),
+            literal_sweep: p.literal_sweep_requested,
+            links,
+            monitors,
+            pending_exit: p.pending_exit.is_some(),
+        }
+    }
+
+    /// Two answers of a builtin are the same: the same exception, or equal terms.
+    fn same_answer(a: &crate::bif::BifResult, b: &crate::bif::BifResult) -> bool {
+        match (a, b) {
+            (Ok(x), Ok(y)) => crate::term::eq(*x, *y),
+            (Err(x), Err(y)) => x.class == y.class && crate::term::eq(x.reason, y.reason),
+            _ => false,
+        }
+    }
+
+    /// The fetch-local differential of one builtin, on a fresh process holding a signal of every
+    /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
+    /// was (nothing fetched: the queue, mailbox, group leader, flags, links, monitors and pending
+    /// exit unchanged), `fetch_signals` then changes it (each signal took effect), and a second
+    /// call answers the same.
+    fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
+        let cell = local_message_test_cell();
+        let p = unsafe { cell.proc_mut() };
+        let signals = fetch_local_signals(p, trap_exit);
+        let mut variants: Vec<&str> = signals.iter().map(signal_variant).collect();
+        variants.sort_unstable();
+        variants.dedup();
+        let mut all = SIGNAL_VARIANTS.to_vec();
+        all.sort_unstable();
+        assert_eq!(variants, all, "a signal variant is not queued");
+        for s in signals {
+            p.shared().inbound.push(s);
+        }
+        let queued = fetch_local_state(p);
+        assert!(queued.inbound > 0 && queued.mailbox == 0);
+        let undrained = crate::bif::call(p, idx, args);
+        let after_call = fetch_local_state(p);
+        if after_call != queued {
+            return Err(format!("the call changed the process: {queued:?} -> {after_call:?}"));
+        }
+        fetch_signals(p);
+        let drained_state = fetch_local_state(p);
+        assert_eq!(drained_state.inbound, 0);
+        assert!(drained_state.mailbox > 0);
+        assert_eq!(drained_state.group_leader, Some(990_102));
+        assert_eq!(drained_state.save_calls, Some(4));
+        assert_eq!(drained_state.system_tasks, 1);
+        assert!(drained_state.literal_sweep);
+        assert_ne!(drained_state.links, queued.links);
+        assert_ne!(drained_state.monitors, queued.monitors);
+        assert_eq!(drained_state.pending_exit, !trap_exit);
+        let drained = crate::bif::call(p, idx, args);
+        if !same_answer(&undrained, &drained) {
+            return Err(format!("answers differ: {undrained:?} before the drain, {drained:?} after"));
+        }
+        Ok(())
+    }
+
     /// R-RT-FETCH-LOCAL at the runtime level (U-RT-FETCH-LOCAL, with the e2e differential
     /// `e2e_admitted_builtins_answer_the_same_after_an_early_drain`): every `ADMITTED` builtin,
-    /// called through the BIF table while three messages wait on the inbound queue (asserted:
-    /// queue non-empty, mailbox empty), leaves them there (it fetches nothing), and answers the
-    /// same after `fetch_signals` moved them into the mailbox (asserted: mailbox 3). The arms a
-    /// process without a loaded module reaches (badarg for get_module_info / load_nif / halt);
-    /// the loaded-module returns are the e2e test's.
+    /// called through the BIF table while a signal of every `Signal` variant waits on the inbound
+    /// queue (messages, process requests such as `group_leader/3`'s and `process_flag/3`'s, links,
+    /// monitors, exits, remote signals), leaves the queue and the process as they were (it
+    /// fetches nothing), and answers the same after `fetch_signals` handled them; once with
+    /// `trap_exit` (exits become messages) and once without (the exit signal kills the process
+    /// on the drain). The arms a process without a loaded module reaches (badarg for
+    /// get_module_info / load_nif / halt); the loaded-module returns are the e2e test's.
     #[test]
     fn admitted_builtins_answer_the_same_before_and_after_a_drain() {
         use beamc_core::mach_verify::linear::table::ADMITTED;
@@ -7066,18 +7264,33 @@ mod tests {
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
                 .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
-            let cell = local_message_test_cell();
-            let p = unsafe { cell.proc_mut() };
-            for i in 0..3 {
-                p.shared().inbound.push(Signal::Msg(OwnedTerm::immediate(Eterm::small(i))));
+            for trap_exit in [true, false] {
+                if let Err(e) = fetch_local_differential(idx, &args, trap_exit) {
+                    panic!("{}:{}/{} (trap_exit {trap_exit}): {e}", row.module, row.function, row.arity);
+                }
             }
-            assert!(!p.shared().inbound.is_empty() && p.mbox.is_empty());
-            let undrained = crate::bif::call(p, idx, &args);
-            assert!(!p.shared().inbound.is_empty() && p.mbox.is_empty(), "{} fetched signals", row.function);
-            fetch_signals(p);
-            assert!(p.shared().inbound.is_empty() && p.mbox.len() == 3);
-            let drained = crate::bif::call(p, idx, &args);
-            assert_eq!(undrained, drained, "{}:{}/{}", row.module, row.function, row.arity);
+        }
+    }
+
+    /// The differential catches builtins that are not fetch-local: `group_leader/0` answers the
+    /// leader a queued `group_leader/3` request installs (the answers differ), `process_info(self(),
+    /// message_queue_len)` handles the queued signals itself (the call changes the process).
+    #[test]
+    fn fetch_local_differential_catches_non_fetch_local_builtins() {
+        crate::bif::link_all_bif_families();
+        let erlang = crate::atom::atom("erlang");
+        let cases = [
+            ("group_leader", vec![], "answers differ"),
+            ("process_info", vec![Eterm::from_pid(990_001), crate::atom::atom("message_queue_len")], "the call changed the process"),
+        ];
+        for (function, args, caught) in cases {
+            let idx = crate::bif::lookup(erlang, crate::atom::atom(function), args.len())
+                .unwrap_or_else(|| panic!("erlang:{function}/{} not in the BIF table", args.len()));
+            for trap_exit in [true, false] {
+                let e = fetch_local_differential(idx, &args, trap_exit)
+                    .expect_err(function);
+                assert!(e.starts_with(caught), "{function}: {e}");
+            }
         }
     }
 
