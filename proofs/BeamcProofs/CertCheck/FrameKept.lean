@@ -34,6 +34,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.TermCmpSubst
 open BeamcProofs.CertCheck.BifCmpWalk
 open BeamcProofs.CertCheck.Extend (OpqFree NoNewVal)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -300,8 +301,13 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
-      StepEffect (wArena A) E R { R' with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
-    (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
+      StepEffect (wArena A) E R (BeamcProofs.CertCheck.BifCmpWalk.callReads (alloc.vec.Vec.deref stp.writes).val R (R'))
+        (alloc.vec.Vec.deref stp.writes).val)
+    (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
+      ∀ r x, RegHolds S r x → ¬ BeamcProofs.CertCheck.BifCmpWalk.WritesReg (alloc.vec.Vec.deref stp.writes).val r →
+        (R').reg r = R.reg r)
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes)) (cmp : CmpAt cm R st)
     (spR : Nat)
     (row : ∀ a A0 S0 A S,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
@@ -321,7 +327,7 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') :=
-  cohAtP_bifcmp hP R R' s choices stp h hstp hk c fa sia nnv nobad eff swf
+  cohAtP_bifcmp hP R R' s choices stp h hstp hk c fa sia nnv nobad eff regs1 swf cmp
     (fun a A0 S0 A S carry hr hw hcar =>
       kept_of_row (row a A0 S0 A S hr hw) (spArg a A0 S0 A S hr hw)
         (align a A0 S0 A S carry hr hw hcar) hcar) memOpen siaW

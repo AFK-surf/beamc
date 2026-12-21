@@ -1,6 +1,8 @@
 import BeamcProofs.CertCheck.ApplyWrites
 import BeamcProofs.CertCheck.Extend
 import BeamcProofs.CertCheck.DenoteEval
+import BeamcProofs.CertCheck.TermCmpCoh
+import BeamcProofs.CertCheck.TermCmpSubst
 
 /-!
 # The segment step of the walk (rule 5)
@@ -21,7 +23,9 @@ Named premises (per step, each a fact the checker can decide):
   flags node and the epoch's writes name nodes of the arena;
 * `OpqFree E` (LV defines `E.opaqueOp` from the ISA, none at the reserved codes);
 * the segment's machine trees (`MachTree`, V1b #1490 / #1511) and words that are not the flags
-  read leaf for register and memory writes.
+  read leaf for register and memory writes. A register write may instead be a segment's term
+  comparison (`TermCmpSubst.TermCmpNode`, `term_cmp_write_ok`); it needs `cmp`: the comparison
+  invariant `CmpInv` of the valuation, and `CmpAt` (CMPMEM-PROPHECY at the step).
 -/
 
 namespace BeamcProofs.CertCheck.SegStep
@@ -37,6 +41,9 @@ open BeamcProofs.CertCheck.Rebuild (bind2 good_word good_flags)
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.ApplyWrites
 open BeamcProofs.CertCheck.Extend
+open BeamcProofs.CertCheck.TermCmpCoh (CmpInv cmpInv_extend)
+open BeamcProofs.CertCheck.TermCmpSubst
+open BeamcProofs.RouteB.E2.TermCmp
 open BeamcProofs.CertCheck.RegFile (Sorted)
 open BeamcProofs.Sim (Memory)
 open Classical
@@ -114,6 +121,18 @@ noncomputable def freshFlags (R R' : Reads) (st st1 : MState) (ws : List SegWrit
       (vals.getD k 0#u32).val = x then R'.flagState
   else (none, none)
 
+/-- The segment form's word: `termCmpWord` of the step's memory and the operands' words
+(`E2.TermCmp.termCmpSeg_evalW`, stated here below the runtime rows). -/
+theorem segCmp_evalW {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads} {i : Nat}
+    {k a b : U32} {x : Nat} (hn : A[i]? = some (.Opaque k a b))
+    (hk : u k = opqTermCmpSeg + x) (hx : x < 2) (f : Nat) :
+    evalW A E ρ R (f + 1) i =
+      E.termCmpWord (BitVec.ofNat 64 x) R.mem (evalW A E ρ R f (u a)) (evalW A E ρ R f (u b)) := by
+  show evalNode A E ρ R (fun j => evalW A E ρ R f j) i A[i]? = _
+  rw [hn]
+  simp only [evalNode, isTermCmpSeg_of hk hx, if_true]
+  rw [show u k - opqTermCmpSeg = x by omega]
+
 set_option maxHeartbeats 3000000 in
 /-- **The segment step keeps a coherent valuation.** -/
 theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
@@ -123,7 +142,9 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
     (eff : StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      MachTree (wArena ar) ws.val[k].val.val)
+      MachTree (wArena ar) ws.val[k].val.val ∨
+        (∃ r, ws.val[k].loc = .Reg r) ∧ TermCmpNode (wArena ar) ws.val[k].val.val)
+    (cmp : CmpWrites (wArena ar) ws.val → CmpInv (wArena ar) E ρ ∧ CmpAt E.cmpMem R st)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
       isFlagsLeaf (wArena ar)[ws.val[k].val.val]? = false)
     (mta : ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
@@ -145,6 +166,8 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   simp only [Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3⟩ := e
   subst ok1 ar1 st2
+  have cmpv := cmp_loop0 (G := Good R) R (good_mono R)
+    (BeamcProofs.CertCheck.MemLeaf.rebuildSound R) h0
   obtain ⟨s01, hpost⟩ := loop0_spec R ba h0
   dsimp only at s01 hpost
   obtain ⟨hlv, hla, wok, hinj⟩ := hpost rfl
@@ -304,8 +327,40 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
           refine ⟨k, hkw, hrr, rfl, fun e => hval (UScalar.eq_of_val_eq (by rw [e, none_val]; rfl)), ?_⟩
           intro k' hk' hlt hl
           exact hlast k' hk' hlt (by omega) rr hl hrv
-        rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv,
-          wordAt _ _ (hloc hval) (mtv k hkw hval) (nfv k hkw hval (by rw [hrr]; simp))]
+        rcases mtv k hkw hval with mt | ⟨-, tc⟩
+        · rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv,
+            wordAt _ _ (hloc hval) mt (nfv k hkw hval (by rw [hrr]; simp))]
+        · -- a term comparison: the path code's word (`CmpInv`) is the segment node's
+          obtain ⟨ci, cat, cl⟩ := cmp ⟨k, hkw, hval, tc⟩
+          obtain ⟨c, a, b, y, hn, hcc, hy, na, nb, ma, mb, fa, fb⟩ := tc
+          have cv := (cmpv k vals.val[k] ws.val[k] (List.getElem?_eq_getElem hkv)
+            (List.getElem?_eq_getElem hkw) hval (by rw [hrr]; simp) hvn).2 c a b y
+            (prefix_getElem? preW hn) hcc hy na nb
+          obtain ⟨c', a', b', hnode, ga, gb, hcode⟩ := cv
+          obtain ⟨he, hw, hc'⟩ := hcode (by rw [stmem]; exact cl)
+          have ci' : CmpInv (wArena ar') E' ρ' := cmpInv_extend wf preW hn0 ci
+          have hc'v : c'.val = termCmpCode st1.epoch.val st1.mem.val.length y := hc'
+          have hnw : (wArena ar')[vals.val[k].val]? = some (.Opaque c' a' b') :=
+            wArena_plain (hnode noOvf) (by
+              simp only [decodeLeaf]
+              unfold termCmpCode opqTermCmp at hc'v
+              rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)])
+          have hM : E'.cmpMem st1.epoch.val st1.mem.val.length = some R.mem := by
+            rw [stmem, step_]; exact cat
+          have hv := ci'.1 _ c' a' b' _ _ _ _ hnw hc' hy he hw hM
+          have ew : ∀ (j v : U32), Good R ar' st1 j v → MachTree (wArena ar) j.val →
+              isFlagsLeaf (wArena ar)[j.val]? = false → j.val < ws.val[k].val.val →
+              evalW (wArena ar) E ρ R ws.val[k].val.val j.val = ρ' v.val := by
+            intro j v g mt nf hlt
+            rw [wordAt j v g mt nf]
+            exact evalW_stable (List.prefix_refl _) mt _ hlt
+          have kl := wf _ _ (prefix_getElem? preW hn)
+          have ea : evalW (wArena ar) E ρ R ws.val[k].val.val (u a) = ρ' (u a') :=
+            ew a a' ga ma fa kl.1
+          have eb : evalW (wArena ar) E ρ R ws.val[k].val.val (u b) = ρ' (u b') :=
+            ew b b' gb mb fb kl.2
+          rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv, segCmp_evalW hn hcc hy, ea, eb, hv]
+          rfl
     · obtain ⟨e, he, he1, he2⟩ := hx1
       have nw : NoWrite ws.val (.Reg e.1) := by
         intro w hw hl
@@ -331,7 +386,8 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
           ⟨k, hkw, hkf, rfl, fun e => hval (UScalar.eq_of_val_eq (by rw [e, none_val]; rfl)),
             fun k' hk' hlt => hlast k' hk' hlt (by omega)⟩
         have fw := eff.flagsW _ lw
-        have mt := mtv k hkw hval
+        have mt : MachTree (wArena ar) ws.val[k].val.val := (mtv k hkw hval).resolve_right
+          (fun ⟨⟨r, hr⟩, _⟩ => by rw [hkf] at hr; cases hr)
         set n := ws.val[k].val
         set v := vals.val[k]
         rcases hloc hval with ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ |
@@ -464,6 +520,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     · have hw' := hvs (memIdx ws.val k) hj hj' (by rw [hjw]; exact fun e => hval (UScalar.eq_of_val_eq (by rw [e, none_val]; rfl)))
       rw [hw']
       simp only [hjw]
-      exact wordAt _ _ (gv hval) (mtv k hk hval) (nfv k hk hval (by rw [hl]; simp))
+      exact wordAt _ _ (gv hval) ((mtv k hk hval).resolve_right
+        (fun ⟨⟨r, hr⟩, _⟩ => by rw [hl] at hr; cases hr)) (nfv k hk hval (by rw [hl]; simp))
 
 end BeamcProofs.CertCheck.SegStep

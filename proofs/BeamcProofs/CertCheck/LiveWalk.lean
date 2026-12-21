@@ -252,14 +252,14 @@ theorem cov_substFlags (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' :
     obtain ⟨c', r'⟩ := cov_subst R ba h c
     exact ⟨c', rl_of_subst r' mt (substS R h).1.1.1.1⟩
 
-/-- **`write_val`**: a clobber's `Fresh`, or a substitution's result. -/
+/-- **`write_val`**: a clobber's `Fresh`, or a substitution's result (on a machine tree). -/
 theorem cov_writeVal (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : MState}
     {w : SegWrite} {v : U32} (ba : ar.overflow = false → Below (ar, st))
-    (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) (c : Cov L ar st)
-    (mt : w.val ≠ ssa_sym.sym.NONE → MachTree (wArena ar) w.val.val) :
-    Cov L ar' st' ∧ RL L ar' v.val := by
+    (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) (c : Cov L ar st) :
+    Cov L ar' st' ∧
+      ((w.val ≠ ssa_sym.sym.NONE → MachTree (wArena ar) w.val.val) → RL L ar' v.val) := by
   have wv := BeamcProofs.CertCheck.ApplyWrites.writeVal R h
-  refine ⟨cov_sstep ba wv.1 c, ?_⟩
+  refine ⟨cov_sstep ba wv.1 c, fun mt => ?_⟩
   by_cases hn : w.val = ssa_sym.sym.NONE
   · obtain ⟨-, hf⟩ := wv.2.1 hn
     intro T g no sm wf
@@ -302,12 +302,14 @@ theorem mem_memList {ws : List SegWrite} {vs ads : List U32} {e : U32 × U8 × U
   | Reg r => simp [hl] at hf
   | Flags => simp [hl] at hf
 
-/-- Loop 0's invariant for the cover. -/
+/-- Loop 0's invariant for the cover (a written value: where the write is a machine tree). -/
 def CovInv0 (L : Nat → Prop) (a0 : Arena × MState) (ws : Slice SegWrite)
     (x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize) : Prop :=
   SStep a0 (x.1, x.2.1) ∧ Cov L x.1 x.2.1 ∧ x.2.2.1.val.length = x.2.2.2.2.2.val ∧
     x.2.2.2.1.val.length = x.2.2.2.2.2.val ∧
-    (∀ (k : Nat) (v : U32), x.2.2.1.val[k]? = some v → RL L x.1 v.val) ∧
+    (∀ (k : Nat) (v : U32) (hw : k < ws.val.length), x.2.2.1.val[k]? = some v →
+      (ws.val[k].val ≠ ssa_sym.sym.NONE → MachTree (wArena a0.1) ws.val[k].val.val) →
+      RL L x.1 v.val) ∧
     (∀ (k : Nat) (a : U32) (w : SegWrite) (an : U32) (wd : U8), x.2.2.2.1.val[k]? = some a → ws.val[k]? = some w →
       w.loc = .Mem an wd → RL L x.1 a.val)
 
@@ -315,7 +317,9 @@ def CovInv0 (L : Nat → Prop) (a0 : Arena × MState) (ws : Slice SegWrite)
 def CovPost0 (L : Nat → Prop) (a0 : Arena × MState) (ws : Slice SegWrite)
     (y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool) : Prop :=
   SStep a0 (y.1, y.2.1) ∧ Cov L y.1 y.2.1 ∧
-    (∀ (k : Nat) (v : U32), y.2.2.1.val[k]? = some v → RL L y.1 v.val) ∧
+    (∀ (k : Nat) (v : U32) (hw : k < ws.val.length), y.2.2.1.val[k]? = some v →
+      (ws.val[k].val ≠ ssa_sym.sym.NONE → MachTree (wArena a0.1) ws.val[k].val.val) →
+      RL L y.1 v.val) ∧
     (∀ (k : Nat) (a : U32) (w : SegWrite) (an : U32) (wd : U8), y.2.2.2.1.val[k]? = some a → ws.val[k]? = some w →
       w.loc = .Mem an wd → RL L y.1 a.val)
 
@@ -336,8 +340,6 @@ theorem getElem?_snoc {α} {l : List α} {x y : α} {k : Nat} (h : (l ++ [x])[k]
 set_option maxHeartbeats 3000000 in
 theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws : Slice SegWrite}
     (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st)
-    (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      MachTree (wArena ar) ws.val[k].val.val)
     (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd →
       MachTree (wArena ar) an.val)
     {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
@@ -346,7 +348,7 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
   unfold certcheck_mach.apply_writes_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (CovInv0 L (ar, st) ws) (CovPost0 L (ar, st) ws)
     ?cont ?done _ _ ⟨sstep_refl _, c, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new],
-      fun k v hv => by simp [alloc.vec.Vec.new] at hv,
+      fun k v _ hv => by simp [alloc.vec.Vec.new] at hv,
       fun k a w an wd ha => by simp [alloc.vec.Vec.new] at ha⟩ h
   case done =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨hs, hc, -, -, hk1, hk2⟩ hb
@@ -388,7 +390,6 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
         have ss1 := (BeamcProofs.CertCheck.ApplyWrites.writeVal R hv).1
         have ss2 := (BeamcProofs.CertCheck.ApplyWrites.writeAddr R ha).1
         obtain ⟨c1, rv⟩ := cov_writeVal R bC hv hc
-          (fun hn => MachTree.mono (wArena_prefix hs.1.1.1) (mtv i.val hiw hn))
         obtain ⟨c2, ra⟩ := cov_writeAddr R (below_next bC ss1) ha c1
           (fun an wd hl => MachTree.mono (wArena_prefix (hs.1.1.1.trans ss1.1.1.1))
             (mta i.val hiw an wd hl))
@@ -426,12 +427,14 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
           rw [hv1', hi2v]; simp [hlv]
         · show addrs1.val.length = i2.val
           rw [ha1', hi2v]; simp [hla]
-        · intro k v' hk
+        · intro k v' hwk hk mt
           change vals1.val[k]? = some v' at hk
           rw [hv1'] at hk
-          rcases getElem?_snoc hk with hk | ⟨-, rfl⟩
-          · exact ((hk1 k v' hk).mono g1).mono g2
-          · exact rv.mono g2
+          rcases getElem?_snoc hk with hk | ⟨hki, rfl⟩
+          · exact ((hk1 k v' hwk hk mt).mono g1).mono g2
+          · have hki' : k = i.val := by rw [hki, hlv]
+            subst hki'
+            exact (rv (fun hn => MachTree.mono (wArena_prefix hs.1.1.1) (mt hn))).mono g2
         · intro k a' w' an wd hk hwk hl
           change addrs1.val[k]? = some a' at hk
           rw [ha1'] at hk
@@ -450,7 +453,8 @@ theorem cov_applyWrites (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' 
     {ws : Slice SegWrite} (ba : ar.overflow = false → Below (ar, st))
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : Cov L ar st)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      MachTree (wArena ar) ws.val[k].val.val)
+      MachTree (wArena ar) ws.val[k].val.val ∨
+        (∃ r, ws.val[k].loc = .Reg r) ∧ BeamcProofs.CertCheck.TermCmpSubst.TermCmpNode (wArena ar) ws.val[k].val.val)
     (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd →
       MachTree (wArena ar) an.val) :
     Cov L ar' st' := by
@@ -461,21 +465,46 @@ theorem cov_applyWrites (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' 
   simp only [Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3⟩ := e
   subst ok1 ar1 st2
-  obtain ⟨s01, c1, rv, ra⟩ := cov_loop0 R ba c mtv mta h0
+  have cmpv := BeamcProofs.CertCheck.TermCmpSubst.cmp_loop0 (G := BeamcProofs.CertCheck.LiveStep.GoodL L)
+    R (BeamcProofs.CertCheck.LiveStep.goodL_mono L) (BeamcProofs.CertCheck.LiveRebuild.rebuild_goodL L R) h0
+  obtain ⟨s01, c1, rv, ra⟩ := cov_loop0 R ba c mta h0
   dsimp only at s01 c1 rv ra
   intro x hx T g no sm wf
   have no' : ar'.overflow = false := ovf_of_grows g no
   have no0 : ar.overflow = false := ovf_of_grows s01.1.1 no'
   obtain ⟨-, hpost⟩ := BeamcProofs.CertCheck.ApplyWrites.loop0_spec R (ba no0) h0
   dsimp only at hpost
-  obtain ⟨hlv, hla, -, -⟩ := hpost rfl
+  obtain ⟨hlv, hla, wok, -⟩ := hpost rfl
   have b1 : Below (ar', st1) := (s01.2 (ba no0) no').1
   obtain ⟨-, ⟨-, rs⟩, -, hmem, hreg, hfl⟩ :=
     BeamcProofs.CertCheck.ApplyWrites.loop1_spec b1.1 hlv hla h1
   obtain ⟨-, -, e3, e4, -, -, -, e8, -⟩ := rs
   have old : StateNodeF st1 x → ReachL L (wArena T) x := fun hx => c1 x hx T g no sm wf
-  have val : ∀ k (hk : k < vals.val.length), ReachL L (wArena T) vals.val[k].val :=
-    fun k hk => rv k _ (List.getElem?_eq_getElem hk) T g no sm wf
+  have val : ∀ k (hk : k < vals.val.length), ReachL L (wArena T) vals.val[k].val := by
+    intro k hk
+    have hw : k < ws.val.length := by omega
+    by_cases hv : ws.val[k].val = ssa_sym.sym.NONE
+    · exact rv k _ hw (List.getElem?_eq_getElem hk) (fun h => absurd hv h) T g no sm wf
+    rcases mtv k hw hv with mt | ⟨⟨r, hr⟩, tc⟩
+    · exact rv k _ hw (List.getElem?_eq_getElem hk) (fun _ => mt) T g no sm wf
+    · -- a term comparison's path code reaches what its operands reach
+      obtain ⟨c0, a, b, y, hn, hcc, hy, na, nb, ma, mb, -, -⟩ := tc
+      have ha : k < addrs.val.length := by omega
+      have hvn := (wok k hk ha hw).1
+      have preW : wArena ar <+: wArena ar' := wArena_prefix s01.1.1.1
+      obtain ⟨c', a', b', hnode, ga, gb, -⟩ :=
+        (cmpv k vals.val[k] ws.val[k] (List.getElem?_eq_getElem hk) (List.getElem?_eq_getElem hw) hv
+          (by rw [hr]; simp) hvn).2 c0 a b y
+          (BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hn) hcc hy na nb
+      have preT : wArena ar <+: wArena T := preW.trans (wArena_prefix g.1)
+      have sg := BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st1) g
+      have sl := cov_stateL c1 g no sm wf
+      obtain ⟨nv, ks⟩ := BeamcProofs.CertCheck.LiveRebuild.opaque_leaf c' a' b'
+      exact BeamcProofs.CertCheck.AddReach.rl_built L
+        (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 (hnode no')) nv (fun j hj => by
+          rcases ks j hj with rfl | rfl
+          · exact ga.2 T st1 sg no sm wf (MachTree.mono preT ma) sl
+          · exact gb.2 T st1 sg no sm wf (MachTree.mono preT mb) sl)
   rcases hx with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
   · rcases hreg e.1.val e.2.val ⟨e, he, rfl, rfl⟩ with ⟨k, hk, -, hx⟩ | ⟨-, ⟨e', he', -, hx'⟩⟩
     · rw [hx]; exact val k hk

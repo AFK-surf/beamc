@@ -81,7 +81,8 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
       ∃ cond c, certcheck_mach.subst x.1 x.2.1 cond = ok (c, A, S)) →
     ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
     StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
-  /-- The step's writes are well formed (`check_segment`). -/
+  /-- The step's writes are well formed (`check_segment`); a term comparison among them also needs
+  the path's prophecy at the step (`cohAtP_iter`'s `cmp`, `CMPMEM-PROPHECY`). -/
   swf : SegWF (wArena x.1) (alloc.vec.Vec.deref stp.writes)
   /-- A step without writes keeps the reads. -/
   keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
@@ -134,13 +135,15 @@ theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s :
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
     (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp P) (fa : Facts x'.1)
+    (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena x.1) (alloc.vec.Vec.deref stp.writes).val →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm R x.2.1)
     (c : CohAtP P Zn R hv cm ma vn pin lits (pair x)) :
     CohAtP P Zn' R' hv' cm ma vn pin' lits (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact cohAtP_step hP R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
+  exact cohAtP_step hP R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf cmp p.keep p.failR
     p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc hP R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
       p.sia
@@ -160,8 +163,10 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
     (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (fa : Facts x'.1)
+    (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena x.1) (alloc.vec.Vec.deref stp.writes).val →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm R x.2.1)
     (c : CohAt Zn R hv cm ma vn pin lits (pair x)) : CohAt Zn' R' hv' cm ma vn pin' lits (pair x') :=
-  (cohAtP_iter frameStable_true h p fa c.toP).toCohAt
+  (cohAtP_iter frameStable_true h p fa cmp c.toP).toCohAt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
@@ -190,6 +195,9 @@ theorem walkP_coh {Q : WEnv → Prop} (hQ : FrameStable Q) (s : opt_verify.seg.S
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
     (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) ma (P j) (P (j + 1)) lits s
       (xs j) (xs (j + 1)) stp Q)
+    (cmp : ∀ j < i, ∀ stp, s.steps.val[(xs j).2.2.1.step.val]? = some stp →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena (xs j).1) (alloc.vec.Vec.deref stp.writes).val →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (R j) (xs j).2.1)
     (faEnd : Facts (xs i).1)
     (start : CohAtP Q (Zn 0) (R 0) (H 0) cm ma vn (P 0) lits (pair (xs 0))) :
     CohAtP Q (Zn i) (R i) (H i) cm ma vn (P i) lits (pair (xs i)) := by
@@ -217,7 +225,7 @@ theorem walkP_coh {Q : WEnv → Prop} (hQ : FrameStable Q) (s : opt_verify.seg.S
     | succ j ih =>
       intro hj
       obtain ⟨_, p⟩ := prem j (by omega)
-      exact cohAtP_iter hQ (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
+      exact cohAtP_iter hQ (iter j (by omega)) p (fa (j + 1) hj) (cmp j (by omega) _ p.hstp) (ih (by omega))
   exact main i le_rfl
 
 /-- **`walk_coh`** (`walkP_coh` at `True`; its `prem` cannot be met on a path with a step EFF-ENV-FIXED
@@ -231,10 +239,13 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
     (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) ma (P j) (P (j + 1)) lits s
       (xs j) (xs (j + 1)) stp)
+    (cmp : ∀ j < i, ∀ stp, s.steps.val[(xs j).2.2.1.step.val]? = some stp →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena (xs j).1) (alloc.vec.Vec.deref stp.writes).val →
+      BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (R j) (xs j).2.1)
     (faEnd : Facts (xs i).1)
     (start : CohAt (Zn 0) (R 0) (H 0) cm ma vn (P 0) lits (pair (xs 0))) :
     CohAt (Zn i) (R i) (H i) cm ma vn (P i) lits (pair (xs i)) :=
-  (walkP_coh frameStable_true s choices xs Zn R H P lits i iter prem faEnd start.toP).toCohAt
+  (walkP_coh frameStable_true s choices xs Zn R H P lits i iter prem cmp faEnd start.toP).toCohAt
 
 /-- **`LIVE-COVER`** at a walk state (P1's (L)): the coherent valuation's environment covers every
 value node a target-side location reaches. -/
