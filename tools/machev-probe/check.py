@@ -1073,7 +1073,7 @@ def main():
     f1 = collections.Counter()
     reprk = collections.Counter()
     def repr_note(e):
-        # ROW-REPR (HELLO_VACUOUS ROW-REPR-BIFDIRECT-APPLY): the fun rows' terms are FullRepr: a
+        # ROW-REPR (closed ROW-REPR-BIFDIRECT-APPLY; hv_probe probe:C16 / C17): the fun rows' terms are FullRepr: a
         # makeFun result's captures, an applyFun fun's captures and its arguments x0..x(arity-1)
         # (probe.py `fun_cell` caps_dec, `args_of`), judged by fr_allows as C9's results
         c = e["callee"]
