@@ -614,11 +614,11 @@ theorem text_le_externL : objF0L.text.length ≤ 2 ^ 64 := by
 `objF0L`'s reduction sites (14, 85) are text offsets, `abiF0L` has no BIF, GC or observable event,
 and the instance fail-stops there. -/
 theorem thunkReturn_f0lit : General.ThunkReturnAllX86 (obj := objF0L) modelF0L bootRetBV litsF0L := by
-  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,
-    .inr (.inr ⟨off, _, hpc, hrel⟩)⟩
+    .inr (.inr (.inl ⟨off, _, hpc, hrel⟩)), fun _ h => h.elim⟩
   · exfalso
     cases edge with
     | instruction _ step => exact x86LTSR_stuck_extern text_le_externL off hpc step

@@ -190,7 +190,7 @@ structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
     ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
       (∃ events next, NativeEdge isa reds model obj reached events next) ∨
-        (∃ last final, EventFinal model.abi reached last final) ∨ model.abi.failStopAt reached.cpu
+        (∃ last final, EventFinal model.abi reached last final) ∨ model.abi.stopAt reached.cpu
 
 /-! ## The optimizer -/
 

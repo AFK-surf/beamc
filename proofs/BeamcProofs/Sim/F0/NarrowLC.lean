@@ -12,6 +12,7 @@ from boot (`MachEv.reach_mem`, V2) when each state writes only writable bytes (`
 import BeamcProofs.Sim.F0.NarrowWK
 import BeamcProofs.Sim.BinsKeep
 import BeamcProofs.Sim.MachEvFrameChain
+import BeamcProofs.Sim.LimitKeep
 import BeamcProofs.Refine.ReachFrom
 
 open Aeneas Aeneas.Std
@@ -131,7 +132,8 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           (OffInMem prog m ∧ OffSeparated abi prog m) ∧ (BinsInMem m ∧ BinsSeparated abi m) ∧
-          XExtraSep abi prog m ∧ ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
+          XExtraSep abi prog m ∧ LimitOk abi m ∧
+          ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
             code (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) r m s owed) ∧
       ∀ {m s owed}, hop.related m s owed →
         (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
@@ -152,6 +154,9 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
   obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs xs =>
     narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
       linked applyFree exportsFree init hfc boot safe u k tr' r os bs xs
-  exact ⟨g, w, c, pa, om, bm, xs, inFlight (RankedSimulationRel.reachFrom_related related)⟩
+  have lim := MachEv.reach_limitOk (abiTable_rowKeepsLimit arch thunkOf unpack exportOf) init path
+    (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
+      linked applyFree exportsFree init hfc boot safe)
+  exact ⟨g, w, c, pa, om, bm, xs, lim, inFlight (RankedSimulationRel.reachFrom_related related)⟩
 
 end BeamcProofs.Sim.F0.Narrow

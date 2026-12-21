@@ -163,7 +163,8 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     have ag := agrees
     obtain ⟨⟨pad, hpad⟩, -⟩ := ag
     intro s hs
-    refine (codeQuietX86_of marks.quiet) s ?_
+    refine (codeQuietX86_of marks.quiet marks.stackExitScope
+      (Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt))) s ?_
     rw [hpad, List.length_append, etext]; omega
   have hLea := LeaSymInstX86.leaSym_instX86 (dataAddr := model.link.dataAddr) (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) (abi := model.abi) (runtime := model.runtime)

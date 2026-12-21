@@ -257,7 +257,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     {native : EventState St W} {start : State W} (related : sim.related native start [])
     (progress : ∀ trace reached, EventPath edge native trace reached →
       (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu) :
+        abi.stopAt reached.cpu) :
     NativeRefines edge abi native source start where
   prefixes trace reached path := by
     obtain ⟨k, sourceTrace, s, owed, segment, same, here⟩ := sim.path_segment related path
@@ -288,7 +288,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     · rw [List.nil_append] at same
       simp only [eraseInternalEvents_append, List.append_assoc] at same projected ⊢
       rw [projected, ← List.append_assoc, ← same]
-  progress trace reached path := (progress trace reached path).imp_right (Or.imp_right Or.inl)
+  progress trace reached path := progress trace reached path
   diverges states events run := by
     have initial : sim.related (states 0) start [] := by
       rw [run.1]
@@ -331,7 +331,7 @@ theorem resumable_refines {middle source : StepFn (State W)}
     {nativeStart : EventState St W} (related : native.related nativeStart middleStart [])
     (progress : ∀ trace reached, EventPath edge nativeStart trace reached →
       (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu) :
+        abi.stopAt reached.cpu) :
     NativeRefines edge abi nativeStart (resumeStep source) start :=
   (RankedSimulationRel.compose hop.sim.toRel native middleStart fun _ => trivial).refines endsIsFinal
     ⟨(middleStart, [], []), related, ⟨rfl, hop.initial⟩, rfl⟩ progress
@@ -348,7 +348,7 @@ theorem resumable_refines_safe {middle source : StepFn (State W)}
     {abi : EventABI St W} (endsIsFinal : ∀ n trace final, EventFinal abi n trace final → ends n trace final)
     (progress : SafeFrom middle middleStart → ∀ trace reached, EventPath edge nativeStart trace reached →
       (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu) :
+        abi.stopAt reached.cpu) :
     NativeRefines edge abi nativeStart (resumeStep source) start := by
   obtain ⟨sim, related⟩ := native (hop.safe safe)
   exact resumable_refines sim hop endsIsFinal related (progress (hop.safe safe))
@@ -452,7 +452,7 @@ theorem resumable_refines_safe_obs {St W : Type}
         sim.related nativeStart middleStart [])
     (progress : SafeFrom middle middleStart → ∀ trace reached, EventPath edge nativeStart trace reached →
       (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu) :
+        abi.stopAt reached.cpu) :
     NativeRefinesObs edge abi nativeStart source start := by
   refine resumable_refines_safe hop.strip safe.stripStep
     (fun safeMid => native safeMid.of_stripStep) (fun _ _ _ ended => ended) ?_

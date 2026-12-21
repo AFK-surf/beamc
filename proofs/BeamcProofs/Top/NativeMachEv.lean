@@ -108,7 +108,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
         Halts i.arch i.abi i.prog (i.tbl World) m ∨
         (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
-        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu)
+        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.stopAt t.cpu)
 
 /-- **`Stmt.nativeMachEv`.** x86-64 (the AArch64 half of the headline is `certifiedX86Only_all`'s);
 premises program-independent only. -/

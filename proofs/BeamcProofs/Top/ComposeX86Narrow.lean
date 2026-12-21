@@ -71,7 +71,7 @@ def FirstLocal {i : MachEvInst} {guard : MachEv.State World → Prop}
       Halts i.arch i.abi i.prog (i.tbl World) m ∨
       (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
-      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
+      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.stopAt t.cpu
 
 /-- V2's narrow `machSim` read at the boot split point (`machSim_narrow_live`'s conclusion). -/
 def MachSimAtBoot (i : MachEvInst) (guard : MachEv.State World → Prop) (st : Stages)
@@ -140,7 +140,7 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
     obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
     obtain ⟨hop, relH, hg, dead⟩ := mach call process s0 mb point entry safe
     have prog := progress_of_hops_avoid (low := stripStep (FullSsa.step model.runtime lowered))
-      (fun t => model.abi.failStopAt t.cpu) (MidStop i.arch i.abi i.prog (i.tbl World))
+      (fun t => model.abi.stopAt t.cpu) (MidStop i.arch i.abi i.prog (i.tbl World))
       (fun m => m.outcome = .fault)
       (fun {m} bad => by
         obtain ⟨noStep, noEnd, noMid⟩ :=

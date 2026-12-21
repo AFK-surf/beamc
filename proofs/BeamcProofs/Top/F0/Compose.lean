@@ -94,7 +94,7 @@ abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpac
         exportOf) m last final) ∨
       Halts Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m) →
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
-      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
+      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.stopAt t.cpu
 
 /-- A native simulation whose source ends are up to exit stack traces (the first hop composed with
 the template hop, `TemplateSim.sim`) gives one between the stripped semantics, as
@@ -154,10 +154,10 @@ theorem f0_backend_progress
       ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
         (∃ events next, NativeEdge isa reds model obj reached events next) ∨
           (∃ last final, EventFinal model.abi reached last final) ∨
-          model.abi.failStopAt reached.cpu := by
+          model.abi.stopAt reached.cpu := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok applyFree exportsFree traces
+  refine f0_progress (fun t => model.abi.stopAt t.cpu) ok applyFree exportsFree traces
     (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
   intro t m owed rel guard noFault live
   refine local_ rel guard noFault ?_

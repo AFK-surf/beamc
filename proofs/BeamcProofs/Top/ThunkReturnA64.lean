@@ -72,6 +72,6 @@ def ThunkReturnA64 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A6
         ∃ last, MachEv.Ends Arch.a64 mabi prog tbl ms1 last final ∧
           eraseInternalEvents last = eraseInternalEvents out) ∧
       ((∃ out v, EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
-        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
+        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.stopAt t)
 
 end BeamcProofs.Top

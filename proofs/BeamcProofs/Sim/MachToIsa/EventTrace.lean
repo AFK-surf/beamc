@@ -44,6 +44,11 @@ structure EventABI (S World : Type) where
   nor a `failStopAt` (`META-RT`). Default: never. -/
   stackExitAt : S → Prop := fun _ => False
 
+/-- **Where a run may stop** with the events emitted so far: an instance fail-stop or this
+process's stack exhaustion (the first hop's `halt`; `Pipeline`'s conclusion takes either). -/
+def EventABI.stopAt {S World : Type} (abi : EventABI S World) (s : S) : Prop :=
+  abi.failStopAt s ∨ abi.stackExitAt s
+
 structure EventState (S World : Type) where
   cpu : S
   world : World

@@ -276,7 +276,7 @@ theorem a64FirstHopNative_live
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.a64 mabi prog tbl runtime) m k tr m' →
       m'.outcome ≠ .fault) :
     (∃ out v, A64Edge code relocs abi runtime reds costs t out v) ∨
-      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu := by
+      (∃ out final, EventFinal abi t out final) ∨ abi.stopAt t.cpu := by
   rcases (a64Cover (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
     (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf noSite
