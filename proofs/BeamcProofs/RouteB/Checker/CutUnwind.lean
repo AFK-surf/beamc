@@ -23,7 +23,7 @@ propagation code of its function, running, `retReg` holding the non-value, the f
 words decoding to `e` up to its stack trace; and every frame below returns to a propagation code
 of the program (`PropSite`), the op after its call.
 
-**`unwStep_of`** proves `CutWhole.UnwStep` for `unwW` from the ops' machine steps: each op before
+**`unwStep_of`** proves `CutWhole.UnwStepM` (on machine steps; `CutWhole.unwStep_of_M` takes it to the run) for `unwW` from the ops' machine steps: each op before
 the `Ret` keeps the relation, silently and at the same depth; the `Ret` lands in the caller's
 propagation code (`PropSite`, a contract of `unwind L'`, one frame shallower) or, from the last
 frame, returns the non-value with the exception recorded, whose every `MachEv` end is the source's
@@ -330,21 +330,13 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
   obtain ⟨e', h₁, h₂, h₃⟩ := hexc
   exact ⟨e', (excOf_congr hm hh hp).2 h₁, h₂, h₃⟩
 
-theorem contract_unwind {P : WProg World} {mabi : MachEv.Abi}
-    {Stack : List (Kont World) → State World → MachEv.State World → Prop} {L : Nat}
-    {σs : State World} {σt : MachEv.State World} (h₁ : L ∈ P.ulens) (h₂ : P.unw L 0 σs σt) :
-    (wholeChecked P mabi Stack).Contract (wc (.unwind L)) σs σt := by
-  simp only [wholeChecked, dec_wc]
-  exact ⟨h₁, h₂⟩
-
-/-- **`UnwStep` for the concrete relation** (EXC-UNWIND-MULTI): every op of a propagation code
+/-- **`UnwStepM` for the concrete relation** (EXC-UNWIND-MULTI): every op of a propagation code
 keeps `unwW` with no event and no deeper target; its `Ret` lands in the caller's propagation code
 (`PropSite`, a contract of `unwind L'`, one frame shallower) or, from the last frame, returns the
 non-value with the exception recorded, which ends exactly as the source does up to the stack
 trace (`Exit`, the running bit dropped). -/
 theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
-    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
-    (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) : UnwStep P mabi Stack := by
+    (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) : UnwStepM P mabi := by
   intro L j σs σt ev σt' _ hj hu hs
   have hu' := hu
   rw [hP] at hu'
@@ -368,7 +360,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       obtain ⟨rfl, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
       rw [hops] at hf2; cases hf2
       have hm' := ms_cmpRI hm (by rw [hpcj]; exact hop); subst hm'
-      refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+      refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
         hret (by simp [MState.adv, MState.setFlags, hpcj, hp1]) (fun _ _ => by
           simp [MState.adv, MState.setFlags, ha, hret, himm])
@@ -378,7 +370,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       have hfl := hflg _ (by rw [hp0]; exact hop)
       rcases ms_jcc hm (by rw [hpcj]; exact hop) with ⟨_, k', hk', rfl⟩ | ⟨hc, _⟩
       · have := huniq k' hk'; subst this
-        refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+        refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
         exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
           hret (by simp [MState.goto, hp1]) (fun _ _ => by simpa [MState.goto] using hfl)
       · simp [MState.condition, hfl, cmpCond] at hc
@@ -386,7 +378,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       obtain ⟨rfl, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
       rw [hops] at hf2; cases hf2
       have hm' := ms_label hm (by rw [hpcj]; exact hop); subst hm'
-      refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+      refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
         hret (by simp [MState.adv, hpcj, hp1]) (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
@@ -396,7 +388,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       rw [hops] at hf2; cases hf2
       obtain ⟨k', hk', rfl⟩ := ms_jmp hm (by rw [hpcj]; exact hop)
       have := huniq k' hk'; subst this
-      refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+      refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
         hret (by simp [MState.goto, hp1]) (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
@@ -405,7 +397,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       obtain ⟨rfl, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
       rw [hops] at hf2; cases hf2
       have hm' := ms_movRI hm (by rw [hpcj]; exact hop); subst hm'
-      refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+      refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl
         (by simp [MState.adv, MState.set, hd, Function.update_of_ne hA.retHeap.symm])
         (by simp [MState.adv, MState.set, hd, himm]) (by simp [MState.adv, MState.set, hpcj, hp1])
@@ -415,7 +407,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
     | frameExit hop _ hnz =>
       obtain ⟨rfl, m', hpost, rfl⟩ := frameExit_step hs (hopAt _ hop) hnz
       obtain ⟨_, _, _, hkeep, hmem, hpcm, _⟩ := hpost
-      refine ⟨(semW P mabi).erase_nil, ?_, Nat.le_refl _⟩
+      refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl hmem
         (hkeep _ hA.heapSp (hA.heapSaved _) hA.heapLr)
         ((hkeep _ hA.retSp (hA.retSaved _) hA.retLr).trans hret)
@@ -448,8 +440,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
           { σt with m := m', func := fr.func, frames := rest, entered := true } e₀ ↔
           MachEv.ExcOf P.arch mabi P.prog σt e₀ := by
         intro _; apply excOf_congr hmem hh; rfl
-      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inr (.inl ⟨L', ?_, erase_append_nil _⟩)⟩
-      apply contract_unwind hL'
+      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inr ⟨L', ⟨hL', ?_⟩, erase_append_nil _⟩⟩
       rw [hP]
       refine ⟨e, ops', pcs', hpos', hsrc, hlen', hf', hpc', by rw [hpcm, h00], hrun,
         (hkeep _ hA.retHavoc hA.retSp).trans hret, fun l hl => ?_, hpend,
