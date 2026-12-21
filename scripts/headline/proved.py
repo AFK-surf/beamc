@@ -58,7 +58,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
 HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
-CLOSURE_SHA256 = "152969c275d38b016ab3ede83398e28250aca3287b4608c3884bee42e0647958"  # 2846 constants, gate pin for train 5a7675f689 on main 46da1363
+CLOSURE_SHA256 = "f31c82225a46c1563d84a065e14fcc972e2f9a5093f6bbe44da94b834c7e64f9"  # 2853 constants, gate pin for train a1d0251943 on main 8352d746
 CLOSURE_LEAN = r"""open Lean in
 #eval show CoreM Unit from do
   let env ← getEnv
