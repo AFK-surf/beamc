@@ -7,7 +7,8 @@ One model, `ThunkReturnLive.modelLive`, for which the whole loader premise `Load
 a fetch does deliver an exit, shows both ends of the landing (`killed_landing`):
 
 * a process boots in a world where no exit has been fetched (`Runtime.fetchedExit = none`), so the
-  hypothesis of `LandingAlive.landing_alive_x86` is not empty in such a model;
+  hypothesis of `LandingAlive.landing_alive_x86` is not empty in such a model, and its premise on the
+  argument rows' calls (`MachEv.F0ArgKeepsExit`) holds there too, by whatever names;
 * at the landing, in that world, the run ends by its return and is not marked `killed`;
 * at the same landing state in the world the fetch leaves, the process is marked `killed` and the
   run has no `EventFinal`: `NativeRefines.terminal` asks nothing of it and `progress` covers it by
@@ -39,6 +40,7 @@ theorem killed_landing :
     General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
     (∃ native, modelLive.boot objF0 ⟨31, 32, []⟩ fresh native) ∧
     runtimeLive.fetchedExit fresh.world = none ∧
+    (∀ names, MachEv.F0ArgKeepsExit names runtimeLive) ∧
     (∀ pid, (runtimeLive.fetch fresh.world pid).1.exit = some .nil ∧
       (runtimeLive.fetch fresh.world pid).2 = true) ∧
     ¬ abiLive.envEndAt landed false .killed ∧
@@ -51,7 +53,9 @@ theorem killed_landing :
     cases this
   have killed : abiLive.envEndAt landed true .killed :=
     (returnLanding_live.killed landed true pc).mpr rfl
-  refine ⟨loadsImage_live, fresh_boots, rfl, fun _ => ⟨rfl, rfl⟩, alive, ?_, killed, ?_⟩
+  refine ⟨loadsImage_live, fresh_boots, rfl,
+    fun _ _ _ _ _ _ _ _ => by rw [runtimeLive_bifStep_world], fun _ => ⟨rfl, rfl⟩,
+    alive, ?_, killed, ?_⟩
   · rcases returnLanding_live.done landed false pc with ⟨v, h⟩ | ⟨e, h⟩ | h
     · exact ⟨_, _, .returned (s := ⟨landed, false⟩) h alive⟩
     · exact ⟨_, _, .exited (s := ⟨landed, false⟩) h alive⟩

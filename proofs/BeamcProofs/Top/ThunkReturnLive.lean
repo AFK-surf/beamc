@@ -1524,8 +1524,10 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Bool)
     refine ⟨rfl,
       (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide), ?_⟩
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
-      refine ⟨[v0], gmiOut v0, ?_, ?_, ?_⟩
+      refine ⟨[v0], gmiOut v0, ?_, ?_, ?_, ?_⟩
       · exact List.Forall₂.cons hrepr List.Forall₂.nil
+      · unfold F0BifCall
+        exact Or.inl (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1, List.length_singleton]; decide)
       · exact (bifStep_callerMod _ _ 0 _).trans (bifStep_gmi hm hf _ _ _)
       · -- the outcome: the result over `x_regs[0]`, or `error:badarg` in the exception words
         have hcA := (sep.2.2.1 .excClass trivial).1

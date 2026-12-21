@@ -276,7 +276,7 @@ and fail-stops at the gate otherwise. The extracted `ARG_ADMITTED` is this list 
 What "matches" means is `F0ArgPat.Admits` below, beamrt's `arg_matches` (`certified.rs:64-76`) case
 for case on atoms of the linked atom table (its comment has the scope);
 `arg_matches` itself is not extracted and is trusted under R-RT-BIF-GATE. The interface
-`RowSem` consumes (owner K2, `ARG-ROW-NOT-IN-ROWSEM`) is `F0ArgCall`.
+`RowSem` consumes is `F0ArgCall`, through `MachEv.F0BifCall` (`Sim/MachEv.lean`).
 
 Rows that subscribe the caller to later messages (F0's concrete table admits no arrival,
 `MachEv.AbiTable.signals`):
@@ -297,7 +297,15 @@ itself, and a later SIGCONT / SIGWINCH sends it `{notify, Signal}` (`beamrt/src/
 `forward`). That is an arrival the caller caused, which F0's concrete table does not model; a
 certified build stops at the call (`fatal::gated`). Likewise `system_flag(system_logger, Pid)`
 (lead 12-21 20:01, `SYSTEM-LOGGER-F2`): the receiver gets the runtime's error reports, arrivals the
-caller caused. -/
+caller caused.
+
+A row must also keep the exit signal its caller has fetched, for the arguments it admits
+(`MachEv.F0ArgKeepsExit`; `process_flag/2` as a whole does not: `max_heap_size`). Read for these 8
+rows on `main` `c500e9218`, native build: `finish_loading([])` answers `ok`; `trap_exit`,
+`async_dist` and `priority` swap one field; `message_queue_data` changes the mode and copies mailbox
+messages (`mailbox.rs` `set_data`); `monitor_nodes` counts a subscription (`node_monitor.rs`
+`subscribe`). None writes `pending_exit`, sets a heap limit or fetches signals. Probed
+too: machev-probe A1 on `sfrows:arg_rows/0`, every row. Whoever adds a row does both. -/
 def f0ArgBuiltins : List (String × String × Nat × List F0ArgPat) :=
   [("erlang", "finish_loading", 1, [.nil]),
     ("erlang", "process_flag", 2, [.atom "trap_exit", .atom "true"]),
@@ -364,7 +372,7 @@ def F0ArgPat.AdmitsAll (atomName : Nat → String) (self : EntityId) :
 
 /-- **The call `m:f(vals)` by `self` is admitted by an argument row** (beamrt `arg_admitted`,
 `certified.rs:89-91`: some row of `m:f/length vals` admits every argument). The interface for
-`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (K2, `ARG-ROW-NOT-IN-ROWSEM`): a BIF call has a
+`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (`MachEv.F0BifCall`, ARG-ROW-NOT-IN-ROWSEM closed): a BIF call has a
 behaviour when `F0Builtin m f n ∨ F0ArgCall atomName self m f vals`, and fail-stops otherwise. -/
 def F0ArgCall (atomName : Nat → String) (self : EntityId) (m f : String) (vals : List FullVal) :
     Prop :=
