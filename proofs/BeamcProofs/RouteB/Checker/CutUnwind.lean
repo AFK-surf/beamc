@@ -145,6 +145,7 @@ theorem localOp_step {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog
     cases op <;> simp_all [LocalOp]
   | callFunc _ ho => rw [hop] at ho; cases ho; exact hl.elim
   | callInd _ ho => rw [hop] at ho; cases ho; exact hl.elim
+  | callXret _ ho => rw [hop] at ho; cases ho; exact hl.elim
   | ret _ ho => rw [hop] at ho; cases ho; exact hl.elim
   | retTop _ ho => rw [hop] at ho; cases ho; exact hl.elim
   | tailFunc _ ho => rw [hop] at ho; cases ho; exact hl.elim
@@ -213,6 +214,7 @@ theorem frameExit_step (hs : MachEvStep arch abi prog tbl runtime s ev s') {fr :
     simp at hc
   | callFunc _ ho => rw [hop] at ho; cases ho
   | callInd _ ho => rw [hop] at ho; cases ho
+  | callXret _ ho => rw [hop] at ho; cases ho
   | ret _ ho => rw [hop] at ho; cases ho
   | retTop _ ho => rw [hop] at ho; cases ho
   | tailFunc _ ho => rw [hop] at ho; cases ho
@@ -245,6 +247,7 @@ theorem ret_step (hs : MachEvStep arch abi prog tbl runtime s ev s')
     simp at hc
   | callFunc _ ho => rw [hop] at ho; cases ho
   | callInd _ ho => rw [hop] at ho; cases ho
+  | callXret _ ho => rw [hop] at ho; cases ho
   | ret _ _ hfr _ _ hp => exact ⟨rfl, .inl ⟨_, _, _, hfr, hp, rfl⟩⟩
   | retTop _ _ hfr _ => exact ⟨rfl, .inr ⟨hfr, rfl⟩⟩
   | tailFunc _ ho => rw [hop] at ho; cases ho

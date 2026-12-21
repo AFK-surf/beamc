@@ -112,6 +112,7 @@ theorem step_call' {s : MachEv.State W} {c : Callee}
     rw [hop] at hc
     simp [hth] at hc
   | callInd _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | callXret _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
   | ret _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
   | retTop _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
   | tailFunc _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
@@ -243,6 +244,7 @@ theorem localOp_of_write {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop => exact (other hop (by simp) (by simp)).elim
   | callInd _ hop => exact (other hop (by simp) (by simp)).elim
+  | callXret _ hop => exact (other hop (by simp) (by simp)).elim
   | ret _ hop => exact (other hop (by simp) (by simp)).elim
   | retTop _ hop => exact (other hop (by simp) (by simp)).elim
   | tailFunc _ hop => exact (other hop (by simp) (by simp)).elim
@@ -276,6 +278,7 @@ theorem step_of_label {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W} {l
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop => exact (other hop (by simp)).elim
   | callInd _ hop => exact (other hop (by simp)).elim
+  | callXret _ hop => exact (other hop (by simp)).elim
   | ret _ hop => exact (other hop (by simp)).elim
   | retTop _ hop => exact (other hop (by simp)).elim
   | tailFunc _ hop => exact (other hop (by simp)).elim
@@ -395,6 +398,7 @@ theorem calleeAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State
   | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
   | callFunc running => exact (stopped running).elim
   | callInd running => exact (stopped running).elim
+  | callXret running => exact (stopped running).elim
   | ret running => exact (stopped running).elim
   | retTop _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
   | tailFunc running => exact (stopped running).elim
@@ -431,6 +435,7 @@ theorem storeKept_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.Stat
   | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
   | callFunc running => exact (stopped running).elim
   | callInd running => exact (stopped running).elim
+  | callXret running => exact (stopped running).elim
   | ret running => exact (stopped running).elim
   | retTop _ hop => exact storeKept_of_op hop (by simp) (by simp) (by simp)
   | tailFunc running => exact (stopped running).elim
@@ -452,6 +457,7 @@ theorem retKept_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State 
   | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
   | callFunc running => exact (stopped running).elim
   | callInd running => exact (stopped running).elim
+  | callXret running => exact (stopped running).elim
   | ret running => exact (stopped running).elim
   | retTop _ _ _ ra => exact fun _ _ _ _ => ra
   | tailFunc running => exact (stopped running).elim
@@ -658,6 +664,7 @@ theorem wkAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
   | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
   | callFunc running => exact (stopped running).elim
   | callInd running => exact (stopped running).elim
+  | callXret running => exact (stopped running).elim
   | ret running => exact (stopped running).elim
   | retTop _ hop => exact ⟨wkAt_of_op hop (by simp [Quiet]),
       chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩

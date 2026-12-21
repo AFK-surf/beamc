@@ -2096,6 +2096,19 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       s.frames = [] → raOf arch s.m = prog.entryRet →
       MachEvStep arch abi prog tbl runtime s []
         { s with outcome := .returned (ctxWord abi s (.xReg 0)) }
+  /-- A call to `beamc_xret` (R-RT-XENTRY; the T8 resolver's `CallInd cret` after a builtin, which
+  returned `beamc_xret` with the result in `x_regs[0]`, E2-APPLYMFA-RESTATE): the call pushes the
+  return address (`CallPost`, as `callInd`), and the stub, `mov rax, [r15 + x0]; ret` /
+  `ldr x0, [x28, #x0]; ret` (`encode/x86_64.rs:1539`, `encode/aarch64.rs`, the runtime's copy
+  `asm_ctx.rs:3981-3993`), loads `x_regs[0]` into the return register and returns to the next op
+  (`RetPost`, as `xret`). The frames do not change: the stub runs no function. -/
+  | callXret {s r sp m₁ m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.CallInd r sp) → s.m.regs r.val = prog.xret →
+      prog.funcAt prog.xret = none →
+      s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
+      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts s.func) m₁ →
+      RetPost arch (m₁.set arch.retReg (ctxWord abi s (.xReg 0))) (prog.consts s.func) (s.m.pc + 1) m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   /-- `FrameEnter 0` / `FrameExit 0` emit nothing. -/
   | frameNop {s frame} : s.outcome = .running →
       (prog.opAt s.func s.m.pc = some (.FrameEnter frame) ∨
@@ -2193,6 +2206,7 @@ theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {
   | tailInd a b c d e g => exact .tailInd a b c d e g
   | xret a b c d e f g => exact .xret a b c d e f g
   | xretTop a b c d e => exact .xretTop a b c d e
+  | callXret a b c d e g i => exact .callXret a b c d e g i
   | frameNop a b c => exact .frameNop a b c
   | frameEnter a b c d e => exact .frameEnter a b c d e
   | frameExit a b c d => exact .frameExit a b c d

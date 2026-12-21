@@ -51,7 +51,7 @@ def CalleeOkN (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl 
 /-- A call site of a compiled function: `CallFunc f` with no thunk, or `CallInd`. -/
 def CallSite (prog : MachEv.Prog) (tbl : MachEv.AbiTable W) (s : State W) : Prop :=
   (∃ f sp, prog.opAt s.func s.m.pc = some (.CallFunc f sp) ∧ tbl.thunkOf f.val = none) ∨
-  ∃ r sp, prog.opAt s.func s.m.pc = some (.CallInd r sp)
+  ∃ r sp, prog.opAt s.func s.m.pc = some (.CallInd r sp) ∧ prog.funcAt (s.m.regs r.val) ≠ none
 
 /-- **The edge out of a call site pushes the frame of the op after it**, with no trace. -/
 theorem callSite_step {s : State W} {tr : Trace} {s₁ : State W} (site : CallSite prog tbl s)
@@ -59,18 +59,23 @@ theorem callSite_step {s : State W} {tr : Trace} {s₁ : State W} (site : CallSi
     tr = [] ∧ ∃ sp, s₁.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames := by
   have nl : ∀ ops m', prog.funcs[s.func]? = some ops → MachStep ops s.m m' → False := by
     intro ops m' hops ms
-    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;>
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, -⟩ <;>
       (cases ms <;> simp_all [MachEv.Prog.opAt])
   cases e with
   | localOp _ hops ms _ => exact (nl _ _ hops ms).elim
   | rtCall _ hc =>
     exfalso
-    rcases site with ⟨f, sp, hop, hth⟩ | ⟨r, sp, hop⟩
+    rcases site with ⟨f, sp, hop, hth⟩ | ⟨r, sp, hop, -⟩
     · simp [MachEv.AbiTable.calleeAt, hop, hth] at hc
     · simp [MachEv.AbiTable.calleeAt, hop] at hc
   | callFunc => exact ⟨rfl, _, rfl⟩
   | callInd => exact ⟨rfl, _, rfl⟩
-  | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
+  | callXret _ hop' hx hnone =>
+    exfalso
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, hfn⟩
+    · rw [hop] at hop'; cases hop'
+    · rw [hop] at hop'; cases hop'; exact hfn (by rw [hx]; exact hnone)
+  | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, -⟩ <;> simp_all
 
 /-- **What an edge does to the frames**: keeps them, pushes one, pops the top one (resuming at its
 return op), or (a restart row) empties them at op `0`. -/
@@ -101,7 +106,7 @@ theorem callSite_of_push {s : State W} {tr : Trace} {s' : State W} {fr : MachFra
   simp only [List.length_cons] at len
   cases e with
   | callFunc _ hop hth => exact .inl ⟨_, _, hop, hth⟩
-  | callInd _ hop => exact .inr ⟨_, _, hop⟩
+  | callInd _ hop hf => exact .inr ⟨_, _, hop, by simp [hf]⟩
   | rtCall _ _ _ hrow =>
     exfalso
     unfold RowSat at hrow

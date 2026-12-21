@@ -106,6 +106,7 @@ theorem entered_of_frameEnter {s s' : State W} {tr : Trace}
   | tailInd _ h1 => rw [hop] at h1 <;> cases h1
   | xret _ h1 => rw [hop] at h1 <;> cases h1
   | xretTop _ h1 => rw [hop] at h1 <;> cases h1
+  | callXret _ h1 => rw [hop] at h1 <;> cases h1
   | frameNop => rfl
   | frameEnter => rfl
   | frameExit _ h1 => rw [hop] at h1 <;> cases h1
@@ -135,6 +136,7 @@ theorem entered_step {s s' : State W} {tr : Trace}
   | tailInd _ _ _ _ hp hx => exact .inr (.inl (hx.2.2.2.1.trans hp.2.2.1))
   | xret => exact .inl rfl
   | xretTop => exact .inr (.inr (by simp))
+  | callXret => exact .inl he
   | frameNop => exact .inl rfl
   | frameEnter => exact .inl rfl
   | frameExit => exact .inl he

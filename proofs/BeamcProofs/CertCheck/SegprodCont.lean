@@ -77,6 +77,7 @@ theorem MachEvStep.land_zero {s s' : BeamcProofs.Sim.MachEv.State W} {tr : Trace
   case tailInd hop _ _ _ _ => exact ⟨_, hop, trivial⟩
   case xret hop _ _ _ _ _ => exact ⟨_, hop, trivial⟩
   case xretTop => simp at hrun
+  case callXret hop _ _ _ _ _ => exact ⟨_, hop, trivial⟩
   case frameNop => simp [MState.adv] at hz
   case frameEnter post =>
     obtain ⟨-, -, -, -, -, hpc, -⟩ := post
