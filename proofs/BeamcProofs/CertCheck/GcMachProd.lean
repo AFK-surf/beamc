@@ -55,13 +55,16 @@ noncomputable def relocW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64)
 /-- **What a collection point did** (`GcSite` v4), at the checker's base `(ar1, st1)` (after
 `apply_gc`'s loop 0) and its collected state `st'`. -/
 structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (roots saved : Slice opt_verify.seg.Loc)
-    (ar1 : Arena) (st1 st' : Coh.MState) : Prop where
+    (ar1 : Arena) (st1 st' : Coh.MState) (P : WEnv → Prop := fun _ => True) : Prop where
   /-- The roots move by one word-level function `g`, keeping their values (in a new view);
   immediates are fixed; the term words the collected state names lie in the new heap zone.
   `g` is claimed only for a root word that is an immediate or represents a value (`RelocFn`):
-  an untagged raw heap pointer root moves by its own rule (`gc.rs:2203-2210`). -/
-  move : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+  an untagged raw heap pointer root moves by its own rule (`gc.rs:2203-2210`). For the walk's
+  value map `vn` and predicate `P`: `relocW` reads the lanes, which `Coh` leaves free
+  (`ValNodeFree.zone_fixes`). -/
+  move : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → E.valNode = vn → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
       view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
@@ -89,7 +92,7 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
   the collector scans no saved CSR slot, and a home slot is no machine root (supplier: the
   collecting row's `RtWritable`, P3 `gcSite_collect`). A PR admitting register roots changes
   this field (the word then moves with the caller's root). -/
-  homeKeep : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st'.mem.val, ∀ k,
+  homeKeep : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → ∀ e ∈ st'.mem.val, ∀ k,
     (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val)
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
@@ -163,22 +166,24 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
     (lk : LitsKept (wArena ar1) st2.epoch.val (ApplyGc.ubS st1) lits)
-    (termRoots : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ →
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {P : WEnv → Prop}
+    (termRoots : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → E.valNode = vn →
       (∀ e ∈ st2.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
         ((wArena ar2)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
         t = .Term) ∧
       (∀ e ∈ st2.mem.val, ((wArena ar2)[e.2.2.val]?.any isValueNode) = true →
         ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term))
-    (unbLane : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ i w, (wArena ar1)[i]? = some w →
+    (unbLane : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → E.valNode = vn → ∀ i w, (wArena ar1)[i]? = some w →
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
     {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st2.epoch.val = some R'.mem)
-    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
-    GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 := by
+    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' vn roots saved ar1 st1 st2 P)
+    (pin : Nat → Option (BitVec 64)) :
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st2 P := by
   classical
-  intro fa ba rb E ρ φ hc ema opq cv lt ll vw
-  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
+  intro fa ba rb E ρ φ hc hP _ evn ema opq cv lt ll vw
+  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc hP evn cv vw
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2, -⟩ := fa
@@ -201,7 +206,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       obtain ⟨f, rfl⟩ := nf i hi nd hn
       rw [hn] at hw
       exact ⟨f, (Option.some.inj hw).symm⟩
-  have nt := unbLane E ρ φ hc
+  have nt := unbLane E ρ φ hc hP evn
   have notTermS : ∀ x, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x →
       ¬ TermNode (wArena ar1) E x := by
     intro x hs ht
@@ -282,7 +287,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       have hsn : StateNode st1 e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
       have hv1 : ((wArena ar1)[e.2.val]?.any isValueNode) = true := by rw [hw1]; simpa using hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ (liveOf _ hsn hv1) hv1
-      have ht := (termRoots E ρ φ hc).1 e he hr (by rw [hw]; simpa using hv) t val hvn
+      have ht := (termRoots E ρ φ hc hP evn).1 e he hr (by rw [hw]; simpa using hv) t val hvn
       subst ht
       exact ⟨hb, hv1, val, hvn⟩
     · obtain ⟨f, hf⟩ := newFresh hl hw
@@ -318,7 +323,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     · have hb : e.2.2.val < ar1.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
-      have ht := (termRoots E ρ φ hc).2 e he (by rw [old hb]; exact hv) t val hvn
+      have ht := (termRoots E ρ φ hc hP evn).2 e he (by rw [old hb]; exact hv) t val hvn
       subst ht
       have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold GoodV at hg
@@ -542,7 +547,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       have hb := lt1 hcn
       show _ = ρx (wArena ar2) 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf2 (Nat.zero_le _), old hb, hcn]
-      rw [site.homeKeep E ρ φ hc e he _ hcn, hrd E ρ φ hc]
+      rw [site.homeKeep E ρ φ hc hP e he _ hcn, hrd E ρ φ hc]
       show ρ e.2.2.val = (E.csr _).getD 0
       rw [hc.pv.csr _ _ hcn]; rfl
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
