@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -35,8 +35,9 @@ main() ->
     MR = mfa_rows(),
     BC = bifcmp_rows(),
     BD = bif_direct_rows(),
+    AR = arg_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD, AR}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -111,6 +112,29 @@ lists_seq(N, M) -> [N | lists_seq(N + 1, M)].
 %% #2079 (R-RT-ROW-DATA (3)(4) for the CALLBIFDIRECT batch): erlang:exit/1 and monotonic_time/1
 %% under the probe, each in a tail position (tail_bif_direct: CallBifDirect with the
 %% direct key) and monotonic_time/1 also with a unit it refuses (badarg) and in a body position
+%% Argument rows (K2 `ARG_ADMITTED`, #1772; R-RT-ROW-DATA (3)(4)): each of the 8 shapes the
+%% certified gate admits, called once in a process of its own (the flags would change how this
+%% one handles exits and messages): finish_loading([]) and process_flag/2 of trap_exit true,
+%% priority max / high, message_queue_data off_heap, async_dist true, monitor_nodes true and
+%% {monitor_nodes, Opts} true. check.py holds every call matching a row to C11, F1 and C9 (its
+%% arguments and result), and stops with a probe error unless each row was reached.
+arg_rows() ->
+    Me = self(),
+    spawn(fun() -> Me ! {sf_arg_rows, [arg_call(F) || F <- arg_calls()]} end),
+    receive {sf_arg_rows, R} -> R end.
+arg_calls() ->
+    [fun() -> erlang:finish_loading(id([])) end,
+     fun() -> erlang:process_flag(id(trap_exit), id(true)) end,
+     fun() -> erlang:process_flag(id(priority), id(max)) end,
+     fun() -> erlang:process_flag(id(priority), id(high)) end,
+     fun() -> erlang:process_flag(id(message_queue_data), id(off_heap)) end,
+     fun() -> erlang:process_flag(id(async_dist), id(true)) end,
+     fun() -> erlang:process_flag(id(monitor_nodes), id(true)) end,
+     fun() -> erlang:process_flag(id({monitor_nodes, [nodedown_reason]}), id(true)) end].
+%% try without the stacktrace (a catch would build one, whose error_info map has no FullRepr)
+arg_call(F) ->
+    try F() catch C:R -> {C, R} end.
+
 bif_direct_rows() ->
     MT = is_integer(mono_tail(id(native))),
     %% try without the stacktrace (a catch would build one, whose error_info map has no FullRepr)

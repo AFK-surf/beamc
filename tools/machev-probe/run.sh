@@ -39,6 +39,7 @@ python3 "$here/test_c26_check.py"
 python3 "$here/test_map_nodup_check.py"
 python3 "$here/test_c28_check.py"
 python3 "$here/test_c29_check.py"
+python3 "$here/test_argrow_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -133,6 +134,11 @@ fi
 # both paths of the thunk, every operand, stack and ctx read; else a probe failure
 if grep -q "C29 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C29 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
+# argument rows (K2 ARG_ADMITTED): sfrows must reach every row, every call decided; else a probe failure
+if grep -q "ARG rows not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'ARG rows not observed: .*' "$out/check.txt")"
   exit 2
 fi
 # R-RT-BIF-APPLYFREE: C9 must have checked an admitted builtin's result

@@ -1571,7 +1571,10 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// queue drained into the mailbox by a `receive ... after 0`, the builtin called again). The cases
 /// cover every `ADMITTED` row, each `fetch_local = true`, normal returns of `get_module_info` and
 /// `load_nif` included (the module is loaded); a row added to `ADMITTED` fails the coverage check
-/// until it has a case here. A message to itself goes to the inbound queue
+/// until it has a case here. Two argument rows of K2's `ARG_ADMITTED` (#1772) have a case too:
+/// `process_flag(trap_exit, true)` and `process_flag(message_queue_data, off_heap)`, each set and
+/// put back to its old value, so both calls answer `{Old, Value}` alike. A message to itself goes
+/// to the inbound queue
 /// (`scheduler::send_untraced` -> `deliver_to_pid`, `sh.inbound.push`), not to the mailbox; Erlang
 /// cannot observe that queue without draining it (`process_info(self(), message_queue_len)`
 /// fetches first, `process_request.rs` `process_info`), so the "undrained at the first call" half
@@ -1629,6 +1632,8 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{exit_1,true}",
             "{monotonic_time_1,true}",
             "{monotonic_time_1_badarg,true}",
+            "{process_flag_2_trap_exit,true}",
+            "{process_flag_2_message_queue_data,true}",
             "{drained,true}",
         ]
     );

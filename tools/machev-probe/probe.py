@@ -970,6 +970,17 @@ def rtstate(ctx):
             st["atoms_dynamic"] = rd64(GLOBALS["atoms_table"] + bias + LAYOUT["atoms_names_len"])
     return st
 
+def arg_shallow(w):
+    """[w, the first element word of `w` when it is a 2-tuple, -1 when `w` is not one, None when
+    unreadable] (argument rows' `ArgPat::Pair`; check.py matches the patterns)."""
+    if w & 3 == 2:
+        hw = rd64(w - 2)
+        if hw is None:
+            return [w, None]
+        if hw == (2 << 6 | 0x00):
+            return [w, rd64(w - 2 + 8)]
+    return [w, -1]
+
 def args_of(ctx_hex, n, ctx_addr):
     """C9 / ROW-REPR: the node kinds of x0..x(n-1), the arguments of a call of arity n (x16 on from
     `ctx.x_extra`, as `xWord` reads them; truncated when the buffer is not there or unreadable)."""
@@ -1290,6 +1301,12 @@ class Entry(gdb.Breakpoint):
             elif s["ctx"]:
                 # applyMfaPacked: the packed arity (rsi bits 32..47) names the arguments
                 s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"])
+            # argument rows (`ARG_ADMITTED`, check.py `arg_rows`): the first ARG_PATS (2) argument
+            # words, each with the first element of a 2-tuple (`ArgPat::Pair`), read at the call
+            if self.callee == "thunk.bifDirect":
+                s["argw"] = [arg_shallow(s["regs"][r]) for r in ("rdx", "rcx")]
+            elif s["ctx"]:
+                s["argw"] = [arg_shallow(struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["x%d" % i])[0]) for i in range(2)]
             if self.callee == "thunk.applyMfaPacked" and s["ctx"]:
                 ar = (s["regs"]["rsi"] >> 32) & 0xFFFF
                 if ar > 16:

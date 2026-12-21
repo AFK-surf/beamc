@@ -7,7 +7,8 @@
 %% matching clause and `after 0` fetches the signals into the mailbox and leaves them there) and
 %% calls it again; it prints {Case, SameAnswer}. `display/1` also prints its argument each time
 %% (the world change, compared by the test as two equal lines). The normal-return arms of
-%% get_module_info and load_nif run against this module, which is loaded.
+%% get_module_info and load_nif run against this module, which is loaded. The argument rows
+%% (`ARG_ADMITTED`) trap_exit and message_queue_data have a case each.
 -module(e2e_fetch_local).
 -export([main/0]).
 
@@ -28,7 +29,12 @@ main() ->
         {nif_error_1, fun() -> erlang:nif_error(id({reason, 1})) end},
         {exit_1, fun() -> erlang:exit(id({reason, 2})) end},
         {monotonic_time_1, fun() -> is_integer(erlang:monotonic_time(id(nanosecond))) end},
-        {monotonic_time_1_badarg, fun() -> erlang:monotonic_time(id(not_a_unit)) end}
+        {monotonic_time_1_badarg, fun() -> erlang:monotonic_time(id(not_a_unit)) end},
+        %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
+        %% message_queue_data (the latter moves the queue off the heap with signals still on the
+        %% inbound queue); each case puts the flag back to what it was, so both calls answer {Old, Value}
+        {process_flag_2_trap_exit, fun() -> flag_and_back(trap_exit, true) end},
+        {process_flag_2_message_queue_data, fun() -> flag_and_back(message_queue_data, off_heap) end}
     ],
     run(Cases, 0).
 
@@ -51,5 +57,10 @@ call(F) ->
 
 count(N) ->
     receive {signal, _, _} -> count(N + 1) after 0 -> N end.
+
+flag_and_back(Flag, Value) ->
+    Old = erlang:process_flag(id(Flag), id(Value)),
+    Now = erlang:process_flag(id(Flag), Old),
+    {Old, Now}.
 
 id(X) -> X.

@@ -414,7 +414,7 @@ def admitted_builtins():
     # `Admitted { module, function, arity[, footprint, collects, suspends, ...] }`: the BIF row's
     # `suspends` column (rt-row-family v2.1 §1); a row without one says false (admitted rows must)
     rows = {}
-    for m in re.finditer(r'Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
+    for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
         rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"suspends: true", m.group(4)) is not None
     n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
     # fail closed: a list this parse does not read in full would silently turn C11's gate off
@@ -429,12 +429,74 @@ def admitted_fetch_local():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
     src = open(p).read() if os.path.exists(p) else ""
     rows = {"%s:%s/%s" % m.groups()[:3]: re.search(r"fetch_local: true", m.group(4)) is not None
-            for m in re.finditer(r'Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src)}
+            for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src)}
     # fail closed, as admitted_builtins: a list read short would turn F1 off silently
     if set(rows) != set(admitted_builtins()):
         print("check.py: read %d ADMITTED rows for fetch_local from %s, admitted_builtins has %d" % (len(rows), p, len(admitted_builtins())))
         sys.exit(2)
     return rows
+
+def arg_rows(src=None):
+    """The argument rows (`mach_verify::linear::table::ARG_ADMITTED`, K2 #1772: a builtin admitted
+    for some arguments only): [(m:f/a, [pattern, ...])], a pattern ("any",), ("nil",),
+    ("atom", name), ("self",) or ("pair", name). [] when the table has no ARG_ADMITTED (main before
+    K2); fail closed (exit 2) when it has one this parse does not read in full."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    if src is None:
+        src = open(p).read() if os.path.exists(p) else ""
+    if "pub const ARG_ADMITTED" not in src:
+        return []
+    n = re.search(r"pub const ARG_ADMITTED_COUNT: usize = (\d+);", src)
+    out = []
+    for m in re.finditer(r'ArgAdmitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+),\s*pats:\s*\[([^\]]*)\]\s*\}', src):
+        pats = []
+        for t in [x.strip() for x in m.group(4).split(",") if x.strip()]:
+            pm = re.fullmatch(r'ArgPat::(Any|Nil|SelfPid)|ArgPat::(Atom|Pair)\("([^"]+)"\)', t)
+            if pm is None:
+                print("check.py: ARG_ADMITTED pattern %r not understood" % t)
+                sys.exit(2)
+            pats.append(({"Any": ("any",), "Nil": ("nil",), "SelfPid": ("self",)}[pm.group(1)] if pm.group(1)
+                         else ("atom" if pm.group(2) == "Atom" else "pair", pm.group(3))))
+        out.append(("%s:%s/%s" % m.groups()[:3], pats))
+    if not n or len(out) != int(n.group(1)):
+        print("check.py: read %d rows of ARG_ADMITTED from %s, ARG_ADMITTED_COUNT says %s" % (len(out), p, n.group(1) if n else "nothing"))
+        sys.exit(2)
+    return out
+
+def arg_row_match(rows, mfa, argw, atoms):
+    """The index of the first argument row `mfa`'s call matches with its first argument words
+    `argw` (probe.py `arg_shallow`: [word, first element of a 2-tuple or -1]), None when none does, or
+    "undecided" when a row of that MFA could match but a word or name is not read. `SelfPid` is
+    not decided (no row uses it): undecided."""
+    und = False
+    for i, (m, pats) in enumerate(rows):
+        if m != mfa:
+            continue
+        ok = True
+        for j, pt in enumerate(pats[:int(m.rsplit("/", 1)[1])]):
+            if pt[0] == "any":
+                continue
+            if argw is None or j >= len(argw):
+                ok = None; break
+            w, first = argw[j]
+            def atom_is(x, name):
+                if x is None:
+                    return None
+                if x & 0x3F != 0x0B:
+                    return False
+                return None if not atoms or (x >> 6) >= len(atoms) else atoms[x >> 6] == name
+            r = (w == 0x1B if pt[0] == "nil" else atom_is(w, pt[1]) if pt[0] == "atom" else
+                 (False if first == -1 else atom_is(first, pt[1])) if pt[0] == "pair" else None)
+            if r is None:
+                ok = None; break
+            if not r:
+                ok = False; break
+        if ok:
+            return i
+        if ok is None:
+            und = True
+    return "undecided" if und else None
 
 def suspend_keys():
     """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
@@ -1261,6 +1323,12 @@ def main():
     dbif = direct_bifs()
     admitted = admitted_builtins()
     fetch_local = admitted_fetch_local()
+    # argument rows (K2 #1772, `ARG_ADMITTED`): a call matching one is held to the clauses of an
+    # admitted builtin (R-RT-ROW-DATA (3) / (4)): C11 (no context switch: the row family's
+    # `suspends: false`), F1 (no fetch_signals inside: fetch_local), C9 (its arguments and result
+    # FullRepr, the result apply-free); counted per row (`argrow`)
+    argrows = arg_rows()
+    argrow_n = collections.Counter()
     susp = suspend_keys()
     name_at = {v: k for k, v in off.items()}
     def mfa_of(e, row, a):
@@ -1498,6 +1566,10 @@ def main():
         # C9 the result is a FullRepr (RowSem bifDirect / applyMfa, MachEv.lean): bifDirect returned
         # -> rax, raised (rax = theNonValue) -> excReason; applyMfa builtin returned (rax = xret) ->
         # x0, raised (rax = 0) -> excReason, export (rax = a function's entry) -> no result.
+        # the argument row this call matches (None: none; "undecided": not read)
+        arow = None
+        if argrows and row["sem"] in ("bifDirect", "applyMfa"):
+            arow = arg_row_match(argrows, mfa_of(e, row, a)[0], e["pre"].get("argw"), atoms)
         dec = e["post"].get("decoded")
         if dec is not None and fr is not None:
             if row["sem"] == "bifDirect":
@@ -1532,7 +1604,7 @@ def main():
                     # R-RT-BIF-APPLYFREE (Spec/ApplyFree.lean, APPLY-VIA-CALLFUN-MACH step 2): an
                     # admitted builtin's result holds no export fun naming erlang:apply/2,3 and no
                     # code-0 fun (`fun?`, which `fr_allows` already refuses)
-                    if mfa_of(e, row, a)[0] in admitted:
+                    if mfa_of(e, row, a)[0] in admitted or isinstance(arow, int):
                         stats[(e["callee"], "c9-admitted:" + mfa_of(e, row, a)[0])] += 1
                         for (em, ef, ea) in d.get("exports", []):
                             if not (atoms and em < len(atoms) and ef < len(atoms)):
@@ -1576,6 +1648,34 @@ def main():
                 f1[mfa] += 1
                 if d:
                     fail("F1 fetch_local (admitted builtin fetched signals)", "%s: %d fetch_signals inside the call" % (mfa, d))
+        if builtin and arow is not None:
+            # an argument-row call: C11, F1 and the arguments' FullRepr decided, else undecided
+            # (run.sh: an undecided call or a row no call reached is a probe error)
+            if arow == "undecided":
+                argrow_n["undecided"] += 1
+            else:
+                mfa, n = mfa_of(e, row, a)[0], int(mfa_of(e, row, a)[0].rsplit("/", 1)[1])
+                tag = "%d %s %s" % (arow, mfa, " ".join(":".join(p) for p in argrows[arow][1][:n]))
+                ok = True
+                if not (r0 and r1 and "context_switches" in r0) or e["pre"].get("fetches") is None or e["post"].get("fetches") is None:
+                    argrow_n["undecided"] += 1; ok = False
+                else:
+                    if r1["context_switches"] != r0["context_switches"]:
+                        fail("C11 GATE argument row suspends", "%s: context switches %d -> %d during the call" % (tag, r0["context_switches"], r1["context_switches"]))
+                    if e["post"]["fetches"] != e["pre"]["fetches"]:
+                        fail("F1 GATE argument row fetched signals", "%s: %d fetch_signals inside the call" % (tag, e["post"]["fetches"] - e["pre"]["fetches"]))
+                ads = (e["pre"].get("args") or [])[:n]
+                if fr is None or len(ads) < n or any(d is None or d.get("truncated") for d in ads):
+                    if ok:
+                        argrow_n["undecided"] += 1
+                    ok = False
+                else:
+                    for j, d in enumerate(ads):
+                        bad = sorted({k[0] for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])})
+                        if bad:
+                            fail("C9 GATE argument row args FullRepr", "%s: x%d without a FullRepr: %s" % (tag, j, ", ".join(bad)))
+                if ok:
+                    argrow_n[tag] += 1
         if builtin and r0 and r1 and "context_switches" in r0:
             stats[(e["callee"], "c11-checked")] += 1
             if r1["context_switches"] != r0["context_switches"]:
@@ -1771,6 +1871,19 @@ def main():
             print("C29 not observed: probe error (rows.json has no termCmp row)")
         elif missing or g("c29-undecided(no operands)") or g("c29-repr-undecided") or g("c29-stack-undecided") or g("c29-ctx-undecided"):
             print("C29 not observed: probe error (%s)" % ", ".join(missing + [k for k in ("c29-undecided(no operands)", "c29-repr-undecided", "c29-stack-undecided", "c29-ctx-undecided") if g(k)]))
+    # argument rows (K2 `ARG_ADMITTED`): calls decided per row; sfrows (`--entity-rows`) must reach
+    # every row with no call undecided, else a probe error (run.sh)
+    if not argrows:
+        print("- argument rows (ARG_ADMITTED): none in table.rs")
+    else:
+        print("- argument rows (ARG_ADMITTED %d): calls checked (C11, F1, C9 arguments and result): %s; undecided %d" % (
+            len(argrows), ", ".join("%s %d" % kv for kv in sorted(argrow_n.items()) if kv[0] != "undecided") or "none",
+            argrow_n["undecided"]))
+        if "--entity-rows" in sys.argv:
+            hit = {int(k.split(" ")[0]) for k in argrow_n if k != "undecided"}
+            missing = [str(i) for i in range(len(argrows)) if i not in hit]
+            if missing or argrow_n["undecided"]:
+                print("ARG rows not observed: probe error (rows %s not reached, %d calls undecided)" % (", ".join(missing) or "none", argrow_n["undecided"]))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     else:

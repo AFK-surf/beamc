@@ -40,7 +40,7 @@ cmd = [beamc, "--target", "x86_64-linux", "--emit", "exe", "--keep-symbols", "--
 def admitted_mfas():
     src = open(os.path.join(ROOT, "crates/beamc-core/src/mach_verify/linear/table.rs")).read()
     rows = ["%s:%s/%s" % m.groups() for m in
-            re.finditer(r'Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)[^}]*\}', src)]
+            re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)[^}]*\}', src)]
     n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
     if not rows or not n or len(rows) != int(n.group(1)):
         sys.exit("b3: read %d rows of ADMITTED, ADMITTED_COUNT says %s" % (len(rows), n.group(1) if n else "nothing"))
