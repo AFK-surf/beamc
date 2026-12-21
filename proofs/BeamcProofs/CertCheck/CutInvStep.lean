@@ -110,7 +110,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
   writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
-  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas), not of
+  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtP_*` step lemmas), not of
   any record (reviewer B P1 on #1989, round 3). -/
   coh : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
     BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)

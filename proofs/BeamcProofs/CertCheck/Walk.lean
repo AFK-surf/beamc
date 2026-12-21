@@ -400,7 +400,7 @@ theorem frameStable_walkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) 
   (frameStable_frame entryCsr sp ctx).and (frameStable_syms Y)
 
 /-- **`CohAt` with a predicate `P` on its environment**: the steps keep `P` when it is
-`FrameStable` (`cohAtP_*`), so one proof serves `CohAt` (`P := True`) and `CohAtF`. -/
+`FrameStable` (`cohAtP_*`), so one proof serves `CohAt` (`P := True`) and `CohAtW`. -/
 def CohAtP (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads)
     (hv : BeamcProofs.Sim.HeapView)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
@@ -431,9 +431,9 @@ theorem CohAt.toP {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
   let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
   ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, trivial⟩
 
-/-- **`CohAt` at the walk's whole environment** (EFF-ENV-FIXED): `CohAtF` with the run's constants
-`Y` fixed too. What a step's `eff` can be discharged at; the steps keep it by the `cohAtP_*` lemmas
-with `frameStable_walkEnv`. The cut walk moves to it from `CohAtF` (LV). -/
+/-- **`CohAt` at the walk's whole environment** (EFF-ENV-FIXED): `CohAt` with the entry words
+(`Frame`) and the run's constants `Y` fixed. What a step's `eff` can be discharged at; the steps keep it by the `cohAtP_*` lemmas
+with `frameStable_walkEnv`. The cut walk carries it at the machine's constants (`CutCtx.syms`). -/
 def CohAtW (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
