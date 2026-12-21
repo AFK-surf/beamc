@@ -247,8 +247,8 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
   simp only [MachEv.RowSem.holds] at hS
   obtain ⟨modAtom, funAtom, arity, hkey, hS⟩ := hS
   obtain ⟨ha, hf0⟩ := hb _ _ _ hkey
-  simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0] at hS
-  obtain ⟨-, -, vals, outcome, hargs, hstep, hout'⟩ := hS
+  simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0, true_or] at hS
+  obtain ⟨-, -, vals, outcome, hargs, -, hstep, hout'⟩ := hS
   obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
   obtain ⟨hret, hexc⟩ := hout'
   have hp0 := pcs_zero hpos h0

@@ -152,18 +152,18 @@ theorem ahead_witness (abi : Abi) (mem : Memory) :
       (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') bifRowW σ₁
       [request.event (.returned .nil)] σ₂ :=
     afterCall_rowSat (w₁ := (false, 1)) rfl rfl .nil
-      ⟨0, 1, 1, [.nil], .returned .nil, rfl, by decide, by decide, .cons fullRepr_nil .nil, rfl, fullRepr_nil⟩
+      ⟨0, 1, 1, [.nil], .returned .nil, rfl, by decide, .inl (by decide), .cons fullRepr_nil .nil, rfl, fullRepr_nil⟩
       (.done _)
   have ahead₂ : Ahead Runtime.commuteWitness Arch.x86 progW (srcW 1) σ₂ :=
     Ahead.row (fun h => h) (fc _) ahead₁ call rfl
       (fun h => absurd h (AbiRow.not_touchesBuf (fun _ => rfl) (Nat.zero_le _))) rfl
       fun w₁ h => by
-        obtain ⟨m, f, a, vals, outcome, key, -, adm, repr, step, -⟩ := h
+        obtain ⟨m, f, a, vals, outcome, key, -, -, repr, step, -⟩ := h
         cases key
         have len : vals.length = 1 := by simpa using (List.Forall₂.length_eq repr).symm
         refine ⟨rfl, rfl, .inr ⟨progW.modAtom σ₁.func, 0, 1, vals, .nil, ?_, rfl, rfl, by rw [step]⟩⟩
         show F0Builtin _ _ _
-        rw [len]; exact adm
+        rw [len]; decide
   exact ⟨σ₁, σ₂, _, start, yield, ahead₁, call, ahead₂, rfl, rfl⟩
 
 end BeamcProofs.CertCheck.WorldAhead

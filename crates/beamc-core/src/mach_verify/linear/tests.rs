@@ -782,6 +782,17 @@ fn f0_builtins_are_bif_first() {
             e.arity
         );
     }
+    // The argument-row names reach the MFA loop's builtin arm too (`resolveMfa`'s
+    // `F0Builtin ∨ F0ArgBuiltin`), so they must also resolve BIF first.
+    for e in super::table::ARG_ADMITTED {
+        assert!(
+            crate::ssa::bifs::bif_first(e.module, e.function, e.arity as u32),
+            "{}:{}/{} has argument rows but is not bif_first",
+            e.module,
+            e.function,
+            e.arity
+        );
+    }
 }
 
 #[test]
