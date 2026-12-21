@@ -63,7 +63,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
             "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
         ),
-        "cache_prefix": "ci-check-v7-Linux-nodebug-",
+        "cache_prefix": "ci-check-v8-Linux-nodebug-",
         "inputs": "check",
     },
     "skip_check_aarch64": {
@@ -73,7 +73,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Install x86-64 binutils, and clippy",
             "Test",
         ),
-        "cache_prefix": "ci-check-aarch64-v6-Linux-nodebug-",
+        "cache_prefix": "ci-check-aarch64-v7-Linux-nodebug-",
         "inputs": "check",
     },
     "skip_wasm": {
@@ -291,7 +291,7 @@ def outside_wasm(path: str) -> bool:
         "scripts/ci-main-reuse.py", "scripts/test-ci-main-reuse.py", "scripts/ci-bench.py",
         "scripts/test-ci-cargo-mtime.py", "scripts/check-aeneas-subset.sh",
         "scripts/check-beamrt-ssot.sh", "scripts/ci-prune-cargo-target.sh",
-        "scripts/pr-conflict-dispatch.py",
+        "scripts/ci-rustc-unit-incremental.sh", "scripts/pr-conflict-dispatch.py",
     }
 
 

@@ -35,8 +35,8 @@ LOCK_HASH = "825d45801fafec87bd5cd237506595ce46f8ccb4f2152c25f49d5c67af1a23cc"
 HEAD_SHA = "c" * 40
 CACHED_SHA = "d" * 40
 OLDER_SHA = "e" * 40
-CHECK_PREFIX = "ci-check-v7-Linux-nodebug-"
-AARCH64_PREFIX = "ci-check-aarch64-v6-Linux-nodebug-"
+CHECK_PREFIX = "ci-check-v8-Linux-nodebug-"
+AARCH64_PREFIX = "ci-check-aarch64-v7-Linux-nodebug-"
 WASM_PREFIX = "ci-wasm-v4-Linux-"
 CACHES = "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key="
 COMPARE = "/repos/AFK-surf/beamc/compare/"

@@ -109,9 +109,10 @@ jobs:
       # dtolnay/rust-toolchain sets CARGO_INCREMENTAL=0 when it is unset, so the restored
       # target/ had no incremental state and every PR rebuilt the workspace crates from
       # scratch (a beamc-core change: 103 s test build + 21 s clippy on 4 cores; 25 s + 7.5 s
-      # incremental, from a cache 10 commits behind). ci-prune-cargo-target.sh keeps the
-      # incremental directories this build opened and drops the rest.
+      # incremental, from a cache 10 commits behind). The wrapper keeps incremental
+      # state with its Cargo unit, including when the unit stays fresh.
       CARGO_INCREMENTAL: 1
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-unit-incremental.sh
     outputs:
       skip: ${{ steps.check-paths.outputs.skip }}
     steps:
@@ -221,13 +222,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
-            ci-check-v7-${{ runner.os }}-nodebug-
-            ci-check-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v6-${{ runner.os }}-nodebug-
+            ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v8-${{ runner.os }}-nodebug-
       # A checkout gives every file the current time, newer than every output in the cache:
       # without this, Cargo rebuilds every workspace crate.
       - name: Restore the mtimes of sources unchanged since the cache
@@ -331,6 +330,7 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: 0
       # As in `check`: set here, or dtolnay/rust-toolchain turns incremental builds off.
       CARGO_INCREMENTAL: 1
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-unit-incremental.sh
     steps:
       - *pr-state
       - uses: actions/checkout@v4
@@ -411,13 +411,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
-            ci-check-aarch64-v6-${{ runner.os }}-nodebug-
-            ci-check-aarch64-v5-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-aarch64-v5-${{ runner.os }}-nodebug-
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-
       # A checkout gives every file the current time, newer than every output in the cache:
       # without this, Cargo rebuilds every workspace crate.
       - name: Restore the mtimes of sources unchanged since the cache
@@ -520,7 +518,7 @@ jobs:
               # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
               # and the MachEv probe.
               crates/beamc-core/tests/*|crates/beamc-oracle/tests/*|crates/beamc-wasm-abi/tests/*) ;;
-              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/ci-prune-cargo-target.sh|scripts/pr-conflict-dispatch.py) ;;
+              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/ci-prune-cargo-target.sh|scripts/ci-rustc-unit-incremental.sh|scripts/pr-conflict-dispatch.py) ;;
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;

@@ -17,6 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "ci-cargo-mtime.py"
 PRUNE = ROOT / "scripts" / "ci-prune-cargo-target.sh"
+WRAPPER = ROOT / "scripts" / "ci-rustc-unit-incremental.sh"
 OLD_NS = 1_700_000_000_123_456_789  # a past mtime with a sub-second part
 NS = 1_000_000_000
 
@@ -270,6 +271,79 @@ def runs_cargo(step: dict) -> bool:
                 or re.search(r"\b(run|test-[\w-]+)\.(sh|py)\b(?!.*--no-build)", run))
 
 
+class UnitIncrementalTest(unittest.TestCase):
+    def test_wrapper_arguments(self) -> None:
+        # Stand in for the compiler and print the exact arguments it receives.
+        def invoke(*args):
+            data = subprocess.check_output([WRAPPER, "printf", "%s\\0", *args])
+            return data.decode().split("\0")[:-1]
+
+        unit = "/tmp/with spaces/debug/build/pkg/abcd"
+        for out in (["--out-dir", unit + "/out"], ["--out-dir=" + unit + "/out"]):
+            for flag in (["-C", "incremental="], ["-Cincremental="]):
+                before = ["clippy-driver", "rustc", "--crate-name", "pkg", *out, *flag[:-1]]
+                after = ["-C", "opt-level=1", "a b.rs"]
+                self.assertEqual(invoke(*before, flag[-1] + "old", *after),
+                                 [*before, flag[-1] + unit + "/incremental", *after])
+        for args in (["-vV"], ["--print=cfg"], ["--out-dir", unit + "/out"],
+                     ["--out-dir", "/tmp/debug/deps", "-C", "incremental=old"],
+                     ["--out-dir", unit + "/extra/out", "-Cincremental=old"],
+                     ["--out-dir", unit + "/out", "incremental=old"]):
+            self.assertEqual(invoke(*args), args)
+
+    def test_fresh_and_obsolete_units(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target"
+            debug = target / "debug"
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["live", "old"]\nresolver = "2"\n')
+            for name in ("live", "old"):
+                package = root / name
+                (package / "src").mkdir(parents=True)
+                (package / "Cargo.toml").write_text(
+                    f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n')
+                (package / "src/lib.rs").write_text("pub fn f() {}\n")
+
+            def cargo(*args):
+                subprocess.run(["cargo", *args, "--offline"], cwd=root, check=True,
+                               env=dict(os.environ, CARGO_INCREMENTAL="1", CARGO_TARGET_DIR=str(target),
+                                        RUSTC_WRAPPER=str(WRAPPER)))
+
+            def prune(mode):
+                return subprocess.check_output(["bash", PRUNE, mode, target], text=True)
+
+            cargo("check", "--workspace")
+            cargo("clippy", "--workspace", "--all-targets")
+            units = list(debug.glob("build/*/*/fingerprint"))
+            for name in ("live", "old"):
+                # check, clippy and clippy's test target have distinct Cargo units.
+                matching = [p.parent for p in units if p.parent.parent.name == name]
+                self.assertGreaterEqual(len(matching), 3)
+                for unit in matching:
+                    self.assertTrue(any(unit.glob("incremental/*/s-*/dep-graph.bin")), unit)
+            self.assertFalse(any((debug / "incremental").glob("*")))
+            legacy = debug / "incremental/old-id/session/file"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text("old")
+            if "pruning disabled" in prune("mark"):
+                self.skipTest("filesystem does not update atime")
+            self.assertIn("no unit fingerprint was read", prune("prune"))
+            self.assertTrue(legacy.exists())
+            self.assertTrue(all(p.exists() for p in units))
+
+            prune("mark")
+            # Only the live check unit is in the new graph. A fresh check must
+            # preserve its existing session, even when clippy units go away.
+            sessions = set(debug.glob("build/live/*/incremental/*/s-*/dep-graph.bin"))
+            cargo("check", "-p", "live")
+            self.assertIn(f"active=1 unused={len(units) - 1}", prune("prune"))
+            kept = list(debug.glob("build/live/*/incremental/*/s-*/dep-graph.bin"))
+            self.assertEqual(len(kept), 1)
+            self.assertIn(kept[0], sessions)
+            self.assertFalse(any((debug / "build/old").iterdir()))
+            self.assertFalse((debug / "incremental").exists())
+
+
 class WorkflowContractTest(unittest.TestCase):
     """Every job that saves a Cargo target directory restores and records the source mtimes
     around it, and cache-prune.yml keeps only the newest of each of its main caches."""
@@ -342,8 +416,18 @@ class WorkflowContractTest(unittest.TestCase):
         # dtolnay/rust-toolchain writes CARGO_INCREMENTAL=0 to GITHUB_ENV unless the job sets
         # it: without this the cached target/ holds no incremental state for the next run.
         jobs = self.docs["ci.yml"]["jobs"]
-        for job_id in ("check", "check-aarch64"):
-            self.assertEqual(str(jobs[job_id].get("env", {}).get("CARGO_INCREMENTAL")), "1", job_id)
+        for job_id, job in jobs.items():
+            env = job.get("env", {})
+            if job_id not in ("check", "check-aarch64"):
+                self.assertNotIn("RUSTC_WRAPPER", env)
+                continue
+            self.assertEqual(str(env.get("CARGO_INCREMENTAL")), "1", job_id)
+            self.assertEqual(env["RUSTC_WRAPPER"], "${{ github.workspace }}/scripts/" + WRAPPER.name)
+            restore = next(s["with"] for s in job["steps"] if s.get("id") == "check-cargo-cache")
+            prefix = "ci-check-v8-" if job_id == "check" else "ci-check-aarch64-v7-"
+            self.assertTrue(restore["key"].startswith(prefix))
+            for key in restore["restore-keys"].splitlines():
+                self.assertTrue(key.startswith(prefix), key)
 
     def test_prune_groups_every_cargo_cache(self) -> None:
         for wf, job_id, job, steps, r, _ in self.cargo_caches():
