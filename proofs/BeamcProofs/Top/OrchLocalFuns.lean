@@ -810,7 +810,7 @@ private theorem rowsOf_find {t : List Std.U8} {first rows r : Nat} (hr : r < row
     subst this; rfl
 
 /-- **`check_local_funs` accepting**: the tail's rows (`table_rows`) give every Mach closure its
-free count; in the certified build they give nothing else. -/
+free count; in the certified build they give nothing else; and every row's x-entry is a function's. -/
 theorem check_local_funs_ok (prog : mach.PhysMachProgram)
     (out : BeamcCore.Verify.encode.CompiledProgram) (tail : Slice Std.U8) (lf certified : Bool)
     (h : BeamcCore.Orch.closure_rows.check_local_funs prog out tail lf certified = ok true) :
@@ -820,7 +820,10 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n) ∧
       (certified = true → ∀ m fid n,
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n →
-        MachClosure prog out.target m fid n) := by
+        MachClosure prog out.target m fid n) ∧
+      (∀ r < rows.val, ∃ (g : Nat) (cf : BeamcCore.Verify.encode.CompiledFunc),
+        out.funcs.val[g]? = some cf ∧ cf.xentry.val = rdv tail.val (first.val + 28 * r) ∧
+          cf.xentry.val ≠ 0) := by
   unfold BeamcCore.Orch.closure_rows.check_local_funs at h
   dsimp only at h
   split at h
@@ -857,7 +860,7 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
   subst hok1t
   have hmono := xentries_mono out.funcs (alloc.vec.Vec.len prog.functions) (by rw [hnv, hlen])
     true hok1 rfl
-  refine ⟨first, rows, ho1, ?_, ?_⟩
+  refine ⟨first, rows, ho1, ?_, ?_, ?_⟩
   · rintro m fid n ⟨f, hf, hfm, args', g, u, c, hargs', hg, hc, hsite⟩
     rw [hargs] at hargs'
     cases Result.ok_injective hargs'
@@ -907,6 +910,9 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
     have hcv : c.val = rdv tail.val (first.val + 28 * r + 4) := hcn.resolve_left hcnz
     obtain ⟨g, u, hg, hsite⟩ := hB gi c hc hcnz
     exact ⟨f, hf, by rw [← hmod]; exact hm, args, g, u, c, hargs, hg, hcv, hsite⟩
+  · intro r hr
+    obtain ⟨gi, f, cf, c, -, hcf, -, hxe, hxnz, -⟩ := hR r hr
+    exact ⟨gi, cf, hcf, hxe, by rw [hxe]; exact hxnz⟩
 
 /-! ## `finish_checked` -/
 
@@ -1124,7 +1130,7 @@ theorem finish_checked_local_funs_certified {E : Type} (ends : BeamcCore.Orch.Pi
         MachClosure m target mod fid n := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, -, hlink, -, -⟩ :=
     finish_checked_agrees ends e0 e1 m target true img h
-  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom, hfun⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
   refine ⟨out.rodata, tail, lf, off, first, rows, hlink, hrows, fun mod fid n => ?_⟩
   rw [hfuncs, ← deref_val_orch tail, ← htarget]
   exact ⟨hfrom rfl mod fid n, hto mod fid n⟩
@@ -1209,7 +1215,7 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
           MachClosure m target mod fid n) := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom, hfun⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
   refine ⟨tail, first, rows, ?_, ?_, ?_⟩
   rotate_left
   · intro mod fid n hmc
@@ -1699,12 +1705,59 @@ theorem export_offset_of_table {out : BeamcCore.Verify.encode.CompiledProgram} {
     rw [ha1, bind_ok]
 
 
+/-- How `check_linked_indices` and `check_linked_keys_unique` read the linked tail from an image: the
+export table's start, the header's format word at `+ 4`, the displacement, then the tail's rows
+(`table_rows`), handed to `k`; an image without them passes (`ok true`). Both checks are this read
+with their own `k` (by definition). -/
+def readTail (out : BeamcCore.Verify.encode.CompiledProgram)
+    (k : Slice Std.U8 → Std.Usize → Std.Usize → Result Bool) : Result Bool := do
+  let o ← BeamcCore.Orch.encode.verify.export_table_offset out
+  match o with
+  | none => ok true
+  | some off =>
+    let i := alloc.vec.Vec.len out.rodata
+    if off > i
+    then ok true
+    else
+      let i1 := alloc.vec.Vec.len out.rodata
+      let i2 ← i1 - off
+      if i2 < 8#usize
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref out.rodata
+        let i3 ← off + 4#usize
+        let fmt ← BeamcCore.Orch.closure_rows.rd32 s i3
+        let i4 ← fmt >>> 31#i32
+        if i4 = 0#u32
+        then ok true
+        else
+          let i5 ← lift (fmt &&& 2147483647#u32)
+          let i6 ← lift (UScalar.cast .Usize i5)
+          let i7 ← fmt % 8#u32
+          let i8 ← lift (UScalar.cast .Usize i7)
+          let disp ← i6 - i8
+          let i9 := alloc.vec.Vec.len out.rodata
+          let i10 ← i9 - off
+          if disp > i10
+          then ok true
+          else
+            let i11 ← off + disp
+            let tail ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                out.rodata { start := i11 }
+            let o1 ← BeamcCore.Orch.closure_rows.table_rows tail (i7 = 1#u32)
+            match o1 with
+            | none => ok true
+            | some p =>
+              let (first, rows) := p
+              k tail first rows
+
 /-- **(IMAGE-FUNS, rodata reading; E1)** The linked local fun rows `localFunIndexedRows` reads from a
 `finish_checked` image are the rows of the tail it linked, with their FunT indices, and they are the
-rows `check_linked_indices` walks: when that check returns `true` on the image, every row is
-`RowLinked`. Interface fixed with E1; the proof is E1's (`linked_rows_ok`, `export_offset_of_table`,
-and `finish_checked_localFunRows`'s reading of the tail). -/
-theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+rows a check that reads the tail walks (`readTail`): what it returns `true` on is its own test of
+that tail and those rows. Every row's x-entry is a function's (`check_local_funs`). -/
+theorem finish_checked_read_tail {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
     (m : mach.PhysMachProgram) (target : Target) (c : Bool)
     (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
@@ -1716,12 +1769,14 @@ theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnd
       (c = true → ∀ mod fid n,
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
           MachClosure m target mod fid n) ∧
-      (∀ fi ff : Slice Std.U32,
-        BeamcCore.Orch.closure_rows.check_linked_indices img fi ff = ok true →
-        ∀ r < rows.val, RowLinked img.funcs.val fi.val ff.val tail.val first.val r) := by
+      (∀ r < rows.val, ∃ (g : Nat) (cf : BeamcCore.Verify.encode.CompiledFunc),
+        img.funcs.val[g]? = some cf ∧ cf.xentry.val = rdv tail.val (first.val + 28 * r) ∧
+          cf.xentry.val ≠ 0) ∧
+      (∀ k : Slice Std.U8 → Std.Usize → Std.Usize → Result Bool, readTail img k = ok true →
+        k (alloc.vec.Vec.deref tail) first rows = ok true) := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom, hfun⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
   -- the export table of `img`
   obtain ⟨o, w, x, hv, off', tail', lf', ho', hlen', hlink', hsym'⟩ :=
     BeamcProofs.Top.Orch.Exports.finish_checked_link ends e0 e1 m target c img h
@@ -1767,7 +1822,7 @@ theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnd
     have : img.rodata.length = img.rodata.val.length := rfl
     have t : (alloc.vec.Vec.deref tail).length = tail.val.length := by simp [Slice.length]
     rw [← this, hrlen, t]
-  refine ⟨tail, first, rows, ?_, ?_, ?_, ?_⟩
+  refine ⟨tail, first, rows, ?_, ?_, ?_, ?_, ?_⟩
   · -- the indexed rows, read as `localFunRows` reads them
     unfold localFunIndexedRows
     rw [dif_pos hex, hch, hrd]
@@ -1780,9 +1835,12 @@ theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnd
   · intro hc mod fid n
     rw [hfuncs, ← deref_val_orch tail, ← htarget]
     exact ⟨hfrom hc mod fid n, hto mod fid n⟩
-  · -- `check_linked_indices` reads the same tail, first and rows
-    intro fi ff hcheck r hr
-    unfold BeamcCore.Orch.closure_rows.check_linked_indices at hcheck
+  · intro r hr
+    rw [hfuncs, ← deref_val_orch tail]
+    exact hfun r hr
+  · -- `readTail` reads the same tail, first and rows
+    intro k hcheck
+    unfold readTail at hcheck
     have hoffO : BeamcCore.Orch.encode.verify.export_table_offset img = ok (some off) := hoff'
     rw [hoffO, bind_ok] at hcheck
     dsimp only at hcheck
@@ -1891,11 +1949,40 @@ theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnd
           ok (some (first, rows)) := by rw [lfEq]; exact hrows
       exact Result.ok_injective (ho1.symm.trans this)
     subst ho1'
-    dsimp only at hcheck
-    obtain ⟨ok1, hok1, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
-    have nv : (alloc.vec.Vec.len img.funcs).val = img.funcs.val.length := by simp [alloc.vec.Vec.len]
-    have mono := fun hok => linked_xentries_mono img.funcs _ nv ok1 hok1 hok
-    have rowsOk := linked_rows_ok img.funcs _ nv fi ff _ first rows ok1 mono hcheck r hr
-    simpa [deref_val_orch] using rowsOk
+    exact hcheck
+
+/-- **(IMAGE-FUNS, rodata reading; E1)** `finish_checked_read_tail` at `check_linked_indices`: when that
+check returns `true` on the image, every linked row is `RowLinked`. Interface fixed with E1; the proof
+is E1's (`linked_rows_ok`, `export_offset_of_table`, and `finish_checked_localFunRows`'s reading of the
+tail). -/
+theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+    (m : mach.PhysMachProgram) (target : Target) (c : Bool)
+    (img : BeamcCore.Verify.encode.CompiledProgram)
+    (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
+    ∃ (tail : alloc.vec.Vec Std.U8) (first rows : Std.Usize),
+      localFunIndexedRows img =
+        some ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)) ∧
+      (∀ mod fid n, MachClosure m target mod fid n →
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
+      (c = true → ∀ mod fid n,
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
+          MachClosure m target mod fid n) ∧
+      (∀ fi ff : Slice Std.U32,
+        BeamcCore.Orch.closure_rows.check_linked_indices img fi ff = ok true →
+        ∀ r < rows.val, RowLinked img.funcs.val fi.val ff.val tail.val first.val r) := by
+  obtain ⟨tail, first, rows, hL, hto, hiff, -, read⟩ := finish_checked_read_tail ends e0 e1 m target c img h
+  refine ⟨tail, first, rows, hL, hto, hiff, fun fi ff hcheck r hr => ?_⟩
+  have hcheck := read (fun tail first rows => do
+      let n := alloc.vec.Vec.len img.funcs
+      let ok1 ← BeamcCore.Orch.closure_rows.check_linked_indices_loop0 img.funcs n true 0#u32 0#usize
+      BeamcCore.Orch.closure_rows.check_linked_indices_loop1 img.funcs fi ff tail first rows n ok1
+        0#u32 0#usize 0#usize)
+    (by unfold BeamcCore.Orch.closure_rows.check_linked_indices at hcheck; exact hcheck)
+  dsimp only at hcheck
+  obtain ⟨ok1, hok1, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+  have nv : (alloc.vec.Vec.len img.funcs).val = img.funcs.val.length := by simp [alloc.vec.Vec.len]
+  have mono := fun hok => linked_xentries_mono img.funcs _ nv ok1 hok1 hok
+  have rowsOk := linked_rows_ok img.funcs _ nv fi ff _ first rows ok1 mono hcheck r hr
+  simpa [deref_val_orch] using rowsOk
 
 end BeamcProofs.Top.Orch.LocalFuns

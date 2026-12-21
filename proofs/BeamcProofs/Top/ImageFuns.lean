@@ -118,7 +118,7 @@ theorem linked_funIndexOf {beam : BeamcCore.Lift.beam.BeamProgram} {mach : Beamc
           i ≠ BeamcCore.Orch.ssa.program.NO_FUN_INDEX →
           ∃ mf : BeamcCore.Mach.mach.PhysMachFunction, mach.functions.val[g]? = some mf ∧
             LiftFunIndex.funIndexOf plan mf.mod_atom.val mf.id.val = some (i.val, f.val) := by
-  obtain ⟨keys, fi, ff, hkeys, htab, hchk⟩ := linked
+  obtain ⟨keys, fi, ff, hkeys, htab, hchk, -⟩ := linked
   unfold BeamcCore.Orch.ssa.program.fun_index_table at htab
   obtain ⟨r, hr, htab⟩ := (BeamcProofs.Top.Orch.bind_eq_ok _ _ _).mp htab
   cases r with

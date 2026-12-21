@@ -686,7 +686,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                    simp at hy
                  simp only [↓reduceIte] at hy
                  -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
-                 rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨b3, hb3, hy⟩ := hy
                  cases b3
                  case false =>
                    simp only [Bool.false_eq_true, ↓reduceIte] at hy
@@ -696,7 +696,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                  simp only [↓reduceIte] at hy
                  simp at hy
                  obtain ⟨rfl, rfl⟩ := hy
-                 have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
+                 have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2, hb3⟩
                  have hatoms : mach.atom_table.val = core.atom_table.val := by
                    have h1 := same_strings_true _ _ hsame
                    rw [deref_val_orch, deref_val_orch] at h1
@@ -781,7 +781,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                  simp at hy
                simp only [↓reduceIte] at hy
                -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
-               rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨b3, hb3, hy⟩ := hy
                cases b3
                case false =>
                  simp only [Bool.false_eq_true, ↓reduceIte] at hy
@@ -791,7 +791,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                simp only [↓reduceIte] at hy
                simp at hy
                obtain ⟨rfl, rfl⟩ := hy
-               have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
+               have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2, hb3⟩
                have hatoms : mach.atom_table.val = core.atom_table.val := by
                  have h1 := same_strings_true _ _ hsame
                  rw [deref_val_orch, deref_val_orch] at h1
@@ -1157,7 +1157,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                simp at hy
              simp only [↓reduceIte] at hy
              -- CLOSURE-KEY-UNIQUE: `check_linked_keys_unique` (a refusal is an `Err`, not this `Ok`)
-             rw [bind_eq_ok] at hy; obtain ⟨b3, -, hy⟩ := hy
+             rw [bind_eq_ok] at hy; obtain ⟨b3, hb3, hy⟩ := hy
              cases b3
              case false =>
                simp only [Bool.false_eq_true, ↓reduceIte] at hy
@@ -1167,7 +1167,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp only [↓reduceIte] at hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
-             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
+             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2, hb3⟩
              have hatoms : mach.atom_table.val = core.atom_table.val := by
                have h1 := same_strings_true _ _ hsame
                rw [deref_val_orch, deref_val_orch] at h1
