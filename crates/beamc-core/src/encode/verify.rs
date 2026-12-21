@@ -47,6 +47,10 @@ mod lits;
 pub mod objlits;
 mod meta;
 
+/// The literal areas the checker decodes (`LIT-AREA-LOADED` probe: `beamc-driver`'s
+/// `BEAMC_DUMP_LITERAL_AREAS` dump).
+pub use lits::{decode as literal_areas, Areas as LiteralAreas, Place as LiteralPlace, Word as LiteralWord};
+
 use super::x86_64::{self as x86, X86Emitter};
 use super::{CompiledProgram, RelocKind};
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef};

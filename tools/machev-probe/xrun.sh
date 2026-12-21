@@ -22,6 +22,12 @@ otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
 erlc -o "$out/xwd" "$here/xhello.erl"
 ins=("$out/xwd/xhello.beam")
 for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
+# linked with ld-map.sh as `cc` first on PATH (beamc's own linker choice and arguments, plus the
+# link map and a copy of the object for linkdata.py), with the literal areas as the checker
+# decodes them (BEAMC_DUMP_LITERAL_AREAS)
+mkdir -p "$out/ldmap" && ln -sf "$here/ld-map.sh" "$out/ldmap/cc"
+ldmap=$(cd "$out/ldmap" && pwd)   # absolute, as the wrapper's own `pwd` (it drops this PATH entry)
+PATH="$ldmap:$PATH" LITPROBE_MAP="$out/otpboot.map" LITPROBE_OBJ="$out/otpboot-linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/otpboot-areas.json" \
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
   --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
   --keep-boot "$otp/bin/start.boot" --keep-module xhello \
@@ -57,11 +63,20 @@ ustatus=0
 python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap \
   --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
 cat "$out/xucheck.txt"
+# LINK-DATA-PROBE and LIT-AREA-LOADED on the same image: every beamc_lit_<n> at its input
+# section's mapped address plus its offset, the read-only bytes there, and both literal areas
+# word for word against the decoded ones once the runtime has started
+lstatus=0
+(cd "$out/xwd" && timeout 1800 python3 "$here/linkdata.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
+  --exe "$out/otpboot.exe" --areas "$out/otpboot-areas.json" -o "$out/linkdata.json") > "$out/linkdata.txt" || lstatus=$?
+cat "$out/linkdata.txt"
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
+[ "$lstatus" -eq 0 ] || [ "$lstatus" -eq 3 ] || exit "$lstatus"
 [ "$ustatus" -eq 3 ] && status=3
+[ "$lstatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot) and xucheck.txt (user entry)"
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry or in the literal data, see xcheck.txt (OTP boot), xucheck.txt (user entry) and linkdata.txt"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -ne 0 ]; then
   exit "$status"

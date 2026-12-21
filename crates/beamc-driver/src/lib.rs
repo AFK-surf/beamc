@@ -13,6 +13,7 @@ pub mod target;
 mod module_reflection;
 pub mod obj_elf;
 mod obj_literals;
+mod obj_lit_dump;
 mod obj_pcln;
 mod obj_stackmap;
 mod obj_startup;
@@ -3392,6 +3393,9 @@ pub fn append_entry_glue_with_bundle(
     native_inputs: bool,
     bundle: &Bundle,
 ) -> Result<bool, String> {
+    // Before the glue touches `.relro` (its descriptor relocations) or repacks `.rodata`: the
+    // compiled image the checker decoded (`LIT-AREA-LOADED` probe dump).
+    obj_lit_dump::dump_if_requested(p);
     if entry_arity > 1 {
         return Err("the entry function must have arity 0 or 1 (argv)".into());
     }

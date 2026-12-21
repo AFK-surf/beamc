@@ -27,23 +27,25 @@ use crate::CompileError;
 
 /// A place of a literal object: read-only area or storage image, byte offset with the tag.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Place {
-    readonly: bool,
-    offset: u32,
+pub struct Place {
+    pub readonly: bool,
+    pub offset: u32,
 }
 
 const NOWHERE: Place = Place { readonly: false, offset: u32::MAX };
 
 /// A decoded word of either area: an immediate or a reference.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Word {
+pub enum Word {
     Imm(u64),
     Ref(Place),
 }
 
-pub(super) struct Areas {
-    ro: Vec<u64>,
-    storage: Vec<Word>,
+/// Both literal areas as this checker decodes them (`LIT-AREA-LOADED`: the words beamrt holds
+/// at the areas once loaded, references resolved to their places' addresses).
+pub struct Areas {
+    pub ro: Vec<u64>,
+    pub storage: Vec<Word>,
 }
 
 /// The decoded literal areas of a program, with where its area header is: byte offset in
@@ -78,7 +80,7 @@ pub(super) fn find(out: &CompiledProgram, name: &str) -> Option<usize> {
 }
 
 /// Decode both literal areas; `.relro`'s relocations are exactly the header's.
-fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
+pub fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
     let d = decode_areas(out)?;
     if !relro_relocs_ok(out, d.header, d.header_size == 32) {
         return Err(verr("literal area relocations differ"));
