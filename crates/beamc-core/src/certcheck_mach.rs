@@ -1075,10 +1075,11 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Opaque(o, a, b) => {
             if term_cmp_seg_of(n).is_some() {
                 // The current memory: this epoch's entry memory and its writes so far.
-                let n = st.mem.len() as u32;
-                if st.epoch >= TERM_CMP_EPOCHS || n >= TERM_CMP_WRITES {
+                // Counted before the cast: a number of writes past 32 bits is refused, not truncated.
+                if st.epoch >= TERM_CMP_EPOCHS || st.mem.len() >= TERM_CMP_WRITES as usize {
                     NONE
                 } else {
+                    let n = st.mem.len() as u32;
                     let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
                     ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
                 }
@@ -1118,6 +1119,12 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
 
 /// The value a write stores, resolved before the step (`NONE`-valued writes clobber).
 fn write_val(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
+    let v = write_val_node(ar, st, w);
+    in_arena_or_none(ar, v)
+}
+
+/// The node `write_val` resolves (a clobber's new `Fresh`, else the substituted value).
+fn write_val_node(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
     if w.val == NONE {
         ar.fresh()
     } else if w.loc == Loc::Flags {
@@ -1127,10 +1134,28 @@ fn write_val(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
     }
 }
 
+/// STATE-IN-ARENA (fail closed): a node `apply_writes` would put into the state is one of the
+/// arena's, else `NONE` (the write is refused). A general invariant, not a scope narrowing: by
+/// reading the code, every node `fresh`, `subst` and `subst_flags` return is an arena node
+/// (interned, fresh, or one the state already names), so this is expected to refuse nothing. That
+/// is not proved in Lean; the measured loss is in RULES.md, STATE-IN-ARENA-WRITE. The proof reads
+/// `STATE-IN-ARENA` after a write step off the check instead of re-deriving it through every
+/// `rebuild` case.
+fn in_arena_or_none(ar: &Arena, x: u32) -> u32 {
+    if ar.has(x) {
+        x
+    } else {
+        NONE
+    }
+}
+
 /// The address a memory write stores to, resolved before the step (`0` for other locations).
 fn write_addr(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
     match &w.loc {
-        Loc::Mem { addr, .. } => subst(ar, st, *addr),
+        Loc::Mem { addr, .. } => {
+            let a = subst(ar, st, *addr);
+            in_arena_or_none(ar, a)
+        }
         _ => 0,
     }
 }
@@ -2651,6 +2676,16 @@ mod tests {
         assert_eq!(reg_get(&mut ar, &mut st, 1), a);
         assert_ne!(mem_read(&mut ar, &st, slot, 8), a);
         assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
+    }
+
+    #[test]
+    fn in_arena_or_none_refuses_a_foreign_node() {
+        let mut ar = Arena::new();
+        let x = ar.val(1);
+        assert_eq!(in_arena_or_none(&ar, x), x);
+        let past = ar.nodes.len() as u32;
+        assert_eq!(in_arena_or_none(&ar, past), NONE);
+        assert_eq!(in_arena_or_none(&ar, NONE), NONE);
     }
 
     /// NONCOLLECT-FRAME-CARRY: a barrier whose row neither collects nor writes a slot keeps the

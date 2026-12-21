@@ -322,14 +322,11 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry → CarryAligned A carry)
-    (memOpen : ma st'.epoch.val = some R'.mem)
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma st'.epoch.val = some R'.mem) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') :=
   cohAtP_bifcmp hP R R' s choices stp h hstp hk c fa sia nnv nobad eff regs1 swf cmp
     (fun a A0 S0 A S carry hr hw hcar =>
       kept_of_row (row a A0 S0 A S hr hw) (spArg a A0 S0 A S hr hw)
-        (align a A0 S0 A S carry hr hw hcar) hcar) memOpen siaW
+        (align a A0 S0 A S carry hr hw hcar) hcar) memOpen
 
 end BeamcProofs.CertCheck.FrameKept

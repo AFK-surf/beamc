@@ -295,13 +295,13 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     · rw [stmem] at hx; exact hc.mem8 x hx
     · refine memList_width (fun w hw a wd hl => ?_) x hx
       obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
-      have := (wok k (by omega) (by omega) hk).2.2
+      have := (wok k (by omega) (by omega) hk).2.2.1
       rw [hl] at this
       exact this.1
   case regs =>
     intro r x hx
     rcases hreg2 r x hx with ⟨k, hkv, ⟨-, hkw, rr, hrr, hrv, hlast⟩, hxv⟩ | ⟨hno, hx1⟩
-    · obtain ⟨hvn, hcl, hloc⟩ := wok k hkv (by omega) hkw
+    · obtain ⟨hvn, hcl, hloc, -⟩ := wok k hkv (by omega) hkw
       rw [hrr] at hloc
       by_cases hval : ws.val[k].val = ssa_sym.sym.NONE
       · -- a clobber: the register's word after the step
@@ -331,13 +331,12 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
         · rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv,
             wordAt _ _ (hloc hval) mt (nfv k hkw hval (by rw [hrr]; simp))]
         · -- a term comparison: the path code's word (`CmpInv`) is the segment node's
-          obtain ⟨ci, cat, cl⟩ := cmp ⟨k, hkw, hval, tc⟩
+          obtain ⟨ci, cat⟩ := cmp ⟨k, hkw, hval, tc⟩
           obtain ⟨c, a, b, y, hn, hcc, hy, na, nb, ma, mb, fa, fb⟩ := tc
           have cv := (cmpv k vals.val[k] ws.val[k] (List.getElem?_eq_getElem hkv)
             (List.getElem?_eq_getElem hkw) hval (by rw [hrr]; simp) hvn).2 c a b y
             (prefix_getElem? preW hn) hcc hy na nb
-          obtain ⟨c', a', b', hnode, ga, gb, hcode⟩ := cv
-          obtain ⟨he, hw, hc'⟩ := hcode (by rw [stmem]; exact cl)
+          obtain ⟨c', a', b', hnode, ga, gb, he, hw, hc'⟩ := cv
           have ci' : CmpInv (wArena ar') E' ρ' := cmpInv_extend wf preW hn0 ci
           have hc'v : c'.val = termCmpCode st1.epoch.val st1.mem.val.length y := hc'
           have hnw : (wArena ar')[vals.val[k].val]? = some (.Opaque c' a' b') :=
@@ -371,7 +370,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   case flags =>
     intro hne
     rcases hfl2 with ⟨k, hkv, ⟨-, hkw, hkf, hlast⟩, hf⟩ | ⟨hno, hf⟩
-    · obtain ⟨hvn, hcl, hloc⟩ := wok k hkv (by omega) hkw
+    · obtain ⟨hvn, hcl, hloc, -⟩ := wok k hkv (by omega) hkw
       rw [hkf] at hloc
       rw [hf]
       by_cases hval : ws.val[k].val = ssa_sym.sym.NONE
@@ -493,7 +492,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     intro k hk hv hav a wd hl
     obtain ⟨hj, hjw⟩ := memW_at ws.val k hk hl
     have hj' : memIdx ws.val k < vs.length := by rw [hvsl]; exact hj
-    obtain ⟨hvn, hcl, hloc⟩ := wok k hv hav hk
+    obtain ⟨hvn, hcl, hloc, -⟩ := wok k hv hav hk
     rw [hl] at hloc
     obtain ⟨h8, han, ga, gv⟩ := hloc
     obtain ⟨mta1, mta2⟩ := mta k hk a wd hl

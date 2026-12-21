@@ -265,7 +265,11 @@ theorem cov_writeVal (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : M
     intro T g no sm wf
     obtain ⟨-, k, hk⟩ := hf (ovf_of_grows g no)
     exact rl_fresh hk T g no sm wf
-  · unfold certcheck_mach.write_val at h
+  · obtain ⟨v0, h, hv⟩ := BeamcProofs.CertCheck.ApplyWrites.writeVal_node h
+    rcases hv with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    swap
+    · exact rl_none
+    unfold certcheck_mach.write_val_node at h
     rw [if_neg hn] at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
@@ -279,9 +283,10 @@ theorem cov_writeAddr (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : 
     (mt : ∀ an wd, w.loc = .Mem an wd → MachTree (wArena ar) an.val) :
     Cov L ar' st' ∧ (∀ an wd, w.loc = .Mem an wd → RL L ar' a.val) := by
   refine ⟨cov_sstep ba (BeamcProofs.CertCheck.ApplyWrites.writeAddr R h).1 c, fun an wd hl => ?_⟩
-  unfold certcheck_mach.write_addr at h
-  rw [hl] at h
-  exact rl_of_subst (cov_subst R ba h c).2 (mt an wd hl) (substS R h).1.1.1.1
+  obtain ⟨a0, h, ha⟩ := BeamcProofs.CertCheck.ApplyWrites.writeAddr_mem h hl
+  rcases ha with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · exact rl_of_subst (cov_subst R ba h c).2 (mt an wd hl) (substS R h).1.1.1.1
+  · exact rl_none
 
 /-- A `memList` entry: a memory write's address and value. -/
 theorem mem_memList {ws : List SegWrite} {vs ads : List U32} {e : U32 × U8 × U32}

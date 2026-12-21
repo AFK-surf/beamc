@@ -254,12 +254,12 @@ theorem rebuild_keys {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U3
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · split at h
+        · stok h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · stok h
-        split at h
-        · stok h
-        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        iterate 9 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, -, h⟩ := bind2 h
         stok h
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -364,7 +364,8 @@ theorem ks_substFlags (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} 
 
 theorem ks_writeVal (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite}
     {v : U32} (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) : KS P (ar, st) (ar', st') := by
-  unfold certcheck_mach.write_val at h
+  obtain ⟨v0, h, -⟩ := BeamcProofs.CertCheck.ApplyWrites.writeVal_node h
+  unfold certcheck_mach.write_val_node at h
   split at h
   · obtain ⟨i, ar1, hf, h⟩ := bind2 h
     have e := Result.ok_injective h
@@ -384,7 +385,12 @@ theorem ks_writeAddr (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' : M
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e
     exact ks_refl P _
-  · exact ks_subst P R h
+  · obtain ⟨⟨a0, ar1, st1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl⟩ := e
+    exact ks_subst P R h0
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e

@@ -149,15 +149,12 @@ theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, Coh Zn { Rs j with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
         (Rs j).mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S))
     (mono : SlotMono sts i) (hj : j ≤ i) (hpos : 0 < j)
     (hprev : sts (j - 1) = st) (hcur : sts j = st') :
     CohAtP P Zn (Rs j) hv cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
   BeamcProofs.CertCheck.BifCmpWalk.cohAtP_bifcmp hP R (Rs j) s choices stp h hstp hk c fa sia nnv
     nobad eff regs1 swf cmp kept
     (memOpen_bifcmp mono hj hpos hprev hcur
-      (bifcmp_epoch_lt hP R s choices stp h hstp hk c fa nnv nobad)) siaW
+      (bifcmp_epoch_lt hP R s choices stp h hstp hk c fa nnv nobad))
 
 end BeamcProofs.CertCheck.BifCmpOpen

@@ -30267,24 +30267,26 @@ def certcheck_mach.rebuild
       let b1 := core.option.Option.is_some o2
       if b1
       then
-        let i := alloc.vec.Vec.len st.mem
-        let n1 ← lift (UScalar.cast .U32 i)
         if st.epoch >= certcheck_mach.TERM_CMP_EPOCHS
         then ok (ssa_sym.sym.NONE, ar, st)
         else
-          if n1 >= certcheck_mach.TERM_CMP_WRITES
+          let i := alloc.vec.Vec.len st.mem
+          let i1 ← lift (UScalar.cast .Usize certcheck_mach.TERM_CMP_WRITES)
+          if i >= i1
           then ok (ssa_sym.sym.NONE, ar, st)
           else
-            let i1 ← st.epoch * certcheck_mach.TERM_CMP_WRITES
-            let i2 ← i1 + n1
-            let i3 ← 2#u32 * i2
-            let i4 ← certcheck_mach.OPQ_TERM_CMP + i3
-            let i5 ← o1 - certcheck_mach.OPQ_TERM_CMP_SEG
-            let k ← i4 + i5
-            let i6 ← certcheck_mach.m memo a
-            let i7 ← certcheck_mach.m memo b
+            let i2 := alloc.vec.Vec.len st.mem
+            let n1 ← lift (UScalar.cast .U32 i2)
+            let i3 ← st.epoch * certcheck_mach.TERM_CMP_WRITES
+            let i4 ← i3 + n1
+            let i5 ← 2#u32 * i4
+            let i6 ← certcheck_mach.OPQ_TERM_CMP + i5
+            let i7 ← o1 - certcheck_mach.OPQ_TERM_CMP_SEG
+            let k ← i6 + i7
+            let i8 ← certcheck_mach.m memo a
+            let i9 ← certcheck_mach.m memo b
             let (x1, ar1) ←
-              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque k i6 i7)
+              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque k i8 i9)
             ok (x1, ar1, st)
       else
         let i ← certcheck_mach.m memo a
@@ -31251,6 +31253,15 @@ def certcheck_mach.subst_flags
   | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => certcheck_mach.subst ar st n
   | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => certcheck_mach.subst ar st n
 
+/-- [beamc_core::certcheck_mach::in_arena_or_none]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.in_arena_or_none
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Result Std.U32 := do
+  let b ← ssa_sym.sym.Arena.has ar x
+  if b
+  then ok x
+  else ok ssa_sym.sym.NONE
+
 /-- [beamc_core::opt_verify::seg::{impl core::cmp::PartialEq<beamc_core::opt_verify::seg::Loc> for beamc_core::opt_verify::seg::Loc}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -31279,9 +31290,9 @@ def opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq
     | opt_verify.seg.Loc.Flags => ok true
   else ok false
 
-/-- [beamc_core::certcheck_mach::write_val]:
+/-- [beamc_core::certcheck_mach::write_val_node]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-def certcheck_mach.write_val
+def certcheck_mach.write_val_node
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
   (w : opt_verify.seg.Write) :
   Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)
@@ -31297,6 +31308,17 @@ def certcheck_mach.write_val
     then certcheck_mach.subst_flags ar st w.val
     else certcheck_mach.subst ar st w.val
 
+/-- [beamc_core::certcheck_mach::write_val]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.write_val
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+  (w : opt_verify.seg.Write) :
+  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)
+  := do
+  let (v, ar1, st1) ← certcheck_mach.write_val_node ar st w
+  let i ← certcheck_mach.in_arena_or_none ar1 v
+  ok (i, ar1, st1)
+
 /-- [beamc_core::certcheck_mach::write_addr]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.write_addr
@@ -31306,7 +31328,10 @@ def certcheck_mach.write_addr
   := do
   match w.loc with
   | opt_verify.seg.Loc.Reg _ => ok (0#u32, ar, st)
-  | opt_verify.seg.Loc.Mem addr _ => certcheck_mach.subst ar st addr
+  | opt_verify.seg.Loc.Mem addr _ =>
+    let (a, ar1, st1) ← certcheck_mach.subst ar st addr
+    let i ← certcheck_mach.in_arena_or_none ar1 a
+    ok (i, ar1, st1)
   | opt_verify.seg.Loc.Flags => ok (0#u32, ar, st)
 
 /-- [beamc_core::certcheck_mach::narrow_mem]:

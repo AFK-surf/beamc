@@ -76,7 +76,10 @@ def WOk (R : Reads) (a0 c : Arena × MState) (w : SegWrite) (v addr : U32) : Pro
    | .Reg _ => w.val ≠ ssa_sym.sym.NONE → Good R c.1 c.2 w.val v
    | .Mem a wd => wd = 8#u8 ∧ addr ≠ ssa_sym.sym.NONE ∧ Good R c.1 c.2 a addr ∧
        (w.val ≠ ssa_sym.sym.NONE → Good R c.1 c.2 w.val v)
-   | .Flags => w.val ≠ ssa_sym.sym.NONE → FlagsRes R c.1 w.val c.1 c.2 v)
+   | .Flags => w.val ≠ ssa_sym.sym.NONE → FlagsRes R c.1 w.val c.1 c.2 v) ∧
+  -- STATE-IN-ARENA (fail closed in `write_val` / `write_addr`): the value and a memory address are
+  -- arena nodes
+  (v.val < c.1.nodes.val.length ∧ ∀ an wd, w.loc = .Mem an wd → addr.val < c.1.nodes.val.length)
 
 theorem ovf_back {a b : Arena × MState} (hs : Step a b) (ho : b.1.overflow = false) :
     a.1.overflow = false := by
@@ -97,8 +100,10 @@ theorem newFresh_lt {a b : Arena × MState} {x : Nat} (n : NewFresh a b x) :
 theorem wOk_mono {R : Reads} {a0 c c' : Arena × MState} {w : SegWrite} {v addr : U32}
     (ba : Below a0) (h0 : SStep a0 c) (hs : SStep c c') (h : WOk R a0 c w v addr) :
     WOk R a0 c' w v addr := by
-  obtain ⟨hv, hcl, hloc⟩ := h
-  refine ⟨hv, fun hn ho' => ?_, ?_⟩
+  obtain ⟨hv, hcl, hloc, hin⟩ := h
+  have hle := hs.1.1.1.length_le
+  refine ⟨hv, fun hn ho' => ?_, ?_, lt_of_lt_of_le hin.1 hle,
+    fun an wd hl => lt_of_lt_of_le (hin.2 an wd hl) hle⟩
   · have ho := ovf_back hs.1 ho'
     obtain ⟨nf, nr, nfl⟩ := hcl hn ho
     have bc := below_of ba h0 ho
@@ -130,17 +135,60 @@ theorem sstep_fresh {ar ar' : Arena} {st : MState} {id : U32}
   obtain ⟨pre, ovf, -⟩ := fresh_grow h
   exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
 
-/-- **`write_val`**: a clobber is a new `Fresh` node (state unchanged); otherwise `subst_flags`
-for a flags write, `subst` for the others. -/
-theorem writeVal (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} {v : U32}
+/-- **`in_arena_or_none`** (STATE-IN-ARENA, fail closed): the node if it is an arena node, else
+`NONE`. -/
+theorem inArenaOrNone {ar : Arena} {x i : U32}
+    (h : certcheck_mach.in_arena_or_none ar x = ok i) :
+    (x.val < ar.nodes.val.length ∧ i = x) ∨ (¬ x.val < ar.nodes.val.length ∧ i = ssa_sym.sym.NONE) := by
+  unfold certcheck_mach.in_arena_or_none ssa_sym.sym.Arena.has at h
+  have hcv : (UScalar.cast .Usize x).val = x.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i hb
+    left
+    refine ⟨?_, (Result.ok_injective h).symm⟩
+    have : (UScalar.cast .Usize x).val < (alloc.vec.Vec.len ar.nodes).val := by simpa using hb
+    simpa [hcv, alloc.vec.Vec.len] using this
+  · rename_i hb
+    right
+    refine ⟨?_, (Result.ok_injective h).symm⟩
+    have : ¬ (UScalar.cast .Usize x).val < (alloc.vec.Vec.len ar.nodes).val := by simpa using hb
+    simpa [hcv, alloc.vec.Vec.len] using this
+
+/-- `write_val` is `write_val_node` checked to name an arena node (else `NONE`). -/
+theorem writeVal_node {ar ar' : Arena} {st st' : MState} {w : SegWrite} {v : U32}
     (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) :
+    ∃ v0, certcheck_mach.write_val_node ar st w = ok (v0, ar', st') ∧
+      ((v0.val < ar'.nodes.val.length ∧ v = v0) ∨
+        (¬ v0.val < ar'.nodes.val.length ∧ v = ssa_sym.sym.NONE)) := by
+  unfold certcheck_mach.write_val at h
+  obtain ⟨⟨v0, ar1, st1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  exact ⟨v0, h0, inArenaOrNone hi⟩
+
+/-- **STATE-IN-ARENA of a written value**: an accepted `write_val` result is an arena node. -/
+theorem writeVal_lt {ar ar' : Arena} {st st' : MState} {w : SegWrite} {v : U32}
+    (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) (hv : v ≠ ssa_sym.sym.NONE) :
+    v.val < ar'.nodes.val.length := by
+  obtain ⟨v0, -, ⟨hl, rfl⟩ | ⟨-, rfl⟩⟩ := writeVal_node h
+  · exact hl
+  · exact absurd rfl hv
+
+/-- **`write_val_node`**: a clobber is a new `Fresh` node (state unchanged); otherwise
+`subst_flags` for a flags write, `subst` for the others. -/
+theorem writeValNode (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} {v : U32}
+    (h : certcheck_mach.write_val_node ar st w = ok (v, ar', st')) :
     SStep (ar, st) (ar', st') ∧
     (w.val = ssa_sym.sym.NONE → st' = st ∧ (ar'.overflow = false →
       v.val = ar.nodes.val.length ∧ ∃ k, ar'.nodes.val[v.val]? = some (.Fresh k))) ∧
     (w.val ≠ ssa_sym.sym.NONE → v ≠ ssa_sym.sym.NONE →
       (w.loc = .Flags → FlagsRes R ar w.val ar' st' v) ∧
       (w.loc ≠ .Flags → Good R ar' st' w.val v)) := by
-  unfold certcheck_mach.write_val at h
+  unfold certcheck_mach.write_val_node at h
   split at h
   · rename_i hn
     obtain ⟨i, ar1, hf, h⟩ := bind2 h
@@ -163,6 +211,23 @@ theorem writeVal (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} {
       obtain ⟨hs, hr⟩ := substS R h
       exact ⟨hs, fun hn' => absurd hn' hn, fun _ hv => ⟨fun c => absurd c hfl', fun _ => hr hv⟩⟩
 
+/-- **`write_val`**: as `write_val_node`, its result checked to be an arena node (STATE-IN-ARENA). -/
+theorem writeVal (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} {v : U32}
+    (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) :
+    SStep (ar, st) (ar', st') ∧
+    (w.val = ssa_sym.sym.NONE → st' = st ∧ (ar'.overflow = false →
+      v.val = ar.nodes.val.length ∧ ∃ k, ar'.nodes.val[v.val]? = some (.Fresh k))) ∧
+    (w.val ≠ ssa_sym.sym.NONE → v ≠ ssa_sym.sym.NONE →
+      (w.loc = .Flags → FlagsRes R ar w.val ar' st' v) ∧
+      (w.loc ≠ .Flags → Good R ar' st' w.val v)) := by
+  obtain ⟨v0, h0, hv⟩ := writeVal_node h
+  have old := writeValNode R h0
+  rcases hv with ⟨-, rfl⟩ | ⟨hnl, rfl⟩
+  · exact old
+  · refine ⟨old.1, fun hn => ⟨(old.2.1 hn).1, fun ho => ?_⟩, fun _ hv => absurd rfl hv⟩
+    obtain ⟨-, k, hk⟩ := (old.2.1 hn).2 ho
+    exact absurd (List.getElem?_eq_some_iff.mp hk).1 hnl
+
 /-- **`write_addr`**: a memory write's address through `subst`; other writes keep the state. -/
 theorem writeAddr (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} {a : U32}
     (h : certcheck_mach.write_addr ar st w = ok (a, ar', st')) :
@@ -172,12 +237,43 @@ theorem writeAddr (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite} 
   split at h
   · okc h; exact ⟨sstep_refl _, fun _ _ hl => by simp_all⟩
   · rename_i an0 wd0 hw
-    obtain ⟨hs, hg⟩ := substS R h
+    obtain ⟨⟨a0, ar1, st1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    obtain ⟨hs, hg⟩ := substS R h0
     refine ⟨hs, fun an wd hl ha => ?_⟩
     rw [hw] at hl
     cases hl
-    exact hg ha
+    rcases inArenaOrNone hi with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · exact hg ha
+    · exact absurd rfl ha
   · okc h; exact ⟨sstep_refl _, fun _ _ hl => by simp_all⟩
+
+/-- A memory write's address: `subst`'s result, checked to be an arena node (else `NONE`). -/
+theorem writeAddr_mem {ar ar' : Arena} {st st' : MState} {w : SegWrite} {a : U32}
+    (h : certcheck_mach.write_addr ar st w = ok (a, ar', st')) {an : U32} {wd : U8}
+    (hl : w.loc = .Mem an wd) :
+    ∃ a0, certcheck_mach.subst ar st an = ok (a0, ar', st') ∧
+      ((a0.val < ar'.nodes.val.length ∧ a = a0) ∨
+        (¬ a0.val < ar'.nodes.val.length ∧ a = ssa_sym.sym.NONE)) := by
+  unfold certcheck_mach.write_addr at h
+  rw [hl] at h
+  obtain ⟨⟨a0, ar1, st1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  exact ⟨a0, h0, inArenaOrNone hi⟩
+
+/-- **STATE-IN-ARENA of a written address**: an accepted memory write's address is an arena node. -/
+theorem writeAddr_lt {ar ar' : Arena} {st st' : MState} {w : SegWrite} {a : U32}
+    (h : certcheck_mach.write_addr ar st w = ok (a, ar', st')) {an : U32} {wd : U8}
+    (hl : w.loc = .Mem an wd) (ha : a ≠ ssa_sym.sym.NONE) : a.val < ar'.nodes.val.length := by
+  obtain ⟨a0, -, ⟨hlt, rfl⟩ | ⟨-, rfl⟩⟩ := writeAddr_mem h hl
+  · exact hlt
+  · exact absurd rfl ha
 
 open BeamcProofs.Ssa (sidx_ok push_ok)
 
@@ -357,7 +453,8 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
           have e2 : addrs1.val[i.val] = a := by
             simp only [ha']; rw [List.getElem_append_right (by omega)]; simp [hla]
           rw [e1, e2]
-          refine ⟨hvn, fun hn ho2 => ?_, ?_⟩
+          refine ⟨hvn, fun hn ho2 => ?_, ?_, lt_of_lt_of_le (writeVal_lt hv hvn) s2.1.1.1.length_le,
+            fun an wd hl => writeAddr_lt ha hl han⟩
           · obtain ⟨est, hfr⟩ := cl hn
             have ho1 := ovf_back s2.1 ho2
             obtain ⟨hvl, k, hk⟩ := hfr ho1
