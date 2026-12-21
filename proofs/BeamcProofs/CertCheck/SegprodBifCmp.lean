@@ -340,6 +340,7 @@ theorem one_op_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
 
 /-! ## The step an op returns -/
 
+set_option maxHeartbeats 2000000 in
 /-- `RT_ENTRIES`' rows that are a `Fresh` barrier (`MakeFun`) are not `B_BIFCMP`. -/
 theorem rt_entry_fresh_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     (h : mach_verify.linear.table.rt_entry_at i = ok e)
@@ -353,7 +354,7 @@ theorem rt_entry_fresh_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.t
   cases Result.ok_injective h
   have hm : e ∈ a.val := List.mem_of_getElem? hx
   unfold mach_verify.linear.table.RT_ENTRIES at ha
-  repeat (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
+  iterate 5 (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
   have ea := Result.ok_injective ha
   subst ea
   simp only [Array.make] at hm
@@ -375,6 +376,7 @@ theorem rt_row_fresh_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
   unfold mach_verify.linear.table.rt_row_loop.body at step
   obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
   obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+  dsimp only at step
   split at step
   · have e := Result.ok_injective step
     simp only [ControlFlow.done.injEq] at e
@@ -382,6 +384,7 @@ theorem rt_row_fresh_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     intro r hr; cases hr
   · obtain ⟨e, he, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    dsimp only at step
     split at step
     · have e' := Result.ok_injective step
       simp only [ControlFlow.done.injEq] at e'
