@@ -352,7 +352,8 @@ theorem rt_entry_fresh_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.t
   rename_i x hx
   cases Result.ok_injective h
   have hm : e ∈ a.val := List.mem_of_getElem? hx
-  simp only [mach_verify.linear.table.RT_ENTRIES, lift, bind_ok] at ha
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  repeat (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
   have ea := Result.ok_injective ha
   subst ea
   simp only [Array.make] at hm
@@ -372,21 +373,24 @@ theorem rt_row_fresh_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h r rfl hf
   intro i y _ step
   unfold mach_verify.linear.table.rt_row_loop.body at step
-  repeat' (first
-    | (rw [bind_eq_ok] at step; obtain ⟨_, _, step⟩ := step)
-    | (split at step))
-  all_goals first
-    | (have e := Result.ok_injective step
-       simp only [ControlFlow.done.injEq] at e
-       subst e
-       intro r hr; cases hr)
-    | (have e := Result.ok_injective step
-       simp only [ControlFlow.done.injEq] at e
-       subst e
-       intro r hr hf
-       cases hr
-       exact rt_entry_fresh_ne ‹_› hf)
-    | (simp at step)
+  obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+  split at step
+  · have e := Result.ok_injective step
+    simp only [ControlFlow.done.injEq] at e
+    subst e
+    intro r hr; cases hr
+  · obtain ⟨e, he, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · have e' := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e'
+      subst e'
+      intro r hr hf
+      cases hr
+      exact rt_entry_fresh_ne he hf
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
 
 /-- The symbols whose `CallRt` is `rt_row_call` (T14's `RowSym` and `GrowStack`). -/
 def RowSym' : beamc_core.mach.RtSym → Prop
@@ -480,7 +484,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       cases ho
     case BifCmp => exact ⟨k, rfl⟩
     case Send =>
-      obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, ho⟩ :=
+      obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
         BeamcProofs.RouteB.E2.one_op_send h
       exact absurd (bar_op_eq ho).symm b_send_ne
 
