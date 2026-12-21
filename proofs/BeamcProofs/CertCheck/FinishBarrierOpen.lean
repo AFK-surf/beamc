@@ -76,8 +76,8 @@ theorem memOpen_finishBarrier_nc {Rs : Nat → Reads} {sts : Nat → MState} {i 
   have := memAtOf_open (R := Rs) mono hj op
   rwa [hcur, ep] at this
 
-/-- **The non-collecting barrier walk on a run** (`cohAtP_finishBarrier_nc` with `memOpen`
-discharged): the walk's prophecy is the run's (`ma = memAtOf Rs sts i`), the reads after the
+/-- **The non-collecting barrier walk on a run** (`cohAtP_finishBarrier_ncW` with
+`memOpen` discharged): the walk's prophecy is the run's (`ma = memAtOf Rs sts i`), the reads after the
 barrier are the run's at `j` (`R' = Rs j`), the states before and after it are the run's at
 `j - 1` and `j`, and the run has `SLOT-MONO`. -/
 theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads)
@@ -97,7 +97,8 @@ theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : FrameStable P) (R 
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = memAtOf Rs sts i →
+    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → Pinned pin ar.nodes.val.length ρ → E.valNode = vn →
+      E.memAt = memAtOf Rs sts i → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar st → E.view.Le hv → P E →
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord (Rs j) ar.nodes.val.length st')
           (fun _ => (none, none)))
@@ -110,7 +111,7 @@ theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : FrameStable P) (R 
     (mono : SlotMono sts i) (hj : j ≤ i) (hpos : 0 < j)
     (hprev : sts (j - 1) = st) (hcur : sts j = st') :
     CohAtP P Zn' (Rs j) hv' cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
-  cohAtP_finishBarrier_nc hP R (Rs j) h c fa sia nc
+  cohAtP_finishBarrier_ncW hP R (Rs j) h c fa sia nc
     (memOpen_finishBarrier_nc mono hj hpos hprev hcur (finishBarrier_nc_epoch h c nc))
     regsOld freshOne termsRes region vle pairRepr
 
