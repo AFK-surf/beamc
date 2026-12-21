@@ -25,6 +25,7 @@ main() ->
     MD = byte_size(erlang:get_module_info(?MODULE, md5)),
     MA = length(erlang:apply(erlang, get_module_info, [?MODULE])),
     map_rows(),
+    WF = map_wf_rows(),
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
@@ -37,7 +38,7 @@ main() ->
     BD = bif_direct_rows(),
     AR = arg_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD, AR}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD, AR, WF}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -60,6 +61,47 @@ map_rows() ->
     B = maps:from_list(id([{<<"abc">>, 1}, {Sub, 2}, {{k, 1}, 3}, {1.5, 4}, {[a, b], 5}, {1 bsl 70, 6}])),
     T = list_to_tuple(id([F, H, B])),
     erlang:display({map_rows, map_size(F), map_size(H), map_size(B), tuple_size(T)}).
+%% C32 (U-RT-MAP, `MapWF`): flat and HAMT maps as arguments of admitted builtins (display/1 direct,
+%% nif_error/1 and exit/1 through erlang:apply/3), built by every way beamrt has: from a list, by
+%% insertion across the 32-key limit and removal back under it, by merge and update; keys of every
+%% order class (integers small and big, floats, atoms, references, pids, tuples, lists, binaries, a
+%% sub-binary, a bitstring); compiled literals, one over 32 keys (kept flat, in source order)
+map_wf_rows() ->
+    <<_, Sub:3/binary, _/binary>> = id(<<"xabdx">>),
+    Keys = [0, -1, 7, 1 bsl 70, -(1 bsl 70), 1 bsl 59, 1.0, -0.0, 0.0, 2.5, a, zebra, 'Upper', [], make_ref(), self(),
+            {}, {a}, {a, 1}, {a, 1.0}, {b, [c]}, [a, b], [a | b], "str", <<>>, <<"abc">>, Sub, <<1:3>>,
+            id(list_to_binary(lists_seq(1, 100)))],
+    Mixed = maps:from_list(id([{K, x} || K <- Keys])),
+    MixedBig = maps:merge(Mixed, maps:from_list(id([{{K, K}, K} || K <- seq(60)]))),
+    Grown = grow(seq(200), #{}),
+    Shrunk = shrink(seq(180), Grown),
+    Edge = maps:put(id(33), y, maps:from_list(id([{K, y} || K <- seq(32)]))),
+    Updated = Grown#{id(5) := new, id({new}) => key},
+    Lit = id(#{z => 1, a => 2, <<"b">> => 3, 1 => 4}),
+    LitBig = id(#{40 => a, 39 => a, 38 => a, 37 => a, 36 => a, 35 => a, 34 => a, 33 => a, 32 => a, 31 => a,
+                  30 => a, 29 => a, 28 => a, 27 => a, 26 => a, 25 => a, 24 => a, 23 => a, 22 => a, 21 => a,
+                  20 => a, 19 => a, 18 => a, 17 => a, 16 => a, 15 => a, 14 => a, 13 => a, 12 => a, 11 => a,
+                  10 => a, 9 => a, 8 => a, 7 => a, 6 => a, 5 => a, 4 => a, 3 => a, 2 => a, 1 => a}),
+    Ms = [#{}, Mixed, MixedBig, Grown, Shrunk, Edge, Updated, Lit, LitBig, maps:remove(id(33), Edge)],
+    %% operands of beamrt_bif_cmp, which reads both maps
+    _ = [cmpb(id(A), id(B)) || {A, B} <- [{Mixed, Shrunk}, {MixedBig, Grown}, {Grown, Updated}, {Lit, Edge}]],
+    %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
+    _ = erlang:phash2(id(#{id(#{}) => 1, a => 2})),
+    [begin
+         erlang:display({map_wf, map_size(M)}),
+         true = erlang:display([M]),
+         M = try erlang:apply(erlang, nif_error, [M]) catch error:R -> R end,
+         M = try erlang:apply(erlang, exit, [M]) catch exit:X -> X end,
+         M = try throw(M) catch throw:Y -> Y end,
+         %% the reason of a CallRt Raise, which compiled code calls when the handler is in another function
+         M = try unmatched(M) catch error:{badmatch, Z} -> Z end,
+         map_size(M)
+     end || M <- Ms].
+unmatched(M) -> {ok, X} = id(M), X.
+grow([], M) -> M;
+grow([K | Ks], M) -> grow(Ks, maps:put(K, {K}, M)).
+shrink([], M) -> M;
+shrink([K | Ks], M) -> shrink(Ks, maps:remove(K, M)).
 seq(0) -> [];
 seq(N) -> [N | seq(N - 1)].
 %% C28 (R-RT-NC-VIEW): term comparisons the compiler sends to beamrt_bif_cmp (the B_BIFCMP

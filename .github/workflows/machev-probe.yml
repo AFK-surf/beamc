@@ -348,6 +348,7 @@ jobs:
             target/machev-probe/check.txt
             target/machev-probe/rt-rows.tsv
             target/machev-probe/calltypes.txt
+            target/machev-probe/mapwf.txt
             target/machev-probe/c15.txt
             target/machev-probe/c15-cases.txt
             target/machev-probe/c15-runtime.tsv

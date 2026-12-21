@@ -631,6 +631,38 @@ def is_runtime_bif(mfa):
     b = runtime_bifs()
     return mfa in b or "%s:*" % mfa.split(":", 1)[0] in b
 
+def c32_arity(sem, mfa, n):
+    """The number of arguments of a CallBifDirect / ApplyMfaPacked call; None when not known: a direct
+    BIF id with no row in direct_bif.rs."""
+    if sem != "bifDirect":
+        return n
+    return int(mfa.rsplit("/", 1)[1]) if mfa.rsplit("/", 1)[-1].isdigit() else None
+
+def c32_term(stats, mfa, side, adm, d):
+    """Counts one argument or result (`d`: probe.py `decode`, None when there is no word) and says whether
+    it was read in full. One that was not is undecided, whatever was seen of it: a map in the part not
+    reached, or one with a key the probe cannot name, is in no list."""
+    if d is not None and not d["truncated"]:
+        return True
+    stats[("c32", "undecided-%d" % adm)] += 1
+    # the control: sfrows hands phash2/1 (not admitted) a map with a map for a key
+    stats[("c32", "control")] += (mfa, side) == ("erlang:phash2/1", "arg0")
+    return False
+
+def c32_missing(stats):
+    """What keeps C32 from having judged every map of a run (sfrows), each a probe error."""
+    out = []
+    if not all(stats[("c32", "arg-%s-1" % k)] for k in ("flatmap", "hamtmap")):
+        out.append("no admitted row took a flat map, or none took a HAMT map")
+    out += ["%s had a map" % w for w, k in (("no CallRt Raise reason", "of-CallRt Raise"), ("no CallRt BifCmp operand", "of-CallRt BifCmp")) if not stats[("c32", k)]]
+    if stats[("c32", "undecided-1")]:
+        out.append("%d terms at admitted rows not read in full" % stats[("c32", "undecided-1")])
+    if stats[("c32", "arity-unknown")]:
+        out.append("%d calls of unknown arity" % stats[("c32", "arity-unknown")])
+    if stats[("c32", "control")] != 1:
+        out.append("sfrows' undecidable map was reported %d times, not once: such terms are dropped" % stats[("c32", "control")])
+    return out
+
 def direct_bifs():
     """`call_bif_direct`'s BIF ids (crates/beamc-core/src/abi_names/direct_bif.rs)."""
     import os, re
@@ -1396,6 +1428,22 @@ def main():
         if atoms and m < len(atoms) and f < len(atoms):
             return "%s:%s/%d" % (atoms[m], atoms[f], n), n
         return "atom#%d:atom#%d/%d" % (m, f, n), n
+    c32_sides, c32_und = [], []
+    def c32_side(e, side, mfa, adm, d, fail):
+        """An argument or the result of a runtime call: its maps are judged (mapwf.py reads the list)"""
+        what = "result" if side in ("rax", "x0", "excReason") else "arg"
+        if not c32_term(stats, mfa, side, adm, d) and len(c32_und) < 5:
+            c32_und.append("%s %s" % (mfa, side))
+        if d is None:
+            return
+        kinds = {k[0] for k in d["kinds"]}
+        if "map?" in kinds:
+            fail("C32 map layout", "%s %s: a map node in no FullRepr layout" % (mfa, side))
+        for k in kinds & {"flatmap", "hamtmap"}:
+            stats[("c32", "%s-%s-%d" % (what, k, adm))] += 1
+        if kinds & {"flatmap", "hamtmap", "map?"} and not d["truncated"]:
+            stats[("c32", "of-" + mfa)] += mfa.startswith("CallRt ")
+            c32_sides.append("%d\t%s\t%s\t%d" % (e["id"], side, mfa, adm))
     def rt_note(e, row, a, b, ca, cb, r0, r1):
         mfa, n = mfa_of(e, row, a)
         if row["sem"] == "bifDirect":
@@ -1638,6 +1686,24 @@ def main():
         if argrows and row["sem"] in ("bifDirect", "applyMfa"):
             arow = arg_row_match(argrows, mfa_of(e, row, a)[0], e["pre"].get("argw"), atoms)
         dec = e["post"].get("decoded")
+        # C32 (U-RT-MAP): the arguments the call has (the probe also decodes registers past the
+        # arity) and, below, the word that is its result
+        if row["sem"] in ("bifDirect", "applyMfa"):
+            c32_mfa, c32_n = mfa_of(e, row, a)
+            c32_n = c32_arity(row["sem"], c32_mfa, c32_n)
+            c32_adm = c32_mfa in admitted or isinstance(arow, int)
+            if c32_n is None:
+                stats[("c32", "arity-unknown")] += 1
+            if c32_n is not None and len(e["pre"].get("args") or []) < c32_n:
+                c32_side(e, "args", c32_mfa, c32_adm, None, fail)
+            for j, d in enumerate((e["pre"].get("args") or [])[:c32_n or 0]):
+                c32_side(e, "arg%d" % j, c32_mfa, c32_adm, d, fail)
+        elif row["sem"] == "raise":
+            c32_side(e, "reason", "CallRt Raise", True, e["pre"].get("reason"), fail)
+        elif row["sem"] == "termCmp":
+            # not an admitted row, but the one that reads the structure of its map operands
+            for side in ("a", "b"):
+                c32_side(e, side, "CallRt BifCmp", False, (e["pre"].get("bifcmp") or {}).get("d" + side), fail)
         if dec is not None and fr is not None:
             if row["sem"] == "bifDirect":
                 which = "excReason" if b[ret] == tnv else "rax"
@@ -1655,10 +1721,12 @@ def main():
             elif which == "unclassified":
                 stats[(e["callee"], "c9-checked")] += 1
                 stats[(e["callee"], "c9-undecided")] += 1
+                c32_side(e, "x0", c32_mfa, c32_adm, None, fail)
                 which = None
             if which is not None:
                 stats[(e["callee"], "c9-checked")] += 1
                 d = dec[which]
+                c32_side(e, which, c32_mfa, c32_adm, d, fail)
                 if d["truncated"]:
                     stats[(e["callee"], "c9-undecided")] += 1
                 else:
@@ -1985,6 +2053,18 @@ def main():
             missing = [str(i) for i in range(len(argrows)) if i not in hit]
             if missing or argrow_n["undecided"]:
                 print("ARG rows not observed: probe error (rows %s not reached, %d calls undecided)" % (", ".join(missing) or "none", argrow_n["undecided"]))
+    if "--map-sides" in sys.argv:
+        with open(sys.argv[sys.argv.index("--map-sides") + 1], "w") as o:
+            o.write("".join(l + "\n" for l in c32_sides))
+        c32 = lambda what, k, adm: stats[("c32", "%s-%s-%d" % (what, k, adm))]
+        print("- C32 terms with a map to judge: CallRt Raise reasons %d, CallRt BifCmp operands %d" %
+              (stats[("c32", "of-CallRt Raise")], stats[("c32", "of-CallRt BifCmp")]))
+        n_und = {adm: stats[("c32", "undecided-%d" % adm)] for adm in (True, False)}
+        print("- C32 terms not read in full (undecided): at admitted rows %d, at others %d (%s)" % (n_und[True], n_und[False], "; ".join(c32_und) or "-"))
+        print("- C32 maps at runtime calls (well-formedness: mapwf.py): arguments of admitted rows flat %d, hamt %d; of others flat %d, hamt %d; results of admitted rows flat %d, hamt %d; of others flat %d, hamt %d; calls of unknown arity %d" %
+              (tuple(c32(w, k, adm) for w in ("arg", "result") for adm in (True, False) for k in ("flatmap", "hamtmap")) + (stats[("c32", "arity-unknown")],)))
+        for l in c32_missing(stats):
+            print("C32 not observed: %s (probe error)" % l)
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     else:

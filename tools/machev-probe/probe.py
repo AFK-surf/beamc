@@ -131,11 +131,45 @@ def rd64(a):
     b = rd(a, 8)
     return None if b is None else struct.unpack("<Q", b)[0]
 
-def decode(w):
+# C32 (U-RT-MAP, `MapWF`): the words of every map argument and result, for beamrt's own functions to
+# judge (mapwf.py, crates/beamrt/examples/map_wf.rs): each decoded term with a map node, its memory
+# as the decoder read it (keys in full, `keycanon`) and the map words. PROBE_MAPS names the file.
+MAPS_OUT = open(os.environ["PROBE_MAPS"], "w") if os.environ.get("PROBE_MAPS") else None
+
+def maps_note(label, maps, words, blobs, undecided):
+    mem = {}
+    for a in words:
+        b = rd(a, 8)
+        if b is not None:
+            mem[a] = b
+    runs = []
+    for a in sorted(mem):
+        if runs and runs[-1][0] + len(runs[-1][1]) == a:
+            runs[-1][1] += mem[a]
+        elif not runs or a >= runs[-1][0] + len(runs[-1][1]):
+            runs.append([a, bytearray(mem[a])])
+    for a, n in blobs:
+        b = rd(a, n)
+        if b is not None:
+            runs.append([a, b])
+    lits = [LIT[0][k] for k in sorted(LIT[0])] if LIT[0] else None
+    MAPS_OUT.write(json.dumps({"id": label[0], "side": label[1], "maps": maps, "undecided": undecided, "lits": lits,
+                               "mem": [[a, bytes(b).hex()] for a, b in runs]}) + "\n")
+
+def decode(w, label=None):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
-    word = term_reader()
+    word, rdk = term_reader(), rd
     kinds, work, n, trunc, exports = set(), [(w, False)], 0, False, set()
+    maps, words, blobs = [], set(), []
+    if MAPS_OUT is not None and label is not None:
+        # every word and byte range the decoder reads
+        def word(a, plain=word):
+            words.add(a)
+            return plain(a)
+        def rdk(a, k):
+            blobs.append((a, k))
+            return rd(a, k)
     while work:
         w, nested = work.pop()
         n += 1
@@ -325,7 +359,8 @@ def decode(w):
             if ok:
                 # `ks.Nodup`: the keys as values (key_canon); a key whose value the probe cannot
                 # name (a closure, a map key, an unreadable word) leaves the term undecided
-                nd = keycanon.keys_nodup([kw for kw, _ in kv], word, rd, DEC_LIMIT)
+                maps.append(w)
+                nd = keycanon.keys_nodup([kw for kw, _ in kv], word, rdk, DEC_LIMIT)
                 if nd is None:
                     trunc = True; break
                 ok = nd
@@ -336,6 +371,8 @@ def decode(w):
                 work += [(kw, True), (vw, True)]
         else:
             kinds.add((k, nested))
+    if maps and label is not None and MAPS_OUT is not None:
+        maps_note(label, maps, words, blobs, trunc)
     return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc,
             "exports": sorted([list(x) for x in exports])}
 
@@ -1117,7 +1154,7 @@ def arg_shallow(w):
             return [w, rd64(w - 2 + 8)]
     return [w, -1]
 
-def args_of(ctx_hex, n, ctx_addr):
+def args_of(ctx_hex, n, ctx_addr, eid=None):
     """C9 / ROW-REPR: the node kinds of x0..x(n-1), the arguments of a call of arity n (x16 on from
     `ctx.x_extra`, as `xWord` reads them; truncated when the buffer is not there or unreadable)."""
     ctx = bytes.fromhex(ctx_hex)
@@ -1129,7 +1166,7 @@ def args_of(ctx_hex, n, ctx_addr):
             w = struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]
         else:
             w = rd64(extra + 8 * (i - 16)) if extra else None
-        out.append({"kinds": [], "truncated": True} if w is None else decode(w))
+        out.append({"kinds": [], "truncated": True} if w is None else decode(w, None if eid is None else (eid, "arg%d" % i)))
     return out
 
 
@@ -1314,7 +1351,7 @@ class Ret(gdb.Breakpoint):
                     for f in ("x0", "excReason"):
                         o = CTXOFF[f]
                         cand[f] = struct.unpack_from("<Q", ctx, o)[0]
-                    s["decoded"] = {k: decode(v) for k, v in cand.items()}
+                    s["decoded"] = {k: decode(v, (eid, k)) for k, v in cand.items()}
                     s["rax_sym"] = where(s["regs"]["rax"])
                 if eid in c18_pre:
                     s["c18"] = c18_leave(eid, s)
@@ -1436,10 +1473,10 @@ class Entry(gdb.Breakpoint):
                 # arguments 2..4, not the x registers (those hold whatever the caller left there).
                 # All three are recorded; a BIF of arity n has only the first n, and readers take
                 # [:n] with n from the BIF id (check.py rt_note; undecided when the id is unknown).
-                s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
+                s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rdx", "rcx", "r8"))]
             elif s["ctx"]:
                 # applyMfaPacked: the packed arity (rsi bits 32..47) names the arguments
-                s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"])
+                s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"], eid)
             # argument rows (`ARG_ADMITTED`, check.py `arg_rows`): the first ARG_PATS (2) argument
             # words, each with the first element of a 2-tuple (`ArgPat::Pair`), read at the call
             if self.callee == "thunk.bifDirect":
@@ -1476,7 +1513,10 @@ class Entry(gdb.Breakpoint):
             s["bifcmp"] = {"exact": s["regs"]["rcx"],
                            "a": cmpval.tree(s["regs"]["rsi"], word, rd, DEC_LIMIT),
                            "b": cmpval.tree(s["regs"]["rdx"], word, rd, DEC_LIMIT),
-                           "da": decode(s["regs"]["rsi"]), "db": decode(s["regs"]["rdx"])}
+                           "da": decode(s["regs"]["rsi"], (eid, "a")), "db": decode(s["regs"]["rdx"], (eid, "b"))}
+        if self.callee == "rt.Raise":
+            # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
+            s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))
         purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:
