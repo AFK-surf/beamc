@@ -52,7 +52,7 @@ def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = s'.proc.world ∧
     match (tbl.row c).resumes with
-    | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
+    | .next | .poll => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
     | .restart => A64RtRestartAt mabi prog s' v.cpu
 
 /-- **`THUNK-RETURN-A64`**: the runtime at the entry of every `CallRt` thunk (`sym c`, the symbol

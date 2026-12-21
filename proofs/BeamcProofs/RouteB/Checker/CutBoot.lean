@@ -138,7 +138,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbi X)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog X.runtime s0 fc process args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X (s0.m.regs X.arch.spReg) s0.proc.ctxAddr) :
@@ -232,9 +232,9 @@ theorem argLocsCut_of_entryAbi {X : CutCtx World} (mabi : BeamcProofs.Sim.MachEv
 
 /-- A function with at most `|cArgs|` parameters has no `ctx`-word argument. -/
 theorem bootCtxArgs_of_short {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
-    {prog : BeamcProofs.Sim.MachEv.Prog} {s0 : BeamcProofs.Sim.MachEv.State World}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {runtime : Runtime World} {s0 : BeamcProofs.Sim.MachEv.State World}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process World} {args : List FullVal}
-    (_boot : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
+    (_boot : BeamcProofs.Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (short : fc.entry.length ≤ arch.cArgs.length) : BootCtxArgs arch abi prog s0 fc args := by
   intro j id v hid hj hv
   have : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
@@ -336,7 +336,7 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbiCtx X mabi)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog X.runtime s0 fc process args)
     (bootCtx : BootCtxArgs X.arch mabi X.prog s0 fc args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))

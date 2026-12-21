@@ -563,6 +563,7 @@ E2E_FIXED = {
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
+    "arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -706,6 +707,14 @@ E2E_OPEN_PREMISES = {
                     "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
                     "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
                     "same binder as #1191's SourceWitness",
+    "arrivals": "arrivals : model.runtime.ArrivalsOk (linkF0Adm model.link.names): the general "
+                "statement's LoadsImage.arrivals (SIGNAL-FETCH-COMMUTE, message half; since F2 step 5, "
+                "lead 12-15 16:36, it replaced F0-ONE-PROCESS here too): the admitted BIFs answer the "
+                "same after an early drain (R-RT-FETCH-LOCAL, TCB-ORACLE); messages and exit signals may "
+                "arrive (NO-EXIT-SIGNAL left it on x86-64: a certified call ends the process inside it on "
+                "a fetched exit, THUNK-RETURN-EXIT). Strictly weaker than the OneProcess it replaced "
+                "(Runtime.OneProcess.arrivalsOk, Runtime.arrivalWitness_not_oneProcess, "
+                "Runtime.exitWitness_arrivalsOk)",
 }
 
 

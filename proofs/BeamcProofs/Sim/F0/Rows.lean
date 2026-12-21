@@ -4,7 +4,7 @@
 `RowSat` unpacked for the rows of the concrete table the F0 templates call. `osBody_quiet`: a
 non-collecting OSBODY row (`Raise`) resumes at the next op of the same activation, keeps SP,
 `ctx`, the CSRs, the stack words, the `ctx` words it does not write, every representation, the
-world and the mailbox (the concrete table admits no signal), and the separation.
+the old mailbox words and the separation; signals may arrive (`Arrived`: messages, no exit, `NO-EXIT-SIGNAL`).
 -/
 import BeamcProofs.Sim.F0.Moves
 
@@ -15,6 +15,16 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec MachEv MachRel
 
 variable {W : Type}
+
+/-- **A row's arrivals** (SIGNAL-FETCH-COMMUTE, message half): from the world `w₁` the row's own
+effect leaves, the table's signals moved the world to `s'`'s with the messages `msgs` and no exit;
+the mailbox grew by their words, decoded in `s'`'s heap. -/
+def Arrived (arch : Arch) (prog : Prog) (runtime : Runtime W)
+    (signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop)
+    (s s' : MachEv.State W) (w₁ : W) : Prop :=
+  ∃ msgs, signals runtime w₁ s.proc.pid msgs none s'.proc.world ∧
+    s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
+    ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length) (msgs.map (·.2))
 
 /-- The facts of a non-collecting OSBODY row step from `s` to `s'`. -/
 structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxField)
@@ -38,6 +48,7 @@ structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxFie
   repr : ∀ w v, FullRepr (heapView arch prog s) w v → FullRepr (heapView arch prog s') w v
   world : ∃ w₁, s'.proc.world = w₁
   pending : s'.proc.pendingExit = s.proc.pendingExit
+  pid : s'.proc.pid = s.proc.pid
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
@@ -47,30 +58,31 @@ structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxFie
 /-- A non-collecting OSBODY row of the concrete table: the row's semantics with world `w₁`, and
 the quiet facts with the world equal to `w₁`. -/
 theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
-    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop}
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
-    (hsem : sem.ownsMailbox = false)
+    (hsem : sem.ownsMailbox = false) (hpeek : sem ≠ .recvPeek)
     {s s' : MachEv.State W} {tr : Trace}
     -- The row roots no overflow-buffer word (`AbiRow.TouchesBuf`): its guarded clauses hold outright.
     (hlive : liveX s.m ≤ abi.xRegs)
-    (sat : RowSat arch abi prog runtime signals (osBodyRow false false writes liveX sem) s tr s') :
+    (sat : RowSat arch abi prog runtime signals (osBodyRow false false writes liveX sem) s tr s')
+    (pend0 : s.proc.pendingExit = none) :
     QuietRow arch abi prog writes s s' ∧
-      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ ∧
-        s'.proc.mailbox = s.proc.mailbox := by
+      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧
+        Arrived arch prog runtime signals s s' w₁ ∧
+        s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take, -⟩, w₁, holds, signal, -, sep, off, bins, -, -, xplace, align⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, take, -⟩, w₁, holds, signal, ⟨pidK, -, exitC⟩, sep, off, bins, -, -, xplace, align⟩ := sat
   have g : (osBodyRow false false writes liveX sem).TouchesBuf abi s.m → XExtraSep abi prog s := fun h => absurd h
     (AbiRow.not_touchesBuf (fun _ => rfl) (by first | exact hlive | exact Nat.zero_le _))
-  obtain ⟨msgs, exit, sig, args, len, pend, -⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
-  have mail : s'.proc.mailbox = s.proc.mailbox := by
-    have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
-      List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take hsem, drop,
-      List.append_nil]
+  rw [if_pos ⟨rfl, hsem⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain rfl : exit = none := by
+    have h := exitC hpeek pend0
+    rw [pend, pend0] at h
+    simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
-    ?_, ?_, csrs, (repr g).1, ⟨_, rfl⟩, ?_, sep, off g, bins g, xplace, align⟩, w₁, holds, hw, mail⟩
+    ?_, ?_, csrs, (repr g).1, ⟨_, rfl⟩, ?_, pidK, sep, off g, bins g, xplace, align⟩, w₁, holds, ⟨msgs, sig, len, args⟩,
+    take hsem⟩
   · intro f notW notX h1 h2 h3 h4 h5
     have hw : (osBodyRow false false writes liveX sem).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
@@ -111,8 +123,8 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
   csrs : ∀ r ∈ arch.csrs,
     Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m) (osBodyWrites writes xw) →
     s'.m.regs r = s.m.regs r
-  mailDrop : s'.proc.mailbox.drop s.proc.mailbox.length = []
   pending : s'.proc.pendingExit = s.proc.pendingExit
+  pid : s'.proc.pid = s.proc.pid
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
@@ -121,23 +133,29 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
 
 /-- A collecting OSBODY row of the concrete table. -/
 theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
-    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop}
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem} {xw : Nat → Bool}
+    (hsem : sem.ownsMailbox = false) (hpeek : sem ≠ .recvPeek)
     {s s' : MachEv.State W} {tr : Trace}
     -- The row roots no overflow-buffer word (`AbiRow.TouchesBuf`): its guarded clauses hold outright.
     (hlive : liveX s.m ≤ abi.xRegs)
-    (sat : RowSat arch abi prog runtime signals (osBodyRow true true writes liveX sem xw) s tr s') :
+    (sat : RowSat arch abi prog runtime signals (osBodyRow true true writes liveX sem xw) s tr s')
+    (pend0 : s.proc.pendingExit = none) :
     CollectRow arch abi prog writes liveX s s' xw ∧
-      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
+      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧
+        Arrived arch prog runtime signals s s' w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -, xplace, align⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, ⟨pidK, -, exitC⟩, sep, off, bins, -, -, xplace, align⟩ := sat
   have g : (osBodyRow true true writes liveX sem xw).TouchesBuf abi s.m → XExtraSep abi prog s := fun h => absurd h
     (AbiRow.not_touchesBuf (fun _ => rfl) (by first | exact hlive | exact Nat.zero_le _))
-  obtain ⟨msgs, exit, sig, args, -, pend, -⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
+  rw [if_pos ⟨rfl, hsem⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain rfl : exit = none := by
+    have h := exitC hpeek pend0
+    rw [pend, pend0] at h
+    simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
-    ?_, ?_, relocated g, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off g, bins g, xplace, align⟩, w₁, holds, hw⟩
+    ?_, ?_, relocated g, csrs, ?_, pidK, sep, off g, bins g, xplace, align⟩, w₁, holds, ⟨msgs, sig, len, args⟩⟩
   · intro f notW notX h1 h2 h3 h4 h5 h6 h7
     have hw : (osBodyRow true true writes liveX sem xw).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
@@ -159,25 +177,31 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
 /-- A collecting OSBODY row that writes the overflow buffer (`bufWrites`, `ApplyFun`): as
 `osBody_collect`, its guarded clauses (`AbiRow.TouchesBuf`) taken under `XExtraSep` at the call. -/
 theorem osBody_collect_buf {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop}
-    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop}
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem} {xw : Nat → Bool}
+    (hsem : sem.ownsMailbox = false) (hpeek : sem ≠ .recvPeek)
     {s s' : MachEv.State W} {tr : Trace}
     {bw : Nat → Bool}
     -- The buffer's separation at the call (`XExtraSep`, the joint invariant beside THUNK-RETURN).
     (xsep : XExtraSep abi prog s)
     (sat : RowSat arch abi prog runtime signals
-      { osBodyRow true true writes liveX sem xw with bufWrites := bw } s tr s') :
+      { osBodyRow true true writes liveX sem xw with bufWrites := bw } s tr s')
+    (pend0 : s.proc.pendingExit = none) :
     CollectRow arch abi prog writes liveX s s' xw ∧
-      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
+      ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧
+        Arrived arch prog runtime signals s s' w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -, xplace, align⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, ⟨pidK, -, exitC⟩, sep, off, bins, -, -, xplace, align⟩ := sat
   have g : ({ osBodyRow true true writes liveX sem xw with bufWrites := bw } : AbiRow).TouchesBuf
       abi s.m → XExtraSep abi prog s := fun _ => xsep
-  obtain ⟨msgs, exit, sig, args, -, pend, -⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
+  rw [if_pos ⟨rfl, hsem⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain rfl : exit = none := by
+    have h := exitC hpeek pend0
+    rw [pend, pend0] at h
+    simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
-    ?_, ?_, relocated g, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off g, bins g, xplace, align⟩, w₁, holds, hw⟩
+    ?_, ?_, relocated g, csrs, ?_, pidK, sep, off g, bins g, xplace, align⟩, w₁, holds, ⟨msgs, sig, len, args⟩⟩
   · intro f notW notX h1 h2 h3 h4 h5 h6 h7
     have hw : ({ osBodyRow true true writes liveX sem xw with bufWrites := bw } : AbiRow).ctxWrites
         f = false := by
@@ -214,9 +238,10 @@ structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W
   stack : ∀ a, InStack arch s a → a % 8 = 0 →
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a)
   repr : ∀ w v, FullRepr (heapView arch prog s) w v → FullRepr (heapView arch prog s') w v
-  world : s'.proc.world = s.proc.world
-  mailbox : s'.proc.mailbox = s.proc.mailbox
+  /-- The old mailbox words are kept (the arrivals follow them, `grow_row`'s `Arrived`). -/
+  mailbox : s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox
   pending : s'.proc.pendingExit = s.proc.pendingExit
+  pid : s'.proc.pid = s.proc.pid
   sep : Separated arch abi s → Separated arch abi s'
   off : OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s'
@@ -233,22 +258,24 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
-      ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow) s tr s') :
-    GrowRow arch abi prog s s' ∧ tr = [] := by
+      ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow) s tr s')
+    (pend0 : s.proc.pendingExit = none) :
+    GrowRow arch abi prog s s' ∧ tr = [] ∧
+      Arrived arch prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals s s'
+        s.proc.world := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take, -⟩, w₁, holds, signal, -, sep, off, bins, -, -, xplace, align⟩ := sat
+    ctxReg, kept, -, stack, ⟨-, -, repr, -, -, take, -⟩, w₁, holds, signal, ⟨pidK, -, exitC⟩, sep, off, bins, -, -, xplace, align⟩ := sat
   have g : ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow).TouchesBuf abi s.m → XExtraSep abi prog s := fun h => absurd h
     (AbiRow.not_touchesBuf (fun _ => rfl) (by first | exact hlive | exact Nat.zero_le _))
-  obtain ⟨msgs, exit, sig, args, len, pend, -⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := sig
-  obtain ⟨htr, hw₁, limit⟩ := holds
-  have mail : s'.proc.mailbox = s.proc.mailbox := by
-    have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
-      List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take rfl, drop,
-      List.append_nil]
+  rw [if_pos ⟨rfl, rfl⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain rfl : exit = none := by
+    have h := exitC (by simp [abiTable, rowOf, entryOf]) pend0
+    rw [pend, pend0] at h
+    simpa [Option.orElse] using h
+  obtain ⟨htr, rfl, limit⟩ := holds
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
-    ?_, (repr g).1, by rw [hw, hw₁], mail, ?_, sep, off g, bins g, xplace, align, limit⟩, htr⟩
+    ?_, (repr g).1, take rfl, ?_, pidK, sep, off g, bins g, xplace, align, limit⟩, htr, msgs, sig, len, args⟩
   · intro a inStack aligned
     rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [abiTable, rowOf, entryOf] at hmem
@@ -260,7 +287,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
 x registers by the `ctx` frame rule, the overflow buffer by its own clause, given the buffer's
 place). -/
 theorem rowSat_xWord_keep {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {row : AbiRow}
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop} {row : AbiRow}
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime signals row s tr s') (nc : row.collects = false)
     (nwx : ∀ i, row.ctxWrites (.xReg i) = false) (nbuf : ∀ j, row.bufWrites j = false)

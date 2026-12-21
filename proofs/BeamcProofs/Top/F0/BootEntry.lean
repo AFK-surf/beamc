@@ -242,7 +242,7 @@ theorem bootStart_of_native
     have hr : Arch.x86.cArgs[j]? = some Arch.x86.cArgs[j] := List.getElem?_eq_getElem hj
     rw [Sim.MachEv.argWord_reg hr]
     exact args j id _ v hid hr hv
-  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args', typed, world, mailbox⟩, rfl⟩
+  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args', typed, ⟨[], by rw [← world]; exact .done _, by simpa using mailbox⟩⟩, rfl⟩
 
 /-- `BootStart` on `f0LoweredAt L`, for any linkage `L`, from the same native side. -/
 theorem bootStart_of_native_at (L : Frontend.Linkage)

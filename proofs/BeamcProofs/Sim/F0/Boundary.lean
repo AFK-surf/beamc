@@ -16,12 +16,13 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 
 /-- The return address of the entry function is kept by moves (F0: no caller frames). -/
 theorem ras_kept {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} (archOk : ArchOk arch)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     {m' : MState} (pinned' : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r)
     (untouched' : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
     ∀ d, d ≤ ({ s with m := m' } : MachEv.State W).frames.length →
@@ -82,7 +83,7 @@ theorem ras_kept {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp :
 /-- Separation survives local ops that keep the pinned registers and the untouched words. -/
 theorem sep_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} (abiOk : AbiOk abi)
-    (rel : MachRel arch abi prog cert bootSp s t)
+    (rel : MachRel arch abi prog cert runtime bootSp s t)
     {m' : MState} (pinned' : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r)
     (untouched' : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
     Separated arch abi { s with m := m' } := by
@@ -119,7 +120,7 @@ theorem xplace_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W}
 /-- `xplace_kept` from `MachRel`. -/
 theorem xplace_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} (abiOk : AbiOk abi)
-    (rel : MachRel arch abi prog cert bootSp s t) {m' : MState}
+    (rel : MachRel arch abi prog cert runtime bootSp s t) {m' : MState}
     (untouched' : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
     XExtraPlaced abi { s with m := m' } :=
   xplace_kept abiOk (machRel_moveEnv rel) rel.xplace untouched'
@@ -150,7 +151,7 @@ theorem sep_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {l
 AArch64: a stack word above the frame's slot area. -/
 theorem raLoc_slot {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} (archOk : ArchOk arch)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     (raFrame : ∀ r, arch.raReg = some r → prog.frameSize s.func ≠ 0) :
     ∃ a, raLoc arch prog s bootSp 0 = .slot a ∧
       (s.m.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤
@@ -187,7 +188,7 @@ values and their typing. -/
 theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (fits : prog.FrameFits arch)
-    (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     (hfc : cert.funcs s.func = some fc)
     {m' : MState} (pinned' : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r)
     (untouched' : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a)
@@ -202,7 +203,7 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
     (vals' : ValsRel fc t'.frame.regs (fc.loc t'.frame.point.pc)
       (vlocWord arch { s with m := m' }) (heapView arch prog s))
     (typed' : SsaSym.RegsTyped fc.fn fc.entry t'.frame.regs) :
-    MachRel arch abi prog cert bootSp { s with m := m' } t' := by
+    MachRel arch abi prog cert runtime bootSp { s with m := m' } t' := by
   obtain ⟨fc0, hfc0, hmod, -, henv, -, -⟩ := rel.here
   have efc : fc0 = fc := Option.some.inj (hfc0.symm.trans hfc)
   subst fc0
@@ -255,8 +256,9 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
           rw [pinned' _ heapP]; exact s4
       xplace := xplace_after abiOk rel untouched'
       plain := by rw [handlers', caught']; exact rel.plain
-      world := by rw [world']; exact rel.world
-      mailbox := by rw [view', mailbox']; exact rel.mailbox
+      ahead := by
+        obtain ⟨pending, hf, hm⟩ := rel.ahead
+        exact ⟨pending, by rw [world']; exact hf, by rw [view', mailbox']; exact hm⟩
       noExit := rel.noExit }
 
 /-- **A boundary after a runtime call.** `MachRel` at a new source state of the same frame, for a
@@ -264,7 +266,7 @@ Mach state that differs from the boundary's in its machine and process parts, gi
 ingredients. -/
 theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
-    (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     (hfc : cert.funcs s.func = some fc) {m' : MState} {p' : Proc W}
     (sp' : m'.regs arch.spReg = s.m.regs arch.spReg)
     (ctx' : m'.regs arch.ctxReg = s.m.regs arch.ctxReg) (ctxAddr' : p'.ctxAddr = s.proc.ctxAddr)
@@ -278,16 +280,16 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
     {t' : FullMachine.State W} (mod' : t'.frame.point.modAtom = t.frame.point.modAtom)
     (stack' : t'.stack = t.stack) (handlers' : t'.frame.handlers = t.frame.handlers)
     (caught' : t'.frame.caught = t.frame.caught)
-    (world' : p'.world = t'.process.world)
-    (mailbox' : ArgsRepr (heapView arch prog ({ s with m := m', proc := p' } : MachEv.State W))
-      p'.mailbox (t'.process.mailbox.messages.map (·.value)))
+    (ahead' : ∃ pending, runtime.Fetches p'.pid t'.process.world pending none p'.world ∧
+      ArgsRepr (heapView arch prog ({ s with m := m', proc := p' } : MachEv.State W))
+        p'.mailbox (t'.process.mailbox.messages.map (·.value) ++ pending.map (·.2)))
     (noExit' : p'.pendingExit = none)
     (op' : fc.opAt t'.frame.point.pc = some m'.pc)
     (vals' : ValsRel fc t'.frame.regs (fc.loc t'.frame.point.pc)
       (vlocWord arch ({ s with m := m', proc := p' } : MachEv.State W))
       (heapView arch prog ({ s with m := m', proc := p' } : MachEv.State W)))
     (typed' : SsaSym.RegsTyped fc.fn fc.entry t'.frame.regs) :
-    MachRel arch abi prog cert bootSp ({ s with m := m', proc := p' } : MachEv.State W) t' := by
+    MachRel arch abi prog cert runtime bootSp ({ s with m := m', proc := p' } : MachEv.State W) t' := by
   obtain ⟨fc0, hfc0, hmod, -, henv, -, -⟩ := rel.here
   have efc : fc0 = fc := Option.some.inj (hfc0.symm.trans hfc)
   subst fc0
@@ -319,8 +321,7 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
       sep := sep'
       xplace := xplace'
       plain := by rw [handlers', caught']; exact rel.plain
-      world := world'
-      mailbox := mailbox'
+      ahead := ahead'
       noExit := noExit' }
   intro d hd
   have d0 : d = 0 := by simpa [top] using hd

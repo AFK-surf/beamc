@@ -603,7 +603,7 @@ noncomputable def modelF0L : NativeModel X86St Unit := ⟨abiF0L, runtimeF0L, li
 theorem marks_f0lit :
     modelF0L.MarksRuntime x86View (RelocAtX86 objF0L.relocs) .x86 abiReal litsF0L
       objF0L.text.length bootRetBV.toNat :=
-  ⟨codeQuiet_f0lit, returnLanding_f0lit, failStopScope_f0lit, fun _ h => False.elim h⟩
+  ⟨codeQuiet_f0lit, returnLanding_f0lit, failStopScope_f0lit, fun _ _ _ h => False.elim h⟩
 
 theorem text_le_externL : objF0L.text.length ≤ 2 ^ 64 := by
   have := text_below_landingL
@@ -618,7 +618,7 @@ theorem thunkReturn_f0lit : General.ThunkReturnAllX86 (obj := objF0L) modelF0L b
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,
-    .inr (.inr ⟨off, _, hpc, hrel⟩)⟩
+    .inr (.inr (.inl ⟨off, _, hpc, hrel⟩))⟩
   · exfalso
     cases edge with
     | instruction _ step => exact x86LTSR_stuck_extern text_le_externL off hpc step
@@ -657,6 +657,7 @@ theorem loadsImage_f0lit :
     loads := rfl
     bifTable := linkF0L_bifTable
     thunkReturn := thunkReturn_f0lit
+    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
     linkData := linkData_f0lit modelF0L rfl
     litLoaded := litsF0L_loaded }
 

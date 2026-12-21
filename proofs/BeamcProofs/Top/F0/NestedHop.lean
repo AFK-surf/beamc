@@ -173,15 +173,22 @@ theorem initG : Init Arch.x86 abiReal progR 1 sG := by
   · show (memG.read64 (ctx0 + BitVec.ofNat 64 16)).toNat ≤ sp0.toNat
     rw [readG_lim]; decide
 
-theorem bootG : BeamcProofs.Sim.F0.BootOk iF0.arch iF0.abi iF0.prog sG fcR processMI [] where
+theorem bootG : BeamcProofs.Sim.F0.BootOk iF0.arch iF0.abi iF0.prog runtimeLive sG fcR processMI [] where
   count := by rw [fcR_entry]; rfl
   argsRepr _ _ _ _ hv := by simp at hv
   typed id x h := by
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand, FullSsa.Operand.read, fcR_entry] at h
-  world := rfl
-  mailbox := by
-    show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value))
-    exact List.Forall₂.nil
+  -- At boot the machine is no fetch ahead (`pending = []`).
+  ahead := ⟨[], .done _, by
+    show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value) ++ [])
+    exact List.Forall₂.nil⟩
+
+/-- `runtimeLive`'s world is `Unit`, so a BIF answers the same before and after any fetch
+(`FETCH-LOCAL`, hence `ArrivalsOk` on the F0 admission set). -/
+theorem arrivalsOk_live : runtimeLive.ArrivalsOk iF0.prog.f0Adm where
+  fetchLocal := by
+    intro _ w w' _ _ _ _ _ _ _
+    cases w; cases w'; rfl
 
 theorem hfcG : (certOf mirrorF0 (lowOf stF0)).funcs sG.func = some fcR :=
   certOf_at mirrorF0 (lowOf stF0) hg1
@@ -408,7 +415,7 @@ theorem nested_hop_f0 :
     (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩
     (fun m f n _ => isApply_live m f n) (fun m f n _ _ => isApply_live m f n)
     (noCmpF0 Unit) inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sG 1 fcR processMI []
-    initG hfcG bootG safe
+    initG hfcG bootG arrivalsOk_live safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, -⟩ := h
   obtain ⟨m7, path, F⟩ := path_to_apply runtimeLive
@@ -466,9 +473,11 @@ theorem nested_hop_f0 :
   have hhi : (s7.m.regs Arch.x86.spReg).toNat ≤ s7.stackTop.toNat := by
     show (m7.regs 4).toNat ≤ (sp0 + 8).toNat
     rw [F.sp]; decide
-  obtain ⟨tr, s8, rs, er, hw8, hpc8, hregs8⟩ := (live_thunk iF0.prog (iF0.tbl Unit) hp (.thunk .applyMfaPacked)
+  obtain ⟨tr, s8, rs, er, hw8, -, hres8⟩ := (live_thunk iF0.prog (iF0.tbl Unit) hp (.thunk .applyMfaPacked)
     o38 hrel (tOf m7) s7 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) inm enter).1 _ _ edge
+  -- `apply_mfa_packed` resumes at the next op: the return's pc and registers.
+  obtain ⟨hpc8, hregs8⟩ := hres8
   have step8 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtimeLive s7 tr s8 :=
     .rtCall running hc csok rs
   obtain ⟨_, _, x8, owed8, -, rel8, -⟩ := hop.replay (.cons step8 (.nil _)) rel7

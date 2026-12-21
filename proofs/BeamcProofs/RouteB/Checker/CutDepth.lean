@@ -204,7 +204,7 @@ def BootObD (cert : MachRel.Cert) (C : Checked (machSem arch abi prog tbl runtim
     (owe : Option Nat → State World → MachEv.State World → Trace) : Prop :=
   ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
     (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
-    Sim.F0.BootOk arch abi prog s0 fc process args →
+    Sim.F0.BootOk arch abi prog runtime s0 fc process args →
     SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
     ∃ x, RelI C x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 ∧
       owe (cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 = []
@@ -255,7 +255,7 @@ theorem machSim_cut_runD {accepted : Prop} {cert : MachRel.Cert}
     (snd : CutSoundD accepted arch abi prog tbl runtime code cert depth owe) (acc : accepted)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
         (stepEdge (low runtime code)) (EndsUpTo (stepEnds (low runtime code))),

@@ -169,8 +169,8 @@ value, in the boundary's heap view (B3's `LitWordRepr` on the headline; `program
 not read the FunT index table). -/
 def LitWords (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (p : ssa.SsaProgram)
     (g : Nat) (lit : Std.U32) : Prop :=
-  ∀ (bootSp : BitVec 64) (s : MachEv.State W) (t : FullMachine.State W) (v : FullVal),
-    MachRel arch abi prog cert bootSp s t → OffSeparated abi prog s → s.func = g →
+  ∀ (runtime : Runtime W) (bootSp : BitVec 64) (s : MachEv.State W) (t : FullMachine.State W)
+    (v : FullVal), MachRel arch abi prog cert runtime bootSp s t → OffSeparated abi prog s → s.func = g →
     (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).literal lit.val = some v →
     FullRepr (heapView arch prog s) (s.m.env.syms (.Literal lit)) v
 

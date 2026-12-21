@@ -75,7 +75,7 @@ abbrev BootStart (model : NativeModel isa.St World) (obj : Image) (abi : Abi) (p
   ∀ call process native, model.boot obj call process native → ∀ point,
     call.entry lowered = some point →
     ∃ s0 f fc, outer.related native s0 [] ∧ Init Arch.x86 abi prog f s0 ∧
-      cert.funcs s0.func = some fc ∧ BootOk Arch.x86 abi prog s0 fc process call.args ∧
+      cert.funcs s0.func = some fc ∧ BootOk Arch.x86 abi prog model.runtime s0 fc process call.args ∧
       point = ⟨fc.modAtom, fc.base⟩
 
 /-- **The first hop's local progress** on F0: the middle terminals are the instance-level
@@ -94,7 +94,8 @@ abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpac
         exportOf) m last final) ∨
       Halts Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m) →
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
-      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
+      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
+        ∃ e, model.abi.envEndAt t.cpu t.world e
 
 /-- A native simulation whose source ends are up to exit stack traces (the first hop composed with
 the template hop, `TemplateSim.sim`) gives one between the stripped semantics, as
@@ -124,7 +125,8 @@ theorem f0_backend_simulates
     (applyFree : Sim.F0.F0ApplyFree model.runtime prog)
     (exportsFree : Sim.F0.ExportsApplyFree model.runtime lowered)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
-    (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer) :
+    (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer)
+    (arr : model.runtime.ArrivalsOk prog.f0Adm) :
     ∀ call process native, model.boot obj call process native → ∀ point,
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
@@ -134,7 +136,7 @@ theorem f0_backend_simulates
         sim.related native (State.initial point process call.args) [] := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  exact f0_simulates ok applyFree exportsFree (frameEnterTotal_x86 ok.fits) outer related init hfc boot safe
+  exact f0_simulates ok applyFree exportsFree (frameEnterTotal_x86 ok.fits) outer related init hfc boot arr safe
 
 /-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
 lowered program's safety), from the two hops. -/
@@ -147,18 +149,19 @@ theorem f0_backend_progress
     (funcs : prog.funcs = f0Funcs)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
     (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer)
-    (local_ : FirstHopLocal outer) :
+    (local_ : FirstHopLocal outer) (arr : model.runtime.ArrivalsOk prog.f0Adm) :
     ∀ call process native, model.boot obj call process native → ∀ point,
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
         (∃ events next, NativeEdge isa reds model obj reached events next) ∨
           (∃ last final, EventFinal model.abi reached last final) ∨
-          model.abi.failStopAt reached.cpu := by
+          model.abi.failStopAt reached.cpu ∨ ∃ e, model.abi.envEndAt reached.cpu reached.world e := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok applyFree exportsFree traces
-    (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
+  refine f0_progress (fun t => model.abi.failStopAt t.cpu ∨ ∃ e, model.abi.envEndAt t.cpu t.world e)
+    ok applyFree exportsFree traces
+    (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot arr safe
   intro t m owed rel guard noFault live
   refine local_ rel guard noFault ?_
   rcases live with step | ended | halts | ⟨trace, exit⟩

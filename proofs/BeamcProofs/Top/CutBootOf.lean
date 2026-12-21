@@ -102,7 +102,7 @@ theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     (init : BeamcProofs.Sim.MachEv.Init E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog g s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog s0 fc
+    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog E.runtime s0 fc
       process args)
     (hargs : args.length ≤ BeamcProofs.Sim.MachEv.Arch.x86.cArgs.length)
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs E.arch.heapReg).toNat)

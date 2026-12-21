@@ -163,6 +163,14 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
+  /-- **SIGNAL-FETCH-COMMUTE, message half** (named premise; replaces `F0-ONE-PROCESS`): every
+  admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not any process's
+  inbound queue was drained first (`Runtime.FetchLocal`, `FETCH-LOCAL`, R2b-a's column
+  `beamc_core::mach_verify::linear::table::Admitted::fetch_local`). Messages and exits may arrive:
+  the machine may fetch ahead of the source (`MachRel.ahead`), and a fetched exit ends the process
+  inside the call (the per-row exit clause, ENV-END); `NO-EXIT-SIGNAL` is no longer a conjunct here
+  (#1947: it is lifted on x86-64, the A64 half stays open). -/
+  arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)
   /-- The linker places each literal symbol of the object at its data section's load address plus
   the symbol's offset (`TCB-LINK`'s clause `LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
   there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to

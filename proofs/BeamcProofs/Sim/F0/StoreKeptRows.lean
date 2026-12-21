@@ -29,7 +29,7 @@ open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open MachEv MachRel
 
-variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+variable {W : Type} {runtime : Runtime W} {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
 
 /-- An op that is neither a `Label`, nor writes memory, nor returns. -/
 def PlainOp (op : mach.MachOp) : Prop :=
@@ -101,7 +101,7 @@ theorem exit_op {ops : List mach.MachOp} {g k kRet : Nat} {op : mach.MachOp}
 
 /-- **The boot return address at a frameless boundary of the entry activation.** -/
 theorem machRel_raOf_frameless {cert : Cert} {bootSp : BitVec 64} {t : FullMachine.State W}
-    (archOk : ArchOk arch) (rel : MachRel arch abi prog cert bootSp s t) (top : s.frames = [])
+    (archOk : ArchOk arch) (rel : MachRel arch abi prog cert runtime bootSp s t) (top : s.frames = [])
     (hf0 : prog.frameSize s.func = 0) : raOf arch s.m = prog.entryRet := by
   have env := machRel_moveEnv rel
   obtain ⟨spf, lof⟩ := machRel_spFrame rel

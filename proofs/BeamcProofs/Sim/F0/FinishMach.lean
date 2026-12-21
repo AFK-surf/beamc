@@ -10,8 +10,9 @@ The `MachEv` side of `Flight` (`Refine/TemplateFlight.lean`), from what the temp
   call site every step satisfies the row), at a higher rank in the first component;
 * `MFlight.atEnter`: a nonzero `FrameEnter`, for every post-state (`step_enter`);
 * `MFlight.terminal`: a state that has stopped running, whose ends the source matches;
-* `pendingExit` is kept by every step of the concrete table (`step_pendingExit`): the table admits
-  no exit signal, so no runtime call ends in `Ends.exited` from a boundary.
+* no pending exit reaches a boundary: each row's call returns with none when none was pending
+  (`RowSat`'s per-row exit clause, through the row lemmas of `Rows.lean`), so no runtime call ends
+  in `MachEv.Killed` from a boundary.
 -/
 import BeamcProofs.Refine.TemplateFlight
 import BeamcProofs.Sim.F0.Moves
@@ -67,13 +68,9 @@ theorem noEnd_running {s : MachEv.State W} (running : s.outcome = .running)
     ¬ MachEv.Ends arch abi prog tbl s out fin := by
   intro e
   cases e with
-  | pendingAtReturn ho => rw [running] at ho; cases ho
   | returned ho => rw [running] at ho; cases ho
   | uncaught ho => rw [running] at ho; cases ho
   | nonValueNormal ho => rw [running] at ho; cases ho
-  | exited _ _ _ _ hex =>
-    obtain ⟨r, hr, -⟩ := hex
-    rw [noExit] at hr; cases hr
 
 theorem calleeAt_of_op {s : MachEv.State W} {op : mach.MachOp}
     (hop : prog.opAt s.func s.m.pc = some op)
@@ -534,50 +531,6 @@ theorem step_enter {s : MachEv.State W} {fr : Std.U32}
     rw [hop] at hop'; cases hop'
     exact ⟨rfl, _, post, rfl⟩
   | _ => simp_all
-
-/-- The concrete table keeps the pending exit: it admits no exit signal. -/
-theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
-    {s' : MachEv.State W}
-    (e : MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
-    s'.proc.pendingExit = s.proc.pendingExit := by
-  cases e with
-  | rtCall _ _ _ sat =>
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
-    split at sig
-    · obtain ⟨msgs, exit, hs, -, -, hp, -⟩ := sig
-      obtain ⟨-, rfl, -⟩ := hs
-      rw [hp]
-      cases s.proc.pendingExit <;> rfl
-    · exact sig.2.2
-  | _ => rfl
-
-/-- A row post-state of the concrete table keeps the pending exit. -/
-theorem rowSat_pendingExit {thunkOf : Nat → Option ThunkKind}
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {row : AbiRow} {s : MachEv.State W}
-    {tr : Trace} {s' : MachEv.State W}
-    (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
-      row s tr s') :
-    s'.proc.pendingExit = s.proc.pendingExit := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
-  split at sig
-  · obtain ⟨msgs, exit, hs, -, -, hp, -⟩ := sig
-    obtain ⟨-, rfl, -⟩ := hs
-    rw [hp]
-    cases s.proc.pendingExit <;> rfl
-  · exact sig.2.2
-
-theorem Run.pendingExit {thunkOf : Nat → Option ThunkKind}
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
-    {s' : MachEv.State W}
-    (run : Run arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
-    s'.proc.pendingExit = s.proc.pendingExit := by
-  induction run with
-  | refl => rfl
-  | step e _ _ ih => rw [ih, step_pendingExit e]
 
 /-- **`WKAt` at a runtime call site**: a `CallRt` or `GrowStack` writes nothing an edge may not; a
 `CallFunc` to a native thunk pushes its return address (x86-64) inside the process stack

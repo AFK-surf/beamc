@@ -1468,7 +1468,7 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
 /-- The current SP plus the frame is the entry SP, and the frame fits above `stackLo`. -/
 theorem machRel_spFrame {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
     {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel arch abi prog cert bootSp s t) :
+    (rel : MachRel arch abi prog cert runtime bootSp s t) :
     (s.m.regs arch.spReg).toNat + prog.frameSize s.func = (MachRel.entrySpAt s bootSp 0).toNat ∧
     s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat := by
   obtain ⟨_, lo, _, _, fits⟩ := rel.entry
@@ -1491,7 +1491,7 @@ theorem machRel_spFrame {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.
 /-- A boundary state is a valid start of a run of moves. -/
 theorem machRel_moveEnv {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
     {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel arch abi prog cert bootSp s t) :
+    (rel : MachRel arch abi prog cert runtime bootSp s t) :
     MoveEnv arch abi prog s (ctxWord abi s .heapLimit).toNat where
   ctx := rel.ctx.1
   lo := by obtain ⟨h1, h2⟩ := machRel_spFrame rel; omega
@@ -1527,7 +1527,7 @@ machine state that keeps the pinned registers
 and every untouched word keeps both. -/
 theorem chainHereF_of_rel {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
     {tbl : AbiTable W} {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel arch abi prog cert bootSp s t) (frames : s.frames = []) {m' : MState}
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (frames : s.frames = []) {m' : MState}
     (pin : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r)
     (unt : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
     ChainHereF arch prog tbl { s with m := m' } := by

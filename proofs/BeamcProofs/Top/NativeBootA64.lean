@@ -182,7 +182,7 @@ theorem a64FirstHopNative_bootEntered
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
       TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →

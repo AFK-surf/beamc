@@ -91,6 +91,7 @@ theorem frames_step {s : State W} {tr : Trace} {s' : State W}
     obtain ⟨hres, -⟩ := h
     split at hres
     · exact .inl hres.2.2.1
+    · exact .inl hres.2.2.1
     · exact .inr (.inr (.inr ⟨hres.2.1, hres.1, _, hc, ‹_›⟩))
   | callFunc => exact .inr (.inl ⟨_, rfl⟩)
   | callInd => exact .inr (.inl ⟨_, rfl⟩)
@@ -112,6 +113,7 @@ theorem callSite_of_push {s : State W} {tr : Trace} {s' : State W} {fr : MachFra
     unfold RowSat at hrow
     obtain ⟨hres, -⟩ := hrow
     split at hres
+    · rw [hres.2.2.1] at len; omega
     · rw [hres.2.2.1] at len; omega
     · rw [hres.2.1] at len; simp at len
   | ret _ _ hfr =>
@@ -616,6 +618,10 @@ theorem ret_facts {t : State W} {tr : Trace} {t' : State W} {fr : MachFrame} {re
     unfold RowSat at h
     obtain ⟨hres, -⟩ := h
     split at hres
+    · have h3 := hres.2.2.1
+      rw [hf, hfr] at h3
+      have := congrArg List.length h3
+      simp at this
     · have h3 := hres.2.2.1
       rw [hf, hfr] at h3
       have := congrArg List.length h3

@@ -24,6 +24,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- What the certificate says about a runtime call to `c` at op `pc` of function `g`. -/
 structure CallCert (arch : Arch) (prog : Prog) (tbl : AbiTable W) (g pc : Nat) (c : Callee) :
@@ -35,7 +36,7 @@ structure CallCert (arch : Arch) (prog : Prog) (tbl : AbiTable W) (g pc : Nat) (
 /-- **The call-site premise at a template's runtime call.** -/
 theorem machRel_callSiteOk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {bootSp : BitVec 64} {tbl : AbiTable W} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel arch abi prog cert bootSp s t)
+    (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     {m' : MState} (sp' : m'.regs arch.spReg = s.m.regs arch.spReg)
     (ctx' : m'.regs arch.ctxReg = s.m.regs arch.ctxReg) {c : Callee}
@@ -78,7 +79,7 @@ theorem machRel_callSiteOk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
 /-- **`Guard` at a template's runtime call.** -/
 theorem machRel_guard {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {bootSp : BitVec 64} {tbl : AbiTable W} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel arch abi prog cert bootSp s t)
+    (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     {m' : MState} (sp' : m'.regs arch.spReg = s.m.regs arch.spReg)
     (ctx' : m'.regs arch.ctxReg = s.m.regs arch.ctxReg)

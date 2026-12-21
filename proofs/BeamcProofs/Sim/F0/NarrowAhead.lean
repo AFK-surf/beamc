@@ -37,7 +37,8 @@ theorem guardAhead_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.C
     (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
+    (boot : BootOk arch AbiWitness.abiReal prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ k trace m',
@@ -45,7 +46,7 @@ theorem guardAhead_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.C
         runtime) s0 k trace m' →
       MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m' := by
   obtain ⟨hop, related, guard⟩ := machSim_of_progChecked (exportOf := exportOf) (e := e)
-    (runtime := runtime) archOk real xretNotEntry built chk xretNe applyFree exportsFree init hfc boot safe
+    (runtime := runtime) archOk real xretNotEntry built chk xretNe applyFree exportsFree init hfc boot one safe
   intro k trace m' path
   obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
   exact guard related'
@@ -83,7 +84,8 @@ theorem regsTyped_of_entryParamsTerm {fc : FuncCert} {args : List FullVal}
 hold the call's arguments as `Term` lanes, the entry parameters are all `Term`
 (`EntryParamsTerm`), as many arguments as parameters, each accepted by a boxed entry, and the
 process's world and mailbox. -/
-theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {s0 : MachEv.State W}
+theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {s0 : MachEv.State W}
     {fc : FuncCert} {process : Process W} {args : List FullVal}
     (term : EntryParamsTerm fc) (count : args.length = fc.entry.length)
     (accepted : args.all (CallRep.accepts .term) = true)
@@ -92,13 +94,12 @@ theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {s0 : 
     (world : s0.proc.world = process.world)
     (mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
       (process.mailbox.messages.map (·.value))) :
-    BootOk arch abi prog s0 fc process args where
+    BootOk arch abi prog runtime s0 fc process args where
   count := count
   argsRepr j id v hid hv :=
     ⟨.Term, term id (List.mem_of_getElem? hid), argsRepr j v hv⟩
   typed := regsTyped_of_entryParamsTerm term count accepted
-  world := world
-  mailbox := mailbox
+  ahead := ⟨[], by rw [← world]; exact .done _, by simpa using mailbox⟩
 
 /-- An exported call with an entry has arguments a boxed entry accepts. -/
 theorem accepted_of_entry {call : BeamcProofs.Opt.FullPassSound.ExportedCall}
@@ -128,6 +129,7 @@ theorem guardAhead_of_call {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
     (exportsFree : ExportsApplyFree runtime code)
     {call : BeamcProofs.Opt.FullPassSound.ExportedCall} {point : Point} {process : Process W}
     (entered : call.entry code = some point)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial point process call.args))
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0)
     (entryLink : ∃ fc, cert.funcs s0.func = some fc ∧ point = ⟨fc.modAtom, fc.base⟩ ∧
@@ -144,6 +146,6 @@ theorem guardAhead_of_call {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
   obtain ⟨fc, hfc, rfl, count⟩ := entryLink
   exact guardAhead_of_progChecked archOk real xretNotEntry built chk xretNe applyFree exportsFree init hfc
     (bootOk_of_entryParamsTerm (terms _ fc hfc) count (accepted_of_entry entered) argsRepr world
-      mailbox) safe
+      mailbox) one safe
 
 end BeamcProofs.Sim.F0.Narrow

@@ -458,7 +458,6 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
@@ -482,13 +481,13 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (hn : prog.nparams g ≤ 256)
     (world : native.world = process.world)
     (ahead : X86Ahead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top)) :
-    (x86FirstHopNative quiet pcOf hreds D P F hthunk noExit leaSym land
+    (x86FirstHopNative quiet pcOf hreds D P F hthunk leaSym land
       noSite).related native (x86BootState mabi prog g native.cpu proc lo top) [] := by
   subst real
   have init := x86BootState_init (prog := prog) (g := g) core limit16 landing lits hn
   obtain ⟨top0, facts⟩ := x86Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  refine x86FirstHopNative_boot quiet pcOf hreds D P F hthunk noExit leaSym land noSite
+  refine x86FirstHopNative_boot quiet pcOf hreds D P F hthunk leaSym land noSite
     (s0 := x86BootState Sim.F0.AbiWitness.abiReal prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
     (xW := x86BootXW Sim.F0.AbiWitness.abiReal native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
     (fun i hi => ?_) ?_ ahead
