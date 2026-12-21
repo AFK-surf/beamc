@@ -2048,4 +2048,34 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
 
 end gcStub
 
+/-! ## Composition glue: the producer's facts for `e2_gcStubProd` -/
+
+/-- **The producer's CSR save area bound**, as `stub_slots_ok_below` computes it, is
+`frame - 8 · |saved CSRs|`. -/
+theorem csr_lo_val {mf : BeamcCore.Mach.mach.PhysMachFunction} {v : alloc.vec.Vec Std.U32}
+    {i3 csr_lo : Std.I64}
+    (h3 : 8#i64 * UScalar.hcast .I64 (alloc.vec.Vec.len v) = ok i3)
+    (hc : UScalar.hcast .I64 mf.frame_size - i3 = ok csr_lo)
+    (hsmall : v.val.length < 2 ^ 32) :
+    csr_lo.val = (mf.frame_size.val : Int) - 8 * v.val.length := by
+  have h3' : IScalar.mul 8#i64 (UScalar.hcast .I64 (alloc.vec.Vec.len v)) = ok i3 := h3
+  have m := IScalar.mul_equiv 8#i64 (UScalar.hcast .I64 (alloc.vec.Vec.len v))
+  rw [h3'] at m
+  have s := IScalar.sub_equiv (UScalar.hcast .I64 mf.frame_size) i3
+  rw [hc] at s
+  have e8 : (8#i64 : Std.I64).val = 8 := by decide
+  have hl : (UScalar.hcast .I64 (alloc.vec.Vec.len v)).val = v.val.length := by
+    rw [UScalar.hcast_val_eq]
+    have : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
+    rw [this]
+    apply Int.bmod_eq_of_le <;> simp [IScalarTy.numBits] <;> omega
+  have hf : (UScalar.hcast .I64 mf.frame_size).val = mf.frame_size.val := by
+    rw [UScalar.hcast_val_eq]
+    have hB := mf.frame_size.hBounds
+    simp only [UScalarTy.numBits] at hB
+    apply Int.bmod_eq_of_le <;> simp [IScalarTy.numBits] <;> omega
+  obtain ⟨-, -, hm, -⟩ := m
+  obtain ⟨-, hs, -⟩ := s
+  rw [hs, hm, e8, hl, hf]
+
 end BeamcProofs.CertCheck.SegprodGcStubMach
