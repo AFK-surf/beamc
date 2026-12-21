@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Summarise xprobe.py's records: every entry the runtime made through beamrt_call_xentry, per
 caller, and every decidable clause of BootEnteredCore / ExportBoot.entered_* that failed.
-usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-heap] [--funtab funtab.json]    exit 3 when a clause failed (report mode turns 3 into a warning)."""
+usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-heap] [--funtab funtab.json]
+                 [--expect-mbox] [--expect-mbox-order caller]
+    exit 3 when a clause failed (report mode turns 3 into a warning); exit 1 when the probe failed,
+    and, with --expect-mbox, when no non-empty mailbox was decided or one was failed, undecided or
+    unread (U-LOAD-WORLD-MAILBOX must not go green on an empty run)."""
 import collections, json, sys
 
 rows = [json.loads(l) for l in open(sys.argv[1])]
@@ -28,9 +32,55 @@ for r in ok:
     places.update(r.get("places") or {})
 if places:
     print("- argument objects by place: %s" % ", ".join("%s %d" % kv for kv in sorted(places.items())))
-nonempty = sum(1 for r in ok if (r.get("mbox_len") or 0) > 0)
-if nonempty:
-    print("- entries with a non-empty mailbox (mailbox undecided): %d" % nonempty)
+# U-LOAD-WORLD-MAILBOX: a non-empty mailbox is decided by the MsgQueue walk (mbox_terms): every
+# queued message read (mbox_read = mbox_len) and its term graph under the heap clauses
+ne = [r for r in ok if (r.get("mbox_len") or 0) > 0]
+if ne:
+    dec = [r for r in ne if r["checks"].get("mailbox") is not None]
+    mp = collections.Counter()
+    for r in ne:
+        mp.update(r.get("mbox_places") or {})
+    print("- entries with a non-empty mailbox: %d (decided %d: held %d, failed %d; undecided %d), messages %d, read %d; message objects by place: %s" % (
+        len(ne), len(dec), sum(1 for r in dec if r["checks"]["mailbox"]), sum(1 for r in dec if r["checks"]["mailbox"] is False),
+        len(ne) - len(dec), sum(r["mbox_len"] for r in ne), sum(r.get("mbox_read") or 0 for r in ne),
+        ", ".join("%s %d" % kv for kv in sorted(mp.items())) or "none"))
+mbox_bad = []
+if "--expect-mbox" in sys.argv:
+    # the gate (Fable on #2031): at least one non-empty mailbox decided, and none failed,
+    # undecided or unread (a layout change or an all-empty boot would otherwise pass silently)
+    dec = [r for r in ne if r["checks"].get("mailbox") is not None]
+    if not dec:
+        mbox_bad.append("no non-empty mailbox decided")
+    for r in ne:
+        v = r["checks"].get("mailbox", "absent")
+        if v is not True:
+            mbox_bad.append("%s via %s: mailbox %s, %s of %s messages read" % (
+                r["entry"], r["caller"], {False: "failed", None: "undecided"}.get(v, "not read"), r.get("mbox_read"), r["mbox_len"]))
+if "--expect-mbox-order" in sys.argv:
+    # walk order = dequeue order: at each entry of the caller, the tags of the queued messages in
+    # the MsgQueue walk's order are the tags of the entries that follow, in the order the process
+    # takes them (xuser.erl: the I/O server enters xuser:chars/1 once per request, in its receive
+    # order), at least one entry has two or more queued, and one walk holds both lanes (PRIO then
+    # ORD: xuser.erl's priority-alias request is taken before the ORD requests queued ahead of it)
+    oc = sys.argv[sys.argv.index("--expect-mbox-order") + 1]
+    seq = [r for r in ok if oc in r["caller"]]
+    ks = [r.get("arg_tag") for r in seq]
+    deep = 0
+    for i, r in enumerate(seq):
+        t = r.get("mbox_tags") or []
+        if len(t) >= 2:
+            deep += 1
+        if None in t or t != ks[i + 1:i + 1 + len(t)]:
+            mbox_bad.append("%s entry %d (tag %s): queued tags %s, next entries' tags %s" % (oc, i, ks[i], t, ks[i + 1:i + 1 + len(t)]))
+    lanes = collections.Counter(l for r in seq for l in (r.get("mbox_lanes") or []))
+    print("- mailbox order at %s: entries %d, tags in entry order %s, queued per entry %s, lanes %s" % (
+        oc, len(seq), ks, [len(r.get("mbox_tags") or []) for r in seq], dict(lanes) or "none"))
+    if not deep:
+        mbox_bad.append("%s: no entry with two or more queued messages" % oc)
+    if not any("prio" in (r.get("mbox_lanes") or []) and "ord" in (r.get("mbox_lanes") or []) for r in seq):
+        mbox_bad.append("%s: no entry with both a PRIO and an ORD message queued" % oc)
+for b in mbox_bad:
+    print("mailbox gate: %s" % b)
 for c, n in callers.most_common():
     print("- caller %-40s %d" % (c, n))
 unknown = sorted({r["entry"] for r in ok if r.get("arity") is None})
@@ -84,4 +134,4 @@ if "--expect-heap" in sys.argv:
     if unread:
         print("heap clauses not read at %d entries: no layout" % len(unread))
         sys.exit(1)
-sys.exit(1 if errors or not ok or missing else (3 if fails else 0))
+sys.exit(1 if errors or not ok or missing or mbox_bad else (3 if fails else 0))

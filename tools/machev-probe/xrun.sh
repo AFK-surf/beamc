@@ -44,7 +44,7 @@ LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-d
 # the image's local fun table (entered_valid on argument closures), read from the executable's bytes
 python3 "$here/funtab-extract.py" "$out/otpboot.exe" "$out/xfuntab.json" --packed
 status=0
-python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap \
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap --expect-mbox \
   --funtab "$out/xfuntab.json" > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
 # U-LOAD-USER-ENTRY: a program without OTP's boot (entry xuser:main/0), whose group leader is
@@ -55,12 +55,12 @@ erlc -o "$out/xwd" "$here/xuser.erl"
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xuser:main/0 \
   --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/xuser.exe" "$out/xwd/xuser.beam"
 (cd "$out/xwd" && timeout 60 ../xuser.exe) | tee "$out/xuser.out"
-grep -q "user_entry 3 bin" "$out/xuser.out" || { echo "xuser.exe: the I/O server did not print xuser:chars/1's result"; exit 2; }
+for k in 0 1 2 3 4 5; do grep -q "user_entry $k 3 bin" "$out/xuser.out" || { echo "xuser.exe: the I/O server did not print xuser:chars/1's result for request $k"; exit 2; }; done
 (cd "$out/xwd" && XPROBE_OUT="$out/xuser.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 300 \
   gdb -q -batch -x "$here/xprobe.py" --args "$out/xuser.exe" > "$out/xugdb.log" 2>&1)
 python3 "$here/funtab-extract.py" "$out/xuser.exe" "$out/xufuntab.json" --packed
 ustatus=0
-python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap \
+python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry \
   --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
 cat "$out/xucheck.txt"
 # LINK-DATA-PROBE and LIT-AREA-LOADED on the same image: every beamc_lit_<n> at its input

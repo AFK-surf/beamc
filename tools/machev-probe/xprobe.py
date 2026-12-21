@@ -212,6 +212,61 @@ def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image):
         clauses = {k: (None if v else v) for k, v in clauses.items()}
     return clauses, fails[:5], dict(places), trunc, closures
 
+# MsgQueue (mailbox.rs): ScanNode {term u64 +0, next u32 +scan_node_next}, PRIO_HEAD = 0 and
+# ORD_HEAD = 1 the lanes' head nodes, NIL = u32::MAX; THE_NON_VALUE (heads, markers) is skipped.
+MBOX_NIL, MBOX_HEADS, NON_VALUE = 0xFFFFFFFF, (0, 1), 0x13  # abi.rs TERM_THE_NON_VALUE
+
+def mbox_terms(ctx):
+    """The message words of the process's MsgQueue in visit order, or None (no layout, unreadable,
+    or a lane longer than the node vector: a broken chain)."""
+    if LAYOUT is None or "mbox_nodes_ptr" not in LAYOUT:
+        return None
+    nodes, nn = rd64s(ctx + LAYOUT["mbox_nodes_ptr"]), rd64s(ctx + LAYOUT["mbox_nodes_len"])
+    sz, nxo = LAYOUT.get("scan_node_bytes", 16), LAYOUT.get("scan_node_next", 8)
+    if nodes is None or nn is None or nn < 2:
+        return None
+    out, lanes = [], []
+    for head in MBOX_HEADS:
+        try:
+            nxt = struct.unpack("<I", bytes(inf.read_memory(nodes + head * sz + nxo, 4)))[0]
+            steps = 0
+            while nxt != MBOX_NIL:
+                steps += 1
+                if nxt >= nn or steps > nn:
+                    return None
+                t = rd64(nodes + nxt * sz)
+                if t != NON_VALUE:
+                    out.append(t)
+                    lanes.append("prio" if head == 0 else "ord")
+                nxt = struct.unpack("<I", bytes(inf.read_memory(nodes + nxt * sz + nxo, 4)))[0]
+        except gdb.MemoryError:
+            return None
+    return out, lanes
+
+def first_small(w, limit=256):
+    """The first small integer of term `w` in a left-to-right walk (tuple elements, then list head
+    before tail), or None: the tag xuser.erl's requests carry, so the probe's message order can be
+    compared with the order the I/O server takes them (abi.rs TAG_SMALL: low 4 bits 0xF)."""
+    work = [w]
+    while work and limit > 0:
+        limit -= 1
+        w = work.pop()
+        if w & 0xF == 0xF:
+            return (w >> 4) - (1 << 60) if w >> 63 else w >> 4
+        t = w & 3
+        if t == 1:
+            h, tl = rd64s(w - 1), rd64s(w + 7)
+            if h is None or tl is None:
+                return None
+            work += [tl, h]
+        elif t == 2:
+            hw = rd64s(w - 2)
+            if hw is None or hw & 0x3C != 0:  # tuples only
+                continue
+            el = [rd64s(w - 2 + 8 * (1 + i)) for i in range(min(hw >> 6, 16))]
+            work += [e for e in reversed(el) if e is not None]
+    return None
+
 def image():
     """The executable's file-backed mappings (its rodata holds the constant area), read once."""
     if IMAGE[0] is None:
@@ -272,6 +327,7 @@ class Entry(gdb.Breakpoint):
                 **exact,
             }
             heap = {}
+            ylo = None
             if LAYOUT is not None and "young_ptr" in LAYOUT:
                 ylo = rd64(ctx + LAYOUT["young_ptr"])
                 chk["youngHp"] = ylo <= r["r13"]
@@ -289,8 +345,29 @@ class Entry(gdb.Breakpoint):
                     chk["world"] = rd64(ctx + LAYOUT["id"]) == rec["pid"]
                 if "mbox_len" in LAYOUT:
                     ml = rd64(ctx + LAYOUT["mbox_len"])
-                    chk["mailbox"] = True if ml == 0 else None
                     heap["mbox_len"] = ml
+                    if ml == 0:
+                        chk["mailbox"] = True
+                    else:
+                        # U-LOAD-WORLD-MAILBOX: ArgsRepr of the queued messages, read from the
+                        # MsgQueue as `visit_messages` walks it (the PRIO lane, then ORD; markers
+                        # hold THE_NON_VALUE and are skipped): exactly mbox_len message words, and
+                        # the heap clauses of their term graph (heap_walk, as the arguments')
+                        got = mbox_terms(ctx)
+                        terms = None if got is None else got[0]
+                        heap["mbox_read"] = None if terms is None else len(terms)
+                        if got is not None:
+                            # the lane of each message and its tag (first_small), in walk order
+                            heap["mbox_lanes"] = got[1]
+                            heap["mbox_tags"] = [first_small(t) for t in terms]
+                        if terms is None or len(terms) != ml or ylo is None:
+                            chk["mailbox"] = None
+                        else:
+                            mcl, mhf, mplaces, mtrunc, _ = heap_walk(terms, ylo, r["r13"], hl, lo, hi, ctx, image())
+                            heap["mbox_places"], heap["mbox_fails"] = mplaces, mhf
+                            chk["mailbox"] = None if mtrunc else all(mcl.values())
+            if ar:
+                heap["arg_tag"] = first_small(xs[0])
             OUT.write(json.dumps({"entry": name, "arity": ar, "caller": rec["caller"], "ra": sym(ra),
                                   "sp": sp, "region": [lo, hi], "stack_limit": sl, "heap": [r["r13"], hl],
                                   "x": xs, "checks": chk, **heap}) + "\n")
