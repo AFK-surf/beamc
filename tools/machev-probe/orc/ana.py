@@ -1,10 +1,21 @@
-"""ana.py orc.jsonl hello88.exe repo hello88.txt outdir  -> R1 cases file for erl, R2/R3/A1/F summaries."""
+"""ana.py orc.jsonl hello88.exe repo hello88.txt outdir [no-return MFAs]  -> R1 cases file for erl, R2/R3/A1/F summaries.
+Every returned builtin / NIF result becomes a case of r1-cases.txt or is counted in `undecided`
+(by reason): a direct id with no row, a name not in the image's atom table, an argument or a
+result that could not be read, a dispatch that returned neither a builtin's answer nor a function
+entry of the image, a call whose return was not seen and that is not one of the comma-separated
+no-return MFAs (`m:f/a`, each once: halt/2, a call its process is killed in). An argument too large to decode is the type `any` (`widened`,
+counted: the return type is then the one for any such argument, never narrower). exit 2 when
+anything is undecided, the probe recorded an error or did not reach its end, or no builtin
+returned (never an empty green)."""
 import json, os, re, struct, subprocess, sys, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from atoms_lib import atom_names
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)   # sfrows' bignums reach the 65535-limb limit
 orc, exe, repo, h88, out = sys.argv[1:6]
+noret = collections.Counter(x for x in (sys.argv[6] if len(sys.argv) > 6 else "").split(",") if x)
 os.makedirs(out, exist_ok=True)
-atoms = atom_names(exe)
+atoms = json.load(open(exe)) if exe.endswith(".json") else atom_names(exe)   # (.json: test_calltypes.py)
 src = open(os.path.join(repo, "crates/beamc-core/src/abi_names/direct_bif.rs")).read()
 dbif = {int(m.group(1)): (m.group(2), m.group(3), int(m.group(4))) for m in re.finditer(r'(\d+) => "([^"]+)", "([^"]+)", (\d+);', src)}
 def aname(i):
@@ -14,9 +25,7 @@ def q(a):
 def erl(t):
     """Erlang term text; placeholders for opaque kinds become values of the same type in erl."""
     k = t[0] if isinstance(t, list) else None
-    if isinstance(t, dict):
-        return "'$trunc'"
-    if k == "int": return str(t[1])
+    if k == "int": return str(t[1]) if abs(t[1]) < 1 << 64 else "%s16#%x" % ("-" if t[1] < 0 else "", abs(t[1]))
     if k == "atom":
         n = aname(t[1]); return q(n) if n is not None else "'$atom_%d'" % t[1]
     if k == "nil": return "[]"
@@ -29,23 +38,51 @@ def erl(t):
         return "[" + ",".join(items) + tail + "]"
     if k == "tuple": return "{" + ",".join(erl(e) for e in t[1]) + "}"
     if k == "float": return "'$float'(%d)" % t[1]
-    if k == "bin": return "<<16#%s:%d>>" % (t[2] or "0", t[1]) if t[2] and t[1] <= 512 else "'$bin'(%d)" % t[1]
-    if k == "bin?": return "'$bin'(8)"
+    if k == "bin": return "<<16#%s:%d>>" % (t[2], t[1]) if t[2] is not None else "'$bin'(%d)" % t[1]
     if k == "map": return "#{" + ",".join("%s=>%s" % (erl(a), erl(b)) for a, b in zip(t[1], t[2])) + "}"
-    if k == "hamt": return "'$hamt'()"
     if k == "pid": return "'$pid'()"
     if k == "port": return "'$port'()"
     if k == "ref": return "'$ref'()"
-    if k == "fun": return "'$fun'(%d)" % ((t[1] or {}).get("arity", 0))
-    if k == "export": return "'$fun'(%d)" % ((t[3] >> 4) if t[3] and t[3] & 0xF == 0xF else 0)
-    return "'$bad'"
+    if k == "fun" and t[1] is not None: return "'$fun'(%d)" % t[1]["arity"]
+    if k == "export" and t[3] is not None and t[3] & 0xF == 0xF: return "'$fun'(%d)" % (t[3] >> 4)
+    if k == "big": return "'$any'()"
+    raise Unread(k)
+class Unread(Exception):
+    pass
+undecided, widened = collections.Counter(), collections.Counter()
+def case(name, m, f, args, res):
+    """One R1 case, or an undecided return with its reason. erlang:apply/2,3 is the call it
+    unwraps to (`resolve_call`): the builtin whose result came back."""
+    while m == "erlang" and f == "apply":
+        l = args[-1] if args else None
+        xs = []
+        while l is not None and l[0] == "cons":
+            xs.append(l[1]); l = l[2]
+        if l != ["nil"]:
+            undecided["%s: apply's argument list not read" % name] += 1; return
+        if len(args) == 3 and args[0][0] == "atom" and args[1][0] == "atom":
+            m, f, args = aname(args[0][1]), aname(args[1][1]), xs
+        elif len(args) == 2 and args[0][0] == "export" and None not in args[0][1:3]:
+            m, f, args = aname(args[0][1] >> 6), aname(args[0][2] >> 6), xs
+        else:
+            undecided["%s: apply's target not read" % name] += 1; return
+    if m is None or f is None or m == "?":
+        undecided["%s: not named" % name] += 1; return
+    if res[0] == "big":
+        undecided["%s: result over the node limit" % name] += 1; return
+    try:
+        text = "{%s,%s,[%s],%s}.\n" % (q(m), q(f), ",".join(erl(x) for x in args), erl(res))
+    except Unread as e:
+        undecided["%s: a %s node not read" % (name, e)] += 1; return
+    if any(x[0] == "big" for x in args):
+        widened["%s:%s/%d" % (m, f, len(args))] += 1
+    cases.write(text)
 def bad_nodes(t, acc):
     """R2 / R3 / R4 violations inside a decoded value."""
     work = [t]
     while work:
         x = work.pop()
         if not isinstance(x, list) or not x:
-            if isinstance(x, dict): acc["trunc"] += 1
             continue
         k = x[0]
         if k in ("raw", "hdr", "imm", "unreadable"): acc["R3:" + k] += 1
@@ -65,21 +102,39 @@ def bad_nodes(t, acc):
 mfa_of = {}
 cases = open(os.path.join(out, "r1-cases.txt"), "w")
 r23 = collections.Counter(); r23_by = collections.defaultdict(collections.Counter)
-nB = nM = nN = 0; nifc = collections.Counter(); nifblock = 0; niferr = 0; waits = collections.Counter(); funs = collections.Counter(); errs = 0
+nB = nM = nN = 0; ended = None; raised = 0; by_kind, entries = collections.Counter(), collections.Counter(); unreturned = collections.Counter()
+def key_mfa(r):
+    """(m, f, a) of a B / L record's key: a direct id, a packed MFA word or [M, F, arity] words."""
+    v = r["key"]
+    if r["k"] == "D":
+        return dbif.get(v, ("?", "?", -1))
+    if r["k"] == "P":
+        return tuple(aname(w >> 6) if w & 0x3F == 0x0B else None for w in v[:2]) + (v[2],)
+    return aname(v & 0xFFFF), aname((v >> 16) & 0xFFFF), (v >> 32) & 0xFFFF
+nifc = collections.Counter(); nifblock = 0; niferr = 0; waits = collections.Counter(); funs = collections.Counter(); errs = 0
 INF = None
 for ln in open(orc):
     r = json.loads(ln)
     if r["t"] == "B":
         nB += 1
-        if r["k"] == "D":
-            m, f, a = dbif.get(r["key"], ("?", "?", -1)); args = r["args"][:a] if a >= 0 else r["args"]
-        else:
-            v = r["key"]; m, f, a = aname(v & 0xFFFF), aname((v >> 16) & 0xFFFF), (v >> 32) & 0xFFFF; args = r["args"]
+        m, f, a = key_mfa(r); args = r["args"]; by_kind[r["k"]] += 1
         mfa = "%s:%s/%d" % (m, f, a)
         acc = collections.Counter(); bad_nodes(r["res"], acc)
         for k, n in acc.items(): r23[k] += n; r23_by[mfa][k] += n
-        if m and f and m != "?":
-            cases.write("{%s,%s,[%s],%s}.\n" % (q(m), q(f), ",".join(erl(x) for x in args), erl(r["res"])))
+        if len(args) != a:
+            undecided["%s: %d arguments read" % (mfa, len(args))] += 1
+        else:
+            case(mfa, m, f, args, r["res"])
+    elif r["t"] == "R":
+        raised += 1
+    elif r["t"] == "X":
+        entries["%s:%s/%d" % key_mfa(r)] += 1
+        if not r["sym"].startswith("beamx") or "+" in r["sym"]:
+            undecided["%s:%s/%d returned %s, not a function entry" % (key_mfa(r) + (r["sym"],))] += 1
+    elif r["t"] == "L":
+        unreturned["%s:%s/%d" % key_mfa(r)] += 1
+    elif r["t"] == "end":
+        ended = r["bad"]
     elif r["t"] == "N":
         nN += 1
         m, f, a = aname(r["m"]), aname(r["f"]), r["a"]
@@ -87,8 +142,10 @@ for ln in open(orc):
         acc = collections.Counter(); bad_nodes(r["res"], acc)
         for k, n in acc.items(): r23[k] += n; r23_by[mfa][k] += n
         nifc[mfa] += 1
-        if m and f:
-            cases.write("{%s,%s,[%s],%s}.\n" % (q(m), q(f), ",".join(erl(x) for x in r["args"]), erl(r["res"])))
+        if len(r["args"]) != a:
+            undecided["%s: %d arguments read" % (mfa, len(r["args"]))] += 1
+        else:
+            case(mfa, m, f, r["args"], r["res"])
     elif r["t"] == "NB":
         nifblock += 1
     elif r["t"] == "NE":
@@ -107,7 +164,15 @@ for ln in open(orc):
             funs[name] += 1
     else:
         errs += 1
+for name, n in (unreturned - noret).items():
+    undecided["%s: return not seen" % name] += n
 cases.close()
 json.dump({"nif_error_returns": niferr, "nif_block_returns": nifblock, "nif_returns": nN, "nif_by_mfa": nifc, "builtin_returns": nB, "messages": nM, "r23": r23, "r23_by_mfa": r23_by, "waits": {"%s/%s" % k: n for k, n in waits.items()},
-           "export_funs": funs, "probe_errors": errs}, open(os.path.join(out, "summary.json"), "w"), indent=1)
+           "export_funs": funs, "probe_errors": errs, "undecided": undecided, "widened": widened,
+           "builtin_raised": raised, "calls_not_returned": unreturned, "end": ended}, open(os.path.join(out, "summary.json"), "w"), indent=1)
 print(json.dumps({"nif_error_returns": niferr, "nif_block_returns": nifblock, "nif_returns": nN, "nif_by_mfa": nifc, "builtin_returns": nB, "messages": nM, "r23": r23, "waits": {"%s/%s" % k: n for k, n in waits.items()}, "export_funs": funs, "errors": errs}, indent=1))
+print("#ORC builtin results %d (direct %d, packed %d, dynamic %d; resolved to a function of the image %d: %s; raised %d, calls not returned %d: %s), NIF results %d, undecided %d%s, arguments widened to any %d (%s), probe errors %d, end %s" % (
+    nB, by_kind["D"], by_kind["A"], by_kind["P"], sum(entries.values()), ", ".join("%s %d" % kv for kv in sorted(entries.items())) or "none", raised, sum(unreturned.values()), ", ".join("%s %d" % kv for kv in sorted(unreturned.items())) or "none", nN, sum(undecided.values()),
+    " (%s)" % "; ".join("%s x%d" % kv for kv in sorted(undecided.items())) if undecided else "", sum(widened.values()),
+    ", ".join("%s %d" % kv for kv in sorted(widened.items())) or "none", errs, "reached" if ended == 0 else ended))
+sys.exit(0 if nB and not undecided and not errs and ended == 0 else 2)

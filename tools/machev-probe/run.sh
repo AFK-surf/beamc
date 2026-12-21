@@ -192,6 +192,14 @@ if ! awk '/^- C28 nc-view/ { n++; if ($8 + 0 == 0 || $10 + 0 != 0) bad = 1 } END
   echo "::error title=MachEv row check::C28 (R-RT-NC-VIEW) checked no call of a non-collecting row, or left calls undecided (probe error)"
   exit 2
 fi
+# U-ORACLE-CALLTYPES: every builtin / NIF result of sfrows and hello88 in beam_call_types' return type
+ct=0; bash "$here/orc/calltypes.sh" > "$out/calltypes.txt" 2>&1 || ct=$?
+cat "$out/calltypes.txt"
+case "$ct" in
+  0) ;;
+  4) echo "::error title=MachEv row check::a builtin's result lies outside its beam_call_types return type (U-ORACLE-CALLTYPES), see calltypes.txt"; exit 4;;
+  *) echo "::error title=MachEv row check::U-ORACLE-CALLTYPES not decided: the oracle-answer probe did not run or left a result not judged (calltypes.txt)"; exit 2;;
+esac
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run

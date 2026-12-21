@@ -23,6 +23,7 @@ definitions.
 - `test_argrow_check.py`: the argument rows' negative control (`check.arg_rows`, `check.arg_row_match` on #1772's table).
 - `test_c30_check.py`: C30's negative control (`check.c30_check` on synthetic regions).
 - `test_c31_check.py`: C31's negative control (`check.c31_check` on synthetic binaries).
+- `orc/calltypes.sh`: every builtin / NIF result of sfrows and hello88 returned through a runtime entry lies in OTP's `beam_call_types` return type for its arguments' types (closed `U-ORACLE-CALLTYPES`; `orc/README.md`). Run by `run.sh`: exit 4 on a result outside its type, exit 2 when one was not judged.
 - `check.py`: the clauses of `RowSat` decidable from the snapshots.
 
 | clause | `RowSat` |
