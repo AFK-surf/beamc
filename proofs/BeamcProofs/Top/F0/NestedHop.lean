@@ -499,7 +499,7 @@ theorem nested_hop_f0 :
   rw [if_pos (show (1 : Nat) < abiReal.xMax by decide)] at hif
   obtain ⟨-, -, hif⟩ := hif
   rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)] at hif
-  obtain ⟨vals, outcome, hargs, hstep, hres⟩ := hif
+  obtain ⟨vals, outcome, hargs, -, hstep, hres⟩ := hif
   have x0r : FullRepr (heapView Arch.x86 iF0.prog s7) (ctxWord abiReal s7 (.xReg 0)) (.atom 31) := by
     show FullRepr _ (m7.mem.read64 (ctx0 + BitVec.ofNat 64 104)) _
     rw [F.x0]; exact fullRepr_atom (by decide)

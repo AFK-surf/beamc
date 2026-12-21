@@ -18,7 +18,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MailboxW (MsgRepr)
 open BeamcProofs.Sim.MachEv (Arch Abi Prog AbiRow RowSat RowSem WordsKeep XExtraSep heapView ArgsRepr
-  resolveMfa xWord)
+  F0BifCall resolveMfa xWord)
 
 variable {World : Type}
 
@@ -181,10 +181,12 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
 /-! ## The machine side of `EffectAhead`, read off the row -/
 
 /-- **The one builtin call `modAtom:funAtom/arity` a row made** from `s`: its arguments are the values of the words
-`argWord`, and it answered `outcome`, with the row's world `w₁` and trace `tr`. -/
+`argWord`, and it answered `outcome`, with the row's world `w₁` and trace `tr`. The gate ran it (`F0BifCall`): by
+name, or by an argument row, of which `fetch_commutes` is not claimed (`Runtime.F0FetchCommute`): that the name is
+an `F0Builtin` is the call site's fact, from its checker. -/
 def BifCalled (arch : Arch) (prog : Prog) (runtime : Runtime World) (s : MachEv.State World) (tr : Trace)
     (w₁ : World) (argWord : Nat → BitVec 64) (modAtom funAtom arity : Nat) : Prop :=
-  ∃ args outcome, args.length = arity ∧ F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+  ∃ args outcome, args.length = arity ∧ F0BifCall prog s.proc.pid modAtom funAtom args ∧
     ArgsRepr (heapView arch prog s) ((List.range arity).map argWord) args ∧
     runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args = (outcome, w₁, tr)
 
@@ -208,8 +210,7 @@ theorem resolveMfa_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runt
     w₁ = s.proc.world ∨ BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity := by
   obtain ⟨-, -, h⟩ := h
   split at h
-  · rename_i adm
-    obtain ⟨vals, outcome, repr, step, -⟩ := h
+  · obtain ⟨vals, outcome, repr, adm, step, -⟩ := h
     exact .inr ⟨vals, outcome, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩
   · split at h
     · exact .inl h.2.1

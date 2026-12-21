@@ -26,7 +26,7 @@ every step the row allows:
   the closure's x-entry reads, `XEntryPost`; the source enters the closure's function on the same
   values, `enterCall`);
 * an export fun `m:f/n` of the call's arity, by the resolver's arm:
-  - an admitted builtin (`F0Builtin`): the call emits the builtin's trace (the source's: the same
+  - an admitted builtin (`F0Builtin`, or `F0ArgBuiltin` on arguments a row admits): the call emits the builtin's trace (the source's: the same
     request, on a world a few fetches ahead, `FETCH-LOCAL`) and the run ends with its result, `[.evReturn v]` through
     `beamc_xret` or `[.evExit e]` through `cold_propagate`; the source, at a builtin export, ends
     the same way (`tail_mfa_top`'s shape);
@@ -50,7 +50,8 @@ beamrt unwraps before any lookup; this is APPLY-VIA-CALLFUN-MACH's (a), owner L1
 derivation closes it), `ApplyNamesAgree` (the runtime's `erlang:apply/2,3` names are the
 program's: `General.applyNamesAgree_of_table`), `capsFit` (a local closure of the call's arity has
 at most `CTX_X_MAX_ARGS` arguments and captures: no `system_limit`, which the source has no step
-for), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the
+for), `argLocal` (`FETCH-LOCAL` for the calls an argument row
+admits, `F0ArgFetchLocal`; probe F1 on `ARG_ADMITTED`), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the
 closure's function being the source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that
 follows). `ApplyFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity gate is
 `Top/ClosureKeyUnique.lean`, `U-RT-FUN-ROWS` is open).
@@ -69,6 +70,17 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
+
+/-- **`FETCH-LOCAL` for the calls an argument row admits** (`F0ArgCall`; `Runtime.FetchLocal` is stated
+by name, and says nothing of `process_flag/2`, admitted on some arguments only): such a call by the process
+`pid` answers the same whether or not `pid`'s inbound queue was drained before it. Trusted with
+`R-RT-FETCH-LOCAL`; machev-probe F1 holds every `ARG_ADMITTED` call to no fetch inside. -/
+def F0ArgFetchLocal (prog : MachEv.Prog) (runtime : Runtime W) : Prop :=
+  ∀ pid w w' msgs callerMod modAtom funAtom args,
+    F0ArgCall prog.atomName pid (prog.atomName modAtom) (prog.atomName funAtom) args →
+    runtime.Fetches pid w msgs none w' →
+    (runtime.bifStep w' callerMod modAtom funAtom args).1 =
+      (runtime.bifStep w callerMod modAtom funAtom args).1
 
 /-! ## The source side -/
 
@@ -254,7 +266,8 @@ moves to the `ApplyFun` call, where `CallSiteOk` and the row's `pre` hold; for e
 allows, the run reaches `TailFunAt` (a local closure of the call's arity), follows the MFA loop's
 arm for an export fun of the call's arity (a builtin's result, `TailExportAt`, or `undef`), or ends
 with the source's exception (`badarity`, `badfun`). -/
-theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
+theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
+    (argLocal : F0ArgFetchLocal prog runtime) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
@@ -303,7 +316,8 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
           | .fn (.exported m f arity) _ =>
             if arity = vals.length then
               -- an admitted builtin: the resolver runs it (its trace at the call), then the end
-              (F0Builtin (prog.atomName m) (prog.atomName f) arity →
+              (F0Builtin (prog.atomName m) (prog.atomName f) arity ∨
+                  F0ArgBuiltin (prog.atomName m) (prog.atomName f) arity →
                 let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
                 tr = result.2.2 ∧
                 (code.exports m f vals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
@@ -314,7 +328,8 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
                 match result.1 with
                 | .returned v => MachEv.Ends arch abi prog tbl se [.evReturn v] (.returned v)
                 | .raised e => MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e)) ∧
-              (¬ F0Builtin (prog.atomName m) (prog.atomName f) arity → tr = [] ∧
+              (¬ (F0Builtin (prog.atomName m) (prog.atomName f) arity ∨
+                  F0ArgBuiltin (prog.atomName m) (prog.atomName f) arity) → tr = [] ∧
                 match exportOf m f arity with
                 -- the export's x-entry, the arguments kept (APPLY-CALLEE-AGREE ties it to the
                 -- source's export, consumed by the x-entry hop that follows)
@@ -694,19 +709,24 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
           | true => exact absurd (applyNames _ _ _ h) (notApplyFun m f caps hfv)
         obtain ⟨trc, htrc, srcBif, srcUndef, srcFun⟩ :=
           callFun_export_top (caps := caps) runtime code t notApply handlers stack
-        by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) vals.length
+        by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) vals.length ∨
+            F0ArgBuiltin (prog.atomName m) (prog.atomName f) vals.length
         · rw [if_pos hb] at br
-          obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := br
+          obtain ⟨mvals, mout, argsRepr, call, hinv, hres⟩ := br
           obtain rfl : mvals = vals := (argsRepr_functional functional argsRep argsRepr).symm
           have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
             show prog.modAtom s.func = t.frame.point.modAtom
             rw [modAgree, hmod]
           rw [sameCaller] at hinv
           -- The machine calls the BIF on its world, a few fetches ahead of the source's: an
-          -- admitted BIF answers the same (`FETCH-LOCAL`), as in `tail_mfa_top`.
+          -- admitted BIF answers the same (`FETCH-LOCAL`), as in `tail_mfa_top`; an argument row's
+          -- call by `argLocal`.
           obtain ⟨pending, hfp, -⟩ := rel.ahead
-          have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
-            (by show F0Builtin _ _ _; exact hb) hfp
+          have eo : (runtime.bifStep s.proc.world t.frame.point.modAtom m f mvals).1 =
+              (runtime.bifStep t.process.world t.frame.point.modAtom m f mvals).1 := by
+            rcases call with byName | byArgs
+            · exact one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals byName hfp
+            · exact argLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals byArgs hfp
           let result := runtime.bifStep t.process.world t.frame.point.modAtom m f mvals
           have hout : mout = result.1 := (congrArg Prod.fst hinv).symm.trans eo
           have htr : tr = result.2.2 :=
