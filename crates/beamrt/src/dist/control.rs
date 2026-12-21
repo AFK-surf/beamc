@@ -872,6 +872,22 @@ pub(crate) fn exit(from: Eterm, to: Eterm, reason: Eterm, link: bool) {
     });
 }
 
+/// `group_leader(Leader, Pid)` for `to`, a process of another node (`DOP_GROUP_LEADER`), which
+/// sets up a connection as a send does. `true` whether or not the node is reached, as in OTP;
+/// `badarg` for a pid of an earlier incarnation of this node.
+pub(crate) fn group_leader(leader: Eterm, to: Eterm) -> BifResult {
+    let node = pid_node(to)
+        .filter(|&node| !is_own_name(node))
+        .ok_or_else(Exc::badarg)?;
+    if named(node).is_some() && ensure_peer(node).is_some() {
+        send_control(node, |h| Control::GroupLeader {
+            from: to_nif(leader, h),
+            to: to_nif(to, h),
+        });
+    }
+    Ok(Eterm::TRUE)
+}
+
 /// `monitor(process, Target)` of local `watcher` for `target`, a process of another node
 /// or the `{Name, Node}` of one (`DOP_MONITOR_P`, with the pid or the name). `Err` is the
 /// reason of the `'DOWN'` the watcher gets at once, as for [`link`].
@@ -1207,8 +1223,7 @@ fn receive_frame(node: Eterm, bytes: &[u8]) -> BifResult {
                 return Err(invalid());
             }
             if to.is_local_pid() {
-                // A process that is gone has no group leader to set.
-                let _ = crate::stdio::set_group_leader(leader, to);
+                crate::process_request::send_group_leader(leader, to);
             }
         }
         Control::SpawnRequest {

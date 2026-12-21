@@ -5200,6 +5200,51 @@ fn ordered_is_process_alive_observes_prior_exit_kill_across_schedulers() {
     assert_eq!(r, "normal");
 }
 
+/// `group_leader/2` is ordered after the caller's earlier signals to the target (OTP 29.1.2: after
+/// `exit(Pid, kill)` it is always `badarg`), and answers as OTP does for each kind of pid.
+#[test]
+fn group_leader_is_ordered_after_the_callers_earlier_signals() {
+    let _g = heavy();
+    let r = run(|p| {
+        let leader = p.pid();
+        let set = |p: &mut Proc, target| p.call_bif("erlang", "group_leader", &[leader, target]);
+        for i in 0..100usize {
+            let child = if i % 2 == 0 {
+                p.spawn(|c| {
+                    let _ = c.receive(|_| true, Some(Duration::from_secs(30)));
+                })
+            } else {
+                p.spawn(|c| loop {
+                    c.bump_reds(100);
+                })
+            };
+            assert_eq!(set(p, child).unwrap(), Eterm::TRUE);
+            p.call_bif("erlang", "exit", &[child, a("kill")]).unwrap();
+            assert!(set(p, child).is_err(), "iter {i}: set the leader of a killed process");
+            assert!(set(p, child).is_err(), "iter {i}: set the leader of a dead process");
+        }
+
+        // Another live process is left to `group_leader/3`; the caller's own leader is set at once.
+        let live = p.spawn(|c| {
+            let _ = c.receive(|_| true, Some(Duration::from_secs(30)));
+        });
+        let internal = |p: &mut Proc, args: &[Eterm]| p.call_bif("erts_internal", "group_leader", args).unwrap();
+        assert_eq!(internal(p, &[leader, live]), Eterm::FALSE);
+        assert_eq!(internal(p, &[leader, leader]), Eterm::TRUE);
+        assert_eq!(internal(p, &[a("foo"), leader]), Eterm::BADARG);
+        assert_eq!(p.call_bif("erlang", "group_leader", &[]).unwrap(), leader);
+        assert!(set(p, a("foo")).is_err());
+        assert!(p.call_bif("erlang", "group_leader", &[a("foo"), live]).is_err());
+
+        // A process of a node that cannot be reached: `true`, nothing is sent.
+        let external = [131, 88, 119, 3, b'a', b'@', b'b', 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1];
+        let external = p.binary(&external);
+        let external = p.call_bif("erlang", "binary_to_term", &[external]).unwrap();
+        assert_eq!(set(p, external).unwrap(), Eterm::TRUE);
+    });
+    assert_eq!(r, "normal");
+}
+
 #[test]
 fn gc_heap_options_consistent_across_process_flag_and_process_info() {
     let _g = heavy();

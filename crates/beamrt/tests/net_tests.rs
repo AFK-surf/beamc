@@ -787,6 +787,27 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
             };
             assert!(same(*r, req_id) && *flags == 2, "monitor only: {flags}");
             assert!(*from_proc == *result && *reason == atom("bye").0);
+
+            // 6. `group_leader/2` both ways (`DOP_GROUP_LEADER`, the leader first): sent for a
+            // process of the other node, and taken by a process here when it handles its signals.
+            let group_leader = p
+                .call_bif("erlang", "group_leader", &[who, spawned])
+                .unwrap();
+            assert_eq!(group_leader, Eterm::TRUE);
+            let frames = sent(p, &mut arena);
+            let [(Control::GroupLeader { from, to }, None)] = frames.as_slice() else {
+                panic!("expected one group leader frame: {}", frames.len());
+            };
+            assert!(*from == who.0 && same(*to, peer));
+            let child = p.spawn(|c| {
+                c.receive(|_| true, Some(Duration::from_secs(30)));
+            });
+            put(p, &mut arena, Control::GroupLeader { from: requester, to: child.0 }, None);
+            let leader = p
+                .call_bif("erlang", "process_info", &[child, atom("group_leader")])
+                .unwrap()
+                .tuple_elems()[1];
+            assert_eq!(ext_pid_parts(leader), (remote, 7, 0, 32));
         },
         SpawnOpts::default(),
     );
