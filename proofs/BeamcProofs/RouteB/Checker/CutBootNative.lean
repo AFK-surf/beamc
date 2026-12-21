@@ -53,6 +53,26 @@ theorem bootCtxArgs_of_fits {arch : Arch} {abi : Abi} {prog : Prog} {s0 : State 
   have : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
   omega
 
+/-- **`BootCtxArgs` from `BootOk`** (BOOT-ARGS-CTXWORDS): `BootOk.argsRepr` gives every argument
+at its `argWord`, which past the argument registers is the `ctx` x-register word for the first
+`xRegs` arguments there; so a call with at most `|cArgs| + xRegs` arguments has its `ctx`-word
+arguments represented. -/
+theorem bootCtxArgs_of_bootOk {arch : Arch} {abi : Abi} {prog : Prog} {s0 : State W}
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
+    (boot : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
+    (hfit : args.length ≤ arch.cArgs.length + abi.xRegs) :
+    BootCtxArgs arch abi prog s0 fc args := by
+  intro j id v hid hj hv
+  have hjl : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
+  obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j id v hid hv
+  refine ⟨ty, hty, ?_⟩
+  have hn : arch.cArgs[j]? = none := List.getElem?_eq_none hj
+  have hw : argWord arch abi s0 j = ctxWord abi s0 (.xReg (j - arch.cArgs.length)) := by
+    simp only [argWord, hn]
+    exact xWord_lt (by omega)
+  rw [hw] at hrep
+  exact hrep
+
 /-- **`BootCtxArgs` at the x86-64 boot** (BOOT-CTX-ARGS-REPR): at `x86BootState`, for the native
 boot's calls (`hfit`, the `exports` premise of `nativeMachEvConcl_x86_of`; NARROW (2)). -/
 theorem x86BootState_bootCtxArgs {abi : Abi} {prog : Prog} {g : Nat} {x : BeamcProofs.Sim.X86St}
