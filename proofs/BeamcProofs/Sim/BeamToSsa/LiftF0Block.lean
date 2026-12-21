@@ -91,7 +91,7 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
 fact, `decide` on each admitted opcode. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
-  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- The only admitted line annotation is `line` (153). -/
 theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) (line : LineOp ins.opcode) :

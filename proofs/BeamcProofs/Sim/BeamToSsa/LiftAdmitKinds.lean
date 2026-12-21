@@ -49,6 +49,9 @@ inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
   /-- `is_function` / `is_function2` (FunT switch): a type test that branches to its fail label. -/
   | typeTest (t : TypeTest) (srcs : List FullBeam.Src) (pc : Nat) :
       AdmittedSource (.reference (.exec (.typeTest t) srcs [] (some pc)))
+  /-- `is_eq_exact` (43): an exact comparison guard that branches to its fail label. -/
+  | requireExact (srcs : List FullBeam.Src) (pc : Nat) :
+      AdmittedSource (.reference (.exec .requireExact srcs [] (some pc)))
   /-- `call_fun` / `call_fun2` (FunT switch): a non-tail closure call; the closure tail fold may
   turn it into `tailClosure`. -/
   | callFun (fn : FullBeam.Src) (args : List FullBeam.Src) :

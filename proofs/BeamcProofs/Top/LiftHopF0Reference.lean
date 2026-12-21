@@ -1,7 +1,7 @@
 /-
 **`REFERENCE-F0` (C3; `REFERENCE-F0-RAISE`, E1).** Every function of the real lifter output of an
 F0 program, in the narrow certified build, is `RefFunctionNif`: rows the reference translation
-`CoreToFullSsa.program` accepts, the `-nifs` stub's query rows (`QueryRows`, NIFSTART-EMIT), plus the
+`CoreToFullSsa.program` accepts, the `-nifs` stub's query rows and the comparison rows (`PrimRows`, `CmpTyped`), plus the
 `func_info` block's `Raise EXC_ERROR` row when a jump keeps it. So the output is in the domain of `CoreToFullSsa.programExt`, and `LiftF0ExtLink.f0_ext_link`
 discharges three parts of the lift hop at once: `LIFT-LINK` (the linked program, `.reference std`
 when no row raises, else `.extended`), G1 (`Representable`) and `LIFT-PROJECT` / L1 (its projection
@@ -66,13 +66,21 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
     f.val_types.val[d.val]? = some .Term
 
-/-- **NIFSTART-EMIT**: every primitive row a function keeps is the `-nifs` stub's query
-(`CoreToFullSsa.NifStartQuery`: `NifStart` on three operands, no exception edge, one destination
-`boolRep` reads), `check_narrow`'s `refused_instr` (`nif_query_row`). -/
-def QueryRows (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+/-- **NIFSTART-EMIT** and comparison rows: every primitive row a function keeps is the `-nifs` stub's
+query (`CoreToFullSsa.NifStartQuery`: `NifStart` on three operands, no exception edge, one destination
+`boolRep` reads) or a comparison with no exception edge (the lift of `is_eq_exact`), `check_narrow`'s
+`refused_instr` (`nif_query_row`, `cmp_row_ok`). -/
+def PrimRows (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
     BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-      CoreToFullSsa.NifStartQuery f (.Prim d op args exc)
+      CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none)
+
+/-- Every comparison row (`Prim Cmp`, the lift of `is_eq_exact`) with no exception edge writes one
+`Bool` value (the narrow build's fail-closed check `cmp_row_ok`). -/
+def CmpTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ dsts k args,
+    BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
+    ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool
 
 /-- Every module literal's constant (`ConstLiteral`, the lift of `move {literal, i}`) writes a
 `Term` value of a literal the program's link resolves. -/
@@ -93,7 +101,7 @@ compaction it is `CoreToFullSsa.program`'s (`programExt_eq_program_of_noRaise`).
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
-    LiteralsLinked core → QueryRows core →
+    LiteralsLinked core → PrimRows core → CmpTyped core →
     ∀ f ∈ core.functions.val, CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink core real.funTable) f
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -108,8 +116,8 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     cases Result.ok_injective verified
 
 /-- A verified function whose rows are F0 output rows is accepted by the full-form translation: the
-reference translation's rows, the `-nifs` stub's query rows, and the `func_info` block's raise of
-class `error`. -/
+reference translation's rows, the `-nifs` stub's query rows, the comparison rows (`CmpRow`), and
+the `func_info` block's raise of class `error`. -/
 theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) (fun _ _ => True) ins) ∧
@@ -126,16 +134,23 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       f.val_types.val[d.val]? = some .Term)
     (literals : ∀ b ∈ f.blocks.val, ∀ d id, BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term ∧ (link.literal id.val).isSome)
-    (queries : ∀ b ∈ f.blocks.val, ∀ d op args exc,
+    (prims : ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-        CoreToFullSsa.NifStartQuery f (.Prim d op args exc)) :
+        CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none))
+    (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
+      BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
+      ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool) :
     CoreToFullSsa.RefFunctionNif link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
   · intro ins inside
     have emit := (rows b member).1 ins inside
     cases ins
-    case Prim d op args exc => exact .inr (.inl (queries b member d op args exc inside))
+    case Prim d op args exc =>
+      rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩
+      · exact .inr (.inl query)
+      · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
+        exact .inr (.inr (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty]))
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
@@ -171,7 +186,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls makeFuns typed literals queries f member
+  intro core real shapes direct calls makeFuns typed literals prims cmps f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain rfl : plan = real.plan := by
@@ -190,7 +205,8 @@ theorem referenceF0 : ReferenceF0 := by
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunctionNif_of_rows (verify_code_of_function verified) rows (direct f member)
-    (calls f member) (makeFuns f member) (typed f member) (literals f member) (queries f member)
+    (calls f member) (makeFuns f member) (typed f member) (literals f member) (prims f member)
+    (cmps f member)
 
 end LiftHopGeneric
 

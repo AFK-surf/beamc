@@ -4,6 +4,7 @@ import BeamcProofs.Top.LiftAdmitPlacedClosureStop
 import BeamcProofs.Top.LiftAdmitPlacedFrame
 import BeamcProofs.Top.LiftM1Frames
 import BeamcProofs.Top.LiftB0Tuples
+import BeamcProofs.Top.LiftB0Arms
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -159,12 +160,78 @@ theorem placed_getHd : PlacedOk LiftAdmit.specGetHd := by
     | done e fin => exact stops e fin hstep
     | blocked e s' => exact blocks e s' hstep
 
+/-- `is_eq_exact` (43): the comparison site (`LiftB0Arms.comparison_site`), both arms. The exact
+comparison always decides, so a placed `is_eq_exact` continues (to the next pc or its fail label) or
+is stuck on an unreadable operand, which `SafeFrom` excludes. -/
+theorem placed_eqExact : PlacedOk LiftAdmit.specEqExact := by
+  placed_start LiftAdmit.mem_eqExact
+  obtain ⟨l, a, b, args, nonzero, srcA, srcB⟩ := shape
+  obtain ⟨x, y, failure, xOk, yOk, failPc, rfl⟩ := lowered_eqExact op args nonzero ref
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isCmp : instruction = .reference (.exec .requireExact [x, y] [] (some failure)) := by
+    rw [image]; simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.resolveRecords, LiftSourceNames.canonicalPrimitive]
+  subst isCmp
+  have opcode16 : ins.opcode = 43#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  refine ⟨fun events s' moves => ?_, fun noNext => ?_⟩
+  · obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode16]; with_unfolding_all decide)
+    have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    have immediates := pi.immediates runtime core real lifted folded s t setting tailBif site
+    have linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
+      ⟨immediates.1, immediates.2, site.lifted.pushed⟩
+    have rangeOf : ∀ c, LiftF0Rows.F0CmpSrc c → c ∈ ins.args.val → LiftReadPrefix.ArgInRange site.state c := by
+      intro c hc mem
+      have below := regs c mem
+      cases c <;> simp_all [LiftF0Rows.F0CmpSrc, LiftReadPrefix.ArgInRange, RegisterBelow]
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at moves
+    obtain ⟨vx, readX⟩ : ∃ v, FullBeam.Src.read s.frame.regs x = some v := by
+      cases r : FullBeam.Src.read s.frame.regs x with
+      | some v => exact ⟨v, rfl⟩
+      | none => simp [FullBeam.exec, r] at moves
+    obtain ⟨vy, readY⟩ : ∃ v, FullBeam.Src.read s.frame.regs y = some v := by
+      cases r : FullBeam.Src.read s.frame.regs y with
+      | some v => exact ⟨v, rfl⟩
+      | none => simp [FullBeam.exec, readX, r] at moves
+    exact LiftB0Arms.comparison_site (kind := .EqExact) site setting.links (pi.inputs.uniqueIds core real)
+      (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found
+      (by simpa [LiftCompare.comparisonOpcode] using op) args linked (rangeOf a srcA (by simp [args]))
+      (rangeOf b srcB (by simp [args])) xOk yOk readX readY (by simpa [LiftCompare.comparisonPrim] using fetched)
+      (passes := vx.exactEq vy) rfl offset LiftHopGeneric.edgeArgsRead setting tailBif.codeFits
+      (by simp [BeamcCore.Lift.ssa.lift.label_of]) failPc
+  · -- an `is_eq_exact` continues or is stuck
+    exfalso
+    have jumpNext : ∀ (st : State World) (target : Nat),
+        ∃ tr s', FullMachine.jump runtime st target = .next tr s' := by
+      intro st target
+      unfold FullMachine.jump
+      split
+      · cases st.charge runtime 1 with | mk tr nxt => exact ⟨_, _, rfl⟩
+      · exact ⟨_, _, rfl⟩
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases rx : FullBeam.Src.read s.frame.regs x <;> cases ry : FullBeam.Src.read s.frame.regs y <;>
+        simp [FullBeam.exec, rx, ry, Prim.eval] at hstep <;> (try split at hstep) <;> (try split at hstep) <;>
+        (try split at hstep) <;>
+        (try (obtain ⟨_, _, hj⟩ := jumpNext _ failure; rw [hj] at hstep)) <;> simp_all [TracedStep.prepend]
+    | blocked e s' =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases rx : FullBeam.Src.read s.frame.regs x <;> cases ry : FullBeam.Src.read s.frame.regs y <;>
+        simp [FullBeam.exec, rx, ry, Prim.eval] at hstep <;> (try split at hstep) <;> (try split at hstep) <;>
+        (try split at hstep) <;>
+        (try (obtain ⟨_, _, hj⟩ := jumpNext _ failure; rw [hj] at hstep)) <;> simp_all [TracedStep.prepend]
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
-    placed_deallocate placed_initYregs placed_swap placed_getHd
+    placed_deallocate placed_initYregs placed_swap placed_getHd placed_eqExact
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

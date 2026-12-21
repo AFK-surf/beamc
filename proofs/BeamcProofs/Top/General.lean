@@ -738,7 +738,8 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under the run's FunT index table and any external table
 (`REFERENCE-F0-RAISE`): every function of the lifter's output is F0 rows `programExt` accepts
-(`RefFunctionNif`). The argument reads only the run's beam program, plan and lift, never the linkage;
+(`RefFunctionNif`: the reference rows, the `-nifs` stub's query rows and the unboxed comparison rows of
+`is_eq_exact`). The argument reads only the run's beam program, plan and lift, never the linkage;
 the narrow check gives its inputs (`NarrowFacts`, `directTailsLinked_of_lift`,
 `directCallsLinked_of_lift`, `makeFunsLinked_of_lift`, `literalsLinked_of_narrow`). The single source
 the lowered chain, the composition layer and the lift-hop engine take the run's translation from
@@ -765,6 +766,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
   have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
+  have cmps := NarrowFacts.cmpTyped_of_narrow narrow
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
@@ -789,7 +791,8 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunctionNif_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
-    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.queryRows_of_narrow narrow f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.primRows_of_narrow narrow f member)
+    (cmps f member)
 
 /-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
 at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/
@@ -801,7 +804,8 @@ theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Tar
       LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
   LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
 
-/-- Where no `func_info` raise survives compaction and no `-nifs` query row is kept, the conclusion is
+/-- Where no `func_info` raise survives compaction and no primitive row is kept (no `-nifs` query row and
+no comparison row: the reference translation has neither), the conclusion is
 `main`'s: the reference translation is defined and `programExt` is it
 (`programExt_eq_program_of_noRaise`). -/
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}

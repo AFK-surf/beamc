@@ -238,7 +238,7 @@ scoped macro "placed_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specGetHd] at op shape
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specGetHd, LiftAdmit.specEqExact] at op shape
   obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩)
     (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨clear, stackClear⟩ :=
