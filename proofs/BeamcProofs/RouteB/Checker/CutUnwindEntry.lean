@@ -233,8 +233,8 @@ theorem rowRaises_packed {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
   simp only [MachEv.RowSem.holds] at hS
   obtain ⟨modAtom, funAtom, arity, hkey, hS⟩ := hS
   obtain ⟨ha, hf0⟩ := hb _ _ _ hkey
-  simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0] at hS
-  obtain ⟨-, -, vals, outcome, hargs, hstep, hout'⟩ := hS
+  simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0, true_or] at hS
+  obtain ⟨-, -, vals, outcome, hargs, -, hstep, hout'⟩ := hS
   obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ tr hkey hargs hstep
   exact ⟨hout'.1, e, trs, htr, hsrc, hout'.2⟩
 
