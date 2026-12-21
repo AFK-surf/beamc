@@ -71,10 +71,10 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
     (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (roots saved : Slice opt_verify.seg.Loc) (results : Slice U32)
-    (arB : Arena) (stB st' : Coh.MState) : Prop where
+    (arB : Arena) (stB st' : Coh.MState) (P : WEnv → Prop := fun _ => True) : Prop where
   /-- As `GcSite.move`, for the pinned valuations; with the results (BAR-RES-REPR) and the term
   words of `st'` at `barW`. -/
-  move : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → Pinned pin arB.nodes.val.length ρ → E.valNode = vn →
+  move : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → Pinned pin arB.nodes.val.length ρ → E.valNode = vn →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live arB stB → E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
       view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
@@ -134,19 +134,20 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena arB) ad.val ∧ isFlagsLeaf ((wArena arB)[ad.val]?) = false)
     (lk : LitsKept (wArena arB) st'.epoch.val (ApplyGc.ubS stB) lits)
-    (termRoots : ∀ E ρ φ, Coh Zn R arB stB E ρ φ →
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {P : WEnv → Prop}
+    (termRoots : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → E.valNode = vn →
       (∀ e ∈ stB.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
         ((wArena arB)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
         t = .Term) ∧
       (∀ e ∈ st'.mem.val, ((wArena arB)[e.2.2.val]?.any isValueNode) = true →
         ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term))
-    (unbLane : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → ∀ i w, (wArena arB)[i]? = some w →
+    (unbLane : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → E.valNode = vn → ∀ i w, (wArena arB)[i]? = some w →
       unbVal (ApplyGc.ubS stB) w = true → ¬ TermNode (wArena arB) E i)
     (addrNoVal : ∀ e ∈ st'.mem.val, ∀ y w, Reaches (wArena arB) e.1.val y →
       (wArena arB)[y]? = some w → isValueNode w = false)
-    (csrReg : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → ∀ e ∈ st'.regs.val, ∀ k,
+    (csrReg : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → ∀ e ∈ st'.regs.val, ∀ k,
       (wArena ar')[e.2.val]? = some (.Csr k) → R'.reg e.1.val = (E.csr k.val).getD 0)
-    (csrHome : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → ∀ e ∈ st'.mem.val, ∀ k,
+    (csrHome : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → ∀ e ∈ st'.mem.val, ∀ k,
       (wArena arB)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = (E.csr k.val).getD 0)
     {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st'.epoch.val = some R'.mem)
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
@@ -161,18 +162,18 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     {pin : Nat → Option (BitVec 64)}
     (resFresh : ∀ e ∈ st'.regs.val, e.2 ∈ results.val → ∀ k,
       (wArena arB)[e.2.val]? = some (.Fresh k) → pin e.2.val = some (R'.reg e.1.val))
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     (resPin : ∀ e ∈ st'.regs.val, e.2 ∈ results.val → ∀ k,
       (wArena arB)[e.2.val]? = some (.Val k) → (∀ v, vn e.2.val ≠ some (.Term, v)) →
       pin e.2.val = some (R'.reg e.1.val))
     (termsHeld : ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
       t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t)
     {hv hv' : BeamcProofs.Sim.HeapView}
-    (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st') :
-    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' := by
+    (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st' P) :
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' P := by
   classical
-  intro fa ba rb E ρ φ hc hpin hvn ema opq cv lt ll vw
-  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hpin hvn cv vw
+  intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
+  have evn := hvn
+  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
   obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
@@ -286,7 +287,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     intro e1 he1 e2 he2 hn heq
     exact oneB _ _ e1.2.val ⟨e1, by rw [← regs3]; exact he1, rfl, rfl⟩
       ⟨e2, by rw [← regs3]; exact he2, rfl, by rw [heq]⟩ hn
-  have nt := unbLane E ρ φ hc
+  have nt := unbLane E ρ φ hc hP evn
   have notTermS : ∀ x, Stable (wArena arB) stB.epoch.val (ApplyGc.ubS stB) x →
       ¬ TermNode (wArena arB) E x := by
     intro x hs ht
@@ -407,7 +408,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hsn : StateNode stB e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
       have hv1 : ((wArena arB)[e.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ (liveOf _ hsn hv1) hv1
-      have ht := (termRoots E ρ φ hc).1 e0 he0 (by rw [← h1]; exact hr) (by rw [← h2]; exact hv1) t val
+      have ht := (termRoots E ρ φ hc hP evn).1 e0 he0 (by rw [← h1]; exact hr) (by rw [← h2]; exact hv1) t val
         (by rw [← h2]; exact hvn)
       subst ht
       exact ⟨hv1, val, hvn⟩
@@ -440,7 +441,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hb : e.2.2.val < arB.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
-      have ht := (termRoots E ρ φ hc).2 e (by rw [mem']; exact he) hv t val hvn
+      have ht := (termRoots E ρ φ hc hP evn).2 e (by rw [mem']; exact he) hv t val hvn
       subst ht
       have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold GoodV at hg
@@ -705,7 +706,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         exact ((hpin _ _ (resPin e he hres k hkv (notTermVn ht hkv))).2).symm
   · -- a register holding an entry word holds `E`'s entry word
     intro e he k hk
-    exact csrReg E ρ φ hc e he k hk
+    exact csrReg E ρ φ hc hP e he k hk
   · -- the value nodes the state after the barrier names are live
     intro x hx w hw hv
     have hv2 : ((wArena ar')[x]?.any isValueNode) = true := by rw [hw]; simpa using hv
@@ -775,7 +776,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       have hb := lt1 hcn
       show _ = ρx (wArena ar') 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf' (Nat.zero_le _), old hb, hcn]
-      exact csrHome E ρ φ hc e he' _ hcn
+      exact csrHome E ρ φ hc hP e he' _ hcn
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
     refine ⟨fun k w hw hsw => ?_, fun k hk => ?_, fun b k w hw hH => ?_, fun b k w hw ht => ?_⟩
     · have hsw' : BeamcProofs.CertCheck.Region.StackWord k w stB := by
