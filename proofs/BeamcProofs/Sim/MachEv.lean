@@ -332,8 +332,10 @@ structure Proc (W : Type) where
   /-- The start of the young generation; the young heap is `[youngLo, heap reg)`. -/
   youngLo : BitVec 64
   /-- Heap words outside the young generation: the old generation, `ProcHeap.overflow`
-  (`HeapFrag`, where runtime allocation goes when the young generation is full) and the message
-  fragments. Only grows, except under a collection. -/
+  (`HeapFrag`, where runtime allocation goes when the young generation is full), the GC survivor
+  fragments `ProcHeap.survivors` (survivors that did not fit the new young block) and the message
+  fragments (attached, `ProcHeap.frags`, and still queued in the mailbox). Only grows, except
+  under a collection. -/
   off : Mem
   /-- Off-heap binary payloads up to their published length. Only grows. -/
   bins : Nat → Option (List UInt8)

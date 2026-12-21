@@ -126,7 +126,7 @@ VERDICTS = {
     "RowSat.11": ("(∀ r ∈ row.regsKept", "probe:C4", ""),
     "RowSat.12": ("(∀ f, CtxReal abi f", "probe:C5", ""),
     "RowSat.13": ("(row.resumes = .next → ∀ a, InStack", "probe:C10", "stack words: rt-rows stack_words_changed, C10 roots"),
-    "RowSat.14": ("(if row.collects then", "probe:C3,C8,C10", "CSRs, relocated roots, non-collecting rows keep dict / peers / mailbox (rt-rows self_changed)"),
+    "RowSat.14": ("(if row.collects then", "probe:C3,C8,C10,C28", "CSRs, relocated roots, non-collecting rows keep dict / peers / mailbox (rt-rows self_changed) and only grow the heap view (C28)"),
     "RowSat.15": ("∃ w₁, RowSem.holds", "probe:C6,C7,C9,C11", "the row's own effect: RowSem.* above"),
     "RowSat.16": ("(if row.mayExhaust then", "hv:F0-ONE-PROCESS", "signals arrive during rows (fs.py); C12 exits set in fetch_signals"),
     "RowSat.17": ("s'.proc.pid = s.proc.pid", "probe:C27", "the Process id (layout.py id) at the entry and the return of every probed call that returns (sfrows)"),

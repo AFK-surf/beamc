@@ -37,6 +37,9 @@ python3 "$here/test_c5_check.py"
 python3 "$here/test_c24_check.py"
 python3 "$here/test_c26_check.py"
 python3 "$here/test_map_nodup_check.py"
+python3 "$here/test_c28_check.py"
+# C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
+python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
@@ -128,6 +131,14 @@ fi
 # R-RT-BIF-APPLYFREE: C9 must have checked an admitted builtin's result
 if grep -q "C9 admitted results not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 checked no admitted builtin's result, or could not name an export in one (probe error)"
+  exit 2
+fi
+# C28 (R-RT-NC-VIEW): every non-collecting row reached and every call decided; a row with no
+# call or an undecided call is the probe not running the clause, never an empty green
+if ! awk '/^- C28 nc-view/ { n++; if ($8 + 0 == 0 || $10 + 0 != 0) bad = 1 } END { exit (n == 0 || bad) }' \
+    FS='[ ,()]+' "$out/check.txt"; then
+  grep '^- C28' "$out/check.txt" || true
+  echo "::error title=MachEv row check::C28 (R-RT-NC-VIEW) checked no call of a non-collecting row, or left calls undecided (probe error)"
   exit 2
 fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is

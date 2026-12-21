@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
+-export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
          xextra_rows/0, mfa_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -33,8 +33,9 @@ main() ->
     RP = ref_port_rows(),
     EN = entity_rows(),
     MR = mfa_rows(),
+    BC = bifcmp_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -59,6 +60,45 @@ map_rows() ->
     erlang:display({map_rows, map_size(F), map_size(H), map_size(B), tuple_size(T)}).
 seq(0) -> [];
 seq(N) -> [N | seq(N - 1)].
+%% C28 (R-RT-NC-VIEW): term comparisons the compiler sends to beamrt_bif_cmp (the B_BIFCMP
+%% barrier, a non-collecting row): boxed operands of =:=, ==, < and >, among them a refc binary
+%% (over 64 bytes, so the MSO list holds it during the call) and a float against an integer
+bifcmp_rows() ->
+    Big = id(list_to_binary(lists_seq(1, 200))),
+    T1 = id({a, [1, 2], <<"xy">>, Big}),
+    T2 = id({a, [1, 3], <<"xy">>, Big}),
+    %% in guards (branches), where the compiler calls beamrt_bif_cmp; in a value context the
+    %% comparison is the erlang:'=:='/2 BIF (bifDirect) instead
+    R1 = [cmpb(id(T1), id(T2)), cmpb(id(T1), id(T1)), cmpb(id(T2), id(T1)), cmpb(id([1, 2.0]), id([1, 2])),
+          cmpb(id(Big), id(list_to_binary(binary_to_list(Big)))), cmpb(id({1.5}), id({2}))],
+    %% a refc binary promoted by two collections, so its cell is on heap.old_mso during the
+    %% comparison; and a message with two refc binaries left queued in the mailbox, so its
+    %% fragment, and that fragment's MSO (a boxed Vec past one entry), are in the view
+    Old = id(list_to_binary(lists_seq(1, 150))),
+    erlang:garbage_collect(),
+    erlang:garbage_collect(),
+    B2 = id(list_to_binary(lists_seq(2, 130))),
+    B3 = id(list_to_binary(lists_seq(3, 140))),
+    %% sent by another process (a send to self goes straight to the heap, no fragment), and
+    %% waited for by the queue length, not by a receive that would scan, and attach, it
+    Me = self(),
+    spawn(fun() -> Me ! {sf_queued, B2, B3} end),
+    wait_queued(),
+    R2 = [cmpb(id({Old, T1}), id({Old, T2})), cmpb(id(Old), id(B2)), cmpb(id({B2}), id({B3}))],
+    Q = receive {sf_queued, Q2, Q3} -> byte_size(Q2) + byte_size(Q3) end,
+    {R1, R2, Q}.
+wait_queued() ->
+    case erlang:process_info(self(), message_queue_len) of
+        {message_queue_len, N} when N > 0 -> ok;
+        _ -> erlang:yield(), wait_queued()
+    end.
+cmpb(A, B) when A =:= B -> exact;
+cmpb(A, B) when A == B -> equal;
+cmpb(A, B) when A < B -> less;
+cmpb(_, _) -> greater.
+lists_seq(N, M) when N > M -> [];
+lists_seq(N, M) -> [N | lists_seq(N + 1, M)].
+
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
