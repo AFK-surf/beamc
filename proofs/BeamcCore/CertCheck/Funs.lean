@@ -58312,6 +58312,40 @@ def mach_verify.segprod.stub_slots_ok
     else ok ok1
   else ok ok1
 
+/-- [beamc_core::mach_verify::segprod::is_x86_csr]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.is_x86_csr_loop.body
+  (r : Std.U8) (found : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let s ← lift (Array.to_slice mach.X86_CSR)
+  let i := Slice.len s
+  if k < i
+  then
+    let i1 ← Array.index_usize mach.X86_CSR k
+    let found1 ← if i1 = r
+                   then ok true
+                   else ok found
+    let k1 ← k + 1#usize
+    ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::mach_verify::segprod::is_x86_csr]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.is_x86_csr_loop
+  (r : Std.U8) (found : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, k1) => mach_verify.segprod.is_x86_csr_loop.body r found1 k1)
+    (found, k)
+
+/-- [beamc_core::mach_verify::segprod::is_x86_csr]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[reducible]
+def mach_verify.segprod.is_x86_csr (r : Std.U8) : Result Bool := do
+  mach_verify.segprod.is_x86_csr_loop r false 0#usize
+
 /-- [beamc_core::mach_verify::segprod::is_arg_reg]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -58658,9 +58692,13 @@ def mach_verify.segprod.stub_scan_op
                   then ok (false, sc.saves)
                   else
                     do
-                    let i6 ← lift (UScalar.cast .U32 src)
-                    let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
-                    ok (sc.ok, v3)
+                    let b8 ← mach_verify.segprod.is_x86_csr src
+                    if b8
+                    then ok (false, sc.saves)
+                    else
+                      let i6 ← lift (UScalar.cast .U32 src)
+                      let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
+                      ok (sc.ok, v3)
               else ok (false, sc.saves)
       ok (sc.i, sc.hopped, b7, sc.called, sc.moved, sc.gc_alloc, sc.collects,
         sc.has_words, sc.words, sc.sp, sc.back, v2, sc.loads)

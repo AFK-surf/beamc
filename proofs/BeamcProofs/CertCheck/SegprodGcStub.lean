@@ -782,7 +782,8 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
       sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
       sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
-      sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx ∧ off.val % 8 = 0
+      sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx ∧ off.val % 8 = 0 ∧
+      mach_verify.segprod.is_x86_csr src = ok false
   | .Load dst base off => sc.called = true ∧ base = p.ri.sp ∧
       sc'.loads.val = sc.loads.val ++ [(UScalar.cast .U32 dst, off)] ∧
       sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
@@ -948,6 +949,14 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                 split at hb6
                 · simp at hb6
                 · rename_i hctx
+                  obtain ⟨b8, hb8, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+                  split at hb6
+                  · simp at hb6
+                  rename_i hcsr
+                  have hcsr' : mach_verify.segprod.is_x86_csr src = ok false := by
+                    cases b8
+                    · exact hb8
+                    · exact absurd rfl hcsr
                   obtain ⟨i7, hi7, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
                   obtain ⟨v3, hv3, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
                   have e := Result.ok_injective hb6
@@ -986,7 +995,7 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                     refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
                       push_ok _ _ _ hv3,
                       rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl, hsp, hctx,
-                      by rw [← cast_i64_val' off]; exact hmod8⟩
+                      by rw [← cast_i64_val' off]; exact hmod8, hcsr'⟩
                     · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
                       omega
                     · have : i9.val = (IScalar.cast .I64 off).val + 8 := by

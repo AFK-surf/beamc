@@ -1086,6 +1086,21 @@ struct StubScan {
     loads: Vec<(u32, i32)>,
 }
 
+/// Is `r` an x86-64 callee-saved register (`X86_CSR`)? A stub saves none: they survive the call, and a
+/// register root of the safepoint row is one, which the collection relocates in place (a restore
+/// from a slot the collection does not relocate would put the stale word back).
+fn is_x86_csr(r: u8) -> bool {
+    let mut found = false;
+    let mut k = 0;
+    while k < X86_CSR.len() {
+        if X86_CSR[k] == r {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
 /// One op of the stub scan (`stub_at`) at `sc.i`.
 #[allow(clippy::manual_is_multiple_of)] // `%`, which Aeneas translates (`is_multiple_of` it does not).
 fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) {
@@ -1098,7 +1113,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame && (off as i64) % 8 == 0;
             // A save after an argument move would save the argument, not the value it restores;
             // `sp` and `ctx` are pinned across the collection, so a stub saves neither.
-            if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx {
+            if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx || is_x86_csr(src) {
                 sc.ok = false;
             } else {
                 sc.saves.push((src as u32, off));
@@ -2784,8 +2799,8 @@ mod tests {
             v
         };
         let ok = shape(
-            alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::Store { src: 3, base: 4, off: 8 }],
-            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 3, base: 4, off: 8 }],
+            alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::Store { src: 0, base: 4, off: 8 }],
+            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 0, base: 4, off: 8 }],
         );
         assert!(!kinds(&run(&stub_fn(ok, csr.clone())).unwrap().segs[0]).contains(&4));
         let same = shape(
@@ -2804,6 +2819,12 @@ mod tests {
             alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 7, base: 4, off: 8 }],
         );
         assert!(kinds(&run(&stub_fn(twice, csr.clone())).unwrap().segs[0]).contains(&4));
+        // A callee-saved register saved (rbx): no stub.
+        let saves_csr = shape(
+            alloc::vec![MachOp::Store { src: 3, base: 4, off: 0 }],
+            alloc::vec![MachOp::Load { dst: 3, base: 4, off: 0 }],
+        );
+        assert!(kinds(&run(&stub_fn(saves_csr, csr.clone())).unwrap().segs[0]).contains(&4));
         // A save slot off the 8-byte grid: no stub.
         let unaligned = shape(
             alloc::vec![MachOp::Store { src: 7, base: 4, off: 4 }],
