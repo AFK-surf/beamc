@@ -1558,6 +1558,70 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
     );
 }
 
+/// R-RT-FETCH-LOCAL (TCB_UNTESTED `U-RT-FETCH-LOCAL`): every admitted builtin answers the same,
+/// and writes the same output, with and without an early drain of the inbound queue
+/// (`e2e_fetch_local.erl`: signals to itself left on the inbound queue, the builtin called, the
+/// queue drained into the mailbox by a `receive ... after 0`, the builtin called again). The cases
+/// cover every `ADMITTED` row, each `fetch_local = true`, normal returns of `get_module_info` and
+/// `load_nif` included (the module is loaded); a row added to `ADMITTED` fails the coverage check
+/// until it has a case here. A message to itself goes to the inbound queue
+/// (`scheduler::send_untraced` -> `deliver_to_pid`, `sh.inbound.push`), not to the mailbox; Erlang
+/// cannot observe that queue without draining it (`process_info(self(), message_queue_len)`
+/// fetches first, `process_request.rs` `process_info`), so the "undrained at the first call" half
+/// is asserted at the runtime level by `scheduler::tests::
+/// admitted_builtins_answer_the_same_before_and_after_a_drain` (queue non-empty and mailbox empty
+/// before and after the call, mailbox 3 after the drain).
+#[test]
+fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
+    const COVERED: [&str; 6] = [
+        "erlang:get_module_info/1",
+        "erlang:get_module_info/2",
+        "erlang:display/1",
+        "erlang:halt/2",
+        "erlang:load_nif/2",
+        "erlang:nif_error/1",
+    ];
+    use beamc_core::mach_verify::linear::table::ADMITTED;
+    use std::collections::BTreeSet;
+    let admitted: BTreeSet<String> = ADMITTED
+        .iter()
+        .map(|a| {
+            let name = format!("{}:{}/{}", a.module, a.function, a.arity);
+            assert!(a.fetch_local, "{name} is admitted with fetch_local = false");
+            name
+        })
+        .collect();
+    let covered: BTreeSet<String> = COVERED.iter().map(|s| s.to_string()).collect();
+    assert_eq!(admitted, covered, "every ADMITTED row needs a case in e2e_fetch_local.erl");
+    let exe = build_exe(
+        "e2e_fetch_local",
+        &[e2e_fixture("e2e_fetch_local.beam")],
+        "e2e_fetch_local",
+        true,
+    );
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "{get_module_info_1,true}",
+            "{get_module_info_2_module,true}",
+            "{get_module_info_2_exports,true}",
+            "{get_module_info_2_attributes,true}",
+            "{get_module_info_2_compile,true}",
+            "{get_module_info_2_md5,true}",
+            "{get_module_info_1_badarg,true}",
+            "{get_module_info_2_badarg,true}",
+            "{drain_case,1}",
+            "{drain_case,1}",
+            "{display_1,true}",
+            "{halt_2_badarg,true}",
+            "{load_nif_2,true}",
+            "{load_nif_2_badarg,true}",
+            "{nif_error_1,true}",
+            "{drained,true}",
+        ]
+    );
+}
+
 #[test]
 fn e2e_beamc_cli_emits_standalone_executable() {
     let dir = TempDir::new("e2e-cli-arith");

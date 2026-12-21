@@ -7041,6 +7041,46 @@ mod tests {
         }
     }
 
+    /// R-RT-FETCH-LOCAL at the runtime level (U-RT-FETCH-LOCAL, with the e2e differential
+    /// `e2e_admitted_builtins_answer_the_same_after_an_early_drain`): every `ADMITTED` builtin,
+    /// called through the BIF table while three messages wait on the inbound queue (asserted:
+    /// queue non-empty, mailbox empty), leaves them there (it fetches nothing), and answers the
+    /// same after `fetch_signals` moved them into the mailbox (asserted: mailbox 3). The arms a
+    /// process without a loaded module reaches (badarg for get_module_info / load_nif / halt);
+    /// the loaded-module returns are the e2e test's.
+    #[test]
+    fn admitted_builtins_answer_the_same_before_and_after_a_drain() {
+        use beamc_core::mach_verify::linear::table::ADMITTED;
+        // by name, as an embedder without a program descriptor (load_nif is a family)
+        crate::bif::link_all_bif_families();
+        for row in ADMITTED.iter() {
+            assert!(row.fetch_local, "{}:{}/{}", row.module, row.function, row.arity);
+            let args: Vec<Eterm> = match (row.function, row.arity) {
+                ("get_module_info", 1) => vec![crate::atom::atom("not_a_loaded_module")],
+                ("get_module_info", 2) => vec![crate::atom::atom("not_a_loaded_module"), crate::atom::atom("module")],
+                ("display", 1) => vec![Eterm::small(1)],
+                ("halt", 2) => vec![crate::atom::atom("not_a_status"), Eterm::NIL],
+                ("load_nif", 2) => vec![crate::atom::atom("not_a_path"), Eterm::small(0)],
+                ("nif_error", 1) => vec![Eterm::small(7)],
+                _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
+            };
+            let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
+                .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
+            let cell = local_message_test_cell();
+            let p = unsafe { cell.proc_mut() };
+            for i in 0..3 {
+                p.shared().inbound.push(Signal::Msg(OwnedTerm::immediate(Eterm::small(i))));
+            }
+            assert!(!p.shared().inbound.is_empty() && p.mbox.is_empty());
+            let undrained = crate::bif::call(p, idx, &args);
+            assert!(!p.shared().inbound.is_empty() && p.mbox.is_empty(), "{} fetched signals", row.function);
+            fetch_signals(p);
+            assert!(p.shared().inbound.is_empty() && p.mbox.len() == 3);
+            let drained = crate::bif::call(p, idx, &args);
+            assert_eq!(undrained, drained, "{}:{}/{}", row.module, row.function, row.arity);
+        }
+    }
+
     #[test]
     fn inline_local_message_releases_the_unread_binary_on_process_drop() {
         use crate::binary::RcBinary;
