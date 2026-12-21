@@ -265,7 +265,7 @@ def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.
       (alloc.vec.Vec.deref terms) ar2 st2
 
 /-- **The tgt walk across a collecting `Barrier` event keeps `CohAtP`**, the pins dropped (as at
-every collection) except on the kept nodes `K` (the pending paired results, P1's `keepPend`, #1988). As for `_nc`, the caller re-pins the paired results first (BAR-RES-REPR). -/
+every collection) except on the kept nodes `K` (the pending paired results, P1's `keepPend`, #1988). The caller re-pins the paired results first (BAR-RES-REPR). -/
 theorem cohAtP_event_barrier_c {P : WEnv → Prop} (hP : FrameStable P)
     (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
     {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
