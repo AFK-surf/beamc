@@ -251,7 +251,7 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
 
 /-- **The premises of a non-collecting barrier** on the event's parts (`cohAt_finishBarrier_nc`'s,
 with the pins `cohAt_grow_pin` adds: `pin x` or the composer's word `fz x`). -/
-def NcPrem (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
+def NcPrem (P : WEnv → Prop) (hv : BeamcProofs.Sim.HeapView) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
     (ma : Nat → Option BeamcProofs.Sim.Memory)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64))
@@ -269,7 +269,9 @@ def NcPrem (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : Beam
       (((pin y).or (fz y)) = some (R'.reg r) ∧ ((∃ k, ar1.nodes.val[y]? = some (.Fresh k)) ∨
         ∃ k, ar1.nodes.val[y]? = some (.Val k)))) ∧
     (∀ r r' y, RegHolds st2 r y → RegHolds st2 r' y → ar1.nodes.val.length ≤ y → r = r') ∧
-    (∀ E ρ φ, Coh Zn R ar1 st E ρ φ → E.memAt = ma →
+    (∀ E ρ φ, Coh Zn R ar1 st E ρ φ →
+      Pinned (fun x => (pin x).or (fz x)) ar1.nodes.val.length ρ → E.valNode = vn → E.memAt = ma →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st → E.view.Le hv → P E →
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (Ex (wArena ar2) ar1.nodes.val.length E ρ φ
           (moveWord R' ar1.nodes.val.length st2) (fun _ => (none, none)))
@@ -293,14 +295,14 @@ theorem cohAtP_event_barrier_nc {P : WEnv → Prop} (hP : FrameStable P)
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2) (sia : InArena (ar2, st2))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (vle : hv.Le hv') (fz : Nat → Option (BitVec 64))
-    (prem : NcPrem (Zn := Zn) R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
+    (prem : NcPrem (Zn := Zn) P hv R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
     CohAtP P Zn' R' hv' cm ma vn (fun x => (pin x).or (fz x)) lits (ar2, st2) := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
   obtain ⟨valsVal, fzNew, nc, memOpen, regsOld, freshOne, region, pairRepr⟩ :=
     prem vals ar1 res terms bp
   obtain ⟨g01, fa1, nnv, termsRes, hfz, -⟩ := barParts_grow bgc bp fa valsVal fz fzNew
   have c1 := FinishBarrierWalk.cohAtP_grow_pin hP R c g01 fa1 nnv fz hfz
-  exact FinishBarrierWalk.cohAtP_finishBarrier_nc hP R R' bp.2.2.2.1 c1 fa sia nc memOpen regsOld
+  exact FinishBarrierWalk.cohAtP_finishBarrier_ncW hP R R' bp.2.2.2.1 c1 fa sia nc memOpen regsOld
     freshOne termsRes region vle pairRepr
 
 /-- **The premises of a collecting barrier** on the event's parts (`cohAt_finishBarrier_c`'s). -/
@@ -345,39 +347,39 @@ theorem cohAtP_event_barrier_c {P : WEnv → Prop} (hP : FrameStable P)
   exact BarrierSorted.cohAtP_finishBarrier_c'_keepPend hP R R' bp.2.2.2.1 c1 fa nnv2 sia col
     resNodes termsRes K gcPrem pok
 
-/-- `cohAtP_event_barrier_nc` for the cut walk's `CohAtF` (the frame kept). -/
-theorem cohAtF_event_barrier_nc (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64)
+/-- `cohAtP_event_barrier_nc` for the cut walk's `CohAtW` (the frame and the run's constants kept). -/
+theorem cohAtW_event_barrier_nc (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) {Y : Syms}
     (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
     {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
     {op : _} {imm : _} {args : _}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
-    (c : CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx (ar, st)) (fa : Facts ar2)
+    (c : CohAtW Zn R hv cm ma vn pin lits entryCsr sp ctx Y (ar, st)) (fa : Facts ar2)
     (sia : InArena (ar2, st2))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (vle : hv.Le hv') (fz : Nat → Option (BitVec 64))
-    (prem : NcPrem (Zn := Zn) R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
-    CohAtF Zn' R' hv' cm ma vn (fun x => (pin x).or (fz x)) lits entryCsr sp ctx (ar2, st2) :=
-  cohAtP_event_barrier_nc (frameStable_frame entryCsr sp ctx) bgc R R' h c fa sia vle fz prem
+    (prem : NcPrem (Zn := Zn) (WalkEnv entryCsr sp ctx Y) hv R R' Zn' hv' ma vn pin fz ar seg st ps cur step ar2 st2 cur2) :
+    CohAtW Zn' R' hv' cm ma vn (fun x => (pin x).or (fz x)) lits entryCsr sp ctx Y (ar2, st2) :=
+  cohAtP_event_barrier_nc (frameStable_walkEnv entryCsr sp ctx Y) bgc R R' h c fa sia vle fz prem
 
-/-- `cohAtP_event_barrier_c` for the cut walk's `CohAtF` (the frame kept: `GcMach`'s `EnvAgree`). -/
-theorem cohAtF_event_barrier_c (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64)
+/-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMach`'s `EnvAgree`). -/
+theorem cohAtW_event_barrier_c (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) {Y : Syms}
     (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
     {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
     {op : _} {imm : _} {args : _}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
-    (c : CohAtF Zn R hv cm ma vn pin lits entryCsr sp ctx (ar, st)) (fa : Facts ar2)
+    (c : CohAtW Zn R hv cm ma vn pin lits entryCsr sp ctx Y (ar, st)) (fa : Facts ar2)
     (sia : InArena (ar2, st2))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
     (K : Nat → Prop) [DecidablePred K]
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2) :
-    CohAtF Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr sp ctx
+    CohAtW Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr sp ctx Y
       (ar2, st2) :=
-  cohAtP_event_barrier_c (frameStable_frame entryCsr sp ctx) bgc R R' h c fa sia nnvR fz K prem
+  cohAtP_event_barrier_c (frameStable_walkEnv entryCsr sp ctx Y) bgc R R' h c fa sia nnvR fz K prem
 
 /-! ### BAR-RES-REPR at the barrier: the paired results' pins
 
