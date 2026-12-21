@@ -162,7 +162,7 @@ VERDICTS = {
     "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),
     "TCB.RT-COLLECT-CONTRACT": ("META-RT, Front B (b)", "untested:RT-COLLECT-DIFF", ""),
     "TCB.TCB-ISA": ("the Lean ISA models", "untested:U-ISA-X86-CI", "no run-dependent behaviour of hello88"),
-    "TCB.TCB-ORCH-FUNINDEX": ("the hand-written cross-slice wrapper", "untested:U-ORCH-GLUE", "same class as FunsExternal.lean's other wrappers"),
+    "TCB.TCB-ORCH-FUNINDEX": ("the hand-written cross-slice wrapper", "probe:orch-diff", "scripts/orch-glue-check.py (CI): every definition of FunsExternal.lean is its own stage function's translation; scripts/orch-diff.py: the extracted compile_program_with run through it gives Rust's program, image and refusals"),
     "TCB.R-RT-ROW-DATA": ("META-RT, row family", "probe:C11", "C11 / C12 check the columns on sfrows and hello88; every admitted builtin is called under the probe (halt/2 on sfrows: badarg and the instance's end)"),
     "TCB.TCB-REFSEM": ("the reference semantics", "probe:refsem-check", "scripts/refsem-check.sh (SpecFuzz Prim.eval and diff_beam 3-way against OTP 29.1.2 with their known lists), run by the gate's main backstop on every new main (V5's duty loop before 12-17 22:10); first green run main 35de4c77 on tha-1"),
     "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),
