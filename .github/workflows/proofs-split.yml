@@ -22,24 +22,70 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: The default target is the import closure of BeamcProofs.Top
-        run: python3 proofs/scripts/split-roots.py --check
-      - name: The workflows' path filters cover what they guard
-        run: python3 scripts/check-workflow-paths.py
-      - name: The scoreboard merge driver (jsonl-id) merges by entry id
-        run: python3 proofs/scripts/test_jsonl_id_merge.py
-      - name: Closed statements pass the run's FunT index table (funindex-explicit, FUNINDEX-TOP)
-        run: python3 proofs/scripts/funindex-explicit.py --selftest && python3 proofs/scripts/funindex-explicit.py
-      - name: Scoreboard data loads (fails on a repeated or malformed entry)
-        run: python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean > /dev/null
-      - name: Scoreboard of this PR (merge-base -> head, removed entries)
-        if: github.event_name == 'pull_request'
+          # Only the PR reports need the merge base and intervening history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Check proofs and report PR changes
+        shell: bash
+        env:
+          BASE: origin/${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          bash proofs/scripts/scoreboard-diff.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}" | tee scoreboard.txt
-          { echo '### Scoreboard (merge-base -> head)'; echo '```'; cat scoreboard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: R12 build targets of this PR
-        if: github.event_name == 'pull_request'
-        run: |
-          bash proofs/scripts/r12-targets.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}" > r12.txt
-          { echo "### R12 targets ($(wc -l < r12.txt) modules): t=\$(bash scripts/r12-targets.sh origin/${{ github.base_ref }}) && lake build \$t"; } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          logs=$(mktemp -d)
+          names=()
+          pids=()
+          start() {
+            local name=$1
+            shift
+            names+=("$name")
+            "$@" > "$logs/$name" 2>&1 &
+            pids+=("$!")
+          }
+          funindex() {
+            python3 proofs/scripts/funindex-explicit.py --selftest &&
+              python3 proofs/scripts/funindex-explicit.py
+          }
+          obligations() {
+            python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean > "$logs/obligations.txt"
+          }
+          scoreboard() {
+            bash proofs/scripts/scoreboard-diff.sh "$BASE" "$HEAD_SHA" | tee "$logs/scoreboard.txt"
+          }
+          targets() {
+            bash proofs/scripts/r12-targets.sh "$BASE" "$HEAD_SHA" > "$logs/r12.txt"
+          }
+          start split-roots python3 proofs/scripts/split-roots.py --check
+          start workflow-paths python3 scripts/check-workflow-paths.py
+          start jsonl-id python3 proofs/scripts/test_jsonl_id_merge.py
+          start funindex funindex
+          start obligations obligations
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            start scoreboard scoreboard
+            start r12 targets
+          fi
+
+          # Reap every child before reporting failures. Keep stderr out of the PR reports.
+          failed=0
+          first=
+          for i in "${!names[@]}"; do
+            name=${names[i]}
+            rc=0
+            wait "${pids[i]}" || rc=$?
+            echo "::group::$name (exit $rc)"
+            cat "$logs/$name"
+            echo "::endgroup::"
+            if (( rc != 0 )); then
+              if [[ -f $logs/$name.txt && $name != scoreboard ]]; then cat "$logs/$name.txt"; fi
+              echo "::error::$name failed (exit $rc)"
+              if (( failed == 0 )); then failed=$rc; first=$name; fi
+            fi
+          done
+          # As with sequential steps, an R12 failure still leaves the scoreboard.
+          if [[ $GITHUB_EVENT_NAME == pull_request && ( -z $first || $first == r12 ) ]]; then
+            { echo '### Scoreboard (merge-base -> head)'; echo '```'; cat "$logs/scoreboard.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if (( failed == 0 )); then
+              count=$(wc -l < "$logs/r12.txt")
+              echo "### R12 targets ($count modules): t=\$(bash scripts/r12-targets.sh $BASE) && lake build \$t" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          exit "$failed"

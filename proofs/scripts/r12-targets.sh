@@ -27,7 +27,7 @@ if [ -n "$config" ]; then
   exit 0
 fi
 python3 - "$changed" ${head:+"$head"} <<'PY'
-import os, re, subprocess, sys
+import io, os, re, subprocess, sys
 changed = [p for p in sys.argv[1].split("\n") if p]
 rev = sys.argv[2] if len(sys.argv) > 2 else None
 def files():
@@ -39,17 +39,37 @@ def files():
         dirs[:] = [d for d in dirs if d not in (".lake", ".deps")]
         out += [os.path.join(root, f) for f in fs if f.endswith(".lean")]
     return out
-def read(p):
-    if rev:
-        return subprocess.run(["git", "show", "%s:%s" % (rev, p)], capture_output=True, text=True, check=True).stdout
-    return open(p, encoding="utf-8").read()
+def sources():
+    if not rev:
+        for p in files():
+            with open(p, encoding="utf-8") as f:
+                yield p, f.read()
+        return
+    # Request one blob at a time so neither pipe fills while the other side waits.
+    with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
+        for p in files():
+            batch.stdin.write(os.fsencode(f"{rev}:{p}\n"))
+            batch.stdin.flush()
+            header = batch.stdout.readline().split()
+            if len(header) != 3 or header[1] != b"blob":
+                sys.exit(f"cannot read {rev}:{p} as a blob: {header!r}")
+            size = int(header[2])
+            data = batch.stdout.read(size)
+            if len(data) != size or batch.stdout.read(1) != b"\n":
+                sys.exit(f"truncated blob: {rev}:{p}")
+            # Match git show's text=True decoding and universal newlines.
+            with io.TextIOWrapper(io.BytesIO(data)) as text:
+                yield p, text.read()
+        batch.stdin.close()
+        if batch.wait():
+            raise subprocess.CalledProcessError(batch.returncode, batch.args)
 def mod(p):
     return p[len("proofs/"):-len(".lean")].replace("/", ".")
 imp = re.compile(r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import\s+(?:all\s+)?(\S+)", re.M)
 mods = {}
-for p in files():
+for p, source in sources():
     m = mod(p)
-    head = read(p).split("\nnamespace", 1)[0]
+    head = source.split("\nnamespace", 1)[0]
     mods[m] = set(imp.findall(head))
 rdeps = {}
 for m, ims in mods.items():

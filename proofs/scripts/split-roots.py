@@ -19,20 +19,28 @@ TOP = 'BeamcProofs.Top'
 IMPORT = re.compile(r'^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+(?:all[ \t]+)?([^\n]+)', re.M)
 
 
+# A line comment consumes the rest of its line only outside a block comment.
+# Inside a block, look for either nesting delimiter (even after "--").
+OUTSIDE = re.compile(r'/-|--')
+INSIDE = re.compile(r'/-|-/')
+
+
 def strip_comments(src):
-    out, depth, i, n = [], 0, 0, len(src)
-    while i < n:
-        if src.startswith('/-', i):
-            depth += 1; i += 2; continue
-        if depth and src.startswith('-/', i):
-            depth -= 1; i += 2; continue
+    out, depth, i = [], 0, 0
+    while match := (INSIDE if depth else OUTSIDE).search(src, i):
         if not depth:
-            if src.startswith('--', i):
-                j = src.find('\n', i)
-                i = n if j < 0 else j
-                continue
-            out.append(src[i])
-        i += 1
+            out.append(src[i:match.start()])
+        i = match.end()
+        if match[0] == '--':
+            i = src.find('\n', i)
+            if i < 0:
+                return ''.join(out)
+        elif match[0] == '/-':
+            depth += 1
+        else:
+            depth -= 1
+    if not depth:
+        out.append(src[i:])
     return ''.join(out)
 
 
