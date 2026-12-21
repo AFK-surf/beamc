@@ -357,9 +357,8 @@ theorem rt_entry_fresh_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.t
   iterate 5 (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
   have ea := Result.ok_injective ha
   subst ea
-  simp only [Array.make] at hm
   unfold mach_verify.segprod.B_BIFCMP
-  simp only [List.mem_cons, List.mem_nil_iff, or_false] at hm
+  simp [Array.make] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
       mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY]
@@ -384,7 +383,7 @@ theorem rt_row_fresh_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     intro r hr; cases hr
   · obtain ⟨e, he, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-    dsimp only at step
+    try dsimp only at step
     split at step
     · have e' := Result.ok_injective step
       simp only [ControlFlow.done.injEq] at e'
