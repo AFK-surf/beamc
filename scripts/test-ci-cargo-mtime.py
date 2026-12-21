@@ -266,6 +266,7 @@ def runs_cargo(step: dict) -> bool:
     """A Cargo build of the workspace (directly, or through a script that runs one)."""
     run = str(step.get("run", ""))
     return bool(re.search(r"(^|[\s;&(])cargo (build|test|nextest|check|clippy|run)\b", run)
+                or "scripts/bench-build.sh" in run
                 or re.search(r"\b(run|test-[\w-]+)\.(sh|py)\b(?!.*--no-build)", run))
 
 
@@ -309,7 +310,18 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn(("machev-probe.yml", "machev-probe"), names)
         self.assertIn(("ci.yml", "check"), names)
 
+    def test_bench_build_before_mtime_restore_is_rejected(self) -> None:
+        steps = self.docs["bench.yml"]["jobs"]["bench"]["steps"]
+        restore = steps_with(steps, "ci-cargo-mtime.py restore")[0]
+        build = steps_with(steps, "scripts/bench-build.sh head")[0]
+        steps.insert(restore, steps.pop(build))
+        with self.assertRaisesRegex(AssertionError, "bench.yml bench: mtime restore after a Cargo build"):
+            self.assert_mtime_order()
+
     def test_mtimes_restored_before_cargo_and_recorded_before_save(self) -> None:
+        self.assert_mtime_order()
+
+    def assert_mtime_order(self) -> None:
         for wf, job_id, _, steps, r, sv in self.cargo_caches():
             where = f"{wf} {job_id}"
             self.assertEqual(steps[r]["with"]["path"], steps[sv]["with"]["path"], where)

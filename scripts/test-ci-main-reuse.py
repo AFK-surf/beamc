@@ -458,6 +458,108 @@ class TestLandedPR(unittest.TestCase):
                 self.assertEqual(len(api.calls), 2)  # rejected before even looking at caches
 
 
+class TestBenchBuild(unittest.TestCase):
+    def test_retry_only_after_miss(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        workflow = ROOT / ".github/workflows/bench.yml"
+        steps = yaml.safe_load(workflow.read_text())["jobs"]["bench"]["steps"]
+        first = next(s for s in steps if s.get("id") == "base-bin-cache")
+        retry = next(s for s in steps if s.get("id") == "base-bin-retry")
+        head = next(s for s in steps if s.get("name", "").startswith("Build head "))
+        base = next(s for s in steps if s.get("name", "").startswith("Build base "))
+        self.assertLess(steps.index(first), steps.index(head))
+        self.assertLess(steps.index(head), steps.index(retry))
+        self.assertLess(steps.index(retry), steps.index(base))
+        self.assertEqual(retry["uses"], "actions/cache/restore@v4")
+        self.assertEqual(retry["with"], first["with"])
+        self.assertEqual(set(retry["with"]), {"path", "key"})
+        self.assertTrue(retry["continue-on-error"])
+        self.assertIn("github.event_name == 'pull_request'", first["if"])
+        self.assertEqual(retry["if"], first["if"] + " && steps.base-bin-cache.outputs.cache-hit != 'true'")
+        self.assertEqual(base["if"], retry["if"] + " && steps.base-bin-retry.outputs.cache-hit != 'true'")
+        self.assertIn('bench-build.sh head "$other"', head["run"])
+        self.assertIn('bench-build.sh" base "$GITHUB_SHA"', base["run"])
+
+    def test_component_inputs_in_both_directions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "test")
+            git("config", "user.email", "test@example.com")
+            (root / "Cargo.toml").write_text("[profile.runtime]\n")
+            (root / "crates/beamrt-static").mkdir(parents=True)
+            (root / "crates/beamrt-static/Cargo.toml").touch()
+            git("add", ".")
+            git("commit", "-qm", "initial")
+            initial = git("rev-parse", "HEAD")
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/bash
+set -eu
+case "${!#}" in
+    beamc-driver) file=release/beamc ;;
+    beamrt-static) file=runtime/libbeamrt.a ;;
+    beamrt) file=release/libbeamrt.a ;;
+    *) exit 2 ;;
+esac
+mkdir -p "$CARGO_TARGET_DIR/${file%/*}"
+echo built > "$CARGO_TARGET_DIR/$file"
+""")
+            cargo.chmod(0o755)
+            env = dict(os.environ, GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp,
+                       PATH=tmp + os.pathsep + os.environ["PATH"])
+
+            def check(arm, ref, driver, runtime):
+                bins = root / "bench-bins"
+                source = bins / ("head" if arm == "base" else "base")
+                out = bins / arm
+                for directory in (source, out):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    for name in ("beamc", "libbeamrt.a"):
+                        (directory / name).write_text("cached" if directory == source else "stale")
+                subprocess.run(["bash", ROOT / "scripts/bench-build.sh", arm, ref],
+                               cwd=root, env=env, check=True, stdout=subprocess.PIPE)
+                for name, reuse in (("beamc", driver), ("libbeamrt.a", runtime)):
+                    self.assertEqual((out / name).read_text().strip(), "cached" if reuse else "built")
+
+            for path, driver, runtime in [
+                ("scripts/ci-bench.py", True, True),
+                ("crates/beamc-core/src/lib.rs", False, False),
+                ("crates/beamc-wasm-abi/src/lib.rs", False, False),
+                ("crates/beamc-oracle/src/lib.rs", False, True),
+                ("crates/beamc-wasm/src/lib.rs", False, True),
+                ("crates/beamc-driver/build.rs", False, True),
+                ("crates/beamrt/src/lib.rs", True, False),
+                ("crates/beamrt-static/src/lib.rs", True, False),
+                ("Cargo.toml", False, False),
+                ("Cargo.lock", False, False),
+                ("rust-toolchain.toml", False, False),
+                (".cargo/config.toml", False, False),
+            ]:
+                with self.subTest(path=path):
+                    file = root / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    with file.open("a") as f:
+                        f.write("# changed\n")
+                    git("add", path)
+                    git("commit", "-qm", path)
+                    check("head", "HEAD^", driver, runtime)
+                    check("base", "HEAD^", driver, runtime)
+            check("head", "", False, False)
+            git("tag", "v1")
+            check("base", "HEAD", False, True)
+            (root / "Cargo.toml").write_text("")
+            git("rm", "-q", "crates/beamrt-static/Cargo.toml", "crates/beamrt-static/src/lib.rs")
+            git("commit", "-qam", "legacy base")
+            check("base", initial, False, False)
+
+
 class TestCiMainReuse(unittest.TestCase):
     def test_outside_wasm_is_a_subset_of_wasm_paths_skips(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
