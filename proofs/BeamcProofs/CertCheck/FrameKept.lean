@@ -203,10 +203,11 @@ theorem frameCarry_addr {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
 machine's stack pointer (`R.reg spR`, register `spR` before the call), so a word at an offset `j`
 from `SpEntry` in `[sk, 0]`, where `SpEntry + sk` **is** the machine's stack pointer (the hypothesis
 `hsp`), in the epoch's stack zone (so no 64-bit wrap: B 12-21 P2), that is apart from every `ctx` field reads the same after the call (`R'`) as before it
-(`R`). The rule is stated on 8-byte aligned offsets (V1b's `bifCmp_stack_kept`). -/
-def RowKeepsFrame (Zn : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (spR : Nat) (A : Arena)
+(`R`). The rule is stated on 8-byte aligned offsets (V1b's `bifCmp_stack_kept`), and only
+of environments the walk's `P` holds of (`P` can then give `E.spEntry % 8 = 0`: Fable 12-21). -/
+def RowKeepsFrame (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (spR : Nat) (A : Arena)
     (S : MState) : Prop :=
-  ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ →
+  ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E →
     ∀ sk : I64, R.reg spR = E.spEntry + sk.bv →
       ∀ j : I64, sk.val ≤ j.val → j.val ≤ 0 → j.val % 8 = 0 →
         Zn.stack (E.spEntry + j.bv).toNat 8 → (E.spEntry + j.bv).toNat + 8 ≤ 2 ^ 64 →
@@ -223,10 +224,12 @@ def CarryAligned (A : Arena) (carry : alloc.vec.Vec (U32 × U8 × U32)) : Prop :
 
 /-- **BIFCMP-SP-ARG** (named premise, the bridge from the producer to the machine; B 12-21 on
 #2105): the barrier's 4th argument (`segprod`'s `sp_node`, which the checker only checks to be
-`SpEntry`-based) denotes the machine's stack pointer at the call: `SpEntry + sk = R.reg spR`. -/
-def SpArg (Zn : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (spR : Nat) (A : Arena)
+`SpEntry`-based) denotes the machine's stack pointer at the call: `SpEntry + sk = R.reg spR`. Asked
+only of environments the walk's predicate `P` holds of (`Frame`: `spEntry` the run's entry SP): `Coh`
+alone does not fix `E.spEntry`, since no state register holds the stack pointer. -/
+def SpArg (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (spR : Nat) (A : Arena)
     (S : MState) (args : Slice U32) : Prop :=
-  ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ →
+  ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E →
     ∀ i1 sb sk, args.val[3]? = some i1 → certcheck_mach.base_off A i1 = ok (sb, sk) →
       A.nodes.val[sb.val]? = some .SpEntry → R.reg spR = E.spEntry + sk.bv
 
@@ -234,15 +237,15 @@ def SpArg (Zn : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (spR : Nat) (
 the call's `sp` (`frameCarry_addr`); it is apart from every `ctx` field because the epoch's zones
 separate the stack from `ctx` (`RegionFacts.stack`, `RegionFacts.ctx`, `Zones.stack_ctx`); so
 `RowKeepsFrame` keeps its word. -/
-theorem kept_of_row {R R' : Reads} {spR : Nat} {A : Arena} {S : MState} {args : Slice U32}
+theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {S : MState} {args : Slice U32}
     {carry : alloc.vec.Vec (U32 × U8 × U32)}
-    (row : RowKeepsFrame Zn R R' spR A S) (spArg : SpArg Zn R R' spR A S args)
+    (row : RowKeepsFrame P Zn R R' spR A S) (spArg : SpArg P Zn R R' spR A S args)
     (align : CarryAligned A carry)
     (hcar : certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
       mach_verify.segprod.B_BIFCMP args = ok carry) :
-    ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → ∀ e ∈ carry.val,
+    ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
       R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val) := by
-  intro E ρ φ hc e he
+  intro E ρ φ hc hP e he
   obtain ⟨i1, sb, sk, h3, hsb, hsbn, ⟨⟨m, hm, hme, -⟩, b, k, hb, hbn, hr, hsk, hk8⟩⟩ :=
     frameCarry_addr hcar e he
   -- the width is 8
@@ -276,7 +279,7 @@ theorem kept_of_row {R R' : Reads} {spR : Nat} {A : Arena} {S : MState} {args : 
         BeamcProofs.CertCheck.Region.Sep (E.spEntry + k.bv).toNat 8 (E.ctx + off.bv).toNat 8 :=
       fun off ho => Zn.stack_ctx _ _ _ _ hz (hc.region.ctx off ho).2
     rw [eaddr]
-    exact row E ρ φ hc sk (spArg E ρ φ hc i1 sb sk h3 hsb hsbn) k hsk hk0 (align e he b k hb) hz hzz.1 apart
+    exact row E ρ φ hc hP sk (spArg E ρ φ hc hP i1 sb sk h3 hsb hsbn) k hsk hk0 (align e he b k hb) hz hzz.1 apart
   · cases hc'
   · exact absurd rfl hne
 
@@ -303,11 +306,11 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
     (row : ∀ a A0 S0 A S,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      RowKeepsFrame Zn R R' spR A S)
+      RowKeepsFrame P Zn R R' spR A S)
     (spArg : ∀ a A0 S0 A S,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      SpArg Zn R R' spR A S (alloc.vec.Vec.deref args))
+      SpArg P Zn R R' spR A S (alloc.vec.Vec.deref args))
     (align : ∀ a A0 S0 A S carry,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
