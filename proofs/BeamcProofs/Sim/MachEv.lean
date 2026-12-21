@@ -1004,6 +1004,23 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
 
+/-- **A builtin call the certified runtime runs** (R-RT-BIF-GATE): the builtin is admitted by name
+(`F0Builtin`, `certified.rs` `ADMITTED`), or an argument row of `ARG_ADMITTED` admits these
+arguments for this caller (`F0ArgCall`, #1772 / #1790). beamrt's `admitted_call` (`certified.rs`)
+decides exactly this at both of its BIF exits, the direct slot (`bif_fast.rs` `gate_direct`) and
+the index entry (`bif.rs` `gated_call`), and ends the instance on any other call (exit 78, META-RT
+`failStopAt`). The rows reached through either exit (`RowSem.bifDirect`, the MFA loop
+`resolveMfa`) read this one predicate (ARG-ROW-NOT-IN-ROWSEM).
+
+Not for a call site of the CUT route: a BIF call that is no tail call needs `fetch_commutes` there
+(CUT-WORLD-AHEAD, `Runtime.F0FetchCommute`, stated of `F0Builtin` only), which
+`process_flag(trap_exit, true)`, an argument row, breaks. The checkers accept `F0Builtin` names only
+at a call site; admitting an argument row at one has to settle this first. -/
+def F0BifCall (prog : Prog) (self : EntityId) (modAtom funAtom : Nat) (vals : List FullVal) :
+    Prop :=
+  F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) vals.length ∨
+    F0ArgCall prog.atomName self (prog.atomName modAtom) (prog.atomName funAtom) vals
+
 /-- **The resolution of `M:F/A`** with the `A` arguments in the `ctx` x registers, after the
 resolver has its target (`exports.rs` `resolve_call`'s MFA loop, `:1622-1750`, reached from
 `beamrt_apply_mfa_thunk` through the fast MFA cache or `resolve_mfa_impl`, `:1558-1584`, which may
@@ -1023,15 +1040,19 @@ takes it over with R2c-a, #1773). Its clauses in the resolver's order:
 * the `on_load` control calls (`:1668-1723`) are not told apart: they fall into the arms below,
   which a certified image never returns through (`gate_on_load_control` fail-stops first,
   `Halts`);
-* then an admitted builtin (`F0Builtin`) before the exports: the resolver answers a builtin first
+* then an admitted builtin before the exports: one admitted by name (`F0Builtin`) or one with
+  argument rows (`F0ArgBuiltin`, `ARG_ADMITTED`, #1772), called with arguments the gate admits
+  (`F0BifCall`; on other arguments of an `F0ArgBuiltin` the index-entry gate `gated_call` ends the
+  instance, `RowSem.gate`). The resolver answers a builtin first
   only for `bif_first` names (`lookup_target_miss`, `:698-727`), and every F0 builtin is one (unit
-  test `f0_builtins_are_bif_first`, `mach_verify/linear/tests.rs`); the
+  test `f0_builtins_are_bif_first`, `mach_verify/linear/tests.rs`, over `ADMITTED` and the
+  argument-row names of `ARG_ADMITTED`); the
   OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1718`, only `init` / `code`) are no F0
   builtin. Its result in `x_regs[0]` and `beamc_xret` returned, or `0` with the exception;
 * else the export's x-entry, the arguments kept;
 * else `undef` (the `Missing` arm `:1748`, `undef` `:1429`): `error:undef`, `0` returned, no
   event, the world unchanged.
-The `else` arms also answer a builtin outside `ADMITTED` (and an `on_load` control call): in a
+The `else` arms also answer a builtin outside `ADMITTED` and `ARG_ADMITTED` (and an `on_load` control call): in a
 certified image the runtime gate fail-stops on it before returning (R-RT-BIF-GATE,
 `certified.rs`, exit 78), so the row is never violated there; in an uncertified image the runtime
 runs it and these arms are false for it. Call tracing (`:1628-1634`) is not modelled: a
@@ -1046,10 +1067,12 @@ def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
   ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
     (arity = 2 ∨ arity = 3)) ∧
-  if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+  if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∨
+      F0ArgBuiltin (prog.atomName modAtom) (prog.atomName funAtom) arity then
     ∃ vals outcome,
       ArgsRepr (heapView arch prog s)
         ((List.range arity).map (fun i => xWord abi s i)) vals ∧
+      F0BifCall prog s.proc.pid modAtom funAtom vals ∧
       runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
       match outcome with
       | .returned v => s'.m.regs arch.retReg = prog.xret ∧
@@ -1073,8 +1096,30 @@ def resolveMfaPre (arch : Arch) (abi : Abi) (prog : Prog) (s : State W)
     (modAtom funAtom arity : Nat) : Prop :=
   ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
     (arity = 2 ∨ arity = 3)) ∧
-  (F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity →
+  (F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∨
+      F0ArgBuiltin (prog.atomName modAtom) (prog.atomName funAtom) arity →
     ∃ vals, ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals)
+
+/-- **The gate part of `resolveMfa`** (ARG-ROW-NOT-IN-ROWSEM): a builtin with argument rows only
+(`F0ArgBuiltin`, not `F0Builtin`) runs when one row admits the arguments (`F0ArgCall`); on any
+other arguments beamrt's gate (`gated_call`, `bif.rs`, R-RT-BIF-GATE) ends the instance (exit 78,
+META-RT `failStopAt`), and the builtin arm has no successor there. -/
+def resolveMfaGate (arch : Arch) (abi : Abi) (prog : Prog) (s : State W)
+    (modAtom funAtom arity : Nat) : Prop :=
+  F0ArgBuiltin (prog.atomName modAtom) (prog.atomName funAtom) arity →
+    ∃ vals, ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals ∧
+      F0BifCall prog s.proc.pid modAtom funAtom vals
+
+theorem resolveMfaGate_of_resolveMfa {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : State W} {tr : Trace} {w₁ : W}
+    {s' : State W} {modAtom funAtom arity : Nat}
+    (h : resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom arity) :
+    resolveMfaGate arch abi prog s modAtom funAtom arity := by
+  obtain ⟨-, -, br⟩ := h
+  intro hb
+  rw [if_pos (Or.inr hb)] at br
+  obtain ⟨vals, -, hargs, hcall, -⟩ := br
+  exact ⟨vals, hargs, hcall⟩
 
 theorem resolveMfaPre_of_resolveMfa {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : State W} {tr : Trace} {w₁ : W}
@@ -1131,7 +1176,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- The arguments are the C argument registers after the key (`Arch.arg` is `0` past
       -- `cArgs`): no behaviour for more arguments than those registers hold.
       2 + arity ≤ arch.cArgs.length ∧
-      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+      F0BifCall prog s.proc.pid modAtom funAtom vals ∧
       ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
       runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
       match outcome with
@@ -1352,9 +1397,10 @@ depend on the calling state (its argument registers) has in its `pre` that the w
 the caller's frame (below the save area, 8-aligned): `RowSat`'s frame rule has no successor otherwise
 while beamrt writes and returns. `AbiTable.WellFormed` states it for every machine state at the pc,
 which fails for such rows and must become per-state for them; today every row's `writtenSlots` is
-empty. Not in `bifDirect`'s: `F0Builtin`. A key outside it is
+empty. Not in `bifDirect`'s: `F0BifCall` (`F0Builtin`, or an argument row admitting the
+arguments). A call outside it is
 reachable, and beamrt fail-stops there (R-RT-BIF-GATE, exit 78, listed in META-RT `failStopAt`),
-as the model does: a call there needs no successor. -/
+as the model does: a call there needs no successor; that condition is `RowSem.gate`'s. -/
 def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
   | .yield, _ => True
   | .raise, _ => True
@@ -1427,12 +1473,14 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
-and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Builtin` (=
-`certified.rs` `ADMITTED`): the **instance** fail-stops (R-RT-BIF-GATE, `bif_fast.rs` `gate_direct`
-→ `fatal::gated`, exit 78, META-RT `failStopAt`); a certified call site is never there (`tail_bif_direct`'s
-certificate gives `F0Builtin`, `TailBifDirect.lean`). If #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
-beamrt returns at such keys outside `F0Builtin` (ARG-ROW-NOT-IN-ROWSEM, triggered by #1772 landing): this arm then admits
-them (C2's #1790 interface), K2's #1864; #1772 must not land before #1864 (or lands in the same train). `grow`, no room for the frame: the **process**
+and beamrt does not return either. Two kinds. A builtin call the certified runtime does not run
+(not `F0BifCall`: neither admitted by name, `F0Builtin` = `certified.rs` `ADMITTED`, nor by an
+argument row of `ARG_ADMITTED` that admits the call's arguments, `F0ArgCall`, #1772 / #1790): the
+**instance** fail-stops (R-RT-BIF-GATE, `admitted_call` at both BIF exits: `bif_fast.rs`
+`gate_direct` for `bifDirect`, `bif.rs` `gated_call` for the MFA loop's builtin arm,
+`resolveMfaGate`; → `fatal::gated`, exit 78, META-RT `failStopAt`); a certified `bifDirect` call
+site is never there (`tail_bif_direct`'s certificate gives `F0Builtin`, `TailBifDirect.lean`).
+`grow`, no room for the frame: the **process**
 ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), the modelled
 end `StackExit`, which THUNK-RETURN's grow clause marks `envEndAt .stackExhausted` (STACK-EXIT
 closed). Every other row: `True`. `holds` implies `pre ∧ gate`
@@ -1441,7 +1489,28 @@ is the part of `holds` that reads the calling state only. -/
 def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
   | .bifDirect, s => ∀ modAtom funAtom arity,
       prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
-      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
+      ∃ vals,
+        ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
+        F0BifCall prog s.proc.pid modAtom funAtom vals
+  -- The MFA loop at a builtin with argument rows only (`resolveMfaGate`), from either source and
+  -- from `applyFun`'s export arm: beamrt's index-entry gate (`gated_call`) ends the instance on
+  -- arguments no row admits.
+  | .applyMfa (.packed unpack) _, s => ∀ modAtom funAtom arity,
+      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) → arity < abi.xMax →
+      resolveMfaGate arch abi prog s modAtom funAtom arity
+  | .applyMfa .terms _, s =>
+    ∃ vm vf,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) vm ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vf ∧
+      ∀ modAtom funAtom, vm = .atom modAtom → vf = .atom funAtom →
+        (arch.arg s.m 3).toNat < abi.xMax →
+        resolveMfaGate arch abi prog s modAtom funAtom (arch.arg s.m 3).toNat
+  | .applyFun _, s =>
+    ∃ (fv : FullVal) (vals : List FullVal),
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
+      (arch.arg s.m 2).toNat = vals.length ∧
+      ∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
+        resolveMfaGate arch abi prog s m f arity
   | .grow, s => ∀ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) →
       s.stackLo.toNat + abi.stackGuard + 16 + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat
@@ -1523,12 +1592,36 @@ theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   refine ⟨RowSem.pre_of_holds h, ?_⟩
   cases sem with
   | bifDirect =>
-    obtain ⟨m, f, a, -, -, hk, -, f0, -⟩ := h
+    obtain ⟨m, f, a, vals, -, hk, -, hcall, hargs, -⟩ := h
     intro m' f' a' hk'
     rw [hk] at hk'
     obtain ⟨rfl, rfl, rfl⟩ : m = m' ∧ f = f' ∧ a = a' := by
       simp only [Option.some.injEq, Prod.mk.injEq] at hk'; exact hk'
-    exact f0
+    exact ⟨vals, hargs, hcall⟩
+  | applyMfa src exportOf =>
+    cases src with
+    | packed unpack =>
+      obtain ⟨m, f, a, hun, br⟩ := h
+      intro m' f' a' hun' hlt
+      rw [hun] at hun'
+      obtain ⟨rfl, rfl, rfl⟩ : m = m' ∧ f = f' ∧ a = a' := by
+        simp only [Option.some.injEq, Prod.mk.injEq] at hun'; exact hun'
+      rw [if_pos hlt] at br
+      exact resolveMfaGate_of_resolveMfa br
+    | terms =>
+      obtain ⟨vm, vf, h1, h2, br⟩ := h
+      refine ⟨vm, vf, h1, h2, ?_⟩
+      rintro m f rfl rfl hlt
+      dsimp only at br
+      rw [if_pos hlt] at br
+      exact resolveMfaGate_of_resolveMfa br
+  | applyFun exportOf =>
+    obtain ⟨fv, vals, h1, h2, -, -, br⟩ := h
+    refine ⟨fv, vals, h1, h2, ?_⟩
+    rintro m f arity caps rfl ha
+    dsimp only at br
+    rw [if_pos ha] at br
+    exact resolveMfaGate_of_resolveMfa br
   | grow =>
     obtain ⟨-, -, frame, hop, h1, h2⟩ := h
     intro frame' hop'
