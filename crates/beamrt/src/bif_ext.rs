@@ -1275,7 +1275,14 @@ fn etf_options(x: &[Eterm]) -> Result<etf::EncodeOpts, Exc> {
                 if k == a("compressed") {
                     let lvl = v.as_small().filter(|l| (0..=9).contains(l));
                     opts.compressed = lvl.ok_or_else(Exc::badarg)? > 0;
-                } else if k != a("minor_version") {
+                } else if k == a("minor_version") {
+                    // 0, 1 or 2 (the default), as OTP 29.1.2; anything else is `badarg`.
+                    opts.legacy_minor = match v.as_small() {
+                        Some(m @ (0 | 1)) => Some(m as u8),
+                        Some(2) => None,
+                        _ => return Err(Exc::badarg()),
+                    };
+                } else {
                     return Err(Exc::badarg());
                 }
             } else {

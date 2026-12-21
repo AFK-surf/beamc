@@ -4855,6 +4855,43 @@ fn t11a_review_boundary_guards() {
         assert!(bif(p, "erlang", "binary_to_term", &[missing]).is_ok());
         let abs = p.binary(b"\x83q\x77\x06erlang\x77\x03abs\x61\x01");
         assert!(bif(p, "erlang", "binary_to_term", &[abs, safe]).is_ok());
+        // term_to_binary's {minor_version, N} and ports, byte for byte as OTP 29.1.2.
+        let t2b = |p: &mut Proc, t: Eterm, minor: Option<i64>| -> Result<Vec<u8>, String> {
+            let opts = match minor {
+                Some(m) => {
+                    let o = p.tuple(&[a("minor_version"), Eterm::small(m)]);
+                    p.list(&[o])
+                }
+                None => p.list(&[]),
+            };
+            match p.call_bif("erlang", "term_to_binary", &[t, opts]) {
+                Ok(b) => Ok(beamrt::heap::binary_bytes(b).unwrap()),
+                Err(e) => Err(format!("{}", e.reason)),
+            }
+        };
+        let f = beamrt::heap::make_float(p.process(), 1.5);
+        let mut text = vec![131, 99];
+        text.extend_from_slice(b"1.50000000000000000000e+00");
+        text.extend_from_slice(&[0; 5]);
+        assert_eq!(t2b(p, f, Some(0)).unwrap(), text);
+        let new_float = [131, 70, 0x3F, 0xF8, 0, 0, 0, 0, 0, 0];
+        assert_eq!(t2b(p, f, Some(1)).unwrap(), new_float);
+        assert_eq!(t2b(p, f, Some(2)).unwrap(), new_float);
+        assert_eq!(t2b(p, a("abc"), Some(1)).unwrap(), [131, 100, 0, 3, b'a', b'b', b'c']);
+        assert_eq!(t2b(p, a("abc"), Some(2)).unwrap(), [131, 119, 3, b'a', b'b', b'c']);
+        let e_acute = beamrt::atom::atom("\u{e9}");
+        assert_eq!(t2b(p, e_acute, Some(0)).unwrap(), [131, 100, 0, 1, 0xE9]);
+        assert_eq!(t2b(p, e_acute, None).unwrap(), [131, 119, 2, 0xC3, 0xA9]);
+        let zhong = beamrt::atom::atom("\u{4e2d}");
+        assert_eq!(t2b(p, zhong, Some(1)).unwrap(), [131, 119, 3, 0xE4, 0xB8, 0xAD]);
+        for bad in [3, -1] {
+            assert_eq!(t2b(p, Eterm::small(5), Some(bad)), Err("badarg".to_string()));
+        }
+        let port_text = beamrt::heap::make_charlist(p.process(), "#Port<0.5>");
+        let port = p.call_bif("erlang", "list_to_port", &[port_text]).unwrap();
+        let encoded = t2b(p, port, None).unwrap();
+        assert_eq!(encoded[1], 120, "V4_PORT_EXT");
+        assert_eq!(encoded[encoded.len() - 12..encoded.len() - 4], 5u64.to_be_bytes());
         // 3. Datetime conversions reject huge years without overflow/wrap.
         let big_d = p.tuple(&[
             Eterm::small(999_999_999_999_999),

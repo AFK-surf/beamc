@@ -100,6 +100,9 @@ pub struct EncodeOpts {
     pub compressed: bool,
     /// `local` — wrap payload in `LOCAL_EXT` (`121`) with an instance-salted 32-bit checksum.
     pub local: bool,
+    /// `{minor_version, 0 | 1}` (OTP 29.1.2's default is 2): below 2, atoms that latin1 can
+    /// hold are `ATOM_EXT`; at 0, floats are the text `FLOAT_EXT`.
+    pub legacy_minor: Option<u8>,
 }
 
 fn local_ext_salt() -> u64 {
@@ -190,7 +193,7 @@ impl EncodeJob {
             body.extend_from_slice(&[LOCAL_EXT, 0, 0, 0, 0]);
         }
         Self {
-            cursor: EncodeState::new(term),
+            cursor: EncodeState::with_minor(term, opts.legacy_minor),
             out: crate::bulk::OutBuf::new(body),
             body: Vec::new(),
             stage: EncodeStage::Terms,
@@ -331,16 +334,23 @@ pub(crate) struct EncodeState {
     maps: Vec<MapEncode>,
     /// `PatchFunSize` ops on the stack.
     patches: usize,
+    /// `term_to_binary`'s `{minor_version, 0 | 1}`; `None` is the default, 2.
+    legacy_minor: Option<u8>,
 }
 
 impl EncodeState {
     pub(crate) fn new(term: Term) -> Self {
+        Self::with_minor(term, None)
+    }
+
+    pub(crate) fn with_minor(term: Term, legacy_minor: Option<u8>) -> Self {
         let mut stack = crate::term::InlineStack::default();
         stack.push(EncodeOp::Term(Eterm(term)));
         Self {
             stack,
             maps: Vec::new(),
             patches: 0,
+            legacy_minor,
         }
     }
 
@@ -349,6 +359,8 @@ impl EncodeState {
         budget: usize,
         out: &mut Vec<u8>,
     ) -> Result<(usize, bool), EtfError> {
+        let latin1 = self.legacy_minor.is_some();
+        let float_text = self.legacy_minor == Some(0);
         let stack = &mut self.stack;
         for work in 0..budget {
             let Some(op) = stack.pop() else {
@@ -417,7 +429,7 @@ impl EncodeState {
                 } => {
                     if index < record::field_count(value) {
                         let field = record::field(value, index);
-                        encode_atom(atom::name(field.atom_id()).unwrap_or(""), out);
+                        encode_atom_as(atom::name(field.atom_id()).unwrap_or(""), latin1, out);
                         stack.push(EncodeOp::RecordFields {
                             record: value,
                             index: index + 1,
@@ -509,18 +521,18 @@ impl EncodeState {
                 continue;
             }
             if cur.is_atom() {
-                encode_atom(atom::name(cur.atom_id()).unwrap_or(""), out);
+                encode_atom_as(atom::name(cur.atom_id()).unwrap_or(""), latin1, out);
                 continue;
             }
             if cur.is_local_pid() {
                 let (node, creation) = local_node();
                 let (i, s) = local_pid_parts(cur.pid_id());
-                encode_pid(node, i, s, creation, out);
+                encode_pid(node, i, s, creation, latin1, out);
                 continue;
             }
             if cur.is_local_port() {
                 let (node, creation) = local_node();
-                encode_port(node, cur.port_id(), creation, out);
+                encode_port(node, cur.port_id(), creation, latin1, out);
                 continue;
             }
             if cur.is_cons() {
@@ -554,6 +566,17 @@ impl EncodeState {
                         bytes,
                     });
                 }
+                BoxedView::Float(f) if float_text => {
+                    // FLOAT_EXT: "%.20e" in 31 bytes, zero padded.
+                    let mut buf = [0u8; crate::float_fmt::FBUF];
+                    let legacy = crate::float_fmt::FloatFormat::Legacy;
+                    let text = crate::float_fmt::format(f, legacy, &mut buf)
+                        .ok_or_else(|| EtfError::Unencodable(heap::format_term(cur.0)))?;
+                    let mut field = [0u8; 31];
+                    field[..text.len()].copy_from_slice(text);
+                    out.push(FLOAT_EXT);
+                    out.extend_from_slice(&field);
+                }
                 BoxedView::Float(f) => {
                     out.push(NEW_FLOAT_EXT);
                     out.extend_from_slice(&f.to_bits().to_be_bytes());
@@ -582,8 +605,16 @@ impl EncodeState {
                     out.push(RECORD_EXT);
                     out.extend_from_slice(&(n as u32).to_be_bytes());
                     out.push(u8::from(record::exported(cur)));
-                    encode_atom(atom::name(record::module(cur).atom_id()).unwrap_or(""), out);
-                    encode_atom(atom::name(record::name(cur).atom_id()).unwrap_or(""), out);
+                    encode_atom_as(
+                        atom::name(record::module(cur).atom_id()).unwrap_or(""),
+                        latin1,
+                        out,
+                    );
+                    encode_atom_as(
+                        atom::name(record::name(cur).atom_id()).unwrap_or(""),
+                        latin1,
+                        out,
+                    );
                     stack.push(EncodeOp::RecordValues {
                         record: cur,
                         index: 0,
@@ -615,15 +646,17 @@ impl EncodeState {
                     id,
                     serial,
                     creation,
-                } => encode_pid(node.0, id, serial, creation, out),
-                BoxedView::ExtPort { node, id, creation } => encode_port(node.0, id, creation, out),
+                } => encode_pid(node.0, id, serial, creation, latin1, out),
+                BoxedView::ExtPort { node, id, creation } => {
+                    encode_port(node.0, id, creation, latin1, out)
+                }
                 BoxedView::LocalRef => {
                     let (node, creation) = local_node();
                     match term::alias_ref_words(cur) {
-                        Some(words) => encode_ref(node, creation, &words, out),
+                        Some(words) => encode_ref(node, creation, &words, latin1, out),
                         None => {
                             let (words, len) = term::local_ref_words(cur);
-                            encode_ref(node, creation, &words[..len], out);
+                            encode_ref(node, creation, &words[..len], latin1, out);
                         }
                     }
                 }
@@ -632,7 +665,7 @@ impl EncodeState {
                     creation,
                     words,
                     len,
-                } => encode_ref(node.0, creation, &words[..len], out),
+                } => encode_ref(node.0, creation, &words[..len], latin1, out),
                 BoxedView::Resource(r) => {
                     // Resources travel as magic references; local round-trips recover the resource.
                     let (node, creation) = local_node();
@@ -643,6 +676,7 @@ impl EncodeState {
                         node,
                         creation,
                         &[id as u32, (id >> 32) as u32, 0xFFFF_FFFF],
+                        latin1,
                         out,
                     );
                 }
@@ -652,8 +686,8 @@ impl EncodeState {
                     arity,
                 } => {
                     out.push(EXPORT_EXT);
-                    encode_atom(atom::name(module.atom_id()).unwrap_or(""), out);
-                    encode_atom(atom::name(function.atom_id()).unwrap_or(""), out);
+                    encode_atom_as(atom::name(module.atom_id()).unwrap_or(""), latin1, out);
+                    encode_atom_as(atom::name(function.atom_id()).unwrap_or(""), latin1, out);
                     out.push(SMALL_INTEGER_EXT);
                     out.push(arity);
                 }
@@ -667,11 +701,15 @@ impl EncodeState {
                     out.extend_from_slice(&entry.index.to_be_bytes());
                     out.extend_from_slice(&(free.len() as u32).to_be_bytes());
                     // Module, OldIndex, OldUniq, Pid:
-                    encode_atom(atom::name(Eterm(entry.module).atom_id()).unwrap_or(""), out);
+                    encode_atom_as(
+                        atom::name(Eterm(entry.module).atom_id()).unwrap_or(""),
+                        latin1,
+                        out,
+                    );
                     encode_int(entry.index as i128, out);
                     encode_int(entry.uniq as i128, out);
                     let (node, creation) = local_node();
-                    encode_pid(node, 0, 0, creation, out);
+                    encode_pid(node, 0, 0, creation, latin1, out);
                     stack.push(EncodeOp::PatchFunSize { start });
                     self.patches += 1;
                     stack.push(EncodeOp::Terms(free));
@@ -712,6 +750,18 @@ fn encode_int(v: i128, out: &mut Vec<u8>) {
 }
 
 pub fn encode_atom(name: &str, out: &mut Vec<u8>) {
+    encode_atom_as(name, false, out)
+}
+
+/// `latin1` (minor version 0 or 1): an atom whose characters latin1 holds is `ATOM_EXT` with
+/// its latin1 bytes, as OTP 29.1.2 writes it; any other atom is UTF-8 either way.
+fn encode_atom_as(name: &str, latin1: bool, out: &mut Vec<u8>) {
+    if latin1 && name.chars().all(|c| u32::from(c) <= 0xFF) {
+        out.push(ATOM_EXT);
+        out.extend_from_slice(&(name.chars().count() as u16).to_be_bytes());
+        out.extend(name.chars().map(|c| u32::from(c) as u8));
+        return;
+    }
     let b = name.as_bytes();
     if b.len() <= 255 {
         out.push(SMALL_ATOM_UTF8_EXT);
@@ -723,31 +773,26 @@ pub fn encode_atom(name: &str, out: &mut Vec<u8>) {
     out.extend_from_slice(b);
 }
 
-fn encode_pid(node: Term, id: u32, serial: u32, creation: u32, out: &mut Vec<u8>) {
+fn encode_pid(node: Term, id: u32, serial: u32, creation: u32, latin1: bool, out: &mut Vec<u8>) {
     out.push(NEW_PID_EXT);
-    encode_atom(heap::atom_text(node).unwrap_or(""), out);
+    encode_atom_as(heap::atom_text(node).unwrap_or(""), latin1, out);
     out.extend_from_slice(&id.to_be_bytes());
     out.extend_from_slice(&serial.to_be_bytes());
     out.extend_from_slice(&creation.to_be_bytes());
 }
 
-fn encode_port(node: Term, id: u64, creation: u32, out: &mut Vec<u8>) {
-    if id <= u32::MAX as u64 {
-        out.push(NEW_PORT_EXT);
-        encode_atom(heap::atom_text(node).unwrap_or(""), out);
-        out.extend_from_slice(&(id as u32).to_be_bytes());
-    } else {
-        out.push(V4_PORT_EXT);
-        encode_atom(heap::atom_text(node).unwrap_or(""), out);
-        out.extend_from_slice(&id.to_be_bytes());
-    }
+/// Every port is `V4_PORT_EXT`, as OTP 29.1.2 writes it.
+fn encode_port(node: Term, id: u64, creation: u32, latin1: bool, out: &mut Vec<u8>) {
+    out.push(V4_PORT_EXT);
+    encode_atom_as(heap::atom_text(node).unwrap_or(""), latin1, out);
+    out.extend_from_slice(&id.to_be_bytes());
     out.extend_from_slice(&creation.to_be_bytes());
 }
 
-fn encode_ref(node: Term, creation: u32, words: &[u32], out: &mut Vec<u8>) {
+fn encode_ref(node: Term, creation: u32, words: &[u32], latin1: bool, out: &mut Vec<u8>) {
     out.push(NEWER_REFERENCE_EXT);
     out.extend_from_slice(&(words.len() as u16).to_be_bytes());
-    encode_atom(heap::atom_text(node).unwrap_or(""), out);
+    encode_atom_as(heap::atom_text(node).unwrap_or(""), latin1, out);
     out.extend_from_slice(&creation.to_be_bytes());
     for w in words {
         out.extend_from_slice(&w.to_be_bytes());
@@ -1684,8 +1729,8 @@ mod tests {
         let local = encode_with(
             tuple,
             EncodeOpts {
-                compressed: false,
                 local: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1722,6 +1767,7 @@ mod tests {
             EncodeOpts {
                 compressed: true,
                 local: true,
+                ..Default::default()
             },
         )
         .unwrap();
