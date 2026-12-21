@@ -173,7 +173,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   classical
   intro fa ba rb E ρ φ hc hpin hvn ema opq cv lt ll vw
   obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hpin hvn cv vw
-  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA⟩ := run
+  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
   obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2

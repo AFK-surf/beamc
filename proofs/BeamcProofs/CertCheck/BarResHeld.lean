@@ -459,12 +459,17 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
       | some c =>
         try dsimp only at h
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨v, okv⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨⟨ar2, st3, ok2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl, -⟩ := e
+        have okt : okv = true := by
+          cases okv
+          · exact absurd (FinishBarrier.loop2_false h2) (by simp)
+          · rfl
+        subst okt
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         have hidx : s.steps.val[step.val]? = some stp := by
           have hiv' : i.val = step.val := by
