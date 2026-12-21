@@ -1301,6 +1301,24 @@ fn stub_slots_ok(mf: &PhysMachFunction, stub: &Stub) -> bool {
     ok
 }
 
+/// Is `[sp + off]` a stack-slot root of safepoint row `sp`?
+fn row_has_slot(mf: &PhysMachFunction, sp: u32, off: i32) -> bool {
+    let mut hit = false;
+    if (sp as usize) < mf.safepoints.len() {
+        let rs = &mf.safepoints[sp as usize].roots;
+        let mut i = 0;
+        while i < rs.len() {
+            if let GcLocKind::StackSlot = rs[i].loc_kind {
+                if rs[i].reg_or_slot as i64 == off as i64 {
+                    hit = true;
+                }
+            }
+            i += 1;
+        }
+    }
+    hit
+}
+
 /// The heap room a `GcAlloc` stub's `Gc` step guarantees (T6): the inline heap check before the
 /// `Jcc Ugt stub` at `pos` is exactly `Lea t, [heap + n]; Load l, [ctx + HEAP_LIMIT];
 /// CmpRR t, l`, and the stub asks `GcAlloc` for `n / 8` words. Then on either path, after the
@@ -2094,10 +2112,15 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         let roots = if stub.sp == NONE {
             gc_roots(p, mf, ar, NONE, s)
         } else {
+            // A saved register is a root only when its save slot is a stack-slot root of the
+            // safepoint row: the collector relocates the row's slots, and the stub restores the
+            // register from its slot. Any other saved register is bound fresh by the boundary.
             let mut rs: Vec<Loc> = Vec::new();
             let mut i = 0;
             while i < stub.regs.len() {
-                rs.push(Loc::Reg(stub.regs[i]));
+                if i < stub.slots.len() && row_has_slot(mf, stub.sp, stub.slots[i]) {
+                    rs.push(Loc::Reg(stub.regs[i]));
+                }
                 i += 1;
             }
             // The safepoint's own roots after the stub's registers, in their order: its
@@ -2138,7 +2161,19 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
         push_rt_clobbers(p, first, prev, &keep)?;
         let room = heap_room(p, mf, pos, &stub);
-        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
+        // A saved register whose save slot is no root of the row (an unboxed scalar, a constant)
+        // is restored unchanged: `kept`, so the boundary keeps a GC-stable word and drops any other.
+        let mut kept: Vec<Loc> = Vec::new();
+        if stub.sp != NONE {
+            let mut i = 0;
+            while i < stub.regs.len() {
+                if !(i < stub.slots.len() && row_has_slot(mf, stub.sp, stub.slots[i])) {
+                    kept.push(Loc::Reg(stub.regs[i]));
+                }
+                i += 1;
+            }
+        }
+        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept, room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
         let c = cut_of(p, stub.back);
@@ -2416,9 +2451,11 @@ mod tests {
         let k = kinds(&out.segs[0]);
         assert!(!k.contains(&4));
         let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
-        // Roots: the saved register, and rbp (CSR index 1).
-        if let StepKind::Gc { roots, .. } = &gc.kind {
-            assert_eq!(roots, &alloc::vec![Loc::Reg(7), Loc::Reg(5)]);
+        // Roots: rbp (CSR index 1). The saved register's slot is no root of the row, so the
+        // register is `kept` (a GC-stable word survives, a pointer is rebound), not a root.
+        if let StepKind::Gc { roots, kept, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(5)]);
+            assert_eq!(kept, &alloc::vec![Loc::Reg(7)]);
         }
         // A restore into another register: not the stub pattern, an explicit branch.
         let out2 = run(&stub_fn(stub(1), csr)).unwrap();
@@ -2703,8 +2740,9 @@ mod tests {
         ];
         let out = run(&stub_fn(stub.clone(), slot(8))).unwrap();
         let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
-        if let StepKind::Gc { roots, .. } = &gc.kind {
+        if let StepKind::Gc { roots, kept, .. } = &gc.kind {
             assert_eq!(roots, &alloc::vec![Loc::Reg(7)]);
+            assert!(kept.is_empty());
         }
         // A slot root overlapping the save slot without being it: refused.
         assert!(matches!(run(&stub_fn(stub.clone(), slot(4))), Err(ERR_GC_ROOTS)));
