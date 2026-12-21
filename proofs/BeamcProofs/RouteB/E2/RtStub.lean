@@ -468,8 +468,8 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   rw [hst] at ho
   cases Result.ok_injective ho
   dsimp only at h
-  -- `split` on `stub.sp = NONE` also decides the later `if`s on the same condition, so a branch
-  -- has either the `gc_roots NONE` shape or the `jcc_loop0 ; gc_roots ; jcc_loop1` shape.
+  -- Each branch is the `gc_roots NONE` shape or the `jcc_loop0 ; gc_roots ; jcc_loop1 (save-slot
+  -- addresses) ; jcc_loop2` shape (or their copies 3 / 4 / 5), behind `stub_slots_ok`.
   split at h
   · split at h
     · simp at h
@@ -477,33 +477,31 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       try dsimp only at h
       split at h
       · simp at h
-      · first
-          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-  · split at h
-    · first
-          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-    · first
-          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
+      · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · (try split at h) <;> first
+            | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               exact stub_tail h)
+            | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               exact stub_tail h)
+        · simp at h
+  · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · (try split at h) <;> first
+        | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           exact stub_tail h)
+        | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           exact stub_tail h)
+    · simp at h
 
 end BeamcProofs.RouteB.E2

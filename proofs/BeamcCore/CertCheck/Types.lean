@@ -602,6 +602,7 @@ structure mach_verify.segprod.Stub where
   regs : alloc.vec.Vec Std.U32
   back : Std.U32
   alloc_words : Option Std.U64
+  slots : alloc.vec.Vec Std.I32
 
 /-- [beamc_core::mach_verify::segprod::StubScan]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -611,6 +612,7 @@ structure mach_verify.segprod.StubScan where
   hopped : Bool
   ok : Bool
   called : Bool
+  moved : Bool
   gc_alloc : Bool
   collects : Bool
   has_words : Bool
