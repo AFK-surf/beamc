@@ -53,12 +53,12 @@ theorem pendFree_iterRun (R : Reads) {s : opt_verify.seg.Segment} {choices : Sli
 here) is the one that speaks about read values. So this dummy is not a missing real read. -/
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 
-/-- **`CutWalk.PendFreeIter` holds** (LV, PEND-FREE under CUT-P-STEP-HOP): the hop's `StepPrem`
+/-- **`CutWalk.PendFreeIter` holds** (LV, PEND-FREE under CUT-P-STEP-HOP): the hop's `prem`
 gives the step's `check_segment` facts, `pendFree_iterRun` the rest. -/
 theorem pendFree_iter {World : Type} (X : BeamcProofs.CertCheck.CutWalk.CutCtx World) :
     BeamcProofs.CertCheck.CutWalk.PendFreeIter X := by
   intro pi ci ar0 w0 i hpc hs y psT lits y' _ _ hi σt σt' W Zn cm ma hop hr' ba pf
-  obtain ⟨⟨Zn', stp, ma', pin, pin', p, -⟩⟩ := hop
-  exact pendFree_iterRun reads0 hi hr' p.hstp p.swf p.bmt ba pf
+  obtain ⟨stp, hstp, swf, bmt, -⟩ := hop.prem hr'
+  exact pendFree_iterRun reads0 hi hr' hstp swf bmt ba pf
 
 end BeamcProofs.CertCheck.PendFreeIter
