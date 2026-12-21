@@ -592,6 +592,8 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [rightGrows.kept a lhsSmall, leftGrows.kept a small]
   have typesGrow : site.state.val_types.val.length ≤ rhsState.val_types.val.length :=
     (first.types.trans second.types).length_le
+  have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
+    LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val compare
       (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .primitive (.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind)
@@ -605,7 +607,7 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
     | extended tables code =>
       simp only [LiftSsaExt.Program.lowerInstr] at lowered
-      rw [LiftSsaExt.comparison_instruction make] at lowered
+      rw [LiftSsaExt.comparison_instruction make condType] at lowered
       exact (Option.some.inj lowered).symm
   have targetRead : [CoreToFullSsa.operand site.entry.params.val lhs,
       CoreToFullSsa.operand site.entry.params.val rhs].mapM (FullSsa.Operand.read ready.frame.regs) =

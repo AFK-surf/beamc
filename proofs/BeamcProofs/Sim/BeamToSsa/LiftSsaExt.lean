@@ -220,6 +220,20 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .reference op => .reference (CoreToFullSsa.resultRep f dsts op)
   | other => if other.producesBool && CoreToFullSsa.boxedFor f dsts then .boxBool other else other
 
+/-- A destination that keeps Booleans raw leaves a non-reference primitive unchanged. -/
+theorem boxResult_raw {f : ssa.SsaFunction} {dsts : List ssa.ValId}
+    (raw : CoreToFullSsa.boxedFor f dsts = false) {p : Primitive}
+    (notRef : ∀ op, p ≠ .reference op) : boxResult f dsts p = p := by
+  cases p
+  case reference op => exact absurd rfl (notRef op)
+  all_goals simp [boxResult, raw]
+
+/-- The representation depends on the function only through `boxedFor`. -/
+theorem boxResult_of_boxedFor {f g : ssa.SsaFunction} {dsts : List ssa.ValId}
+    (same : CoreToFullSsa.boxedFor f dsts = CoreToFullSsa.boxedFor g dsts) (p : Primitive) :
+    boxResult f dsts p = boxResult g dsts p := by
+  cases p <;> simp only [boxResult, same, CoreToFullSsa.resultRep_of_boxedFor same]
+
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
 def selectMatches (kind : ssa.SwitchKind) (value key : FullVal) : Bool :=
   match kind with
@@ -358,7 +372,9 @@ def instr (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat) (ent
           let (translated, operands) ← primitiveWithOperands names op
             (args.val.map (CoreToFullSsa.operand entry))
           let failure ← (coreLowering% continuation) f base fail
-          return primitiveBlock f base translated operands writes fail failure
+          -- A Boolean result in its destination's representation (S-BOOLREP), as
+          -- `CoreToFullSsa.instrExt`: boxed for a `Term` destination.
+          return primitiveBlock f base (boxResult f dsts.val translated) operands writes fail failure
       | _ => none
 
 /-- The exact-width command of BS_MATCH has the same linked row as
@@ -2193,14 +2209,15 @@ the very SSA slot consumed by its conditional terminator. -/
 theorem comparison_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : CoreToFullSsa.Link} {names : CoreToFullSsa.ExtCtx}
     {kind : ssa.CmpOp} {dst lhs rhs : ssa.ValId} {code : ssa.SsaInstr}
-    (emitted : ssa.lift.comparison_instr dst kind lhs rhs = Result.ok code) :
+    (emitted : ssa.lift.comparison_instr dst kind lhs rhs = Result.ok code)
+    (boolDst : f.val_types.val[dst.val]? = some .Bool) :
     instr names f base entry code link =
       some (.primitive (.comparison names.names kind)
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs]
         [CoreToFullSsa.slot entry dst] none) := by
   obtain ⟨dsts, args, rfl, destinations, operands⟩ := LiftCompare.comparison_emission emitted
   simp [instr, callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim, prim,
-    destinations, operands, continuation_none]
+    destinations, operands, continuation_none, CoreToFullSsa.boxedFor, boolDst]
 
 /-- A boolean-producing primitive followed by its branch executes the
 edge selected by that exact boolean slot. -/

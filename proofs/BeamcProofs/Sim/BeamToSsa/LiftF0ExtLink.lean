@@ -326,8 +326,8 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
         | none => external m n a }
     let tables : FullSsa.Program := { input with blocks := fun _ => #[] }
     let liftRows : Nat → Array LiftSsaExt.Block := fun m => (lrows.lookup m).getD #[]
-    have hb : (fun m => (liftRows m).mapIdx fun pc b =>
-        (LiftVertical.lowerBlock b pc).getD (.control (.ret (.param 0)))) = input.blocks := by
+    have hb : (fun m => (liftRows m).mapIdx (LiftVertical.projectRow (liftRows m))) =
+        input.blocks := by
       funext m
       have lo := lookup_lo los m
       change ((lrows.lookup m).getD #[]).mapIdx _ = (rows.lookup m).getD #[]
@@ -336,7 +336,7 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
       apply Array.ext
       · simpa using size
       · intro i h1 h2
-        simp only [Array.getElem_mapIdx]
+        simp only [Array.getElem_mapIdx, LiftVertical.projectRow, LiftVertical.rowOf]
         have each := forall₂_getElem lo i (by simpa using (by simpa using h1 : i < _))
           (by simpa using h2)
         simp only [Array.getElem_toList] at each
@@ -362,8 +362,8 @@ theorem f0_ext_link_nif {core : ssa.SsaProgram} {external : Exports}
       simp only [Array.getElem_toList, eq] at each
       rw [each point.pc]
       rfl
-    · show ({ tables with blocks := fun m => (liftRows m).mapIdx fun pc b =>
-          (LiftVertical.lowerBlock b pc).getD (.control (.ret (.param 0))) } : FullSsa.Program) = input
+    · show ({ tables with blocks := fun m => (liftRows m).mapIdx (LiftVertical.projectRow (liftRows m)) } :
+          FullSsa.Program) = input
       rw [hb]
 
 /-- `f0_ext_link_nif` for functions without NifStart queries. -/
