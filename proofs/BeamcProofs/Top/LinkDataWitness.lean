@@ -6,7 +6,7 @@ constant area for which every field of `NativeModel.LoadsImage objF0L …` holds
 the certified driver writes for the F0L sample (`tests/fixtures/f0lit/f0lit.beam`, `f() -> {ok, 42}.`,
 `Top/F0/CompiledDataLit.lean`). Unlike `objF0` (`LoadsImageWitness.loadsImage_f0_x86`,
 `ThunkReturnLive.loadsImage_live`), this object has a literal table: the `LINK-DATA` clause holds
-non-vacuously, `litLoaded` conditionally (OPEN `LIT-AREA-LOADED-NONDEGENERATE`):
+non-vacuously, and `litLoaded` too, with `decode_f0lit` (`Top/LinkDataDecode.lean`):
 
 * `linkData` (`TCB-LINK`'s clause `LINK-DATA`): the object's data symbols are read from the
   written object (`objF0L.dataSyms`: `Image.ofProgram`'s reading of the object's data view
@@ -17,8 +17,9 @@ non-vacuously, `litLoaded` conditionally (OPEN `LIT-AREA-LOADED-NONDEGENERATE`):
 * `litLoaded` (`LIT-AREA-LOADED`): `objF0L.litProg` is the object's data view, and the constant
   area `litsF0L` holds the read-only area `decode_areas` decodes from it, when it decodes, at the
   linked address of `beamc_pure_literals` (`litsF0L_loaded`). That `decode_areas` succeeds on this
-  view is not proved here (its loops are `partial_fixpoint`s, not evaluated by the kernel), so this
-  field is shown satisfiable over the real data view but not yet non-vacuously.
+  view, with three read-only words, is `LinkDataDecode.decode_f0lit` (its loops are
+  `partial_fixpoint`s the kernel does not evaluate, run forward there); together:
+  `LinkDataDecode.litLoaded_nondegenerate`.
 * `booting`: the G1 entry state also holds the constant area (`BootEnteredCore.literalsMem`):
   `bootWordsL` is `LoadsImageWitness.bootWords` with the constant area's words in
   `[litLo, litHi)`, a range apart from `ctx`, the stack, the overflow buffer and the young block.
