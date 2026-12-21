@@ -150,7 +150,8 @@ theorem produce_loop0_body_lp {N : U32} {v : alloc.vec.Vec beamc_core.mach.MachO
           obtain ⟨rfl, rfl⟩ := e
           exact keep false (fun h => by cases h)
         · rw [if_neg hne] at hlp1
-          have hnp : lp.val[j.val] = mach_verify.segprod.NOPOS := by simpa using hne
+          have hnp : lp.val[j.val] = mach_verify.segprod.NOPOS :=
+            UScalar.eq_of_val_eq (by simpa using hne)
           obtain ⟨j7, hj7, hlp1⟩ := (bind_eq_ok _ _ _).mp hlp1
           have hj7v : j7 = j := by
             simp only [lift] at hj hj7
