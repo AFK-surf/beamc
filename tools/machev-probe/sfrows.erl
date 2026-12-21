@@ -173,7 +173,7 @@ arg_calls() ->
      fun() -> erlang:process_flag(id(message_queue_data), id(off_heap)) end,
      fun() -> erlang:process_flag(id(async_dist), id(true)) end,
      fun() -> erlang:process_flag(id(monitor_nodes), id(true)) end,
-     fun() -> erlang:process_flag(id({monitor_nodes, [nodedown_reason]}), id(true)) end].
+     fun() -> erlang:process_flag(id({monitor_nodes, #{nodedown_reason => true}}), id(true)) end].
 %% try without the stacktrace (a catch would build one, whose error_info map has no FullRepr)
 arg_call(F) ->
     try F() catch C:R -> {C, R} end.
