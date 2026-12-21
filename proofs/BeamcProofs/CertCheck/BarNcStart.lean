@@ -333,12 +333,7 @@ theorem cut_abi_heap {target : BeamcCore.Opt.Target} {names : Slice String} {fs 
   obtain ⟨a4, ha4, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
   obtain ⟨o6, h6, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
   obtain ⟨a5, -, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
-  obtain ⟨o7, h7, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
-  obtain ⟨a6, -, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
-  obtain ⟨o8, h8, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
-  obtain ⟨a7, -, hv2⟩ := (bind_eq_ok _ _ _).mp hv2
-  rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hv2, BeamcProofs.CertCheck.SubstMemo.vec_push_ok h8,
-    BeamcProofs.CertCheck.SubstMemo.vec_push_ok h7, BeamcProofs.CertCheck.SubstMemo.vec_push_ok h6]
+  rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hv2, BeamcProofs.CertCheck.SubstMemo.vec_push_ok h6]
   rw [lift_eq' ha4]
   simp
 

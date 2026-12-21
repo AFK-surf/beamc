@@ -278,35 +278,36 @@ theorem produce_frame_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (mf.frame_size ≠ 0#u32 → mach_verify.segprod.frame_fits mf = ok true) := by
   unfold mach_verify.segprod.produce at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · simp at h
-  · split at h
-    · simp at h
-    · split at h
-      · split at h
-        · simp at h
-        · rename_i hf0
-          split at h
-          · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-            split at h
-            · rename_i hb
-              subst hb
-              exact ⟨fun _ => hf0, fun _ => hb1⟩
-            · simp at h
-          · rename_i hne
-            exact absurd (UScalar.eq_of_val_eq (by simpa using hne)) hf0
-      · rename_i hm
-        have hm0 : mf.saved_csr_mask = 0#u8 := UScalar.eq_of_val_eq (by simpa using hm)
-        split at h
-        · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-          split at h
-          · rename_i hb
-            subst hb
-            exact ⟨fun hm' => absurd hm0 hm', fun _ => hb1⟩
-          · simp at h
-        · rename_i hne
-          have hf0 : mf.frame_size = 0#u32 := UScalar.eq_of_val_eq (by simpa using hne)
-          exact ⟨fun hm' => absurd hm0 hm', fun hf => absurd hf0 hf⟩
+  by_cases hb : b = true
+  · rw [if_pos hb] at h; simp at h
+  rw [if_neg hb] at h
+  by_cases hn : nblocks = 0#usize
+  · rw [if_pos hn] at h; simp at h
+  rw [if_neg hn] at h
+  by_cases hm : (mf.saved_csr_mask != 0#u8) = true
+  · rw [if_pos hm] at h
+    by_cases hf0 : mf.frame_size = 0#u32
+    · rw [if_pos hf0] at h; simp at h
+    rw [if_neg hf0] at h
+    by_cases hne : (mf.frame_size != 0#u32) = true
+    · rw [if_pos hne] at h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hb1t : b1 = true
+      · subst hb1t
+        exact ⟨fun _ => hf0, fun _ => hb1⟩
+      · rw [if_neg hb1t] at h; simp at h
+    · exact absurd (UScalar.eq_of_val_eq (by simpa using hne)) hf0
+  · rw [if_neg hm] at h
+    have hm0 : mf.saved_csr_mask = 0#u8 := UScalar.eq_of_val_eq (by simpa using hm)
+    by_cases hne : (mf.frame_size != 0#u32) = true
+    · rw [if_pos hne] at h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hb1t : b1 = true
+      · subst hb1t
+        exact ⟨fun hm' => absurd hm0 hm', fun _ => hb1⟩
+      · rw [if_neg hb1t] at h; simp at h
+    · have hf0 : mf.frame_size = 0#u32 := UScalar.eq_of_val_eq (by simpa using hne)
+      exact ⟨fun hm' => absurd hm0 hm', fun hf => absurd hf0 hf⟩
 
 /-- `produce_saved_framed`: a function `produce` accepts that saves CSRs has a frame. -/
 theorem produce_saved_framed {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}

@@ -689,12 +689,12 @@ theorem loc_eq_flags {l : opt_verify.seg.Loc} {b : Bool}
 
 /-- What `step_tree_ok` says of one write: a written value other than `NONE` is a machine tree or a
 register's term comparison, not the flags leaf unless written to the flags; a memory
-address other than `NONE` is a machine tree and not the flags leaf. -/
+address is not `NONE`, and is a machine tree and not the flags leaf. -/
 def WGood (A : WArena) (w : opt_verify.seg.Write) : Prop :=
   (w.val ≠ opt_verify.seg.NONE → (MachTree A w.val.val ∨
       (∃ r, w.loc = .Reg r) ∧ TermCmpNode A w.val.val) ∧
     (w.loc ≠ .Flags → isFlagsLeaf A[w.val.val]? = false)) ∧
-  (∀ a wd, w.loc = .Mem a wd → a ≠ opt_verify.seg.NONE → MachTree A a.val ∧
+  (∀ a wd, w.loc = .Mem a wd → a ≠ opt_verify.seg.NONE ∧ MachTree A a.val ∧
     isFlagsLeaf A[a.val]? = false)
 
 /-- **`term_cmp_write_ok` true: a register's term comparison** over two machine trees. -/
@@ -774,11 +774,17 @@ theorem term_cmp_write_true {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_v
 
 theorem loc_tree_good {ar : Arena} (wf : Arena.WF (wArena ar)) {l : opt_verify.seg.Loc}
     (h : opt_verify.seg.loc_tree_ok ar l = ok true) :
-    ∀ a wd, l = .Mem a wd → a ≠ opt_verify.seg.NONE → MachTree (wArena ar) a.val ∧
+    ∀ a wd, l = .Mem a wd → a ≠ opt_verify.seg.NONE ∧ MachTree (wArena ar) a.val ∧
       isFlagsLeaf (wArena ar)[a.val]? = false := by
-  intro a wd hl ha
+  intro a wd hl
   subst hl
-  exact machTree_of_ok wf ha h
+  have h' : (if a != opt_verify.seg.NONE then opt_verify.seg.mach_tree_ok ar a
+      else ok false) = ok true := h
+  by_cases ha : a = opt_verify.seg.NONE
+  · rw [if_neg (by simp [ha])] at h'
+    cases Result.ok_injective h'
+  · rw [if_pos (by simp [bne_iff_ne, ha])] at h'
+    exact ⟨ha, machTree_of_ok wf ha h'⟩
 
 set_option maxHeartbeats 1000000 in
 theorem write_good {ar : Arena} (wf : Arena.WF (wArena ar)) {st : opt_verify.seg.SymStep}
@@ -1122,19 +1128,14 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
       simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
       exact hy ht j stp (by omega) hjs
 
-/-- **`MemAddrs`** (named premise, discharged by #2071's `loc_tree_ok` check): no write of the
-step goes to memory at address `NONE`. -/
-def MemAddrs (ws : Slice opt_verify.seg.Write) : Prop :=
-  ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd → a ≠ ssa_sym.sym.NONE
-
 /-- **E2-SEGSOUND-PREMISES (6)**: a step of a segment `check_segment` accepts, in an arena with the
-operand order (`Arena.WF`, `Facts.wf`), that writes no memory at address `NONE` (`MemAddrs`),
-meets `Walk.SegWF`. A term-compare write (`term_cmp_write_ok`: a `Float` / BifCmp step without a
-failure condition) is `SegWF`'s second case. -/
+operand order (`Arena.WF`, `Facts.wf`), meets `Walk.SegWF`. A memory write's address is not `NONE`:
+`loc_tree_ok` refuses it (#2071, the former named premise `MemAddrs`). A term-compare write
+(`term_cmp_write_ok`: a `Float` / BifCmp step without a failure condition) is `SegWF`'s second
+case. -/
 theorem segWF_of_check_segment {ar : Arena} (wf : Arena.WF (wArena ar))
     {s : opt_verify.seg.Segment} (h : opt_verify.seg.check_segment ar s = ok true)
-    {j : Nat} {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp)
-    (hmem : MemAddrs (alloc.vec.Vec.deref stp.writes)) :
+    {j : Nat} {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp) :
     Walk.SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes) := by
   obtain ⟨hf, ht⟩ := check_segment_steps h j stp hs
   have hg := step_tree_good wf ht
@@ -1148,7 +1149,7 @@ theorem segWF_of_check_segment {ar : Arena} (wf : Arena.WF (wArena ar))
     fun k hk => hfl k _ (List.getElem?_eq_getElem hk)
   refine ⟨fun k hk hn => ((gk k hk).1 (by rw [seg_none_eq]; exact hn)).1,
     fun k hk hn hl => ((gk k hk).1 (by rw [seg_none_eq]; exact hn)).2 hl,
-    fun k hk a wd hl => (gk k hk).2 a wd hl (by rw [seg_none_eq]; exact hmem k hk a wd hl),
+    fun k hk a wd hl => ((gk k hk).2 a wd hl).2,
     fun k hk hl hn kk => flags_write_good (fk k hk) hl (by rw [seg_none_eq]; exact hn) kk⟩
 
 end BeamcProofs.CertCheck.SegCheckSound
