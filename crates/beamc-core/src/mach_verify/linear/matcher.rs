@@ -29,8 +29,9 @@
 
 use super::table::{cold_form, form_index, row_call, Cold, Form, Pat, RtResult, Side, Sync, Thunk, When, TABLE};
 use crate::abi::{
-    encode_atom, encode_small, GcLocKind, GcRootKind, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS,
-    CTX_X_REG_COUNT, IMMED2_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TERM_NIL, TERM_THE_NON_VALUE,
+    encode_atom, encode_small, GcLocKind, GcRootKind, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA,
+    CTX_OFF_X_REGS, CTX_X_EXTRA_COUNT, CTX_X_MAX_ARGS, CTX_X_REG_COUNT, IMMED2_SHIFT, TAG_ATOM,
+    TAG_IMMED2_MASK, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
 use crate::lower_rt::{LowFunction, Liveness};
@@ -56,6 +57,8 @@ pub enum Av {
     Imm(u64),
     /// The pinned process context pointer.
     Ctx,
+    /// The `x_extra` buffer pointer (the word at `ctx + CTX_OFF_X_EXTRA`).
+    XPtr,
     /// Callee-saved register `i`'s word at function entry.
     Csr(u8),
     /// The result of the current template's call.
@@ -81,6 +84,8 @@ pub struct AState {
     /// Frame slots indexed by byte offset / 8 from `SP` (empty outside the frame).
     pub slots: Vec<Av>,
     pub xregs: [Av; CTX_X_REG_COUNT],
+    /// The `x_extra` words (`x[16..]`); empty while every one is `Unknown`.
+    pub xextra: Vec<Av>,
     pub framed: bool,
     pub flags: Flags,
 }
@@ -510,18 +515,40 @@ impl Mx {
 
     /// Record row `k` of block `b` at the walk's cursor (`op_at`, `loc`, `rank`). The first row
     /// of a block entered by fall-through starts where its jump row started.
-    fn record(&mut self, low: &LowFunction, w: &Walk, b: usize, k: usize) {
+    fn record(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &Walk, b: usize, k: usize) {
         let i = self.row_base[b] as usize + k;
         if i >= self.cert_rows.len() || self.cert_rows[i].op_at != NONE {
             return;
         }
         // A row starts where the moves consumed since the last other op began: a template's
         // trailing moves belong to the next row with code (the row that reads them).
-        let (pc, st) = match &self.ovr_st {
+        let (mut pc, mut st) = match &self.ovr_st {
             Some(s0) => (self.ovr_pc, s0.clone()),
             None => (w.pc, w.st.clone()),
         };
         let live = self.live_at(low, b, k);
+        // A row whose live values are not all at their homes where its moves begin (a
+        // parameter passed in an x register is moved home from `ctx` / `x_extra` by the entry
+        // moves) starts at the first point of the following moves where they all are.
+        if !self.all_located(&st, &live) {
+            let mut p = pc;
+            let mut s = st.clone();
+            let mut found = false;
+            let mut going = true;
+            while going && !found && p < mf.ops.len() {
+                let moved = matches!(self.try_move(&mut s, &mf.ops[p]), Ok(true));
+                if moved {
+                    p += 1;
+                    found = self.all_located(&s, &live);
+                } else {
+                    going = false;
+                }
+            }
+            if found {
+                pc = p;
+                st = s;
+            }
+        }
         let mut loc = Vec::new();
         let mut j = 0;
         while j < live.len() {
@@ -534,6 +561,19 @@ impl Mx {
         self.cert_rows[i].loc = loc;
         self.cert_rows[i].rank = NONE - 1 - self.seq;
         self.seq += 1;
+    }
+
+    /// Every value of `live` is at its home in `st` (`cert_loc`).
+    fn all_located(&self, st: &AState, live: &[ValId]) -> bool {
+        let mut ok = true;
+        let mut j = 0;
+        while ok && j < live.len() {
+            if self.cert_loc(st, live[j]).is_none() {
+                ok = false;
+            }
+            j += 1;
+        }
+        ok
     }
 
     /// Labels (each bound at most once), constants, safepoint table offsets, elision fact.
@@ -608,6 +648,7 @@ impl Mx {
             regs,
             slots: Vec::new(),
             xregs: [Av::Unknown; CTX_X_REG_COUNT],
+            xextra: Vec::new(),
             framed: false,
             flags: Flags::None,
         }
@@ -624,11 +665,31 @@ impl Mx {
         }
         let ps = &f.blocks[0].params;
         let mut i = 0;
-        while i < ps.len() && i < self.ri.args.len() {
-            st.regs[self.ri.args[i] as usize & 63] = Av::Val(ps[i].0);
+        while i < ps.len() && i < CTX_X_MAX_ARGS {
+            self.arg_set(&mut st, i, Av::Val(ps[i].0));
             i += 1;
         }
         st
+    }
+
+    /// Boxed-call argument `i` (`mach.rs` `arg_loc`): an argument register, then x register
+    /// `i - nargs`.
+    fn arg_get(&self, st: &AState, i: usize) -> Av {
+        let n = self.ri.args.len();
+        if i < n {
+            st.regs[self.ri.args[i] as usize & 63]
+        } else {
+            x_get(st, i - n)
+        }
+    }
+
+    fn arg_set(&self, st: &mut AState, i: usize, v: Av) {
+        let n = self.ri.args.len();
+        if i < n {
+            st.regs[self.ri.args[i] as usize & 63] = v;
+        } else {
+            x_set(st, i - n, v);
+        }
     }
 
     fn put_loc(&self, st: &mut AState, v: ValId) {
@@ -748,6 +809,14 @@ impl Mx {
         st.framed && off >= 0 && off % 8 == 0 && off + 8 <= self.slot_limit
     }
 
+    fn xe_index(off: i32) -> Option<usize> {
+        if off >= 0 && off % 8 == 0 && ((off / 8) as usize) < CTX_X_EXTRA_COUNT {
+            Some((off / 8) as usize)
+        } else {
+            None
+        }
+    }
+
     fn xreg_index(off: i32) -> Option<usize> {
         let d = off - CTX_OFF_X_REGS;
         if d >= 0 && d % 8 == 0 && ((d / 8) as usize) < CTX_X_REG_COUNT {
@@ -800,9 +869,21 @@ impl Mx {
                     st.regs[dst as usize] = slot_get(&st.slots, off);
                     Ok(true)
                 } else if base == self.ri.ctx {
+                    if off == CTX_OFF_X_EXTRA {
+                        st.regs[dst as usize] = av_xptr();
+                        return Ok(true);
+                    }
                     match Self::xreg_index(off) {
                         Some(i) => {
                             st.regs[dst as usize] = st.xregs[i];
+                            Ok(true)
+                        }
+                        None => Ok(false),
+                    }
+                } else if self.read_reg(st, base) == Av::XPtr {
+                    match Self::xe_index(off) {
+                        Some(i) => {
+                            st.regs[dst as usize] = xe_get(st, i);
                             Ok(true)
                         }
                         None => Ok(false),
@@ -823,6 +904,14 @@ impl Mx {
                     match Self::xreg_index(off) {
                         Some(i) => {
                             st.xregs[i] = v;
+                            Ok(true)
+                        }
+                        None => Ok(false),
+                    }
+                } else if self.read_reg(st, base) == Av::XPtr {
+                    match Self::xe_index(off) {
+                        Some(i) => {
+                            xe_set(st, i, v);
                             Ok(true)
                         }
                         None => Ok(false),
@@ -862,6 +951,13 @@ impl Mx {
             }
             x += 1;
         }
+        let mut x = 0;
+        while x < out.xextra.len() {
+            if xe_get(b, x) != out.xextra[x] {
+                out.xextra[x] = av_unknown();
+            }
+            x += 1;
+        }
         out.flags = Flags::None;
         Some(out)
     }
@@ -886,6 +982,7 @@ impl Mx {
                 st.xregs[x] = av_unknown();
                 x += 1;
             }
+            st.xextra = Vec::new();
         }
         if sp == NO_SAFEPOINT {
             return;
@@ -935,6 +1032,13 @@ impl Mx {
             let a = st.xregs[x];
             if is_csr_word(a) {
                 st.xregs[x] = av_unknown();
+            }
+            x += 1;
+        }
+        let mut x = 0;
+        while x < st.xextra.len() {
+            if is_csr_word(st.xextra[x]) {
+                st.xextra[x] = av_unknown();
             }
             x += 1;
         }
@@ -1646,10 +1750,10 @@ impl Mx {
                 if w.st.regs[self.ri.ctx as usize & 63] != Av::Ctx {
                     return Err(fail("tail jump without the ctx register", w));
                 }
-                if args.len() > self.ri.args.len() {
-                    return Err(fail("tail call arguments beyond the argument registers", w));
+                if args.len() > CTX_X_MAX_ARGS {
+                    return Err(fail("tail call arguments beyond the x registers", w));
                 }
-                if !self.args_in_regs(&w.st, args, 0) {
+                if !self.args_at(&w.st, args) {
                     return Err(fail("tail call argument not in its register", w));
                 }
                 Ok(())
@@ -1717,13 +1821,13 @@ impl Mx {
             Some(a) => a,
             None => return Err(fail("x-register arguments for a non-call", w)),
         };
-        if args.len() > CTX_X_REG_COUNT {
+        if args.len() > CTX_X_MAX_ARGS {
             return Err(fail("too many x-register arguments", w));
         }
         let mut i = 0;
         let mut ok = true;
         while i < args.len() {
-            if !self.holds(w.st.xregs[i], args[i]) {
+            if !self.holds(x_get(&w.st, i), args[i]) {
                 ok = false;
             }
             i += 1;
@@ -2016,7 +2120,7 @@ impl Mx {
     /// Match instruction `k` of block `b` at the cursor.
     fn walk_instr(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, b: usize, k: usize) -> Result<(), Fail> {
         w.k = k as u32;
-        self.record(low, w, b, k);
+        self.record(low, mf, w, b, k);
         let form = match classify_instr(&low.ssa, &low.ssa.blocks[b].instrs[k]) {
             Some(fm) => fm,
             None => return Err(fail("instruction outside the table", w)),
@@ -2041,9 +2145,9 @@ impl Mx {
         }
         res?;
         w.k = n as u32;
-        self.record(low, w, b, n);
+        self.record(low, mf, w, b, n);
         let f = &low.ssa;
-        let form = match classify_term(f, atoms, funcs, mctx, self.ri.args.len(), &f.blocks[b].term) {
+        let form = match classify_term(f, atoms, funcs, mctx, &f.blocks[b].term) {
             Some(fm) => fm,
             None => return Err(fail("terminator outside the table", w)),
         };
@@ -2076,6 +2180,19 @@ impl Mx {
     /// Block `b` has a label in the final Mach.
     pub fn is_labelled(&self, b: usize) -> bool {
         b < self.label_at.len() && self.label_at[b] != NONE
+    }
+
+    /// `args[i]` is held in boxed-call argument `i` (`arg_get`), for every `i`.
+    fn args_at(&self, st: &AState, args: &[ValId]) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while ok && i < args.len() {
+            if !self.holds(self.arg_get(st, i), args[i]) {
+                ok = false;
+            }
+            i += 1;
+        }
+        ok
     }
 
     /// `args[i]` is held in argument register `base + i`, for every `i`.
@@ -2268,6 +2385,41 @@ fn csr_is_root(roots: &[crate::abi::StackMapRoot], idx: i16) -> bool {
     found
 }
 
+/// `x_extra` word `i` (`Unknown` beyond the materialized prefix).
+fn xe_get(st: &AState, i: usize) -> Av {
+    if i < st.xextra.len() {
+        st.xextra[i]
+    } else {
+        Av::Unknown
+    }
+}
+
+fn xe_set(st: &mut AState, i: usize, v: Av) {
+    if i < CTX_X_EXTRA_COUNT {
+        if st.xextra.len() < CTX_X_EXTRA_COUNT {
+            st.xextra.resize(CTX_X_EXTRA_COUNT, av_unknown());
+        }
+        st.xextra[i] = v;
+    }
+}
+
+/// x register `j`: a `ctx` x register below 16, else `x_extra[j - 16]`.
+fn x_get(st: &AState, j: usize) -> Av {
+    if j < CTX_X_REG_COUNT {
+        st.xregs[j]
+    } else {
+        xe_get(st, j - CTX_X_REG_COUNT)
+    }
+}
+
+fn x_set(st: &mut AState, j: usize, v: Av) {
+    if j < CTX_X_REG_COUNT {
+        st.xregs[j] = v;
+    } else {
+        xe_set(st, j - CTX_X_REG_COUNT, v);
+    }
+}
+
 /// The fieldless `Av` variants through a call: Aeneas (2026.11.30) translates an array element
 /// store of one (`regs[r] = Av::Unknown`) as `Array.update a r ()`.
 fn av_unknown() -> Av {
@@ -2276,6 +2428,10 @@ fn av_unknown() -> Av {
 
 fn av_ctx() -> Av {
     Av::Ctx
+}
+
+fn av_xptr() -> Av {
+    Av::XPtr
 }
 
 fn av_res() -> Av {
@@ -2501,13 +2657,12 @@ pub fn entry_charged(f: &SsaFunction) -> bool {
 /// The form of `TailCallDirect { callee, args }` in `f` (`None`: outside the table). The
 /// selector's preconditions (`mach.rs`, `SsaTerm::TailCallDirect`) are checked here, so the
 /// template sees only calls it compiled: arguments of the callee's parameter types (Term / I64
-/// only), the same return types, no match-context parameter, at most one argument per argument
-/// register (`nargs`); and the callee is a boxed function.
+/// only), the same return types, no match-context parameter, at most `CTX_X_MAX_ARGS` arguments
+/// (`mach.rs` `arg_loc`); and the callee is a boxed function.
 pub fn classify_tail_direct(
     f: &SsaFunction,
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
     callee: u32,
     args: &[ValId],
 ) -> Option<Form> {
@@ -2524,7 +2679,7 @@ pub fn classify_tail_direct(
         // The selector compiles this self call as a loop back to block 0 (`Jmp 0`): no
         // template (no Lean row), so the function is uncovered.
         None
-    } else if args.len() > nargs {
+    } else if args.len() > CTX_X_MAX_ARGS {
         None
     } else {
         Some(Form::TailDirect)
@@ -2584,7 +2739,6 @@ pub fn classify_term(
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
     t: &SsaTerm,
 ) -> Option<Form> {
     match t {
@@ -2647,7 +2801,7 @@ pub fn classify_term(
             }
         }
         SsaTerm::TailCallDirect { callee, args } => {
-            classify_tail_direct(f, funcs, mctx, nargs, callee.0, args)
+            classify_tail_direct(f, funcs, mctx, callee.0, args)
         }
         _ => None,
     }
@@ -2659,7 +2813,6 @@ pub fn uncovered_reason(
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
 ) -> Option<&'static str> {
     if f.blocks.is_empty() {
         return Some("no blocks");
@@ -2667,19 +2820,19 @@ pub fn uncovered_reason(
     if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
         return Some("non-Term or multi-value return type");
     }
-    if f.blocks[0].params.len() > nargs {
-        return Some("parameters beyond the argument registers");
+    if f.blocks[0].params.len() > CTX_X_MAX_ARGS {
+        return Some("parameters beyond the x registers");
     }
     let mut b = 0;
     let mut bad = f.blocks.len();
     while b < f.blocks.len() {
-        if bad == f.blocks.len() && !block_covered(f, atoms, funcs, mctx, nargs, b) {
+        if bad == f.blocks.len() && !block_covered(f, atoms, funcs, mctx, b) {
             bad = b;
         }
         b += 1;
     }
     if bad < f.blocks.len() {
-        return block_uncovered(f, atoms, funcs, mctx, nargs, bad);
+        return block_uncovered(f, atoms, funcs, mctx, bad);
     }
     let mut v = 0;
     let mut types_ok = true;
@@ -2702,11 +2855,10 @@ fn block_covered(
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
     b: usize,
 ) -> bool {
     first_unclassified(f, &f.blocks[b].instrs) == f.blocks[b].instrs.len()
-        && classify_term(f, atoms, funcs, mctx, nargs, &f.blocks[b].term).is_some()
+        && classify_term(f, atoms, funcs, mctx, &f.blocks[b].term).is_some()
 }
 
 fn block_uncovered(
@@ -2714,14 +2866,13 @@ fn block_uncovered(
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
     b: usize,
 ) -> Option<&'static str> {
     let n = f.blocks[b].instrs.len();
     let bad = first_unclassified(f, &f.blocks[b].instrs);
     if bad < n {
         Some(instr_name(&f.blocks[b].instrs[bad]))
-    } else if classify_term(f, atoms, funcs, mctx, nargs, &f.blocks[b].term).is_none() {
+    } else if classify_term(f, atoms, funcs, mctx, &f.blocks[b].term).is_none() {
         Some(term_name(&f.blocks[b].term))
     } else {
         None

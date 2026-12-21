@@ -81,7 +81,7 @@ theorem site_in_func {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
 /-- **`nativeMachEv_x86`'s `funcEntry` input at `instX86`** (x86-64, certified build): the function `funcAt a` names has
 its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the parameter bound
 `encode_xentry`'s stub is proved for (`CTX_X_MAX_ARGS`, 256; the strict check's
-`CertBridge.nparams_le_cArgs_of_strict` gives `≤ cArgs`, below it). -/
+`CertBridge.nparams_le_max_of_strict` gives it). -/
 theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}

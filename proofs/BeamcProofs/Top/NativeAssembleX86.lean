@@ -100,9 +100,9 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u)
     (noSite : obj.redsSites bootRet.toNat = none)
-    -- the selected program's functions fit the x-entry's argument registers (main's strict
-    -- checker, `CertBridge.nparams_le_cArgs_of_strict`)
-    (paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length)
+    -- the selected program's functions take at most `CTX_X_MAX_ARGS` parameters (the strict
+    -- checker's check 64, `CertBridge.nparams_le_max_of_strict`)
+    (paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ 256)
     -- every safepoint row names its function's saved-CSR mask (R-GC-CSR (c), cert reason 71)
     (csrRows : ProgOfImageX86.CsrMaskRows st.mach)
     (limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
@@ -156,7 +156,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     | none => rw [hg] at h4; simp at h4; subst h4; decide
     | some fn =>
       rw [hg] at h4; simp at h4; rw [← h4]
-      have := paramsFit g fn hg; simp [Arch.x86] at this; omega
+      exact paramsFit g fn hg
   have hcode : (Image.ofProgram final).text.length ≤ obj.text.length := by rw [hpad]; simp
   have hlen : ((Image.ofProgram final).text ++ pad).length ≤ 2 ^ 64 := by
     rw [← hpad]; exact Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt)

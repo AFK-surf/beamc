@@ -649,7 +649,7 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
                     add(instr_name(ins), instr_class(low, f, ins));
                 }
             }
-            if classify_term(f, &low.atom_table, &low.functions, mctx, ri.args.len(), &b.term).is_none() {
+            if classify_term(f, &low.atom_table, &low.functions, mctx, &b.term).is_none() {
                 add(term_name(&b.term), term_class(low, f, &b.term));
             }
         }

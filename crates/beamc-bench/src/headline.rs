@@ -187,7 +187,6 @@ pub fn selected_program(
 pub fn uncovered_all(
     low: &lower_rt::LowProgram,
     fi: usize,
-    target: Target,
     match_ctx: &[u64],
 ) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
@@ -196,7 +195,7 @@ pub fn uncovered_all(
     } else if match_ctx[fi] != 0 {
         out.push("match-context parameters");
     }
-    for w in table_uncovered_all(low, fi, target, match_ctx) {
+    for w in table_uncovered_all(low, fi, match_ctx) {
         if !out.contains(&w) {
             out.push(w);
         }
@@ -210,13 +209,12 @@ pub fn uncovered_all(
 pub fn table_uncovered_all(
     low: &lower_rt::LowProgram,
     fi: usize,
-    target: Target,
     match_ctx: &[u64],
 ) -> Vec<&'static str> {
     use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
     use beamc_core::ssa::ValType;
     let f = &low.functions[fi].ssa;
-    let nargs = beamc_core::mach::reg_info(target).args.len();
+    let nargs = beamc_core::abi::CTX_X_MAX_ARGS;
     let mut out: Vec<&'static str> = Vec::new();
     let mut add = |w: &'static str| {
         if !out.contains(&w) {
@@ -231,7 +229,7 @@ pub fn table_uncovered_all(
         add("non-Term or multi-value return type");
     }
     if f.blocks[0].params.len() > nargs {
-        add("parameters beyond the argument registers");
+        add("parameters beyond the x registers");
     }
     for blk in &f.blocks {
         for ins in &blk.instrs {
@@ -239,7 +237,7 @@ pub fn table_uncovered_all(
                 add(instr_name(ins));
             }
         }
-        if classify_term(f, &low.atom_table, &low.functions, match_ctx, nargs, &blk.term).is_none() {
+        if classify_term(f, &low.atom_table, &low.functions, match_ctx, &blk.term).is_none() {
             add(term_name(&blk.term));
         }
     }
@@ -309,7 +307,7 @@ pub fn census(
             cl.push(format!("lower_rt:{r}"));
         }
         if let Verdict::Reject(r) = &v_sel[i] {
-            let unc = uncovered_all(&low, i, target, &mctx);
+            let unc = uncovered_all(&low, i, &mctx);
             if unc.is_empty() {
                 cl.push(format!("selection:{r}"));
             } else {
@@ -391,11 +389,10 @@ mod tests {
         ];
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let s = selected_program(&fixtures, target, |_, _| ProgramWitness::default()).expect("selected");
-            let ri = beamc_core::mach::reg_info(target);
             let mut uncovered = 0;
             for i in 0..s.low.functions.len() {
-                let all = table_uncovered_all(&s.low, i, target, &s.match_ctx);
-                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, ri.args.len());
+                let all = table_uncovered_all(&s.low, i, &s.match_ctx);
+                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx);
                 assert_eq!(all.first().copied(), first, "fn {i} on {target:?}: {all:?}");
                 uncovered += first.is_some() as usize;
             }

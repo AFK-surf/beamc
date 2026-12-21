@@ -246,7 +246,6 @@ theorem linear_cert_header {low : BeamcCore.Mach.lower_rt.LowProgram} {i : Usize
   obtain ⟨lf, hlf, h⟩ := (Orch.bind_eq_ok _ _ _).mp h
   obtain ⟨hl, hv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hlf
   refine ⟨lf, by rw [hv]; exact List.getElem?_eq_getElem hl, ?_⟩
-  obtain ⟨_, -, h⟩ := (Orch.bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨b, hb, h⟩ := (Orch.bind_eq_ok _ _ _).mp h
   cases b with

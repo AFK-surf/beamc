@@ -24,5 +24,7 @@ theorem abiOk_real : AbiOk abiReal where
   small f hf := by
     cases f <;> simp_all [abiReal, CtxReal] <;> omega
   noClassZero := rfl
+  xExtraOff := rfl
+  xMaxSmall := by simp [abiReal]
 
 end BeamcProofs.Sim.F0.AbiWitness

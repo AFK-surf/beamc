@@ -65,16 +65,12 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
   obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
-  have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
-      fn.nparams.val ≤ Arch.x86.cArgs.length := by
-    intro g fn hg
-    obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
-    have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
-    rw [hfn] at this
-    exact this
   have params256 : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ 256 := fun g fn hg => by
-    have := paramsFit g fn hg; simp [Arch.x86] at this; omega
+    obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
+    have := Sim.F0.CertBridge.nparams_le_max_of_strict (target := .LinuxX86_64) hstrict hlt
+    rw [hfn] at this
+    exact this
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := by
     intro g f hf
     have hmask : ProgOfImageX86.isCsrMask = Sim.F0.CertBridge.isCsrMask := by
@@ -192,7 +188,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite paramsFit csrRows (fun e => e.limitLo)
+    noSite params256 csrRows (fun e => e.limitLo)
     (ahead_instX86 cs hv agrees hatoms loads bifTable interned litSees) litSees
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/

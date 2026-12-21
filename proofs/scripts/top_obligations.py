@@ -644,14 +644,14 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "7262d6e5dc2debc02cdf0b8bf6386e55c1e88df0acbd8fd69132cae28300c15e",  # #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk; the witness's two tail rows (tailB / tailC) are wrapped in `.inl`, nothing else changed. Before: FunT switch #1823 (C2 e7d1d8ec1, FuncCert.WellFormed / Placed / HopOk take the FunT table; the witness passes none)
+    "sha256": "b1324fd97ad3ef729d05e762499c907b550adb77f44431e8b6f4336fa673c1ef",  # nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
 }
 E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
-     "sha256": "10de43eae90ad7eecaf8a9649371260dab7c2bd44c63c90faa923cc7087cf7dd",
+     "sha256": "9c76ec4d94f124399715247e5815502a64abf0e5fa7ccd56cf95c0c04356e87b",  # nparams #1648: abiOk_real gains xExtraOff / xMaxSmall (AbiOk fields)
      "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
     # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
     {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",

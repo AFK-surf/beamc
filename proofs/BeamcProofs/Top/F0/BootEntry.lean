@@ -229,7 +229,20 @@ theorem bootStart_of_native
   obtain ⟨s0, related, init, args, world, mailbox⟩ :=
     native call process booted_native booted g fc hfc entered
   have hfunc : s0.func = g := init.1
-  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args, typed, world, mailbox⟩, rfl⟩
+  -- F0's functions take at most one parameter, all in argument registers (`certS_cases`)
+  have small : fc.entry.length ≤ Arch.x86.cArgs.length := by
+    rcases BeamcProofs.Sim.F0.WitnessStF0.certS_cases hfc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+      decide
+  have args' : ∀ (j : Nat) id v, fc.entry[j]? = some id → call.args[j]? = some v →
+      ∃ ty, SsaSym.TyIs fc.fn id ty ∧
+        LaneRepr (heapView Arch.x86 (progS er) s0) ty (Sim.MachEv.argWord Arch.x86 abiS s0 j) v := by
+    intro j id v hid hv
+    have hj : j < Arch.x86.cArgs.length :=
+      lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hid).1 small
+    have hr : Arch.x86.cArgs[j]? = some Arch.x86.cArgs[j] := List.getElem?_eq_getElem hj
+    rw [Sim.MachEv.argWord_reg hr]
+    exact args j id _ v hid hr hv
+  exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args', typed, world, mailbox⟩, rfl⟩
 
 /-- `BootStart` on `f0LoweredAt L`, for any linkage `L`, from the same native side. -/
 theorem bootStart_of_native_at (L : Frontend.Linkage)

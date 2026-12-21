@@ -68,13 +68,13 @@ structure RaiseRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) 
   ops : ∃ ops k pre post tail a1 a2 l sym kt kRet, prog.funcs[g]? = some ops ∧
     fc.opAt pc = some k ∧
     (∀ i (h : i < pre.length), ops[k + i]? = some pre[i]) ∧
-    (∀ op ∈ pre, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g pre) ∧
     ops[k + pre.length]? = some (.CallRt .Raise sym) ∧
     (∀ i (h : i < post.length), ops[k + pre.length + 1 + i]? = some post[i]) ∧
-    (∀ op ∈ post, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g post) ∧
     EdgeOps ops (k + pre.length + 1 + post.length) kt ∧
     (∀ i (h : i < tail.length), ops[kt + i]? = some tail[i]) ∧
-    (∀ op ∈ tail, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g tail) ∧
     ExitOps prog g ops (kt + tail.length) kRet ∧ ops[kRet]? = some .Ret ∧
     arch.cArgs[1]? = some a1 ∧ arch.cArgs[2]? = some a2 ∧
     (∃ w, movesSrc arch pre (.reg a1) = .imm w ∧ abi.excClassOf w = some cls ∧ w ≠ 0) ∧
@@ -183,6 +183,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   -- The moves after the call.
   have sepC : Separated arch abi sc := sep_after abiOk rel keep1 untouched1
   have sepR : Separated arch abi sr := quiet.sep sepC
+  have xpR : XExtraPlaced abi sr := quiet.xplace (xplace_after abiOk rel untouched1)
   have spR : sr.m.regs arch.spReg = s.m.regs arch.spReg := by rw [quiet.sp]; exact keep1 _ spP
   have envR : MoveEnv arch abi prog sr (ctxWord abi sr .heapLimit).toNat := {
     ctx := by rw [quiet.ctxReg, quiet.ctxAddr]; exact (keep1 _ ctxP).trans rel.ctx.1,
@@ -195,7 +196,10 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     heap := sepR.1,
     stackYoung := sepR.2.1,
     ctxw := sepR.2.2.1,
-    ent := by rw [quiet.entered, quiet.func]; exact rel.entered }
+    ent := by rw [quiet.entered, quiet.func]; exact rel.entered,
+    xpin := xpR.1,
+    xctx := xpR.2.2,
+    xyoung := xpR.2.1 }
   have funcR : sr.func = s.func := quiet.func
   have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops
   have laidR : ∀ i (h : i < post.length), ops[sr.m.pc + i]? = some post[i] := by
@@ -211,14 +215,9 @@ theorem raise_top (runtime : Runtime W) (code : Program)
       pok quiet.running hopsR edge'
   have keepE : ∀ r ∈ pinned arch, m2e.regs r = sr.m.regs r := fun r h => by
     rw [regsE]; exact keep2 r h
-  have envY : MoveEnv arch abi prog { sr with m := m2e } (ctxWord abi sr .heapLimit).toNat := {
-    ctx := by show m2e.regs _ = _; rw [keepE _ ctxP]; exact envR.ctx,
-    lo := by show _ ≤ (m2e.regs _).toNat; rw [keepE _ spP]; exact envR.lo,
-    room := by show (m2e.regs _).toNat + _ ≤ _; rw [keepE _ spP]; exact envR.room,
-    heap := by show (m2e.regs _).toNat ≤ _; rw [keepE _ heapP]; exact envR.heap,
-    stackYoung := envR.stackYoung,
-    ctxw := envR.ctxw,
-    ent := envR.ent }
+  have envY : MoveEnv arch abi prog { sr with m := m2e } (ctxWord abi sr .heapLimit).toNat :=
+    envR.with (keepE _ spP) (keepE _ ctxP) (keepE _ heapP)
+      (by rw [memE]; exact untouched2 _ (untouched_ctx abiOk envR (fun _ h => by cases h)))
   have laidT : ∀ i (h : i < tail.length), ops[m2e.pc + i]? = some tail[i] := by
     intro i h; rw [pcE]; exact laidTail i h
   obtain ⟨mT, runT, pcT, -, keepT, viewT, untouchedT, wordsT⟩ :=
@@ -228,8 +227,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     rw [keepT _ spP]; show m2e.regs _ = _; rw [keepE _ spP]; exact spR
   have untouchedY : ∀ a, Untouched arch abi prog sr a →
       Untouched arch abi prog { sr with m := m2e } a := by
-    intro a ⟨fits', frame, xs⟩
-    refine ⟨fits', ?_, ?_⟩
+    intro a ⟨fits', frame, xs, xb⟩
+    refine ⟨fits', ?_, ?_, xb⟩
     · show _ ∨ _
       have e : m2e.regs arch.spReg = sr.m.regs arch.spReg := keepE _ spP
       simp only [e]; exact frame
@@ -239,8 +238,10 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     state_eta funcR quiet.frames (by rw [quiet.running]; exact rel.running.symm) quiet.stackTop
       quiet.stackLo quiet.entered
   have untouchedR : ∀ a, Untouched arch abi prog s a → Untouched arch abi prog sr a := by
-    intro a ⟨fits', frame, xs⟩
-    refine ⟨fits', ?_, ?_⟩
+    intro a ⟨fits', frame, xs, xb⟩
+    refine ⟨fits', ?_, ?_,
+      (show a.toNat + 8 + 8 * xExtraCap abi ≤ sr.stackLo.toNat ∨ sr.stackLo.toNat ≤ a.toNat
+        by rw [quiet.stackLo]; exact xb)⟩
     · rw [spR, funcR]; exact frame
     · intro i hi; simp only [ctxA, quiet.ctxAddr]; exact xs i hi
   have exitOps' : ExitOps prog s.func ops mT.pc kRet := by

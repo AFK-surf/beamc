@@ -136,6 +136,16 @@ theorem xOff_of {o : BitVec 64} (h : xOffB o.toNat = true) : XOff abiReal o := b
   simp only [abiReal]
   omega
 
+/-- `xe_off`: an 8-aligned byte offset of one of the `CTX_X_EXTRA_COUNT` (240) `x_extra` words. -/
+def xeOffB (o : Nat) : Bool :=
+  decide (o % 8 = 0 ∧ o / 8 < 240)
+
+theorem xeOff_of {o : BitVec 64} (h : xeOffB o.toNat = true) : XeOff abiReal o := by
+  simp only [xeOffB, decide_eq_true_eq] at h
+  refine ⟨h.1, ?_⟩
+  simp only [xExtraCap, abiReal]
+  omega
+
 /-- `slot_in`: a frame slot below the save area of a frame under 2^31 bytes. -/
 def slotInB (frame save o : Nat) : Bool :=
   decide (frame < 2 ^ 31 ∧ o ≤ 2 ^ 64 - 1 - 8 - save ∧ o + 8 + save ≤ frame)
@@ -150,6 +160,7 @@ theorem slotIn_of {arch : Arch} {prog : Prog} {g : Nat} {o : BitVec 64}
 def srcOkB (frame save : Nat) : Src → Bool
   | .slot o => slotInB frame save o.toNat
   | .ctxw o => xOffB o.toNat
+  | .xw o => xeOffB o.toNat
   | _ => true
 
 theorem srcOk_of {arch : Arch} {prog : Prog} {g : Nat}
@@ -158,6 +169,7 @@ theorem srcOk_of {arch : Arch} {prog : Prog} {g : Nat}
   cases s with
   | slot o => exact slotIn_of hframe hsave h
   | ctxw o => exact xOff_of h
+  | xw o => exact xeOff_of h
   | _ => trivial
 
 /-- `pinned`. -/
@@ -209,23 +221,224 @@ theorem moveOk_of {arch : Arch} {prog : Prog} {g : Nat}
   · exact ⟨h.1.1.1, h.1.1.2, not_pinned h.1.2, addrOk_of hframe hsave h.2⟩
   · exact ⟨h.1.1, h.1.2, addrOk_of hframe hsave h.2⟩
 
-/-- `moves_ok from to`: `to` within the ops and every op of `[from, to)` a covered move. -/
+/-- `xptr_load`: a load of the `x_extra` pointer (`ctx + CTX_OFF_X_EXTRA`) into a GPR that is not
+pinned; its destination. -/
+def xptrB (arch : Arch) : mach.MachOp → Option Nat
+  | .Load d b off =>
+    if b.val = arch.ctxReg ∧ off.val = 232 ∧ d.val < 32 ∧ pinnedB arch d.val = false then some d.val
+    else none
+  | _ => none
+
+/-- `xe_access`: a move of an `x_extra` word through a GPR base that is neither SP nor `ctx`; the
+base. -/
+def xeB (arch : Arch) : mach.MachOp → Option Nat
+  | .Load d b off =>
+    if d.val < 32 ∧ pinnedB arch d.val = false ∧ b.val < 32 ∧ b.val ≠ arch.spReg ∧
+        b.val ≠ arch.ctxReg ∧ xeOffB (off.bv.signExtend 64).toNat = true then some b.val
+    else none
+  | .Store r b off =>
+    if r.val < 32 ∧ b.val < 32 ∧ b.val ≠ arch.spReg ∧ b.val ≠ arch.ctxReg ∧
+        xeOffB (off.bv.signExtend 64).toNat = true then some b.val
+    else none
+  | _ => none
+
+/-- `moves_ok`'s test of op `k` of a run from `a`: a covered move, a load of the `x_extra` pointer,
+or an `x_extra` access right after the load of its base (inside the run). -/
+def moveAtB (arch : Arch) (frame save : Nat) (ops : List mach.MachOp) (a k : Nat) : Bool :=
+  match ops[k]? with
+  | some op =>
+    moveOkB arch frame save op || (xptrB arch op).isSome ||
+      (match xeB arch op with
+       | some p => decide (a < k) &&
+           (match ops[k - 1]? with
+            | some q => decide (xptrB arch q = some p)
+            | none => false)
+       | none => false)
+  | none => false
+
+/-- `moves_ok from to`: `to` within the ops and every op of `[from, to)` passes `moveAtB`. -/
 def movesOkB (arch : Arch) (frame save : Nat) (ops : List mach.MachOp) (a b : Nat) : Bool :=
-  decide (b ≤ ops.length) && (List.range (b - a)).all (fun i =>
-    match ops[a + i]? with
-    | some op => moveOkB arch frame save op
-    | none => false)
+  decide (b ≤ ops.length) && (List.range (b - a)).all (fun i => moveAtB arch frame save ops a (a + i))
+
+theorem sext_of_val {off : Std.I32} {c : Int} (h : off.val = c) :
+    off.bv.signExtend 64 = BitVec.ofInt 64 c := by
+  rw [← h]; rfl
+
+theorem xptr_of {arch : Arch} {op : mach.MachOp} {d : Nat} (h : xptrB arch op = some d) :
+    XPtrLoad arch op d := by
+  cases op <;> simp only [xptrB, reduceCtorEq] at h
+  case Load dd b off =>
+    split at h
+    · rename_i c
+      obtain ⟨hb, ho, hd, hp⟩ := c
+      cases h
+      exact ⟨rfl, hd, not_pinned hp, hb, by rw [sext_of_val ho]; rfl⟩
+    · cases h
+
+theorem xe_of {arch : Arch} {op : mach.MachOp} {p : Nat} (h : xeB arch op = some p) :
+    XeAccess arch abiReal op p := by
+  cases op <;> simp only [xeB, reduceCtorEq] at h
+  case Load d b off =>
+    split at h
+    · rename_i c
+      obtain ⟨hd, hp, hb, nsp, nctx, xo⟩ := c
+      cases h
+      exact ⟨rfl, hd, hb, not_pinned hp, nsp, nctx, xeOff_of xo⟩
+    · cases h
+  case Store r b off =>
+    split at h
+    · rename_i c
+      obtain ⟨hr, hb, nsp, nctx, xo⟩ := c
+      cases h
+      exact ⟨rfl, hr, hb, nsp, nctx, xeOff_of xo⟩
+    · cases h
+
+theorem xptr_xe_none {arch : Arch} {op : mach.MachOp} {p d : Nat} (hx : XeAccess arch abiReal op p)
+    (hp : XPtrLoad arch op d) : False := by
+  cases op <;> simp only [XeAccess, XPtrLoad] at hx hp
+  case Load => exact hx.2.2.2.2.2.1 hp.2.2.2.1
+
+theorem xptr_inj {arch : Arch} {op : mach.MachOp} {d d' : Nat} (h : XPtrLoad arch op d)
+    (h' : XPtrLoad arch op d') : d = d' := by
+  cases op <;> simp only [XPtrLoad] at h h'
+  case Load => exact h.1.symm.trans h'.1
+
+/-- Every op of a list passes the run test at its index (the first with no op before it). -/
+def OkAt (arch : Arch) (prog : Prog) (g : Nat) (L : List mach.MachOp) (i : Nat) : Prop :=
+  ∃ op, L[i]? = some op ∧ (MoveOk arch abiReal prog g op ∨ (∃ d, XPtrLoad arch op d) ∨
+    (∃ p, XeAccess arch abiReal op p ∧ 0 < i ∧ ∃ q, L[i - 1]? = some q ∧ XPtrLoad arch q p))
+
+theorem okAt_tail {arch : Arch} {prog : Prog} {g : Nat} {x : mach.MachOp} {xs : List mach.MachOp}
+    {i : Nat} (h : OkAt arch prog g (x :: xs) (i + 1)) (pos : 0 < i) : OkAt arch prog g xs i := by
+  obtain ⟨op, hop, c⟩ := h
+  refine ⟨op, by simpa using hop, ?_⟩
+  rcases c with c | c | ⟨p, hx, -, q, hq, hp⟩
+  · exact .inl c
+  · exact .inr (.inl c)
+  · refine .inr (.inr ⟨p, hx, pos, q, ?_, hp⟩)
+    rw [show i + 1 - 1 = (i - 1) + 1 by omega] at hq
+    simpa using hq
+
+theorem movesOk_of_okAt {arch : Arch} {prog : Prog} {g : Nat} :
+    ∀ (n : Nat) (L : List mach.MachOp), L.length = n →
+      (∀ i < L.length, OkAt arch prog g L i) → MovesOk arch abiReal prog g L := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+  intro L hn hall
+  match L, hn, hall with
+  | [], _, _ => exact .nil
+  | x :: xs, hn, hall =>
+    have hn' : xs.length + 1 = n := by simpa using hn
+    have h0 := hall 0 (by simp)
+    obtain ⟨op0, hop0, c0⟩ := h0
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hop0
+    subst hop0
+    -- The rest from position 1 on, when its head needs no op before it.
+    have restOk : ∀ (ys : List mach.MachOp) (k : Nat), ys = (x :: xs).drop k → 0 < k →
+        (∀ y, ys.head? = some y → MoveOk arch abiReal prog g y ∨ ∃ d, XPtrLoad arch y d) →
+        MovesOk arch abiReal prog g ys := by
+      intro ys k hys hk hhead
+      have hlen : ys.length < n := by rw [hys]; simp; omega
+      refine ih ys.length (by omega) ys rfl fun i hi => ?_
+      rcases Nat.eq_zero_or_pos i with rfl | ipos
+      · obtain ⟨y, hy⟩ : ∃ y, ys[0]? = some y := ⟨ys[0], List.getElem?_eq_getElem hi⟩
+        have := hhead y (by simpa [List.head?_eq_getElem?] using hy)
+        rcases this with c | c
+        · exact ⟨y, hy, .inl c⟩
+        · exact ⟨y, hy, .inr (.inl c)⟩
+      · have hk' := hall (k + i) (by rw [hys] at hi; simp at hi ⊢; omega)
+        obtain ⟨op, hop, c⟩ := hk'
+        have e : (x :: xs)[k + i]? = ys[i]? := by rw [hys]; simp [Nat.add_comm]
+        refine ⟨op, e ▸ hop, ?_⟩
+        rcases c with c | c | ⟨p, hx, -, q, hq, hp⟩
+        · exact .inl c
+        · exact .inr (.inl c)
+        · refine .inr (.inr ⟨p, hx, ipos, q, ?_, hp⟩)
+          have e2 : (x :: xs)[k + i - 1]? = ys[i - 1]? := by
+            rw [hys, show k + i - 1 = k + (i - 1) by omega]; simp [Nat.add_comm]
+          rw [← e2]; exact hq
+    by_cases hx : ∃ d, XPtrLoad arch x d
+    · obtain ⟨d, hd⟩ := hx
+      match xs, hall, restOk with
+      | [], _, _ => exact .ptr hd .nil
+      | y :: ys, hall, restOk =>
+        have h1 := hall 1 (by simp)
+        obtain ⟨y', hy', c1⟩ := h1
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hy'
+        subst hy'
+        rcases c1 with c1 | c1 | ⟨p, hxe, -, q, hq, hp⟩
+        · exact .ptr hd (restOk (y :: ys) 1 (by simp) (by omega) fun z hz => by
+            simp at hz; subst hz; exact .inl c1)
+        · exact .ptr hd (restOk (y :: ys) 1 (by simp) (by omega) fun z hz => by
+            simp at hz; subst hz; exact .inr c1)
+        · simp only [Nat.add_one_sub_one, List.getElem?_cons_zero, Option.some.injEq] at hq
+          subst hq
+          obtain rfl := xptr_inj hp hd
+          refine .pair hd hxe (restOk ys 2 (by simp) (by omega) fun z hz => ?_)
+          have h2 := hall 2 (by
+            cases ys with
+            | nil => simp at hz
+            | cons _ _ => simp)
+          obtain ⟨z', hz', c2⟩ := h2
+          have ez : z' = z := by
+            cases ys with
+            | nil => simp at hz
+            | cons w ws => simp at hz hz'; rw [← hz', hz]
+          subst ez
+          rcases c2 with c2 | c2 | ⟨p', -, -, q', hq', hp'⟩
+          · exact .inl c2
+          · exact .inr c2
+          · simp at hq'; subst hq'
+            exact (xptr_xe_none hxe hp').elim
+    · rcases c0 with c0 | c0 | ⟨_, _, h, _⟩
+      · refine .one c0 (restOk xs 1 (by simp) (by omega) fun y hy => ?_)
+        cases xs with
+        | nil => simp at hy
+        | cons w ws =>
+          simp at hy; subst hy
+          obtain ⟨y', hy', c1⟩ := hall 1 (by simp)
+          simp at hy'; subst hy'
+          rcases c1 with c1 | c1 | ⟨p, -, -, q, hq, hp⟩
+          · exact .inl c1
+          · exact .inr c1
+          · simp at hq; subst hq; exact (hx ⟨p, hp⟩).elim
+      · exact (hx c0).elim
+      · exact absurd h (by omega)
 
 theorem movesOk_of {arch : Arch} {prog : Prog} {g : Nat} {ops : List mach.MachOp} {a b : Nat}
     (hframe : prog.frameSize g = frame) (hsave : saveBytes arch prog g = save)
     (h : movesOkB arch frame save ops a b = true) :
-    b ≤ ops.length ∧ ∀ op ∈ seg ops a b, MoveOk arch abiReal prog g op := by
+    b ≤ ops.length ∧ MovesOk arch abiReal prog g (seg ops a b) := by
   simp only [movesOkB, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
-  refine ⟨h.1, fun op hm => ?_⟩
-  obtain ⟨i, hai, hib, hi⟩ := seg_mem hm
-  have := h.2 (i - a) (by omega)
-  rw [show a + (i - a) = i by omega, hi] at this
-  exact moveOk_of hframe hsave this
+  refine ⟨h.1, movesOk_of_okAt _ _ rfl fun i hi => ?_⟩
+  have hl : (seg ops a b).length ≤ b - a := by simp [seg]
+  have hm := h.2 i (by omega)
+  have hsi : (seg ops a b)[i]? = ops[a + i]? := by
+    rw [List.getElem?_eq_getElem hi, seg_laid i hi]
+  unfold moveAtB at hm
+  split at hm
+  · rename_i op hop
+    refine ⟨op, hsi.trans hop, ?_⟩
+    simp only [Bool.or_eq_true] at hm
+    rcases hm with (hm | hm) | hm
+    · exact .inl (moveOk_of hframe hsave hm)
+    · obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hm
+      exact .inr (.inl ⟨d, xptr_of hd⟩)
+    · split at hm
+      · rename_i p hp
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hm
+        obtain ⟨ha, hm⟩ := hm
+        split at hm
+        · rename_i q hq
+          simp only [decide_eq_true_eq] at hm
+          refine .inr (.inr ⟨p, xe_of hp, by omega, q, ?_, xptr_of hm⟩)
+          have hi' : i - 1 < (seg ops a b).length := by omega
+          rw [List.getElem?_eq_getElem hi', ← seg_laid (i - 1) hi',
+            show a + (i - 1) = a + i - 1 by omega, hq]
+        · cases hm
+      · cases hm
+  · cases hm
 
 /-! ## Frame exit, edges, labels -/
 
@@ -1163,6 +1376,14 @@ theorem isMove_of_moveOkB {arch : Arch} {frame save : Nat} {op : mach.MachOp}
     (h : moveOkB arch frame save op = true) : isMove op = true := by
   cases op <;> simp_all [moveOkB, isMove]
 
+theorem isMove_of_xptrB {arch : Arch} {op : mach.MachOp} (h : (xptrB arch op).isSome = true) :
+    isMove op = true := by
+  cases op <;> simp_all [xptrB, isMove]
+
+theorem isMove_of_xeB {arch : Arch} {op : mach.MachOp} {p : Nat} (h : xeB arch op = some p) :
+    isMove op = true := by
+  cases op <;> simp_all [xeB, isMove]
+
 /-- A run of covered moves from `k` stops no later than `movesEnd`. -/
 theorem movesOk_le_movesEnd {arch : Arch} {frame save : Nat} {ops : List mach.MachOp} {k b : Nat}
     (hkb : k ≤ b) (h : movesOkB arch frame save ops k b = true) : b ≤ movesEnd ops k := by
@@ -1172,10 +1393,19 @@ theorem movesOk_le_movesEnd {arch : Arch} {frame save : Nat} {ops : List mach.Ma
   simp only [movesOkB, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
   have hm := h.2 (movesEnd ops k - k) (by omega)
   rw [show k + (movesEnd ops k - k) = movesEnd ops k by omega] at hm
+  unfold moveAtB at hm
   split at hm
   · rename_i op hop
     have := (movesEnd_spec ops k).2 op hop
-    rw [isMove_of_moveOkB hm] at this
+    have mv : isMove op = true := by
+      simp only [Bool.or_eq_true] at hm
+      rcases hm with (hm | hm) | hm
+      · exact isMove_of_moveOkB hm
+      · exact isMove_of_xptrB hm
+      · split at hm
+        · rename_i p hp; exact isMove_of_xeB hp
+        · cases hm
+    rw [mv] at this
     cases this
   · cases hm
 
@@ -1497,14 +1727,53 @@ theorem isF0Builtin_of {atoms : List String} {thunkOf : Nat → Option ThunkKind
     exact h
   · cases h
 
+/-- `x_src j`: x register `j`, `ctx.x[j]` below `CTX_X_REG_COUNT` (16), else the `x_extra` word
+`j - 16` below `CTX_X_MAX_ARGS` (256). -/
+def xSrcM (j : Nat) : Src :=
+  if j < 16 then .ctxw (BitVec.ofNat 64 (0x68 + 8 * j))
+  else if j < 256 then .xw (BitVec.ofNat 64 (8 * (j - 16)))
+  else .none
+
+/-- `arg_src a j`: argument `j` of a boxed call, an argument register, then x register
+`j - |cArgs|`. -/
+def argSrcM (arch : Arch) (j : Nat) : Src :=
+  match arch.cArgs[j]? with
+  | some r => .reg r
+  | none => xSrcM (j - arch.cArgs.length)
+
+/-- An argument location the checker names is the semantic one (`argSrc` over `abiReal`), inside
+`|cArgs| + xMax`. -/
+theorem argSrcM_eq {arch : Arch} {j : Nat} (h : argSrcM arch j ≠ .none) :
+    argSrcM arch j = argSrc arch abiReal j ∧ j < arch.cArgs.length + abiReal.xMax := by
+  unfold argSrcM argSrc xSrcM at *
+  cases hr : arch.cArgs[j]? with
+  | some r =>
+    have := (List.getElem?_eq_some_iff.mp hr).1
+    simp only [hr] at h ⊢
+    refine ⟨?_, ?_⟩ <;> first | rfl | trivial | omega | (simp [abiReal]; omega)
+  | none =>
+    simp only [hr] at h ⊢
+    have hge : arch.cArgs.length ≤ j := by
+      by_contra hc
+      rw [List.getElem?_eq_getElem (by omega)] at hr; cases hr
+    have x16 : abiReal.xRegs = 16 := rfl
+    have x256 : abiReal.xMax = 256 := rfl
+    by_cases h16 : j - arch.cArgs.length < 16
+    · simp only [h16, if_true, x16] at h ⊢
+      refine ⟨?_, ?_⟩ <;> first | rfl | trivial | omega
+    · by_cases h256 : j - arch.cArgs.length < 256
+      · simp only [h16, h256, if_true, if_false, x16] at h ⊢
+        refine ⟨?_, ?_⟩ <;> first | rfl | trivial | omega
+      · simp [h16, h256] at h
+
 /-- `tail_mfa_row`'s argument loop body: argument `j` is a `Term` whose row location the moves
-leave in `ctx.x[j]`. -/
+leave in x register `j` (`x_src j`). -/
 def tailMfaArg (fx : Fx) (i k mend : Nat) (args : List ssa.ValId) (j : Nat) : Bool :=
   match args[j]? with
   | some a =>
     fx.tyIs a .Term &&
       match fx.loc i a with
-      | some l => decide (fx.msrc k mend (.ctxw (BitVec.ofNat 64 (0x68 + 8 * j))) = Src.ofVLoc l)
+      | some l => decide (fx.msrc k mend (xSrcM j) = Src.ofVLoc l)
       | none => false
   | none => false
 
@@ -1545,7 +1814,7 @@ def tailMfaRow (fx : Fx) (atoms : List String) (i m f : Nat) (args : List ssa.Va
 theorem tailMfaCold_of (fits : Fits fx prog g) {kc : Nat} (h : tailMfaCold fx kc = true) :
     ∃ (cm : List mach.MachOp) (kRet : Nat),
       (∀ i (h : i < cm.length), fx.ops[kc + 1 + i]? = some cm[i]) ∧
-      (∀ op ∈ cm, MoveOk fx.arch abiReal prog g op) ∧
+      (MovesOk fx.arch abiReal prog g cm) ∧
       movesSrc fx.arch cm (.reg fx.arch.retReg) = .imm theNonValue ∧
       ExitOps prog g fx.ops (kc + 1 + cm.length) kRet ∧ fx.ops[kRet]? = some .Ret := by
   simp only [tailMfaCold, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1620,6 +1889,8 @@ theorem tailMfaRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
       split at hc
       · rename_i l hl'
         simp only [decide_eq_true_eq] at hc
+        have hj16 : j < 16 := by omega
+        rw [show xSrcM j = .ctxw (BitVec.ofNat 64 (0x68 + 8 * j)) by simp [xSrcM, hj16]] at hc
         refine ⟨by simp [abiReal]; omega, tyIs_of hty, l, by rw [loc_cert]; exact hl', ?_⟩
         simpa [abiReal, Fx.msrc] using hc
       · cases hc
@@ -1809,14 +2080,14 @@ def tailDirectTyped (f cf : ssa.SsaFunction) (args params : List ssa.ValId) (j :
   | _, _ => false
 
 /-- `tail_direct_row`'s argument loop body: argument `j`'s row location moved into argument
-register `j`. -/
+location `j` (`arg_src`). -/
 def tailDirectArg (fx : Fx) (i k mend : Nat) (args : List ssa.ValId) (j : Nat) : Bool :=
-  match args[j]?, fx.arch.cArgs[j]? with
-  | some a, some r =>
+  match args[j]? with
+  | some a =>
     match fx.loc i a with
-    | some l => decide (fx.msrc k mend (.reg r) = Src.ofVLoc l)
+    | some l => decide (fx.msrc k mend (argSrcM fx.arch j) = Src.ofVLoc l)
     | none => false
-  | _, _ => false
+  | none => false
 
 /-- `matches!(op(k), Some(TailJmpFunc { func }) if func == callee)`. -/
 def isTailJmpFunc (fx : Fx) (k callee : Nat) : Bool :=
@@ -1833,7 +2104,7 @@ def tailDirectRow (fx : Fx) (fns : List ssa.SsaFunction) (i callee : Nat) (args 
     | some b0 =>
       decide ((cf.id : Std.U32).val = callee) && isBoxed cf.conv &&
         !(decide (callee = (fx.f.id : Std.U32).val) && entryCharged fx.f) &&
-        decide (args.length = b0.params.val.length) && decide (args.length ≤ fx.arch.cArgs.length) &&
+        decide (args.length = b0.params.val.length) && decide (args.length ≤ 256) &&
         (List.range args.length).all (tailDirectTyped fx.f cf args b0.params.val) &&
         (match fx.exitOps (movesEnd fx.ops (fx.opAtR i)) with
           | some kt => isTailJmpFunc fx kt callee
@@ -1896,14 +2167,17 @@ theorem tailDirectRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
           by rw [← hentry]; exact hcount, ?_⟩, isBoxed_spec hconv⟩
         · intro j a hj
           have hc := hargs j (lt_of_get?_some hj)
-          cases hr : fx.arch.cArgs[j]? with
-          | none => simp [tailDirectArg, hj, hr] at hc
-          | some r =>
-            cases hl' : fx.loc i a with
-            | none => simp [tailDirectArg, hj, hr, hl'] at hc
-            | some l =>
-              simp only [tailDirectArg, hj, hr, hl', decide_eq_true_eq] at hc
-              exact ⟨r, l, rfl, by rw [loc_cert]; exact hl', hc⟩
+          cases hl' : fx.loc i a with
+          | none => simp [tailDirectArg, hj, hl'] at hc
+          | some l =>
+            simp only [tailDirectArg, hj, hl', decide_eq_true_eq] at hc
+            have hne : argSrcM fx.arch j ≠ .none := by
+              intro e
+              rw [e, Fx.msrc, movesSrc_none] at hc
+              exact ofVLoc_ne_none l hc.symm
+            obtain ⟨ha, hjb⟩ := argSrcM_eq hne
+            rw [ha] at hc
+            exact ⟨l, hjb, by rw [loc_cert]; exact hl', hc⟩
         · intro j a q hj hq
           rw [← hentry] at hq
           have hc := htyped j (lt_of_get?_some hj)
@@ -1924,10 +2198,8 @@ def entryLocOk (fx : Fx) (params : List ssa.ValId) (p k0 : Nat) (e : LocE) : Boo
   match indexOf params e.id with
   | none => true
   | some j =>
-    match fx.arch.cArgs[j]? with
-    | some r => srcOkB fx.frame fx.save (Src.ofVLoc e.loc) &&
-        decide (fx.msrc p k0 (Src.ofVLoc e.loc) = .reg r)
-    | none => false
+    decide (argSrcM fx.arch j ≠ .none) && srcOkB fx.frame fx.save (Src.ofVLoc e.loc) &&
+      decide (fx.msrc p k0 (Src.ofVLoc e.loc) = argSrcM fx.arch j)
 
 /-- `entry_body`'s `from`. -/
 def entryFrom (fx : Fx) (q : Nat) : Option Nat :=
@@ -2041,13 +2313,12 @@ theorem entryBodyOk_of (fits : Fits fx prog g) {q : Nat}
       · rename_i hn
         exact absurd (List.mem_of_getElem? hj') (indexOf_none hn)
       · rename_i j' hj''
-        have := nodup_idx hnodup (indexOf_some hj'') hj'
-        subst this
-        split at hc
-        · rename_i r hr
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          exact ⟨r, hr, srcOk_of fits.frame fits.save hc.1, hc.2⟩
-        · cases hc
+        have hjj := nodup_idx hnodup (indexOf_some hj'') hj'
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        rw [hjj] at hc
+        obtain ⟨ha, hjb⟩ := argSrcM_eq hc.1.1
+        rw [ha] at hc
+        exact ⟨hjb, srcOk_of fits.frame fits.save hc.1.2, hc.2⟩
   · cases h
 
 theorem probeOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}

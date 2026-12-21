@@ -939,7 +939,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
         (∀ v ∈ b0.params.val, lf.ssa.val_types.val[v.val]? = some .Term) ∧
         (∀ x ∈ prog.exports.val, x.2.2.2 = lf.ssa.id → x.2.2.1.val = b0.params.val.length) ∧
         LitLeaOk prog target mf) ∧
-      mf.nparams.val ≤ x.a.c_args.val.length ∧
+      mf.nparams.val ≤ 256 ∧
       (mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.csr_mask_roots_ok x = .ok true) ∧
       mach_verify.cert.pinned_safe_ok x = .ok true ∧
       mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
@@ -996,11 +996,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
   · simp at h
   have hnpeq : mf.nparams.val = sb0.params.val.length := by
     simpa [U32.cast_Usize_val_eq, alloc.vec.Vec.len] using hnp
-  have hnca : mf.nparams.val ≤ a.c_args.val.length := by
+  have hnca : mf.nparams.val ≤ 256 := by
     have := hca
     simp only [gt_iff_lt, not_lt] at this
     have := (UScalar.le_equiv _ _).mp this
-    simpa [U32.cast_Usize_val_eq, alloc.vec.Vec.len] using this
+    simpa [U32.cast_Usize_val_eq, BeamcCore.MachVerify.abi.CTX_X_MAX_ARGS] using this
   have hb0 : lf.ssa.blocks.val[0]? = some sb0 := by
     rw [hsb0']; exact List.getElem?_eq_getElem hsb0l
   obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h

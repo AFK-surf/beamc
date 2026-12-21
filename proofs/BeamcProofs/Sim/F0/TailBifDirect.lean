@@ -48,7 +48,7 @@ structure TailBifDirectRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiT
       (kRet a1 : Nat) (key : BitVec 64),
     prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g moves) ∧
     ops[k + moves.length]? = some (.CallFunc thunk sym) ∧
     tbl.thunkOf thunk.val = some .bifDirect ∧
     ExitOps prog g ops (k + moves.length + 1) kRet ∧ ops[kRet]? = some .Ret ∧
@@ -229,6 +229,7 @@ theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
   have envS := machRel_moveEnv rel
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
     envS.with (keep1 _ spP) (keep1 _ ctxP) (keep1 _ heapP)
+      (untouched1 _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   have funcR : sr.func = s.func := cr.func
   have spR : sr.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact keep1 _ spP
   have eta : ∀ mm : MState, ({ sr with m := mm } : MachEv.State W) =

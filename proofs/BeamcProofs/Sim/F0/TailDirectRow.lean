@@ -46,11 +46,11 @@ structure TailDirectRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTabl
       (f : Std.U32),
     prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ (i : Nat) (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g moves) ∧
     ExitOps prog g ops (k + moves.length) kTail ∧ ops[kTail]? = some (.TailJmpFunc f) ∧
     f.val = callee ∧ tbl.thunkOf callee = none ∧
-    (∀ (i : Nat) a, args[i]? = some a → ∃ r l, arch.cArgs[i]? = some r ∧ fc.loc pc a = some l ∧
-      movesSrc arch moves (.reg r) = Src.ofVLoc l)
+    (∀ (i : Nat) a, args[i]? = some a → ∃ l, i < arch.cArgs.length + abi.xMax ∧
+      fc.loc pc a = some l ∧ movesSrc arch moves (argSrc arch abi i) = Src.ofVLoc l)
   count : args.length = fc'.entry.length
   types : ∀ (i : Nat) a id, args[i]? = some a → fc'.entry[i]? = some id →
     ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc'.fn id ty

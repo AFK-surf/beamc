@@ -55,12 +55,12 @@ structure MakeFunRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
       (a1 a2 a3 : Nat) (rs : List FLoc),
     prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < m0.length), ops[k + i]? = some m0[i]) ∧
-    (∀ op ∈ m0, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g m0) ∧
     ops[k + m0.length]? = some (.LeaSym d (.XEntry cg)) ∧ IsGpr d ∧ d.val = a1 ∧
     cg.val = callee ∧
     arch.cArgs[1]? = some a1 ∧ arch.cArgs[2]? = some a2 ∧ arch.cArgs[3]? = some a3 ∧
     (∀ i (h : i < m2.length), ops[k + m0.length + 1 + i]? = some m2[i]) ∧
-    (∀ op ∈ m2, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g m2) ∧
     ops[k + m0.length + 1 + m2.length]? = some (.CallRt .MakeFun spt) ∧
     prog.stackRoots g (k + m0.length + 1 + m2.length + 1) = some rs ∧
     CallCert arch prog tbl g (k + m0.length + 1 + m2.length) (.rt .MakeFun) ∧
@@ -102,6 +102,7 @@ theorem srcWord_lea {arch : Arch} {m : MState} {d : Nat} {v : BitVec 64} {l : Sr
     simp [srcWord, MState.set, MState.adv, Function.update, this]
   | slot o => simp [srcWord, MState.set, MState.adv, Function.update, Ne.symm dsp]
   | ctxw o => simp [srcWord, MState.set, MState.adv, Function.update, Ne.symm dctx]
+  | xw o => simp [srcWord, MState.set, MState.adv, Function.update, Ne.symm dctx]
   | imm w => rfl
   | none => rfl
 
@@ -194,10 +195,11 @@ theorem make_fun_hop (runtime : Runtime W)
   have envL : MoveEnv arch abi prog ({ s with m := m1' } : MachEv.State W)
       (ctxWord abi s .heapLimit).toNat :=
     envS.with (keepL _ spP) (keepL _ ctxP) (keepL _ heapP)
+      (untouched1 _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   have untL : ∀ a, Untouched arch abi prog s a →
       Untouched arch abi prog ({ s with m := m1' } : MachEv.State W) a := by
-    intro a ⟨f1, f2, f3⟩
-    refine ⟨f1, ?_, f3⟩
+    intro a ⟨f1, f2, f3, f4⟩
+    refine ⟨f1, ?_, f3, f4⟩
     show a.toNat + 8 ≤ (m1'.regs arch.spReg).toNat ∨
       (m1'.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤ a.toNat
     rw [keepL _ spP]; exact f2
@@ -313,8 +315,10 @@ theorem make_fun_hop (runtime : Runtime W)
   have spY : sy.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact pin2 _ spP
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
     envS.with (pin2 _ spP) (pin2 _ ctxP) (pin2 _ heapP)
+      (unt2 _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   have sepC : Separated arch abi sc := sep_after abiOk rel pin2 unt2
   have sepY : Separated arch abi sy := cr.sep sepC
+  have xpY : XExtraPlaced abi sy := cr.xplace (xplace_after abiOk rel unt2)
   have envY : MoveEnv arch abi prog sy (ctxWord abi sy .heapLimit).toNat :=
     { ctx := by rw [cr.ctxReg, cr.ctxAddr]; exact envC.ctx
       lo := by rw [spY, cr.stackLo]; exact envS.lo
@@ -322,7 +326,10 @@ theorem make_fun_hop (runtime : Runtime W)
       heap := sepY.1
       stackYoung := sepY.2.1
       ctxw := sepY.2.2.1
-      ent := by rw [cr.entered, funcY]; exact rel.entered }
+      ent := by rw [cr.entered, funcY]; exact rel.entered
+      xpin := xpY.1
+      xctx := xpY.2.2
+      xyoung := xpY.2.1 }
   have hrsC : prog.stackRoots sc.func (sc.m.pc + 1) = some rs := by
     show prog.stackRoots s.func (m2'.pc + 1) = _; rw [pcC]; exact hrs
   have eta : sy = { s with m := sy.m, proc := sy.proc } :=
@@ -362,6 +369,7 @@ theorem make_fun_hop (runtime : Runtime W)
     (fun r h => by rw [hra] at h; cases h)
     (by rw [← eta]; exact limitY)
     (by rw [← eta]; exact sepY)
+    (by rw [← eta]; exact xpY)
     (by rw [cr.env, funcY]; exact henv.symm)
     (by rw [hpoint]) hstack hhand hcaught
     (by rw [hworld, ← rel.world, hw, hw₁])
@@ -428,6 +436,7 @@ theorem make_fun_hop (runtime : Runtime W)
       cases c with
       | none => exact absurd hc (ofVLoc_ne_none l')
       | ctxw o => exact absurd safe (by simp [CallSafe])
+      | xw o => exact absurd safe (by simp [CallSafe])
       | imm w =>
         cases ty with
         | Term => exact safe hty _ _ _ lane'

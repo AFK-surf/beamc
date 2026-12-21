@@ -406,7 +406,7 @@ theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 4 ops0 [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   shape := .inr ⟨14#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl, rfl, rfl,
     fun id l' h => by simp [fc0] at h⟩
 
@@ -444,16 +444,16 @@ theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
-        by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
+        MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide),
         rfl, rfl, callCertYield,
-        fun i h => absurd h (Nat.not_lt_zero _), fun op h => absurd h List.not_mem_nil,
+        fun i h => absurd h (Nat.not_lt_zero _), .nil,
         rfl, rfl, rfl, rfl, fun id l' h => by simp [fc0] at h⟩
       roots := rootsInFrame0
       raFrame := fun r h => by simp [Arch.x86] at h }
 
 theorem jumpOk5 : JumpRowOk Arch.x86 abi0 prog0 0 fc0 5 [] [] 6 true where
   ops := ⟨ops0, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
-    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    .nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
     fun h => absurd h (by decide), fun id l' h => by simp [fc0] at h⟩
 
 theorem silentOk6 : SilentRowOk fc0 6 (.ConstAtom 1#u32 31#u32) where
@@ -480,7 +480,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 7 25 34 [1#u32
     fun i h => by
       have : i < 3 := by simpa [moves0] using h
       interval_cases i <;> rfl,
-    by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide,
+    MovesOk.of_all (by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide),
     rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
     .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, rfl,
     fun i a h => by
@@ -492,7 +492,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 7 25 34 [1#u32
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
-    by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
+    MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide),
     by decide,
     .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, callCertMfa⟩
   roots := rootsInFrame0
@@ -523,7 +523,7 @@ theorem rows0 : F0Rows Arch.x86 abi0 prog0 (tbl0 W) unpack0 code0 cert0 := by
 theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where
   funcs := rfl
   frame := .inr ⟨by decide, ⟨8#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   locs j id l h := by simp [fc0] at h
 
 theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0 prog0 (tbl0 W) g fc := by

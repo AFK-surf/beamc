@@ -57,12 +57,12 @@ structure RedsColdOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) 
     prog.funcs[g]? = some ops ∧
     (∃ l, ops[kc]? = some (.Label l)) ∧
     (∀ i (h : i < cm1.length), ops[kc + 1 + i]? = some cm1[i]) ∧
-    (∀ op ∈ cm1, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g cm1) ∧
     ops[kc + 1 + cm1.length]? = some (.CallRt .Yield sym) ∧
     prog.stackRoots g (kc + 1 + cm1.length + 1) = some rs ∧
     CallCert arch prog tbl g (kc + 1 + cm1.length) (.rt .Yield) ∧
     (∀ i (h : i < cm2.length), ops[kc + 1 + cm1.length + 1 + i]? = some cm2[i]) ∧
-    (∀ op ∈ cm2, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g cm2) ∧
     ops[kc + 1 + cm1.length + 1 + cm2.length]? = some (.Jmp gl) ∧ LabelAt ops gl p ∧
     ops[p]? = some (.Label back) ∧ fc.opAt (pc + 1) = some (p + 1) ∧
     ∀ id l', fc.loc (pc + 1) id = some l' → ∃ l c, fc.loc pc id = some l ∧
@@ -186,6 +186,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have envL : MoveEnv arch abi prog ({ s with m := mc.adv } : MachEv.State W)
       (ctxWord abi s .heapLimit).toNat :=
     envS.with (cold.pinned _ spP) (cold.pinned _ ctxP) (cold.pinned _ heapP)
+      (cold.untouched _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm1
       ({ s with m := mc.adv } : MachEv.State W) rel.running hops
@@ -194,8 +195,8 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     rw [keep1 r hr]; exact cold.pinned r hr
   have untL : ∀ a, Untouched arch abi prog s a →
       Untouched arch abi prog ({ s with m := mc.adv } : MachEv.State W) a := by
-    intro a ⟨f1, f2, f3⟩
-    refine ⟨f1, ?_, f3⟩
+    intro a ⟨f1, f2, f3, f4⟩
+    refine ⟨f1, ?_, f3, f4⟩
     show a.toNat + 8 ≤ (mc.regs arch.spReg).toNat ∨
       (mc.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤ a.toNat
     rw [cold.pinned _ spP]; exact f2
@@ -222,6 +223,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   -- The values at the call.
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
     envS.with (pin1 _ spP) (pin1 _ ctxP) (pin1 _ heapP)
+      (unt1 _ (untouched_ctx abiOk envS (fun _ h => by cases h)))
   have viewC : heapView arch prog sc = heapView arch prog s :=
     view1.trans ((heapView_eq (arch := arch) (prog := prog) (s := ({ s with m := mc } : MachEv.State W))
       (s' := ({ s with m := mc.adv } : MachEv.State W)) rfl rfl rfl).trans cold.view)
@@ -232,6 +234,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have spY : sy.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact pin1 _ spP
   have sepC : Separated arch abi sc := sep_after abiOk rel pin1 unt1
   have sepY : Separated arch abi sy := cr.sep sepC
+  have xpY : XExtraPlaced abi sy := cr.xplace (xplace_after abiOk rel unt1)
   have envY : MoveEnv arch abi prog sy (ctxWord abi sy .heapLimit).toNat :=
     { ctx := by rw [cr.ctxReg, cr.ctxAddr]; exact envC.ctx
       lo := by rw [spY, cr.stackLo]; exact envS.lo
@@ -239,7 +242,10 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       heap := sepY.1
       stackYoung := sepY.2.1
       ctxw := sepY.2.2.1
-      ent := by rw [cr.entered, funcY]; exact rel.entered }
+      ent := by rw [cr.entered, funcY]; exact rel.entered
+      xpin := xpY.1
+      xctx := xpY.2.2
+      xyoung := xpY.2.1 }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm2 sy cr.running
       (by rw [funcY]; exact hops)
@@ -263,8 +269,10 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     state_eta funcY (by rw [cr.frames]) (by rw [cr.running]; exact rel.running.symm) cr.stackTop
       cr.stackLo cr.entered
   have untY : ∀ a, Untouched arch abi prog s a → Untouched arch abi prog sy a := by
-    intro a ⟨f1, f2, f3⟩
-    refine ⟨f1, ?_, ?_⟩
+    intro a ⟨f1, f2, f3, xb⟩
+    refine ⟨f1, ?_, ?_,
+      (show a.toNat + 8 + 8 * xExtraCap abi ≤ sy.stackLo.toNat ∨ sy.stackLo.toNat ≤ a.toNat
+        by rw [cr.stackLo]; exact xb)⟩
     · rw [spY, funcY]; exact f2
     · intro i hi; simp only [ctxA, cr.ctxAddr]; exact f3 i hi
   -- Stack words above the slot area survive the call.
@@ -316,6 +324,10 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       exact limitY)
     (by
       have := sep_kept abiOk envY sepY keep2 untouched2
+      rw [← eta]
+      exact this)
+    (by
+      have := xplace_kept abiOk envY xpY untouched2
       rw [← eta]
       exact this)
     (by show m2.env = _; rw [env2, cr.env, funcY]; exact henv.symm)
@@ -377,6 +389,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     cases c with
     | none => exact absurd rfl cNone
     | ctxw o => exact absurd safe (by simp [CallSafe])
+    | xw o => exact absurd safe (by simp [CallSafe])
     | imm w =>
       cases ty with
       | Term => exact safe hty _ _ _ lane'

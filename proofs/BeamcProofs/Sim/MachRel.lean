@@ -271,6 +271,8 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   entered : s.entered = true ∨ prog.frameSize s.func = 0
   /-- The young generation is disjoint from the stack and `ctx` (`MachEv.Separated`). -/
   sep : Separated arch abi s
+  /-- The `x_extra` buffer's place (`MachEv.XExtraPlaced`, nparams item 3). -/
+  xplace : XExtraPlaced abi s
   /-- Not covered yet: handlers and caught exceptions in the current frame. -/
   plain : t.frame.handlers = [] ∧ t.frame.caught = none
   world : s.proc.world = t.process.world

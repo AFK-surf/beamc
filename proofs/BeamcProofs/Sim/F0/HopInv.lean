@@ -101,7 +101,7 @@ theorem HopInv.step {s s' : MachEv.State W} {tr : Trace}
     (e : MachEvStep arch abi prog tbl runtime s tr s') (wk : WKAt arch abi prog s)
     (h : HopInv abi prog s) : HopInv abi prog s' := by
   obtain ⟨om, os, bm, bsp, ca, xs⟩ := h
-  have k := wk.1 ca os bsp
+  have k := wk.1 ca os bsp xs
   obtain ⟨om', os'⟩ := machEvStep_off e k ⟨om, os⟩ xs
   obtain ⟨bm', bsp'⟩ := machEvStep_bins e k ⟨bm, bsp⟩ xs
   exact ⟨om', os', bm', bsp', ctxApart_keep e ca, machEvStep_xsep e k bsp xs⟩

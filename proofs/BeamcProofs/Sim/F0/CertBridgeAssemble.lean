@@ -180,25 +180,22 @@ theorem movesJump_of_strict
   · exact jumpDistance_at hjd hlab hsmall hnl hk rfl hj hjk
   · exact jumpDistance_at hjd hlab hsmall hnl hk rfl hj hjk
 
-/-- **MACHEV-XENTRY-ARGS**: every accepted Mach function takes its entry block's parameters, all
-in argument registers (check 64). -/
+/-- **MACHEV-XENTRY-ARGS**: every accepted Mach function takes its entry block's parameters, at
+most `CTX_X_MAX_ARGS` (256) of them: the first in argument registers, the rest in x registers
+(check 64, `arg_src`). -/
 theorem nparams_of_strict
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     {g : Nat} (hg : g < mach.functions.val.length) :
     ∃ lf b0, low.functions.val[g]? = some lf ∧ lf.ssa.blocks.val[0]? = some b0 ∧
       mach.functions.val[g].nparams.val = b0.params.val.length ∧
-      mach.functions.val[g].nparams.val ≤ (archOfTarget target).cArgs.length := by
+      mach.functions.val[g].nparams.val ≤ 256 := by
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
   obtain ⟨lf, x, hlf, -, -, -, ar, -, -, -, -, -, -, -, ⟨b0, hb0, hn, -, -, -⟩, hle, -⟩ :=
     check_func_cert_ok hc
-  refine ⟨lf, b0, hlf, hb0, hn, ?_⟩
-  have := congrArg List.length ar.cArgs
-  rw [List.length_map] at this
-  rw [← this]
-  exact hle
+  exact ⟨lf, b0, hlf, hb0, hn, hle⟩
 
 /-- **Entry parameters are `Term`** (reason 67) for every accepted Mach function's SSA. -/
 theorem entryParamsTerm_of_strict
@@ -297,11 +294,11 @@ theorem csr_mask_rows_of_strict
   subst hmf
   exact nz (hz (by rw [hframe]; exact fz))
 
-/-- `nparams ≤ |cArgs arch|` (x86-64: 6, AArch64: 8) for every accepted Mach function. -/
-theorem nparams_le_cArgs_of_strict
+/-- `nparams ≤ CTX_X_MAX_ARGS` (256) for every accepted Mach function. -/
+theorem nparams_le_max_of_strict
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     {g : Nat} (hg : g < mach.functions.val.length) :
-    mach.functions.val[g].nparams.val ≤ (archOfTarget target).cArgs.length := by
+    mach.functions.val[g].nparams.val ≤ 256 := by
   obtain ⟨_, _, -, -, -, hle⟩ := nparams_of_strict h hg
   exact hle
 

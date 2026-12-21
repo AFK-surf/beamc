@@ -92,9 +92,9 @@ theorem machSim_narrow_lc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_⟩
   obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)
   obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
-  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs _ =>
+  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs xs =>
     narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
-      linked applyFree exportsFree init hfc boot safe u k tr' r os bs
+      linked applyFree exportsFree init hfc boot safe u k tr' r os bs xs
   exact ⟨g, w, c, om, bm, xs⟩
 
 /-- **`machSim`, narrow, live, on the states reachable from boot**: the live hop (`f0_hop_liveT`,
@@ -149,9 +149,9 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
     fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
   obtain ⟨g, w, c, pa⟩ := wk (RankedSimulationRel.reachFrom_related related)
   obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
-  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs _ =>
+  obtain ⟨om, bm, xs⟩ := reach_inMem init path fun u k tr' r os bs xs =>
     narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
-      linked applyFree exportsFree init hfc boot safe u k tr' r os bs
+      linked applyFree exportsFree init hfc boot safe u k tr' r os bs xs
   exact ⟨g, w, c, pa, om, bm, xs, inFlight (RankedSimulationRel.reachFrom_related related)⟩
 
 end BeamcProofs.Sim.F0.Narrow

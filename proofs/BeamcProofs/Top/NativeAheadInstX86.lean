@@ -143,6 +143,6 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
-    safe init entryLink boot.argsRepr_reg boot.world boot.mailbox
+    safe init entryLink boot.argsRepr boot.world boot.mailbox
 
 end BeamcProofs.Top.General

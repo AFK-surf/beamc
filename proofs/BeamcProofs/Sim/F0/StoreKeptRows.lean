@@ -56,10 +56,15 @@ theorem boundaryOp_at {g : Nat} {ops : List mach.MachOp} {k : Nat} {op : mach.Ma
   rw [nextNonLabel_of_not_label h nl]
   exact .inr ⟨op, h, P⟩
 
+/-- A load of the `x_extra` pointer is a plain op. -/
+theorem xptr_plain {op : mach.MachOp} {d : Nat} (h : XPtrLoad arch op d) : PlainOp op := by
+  cases op <;> simp only [XPtrLoad] at h
+  simp [PlainOp]
+
 /-- The moves of a row, then (when there are none) an op that is plain or a frameless `Ret`. -/
 theorem boundaryOp_moves {g : Nat} {ops moves : List mach.MachOp} {k : Nat}
     (laid : ∀ i (h : i < moves.length), ops[k + i]? = some moves[i])
-    (movesOk : ∀ op ∈ moves, MoveOk arch abi prog g op)
+    (movesOk : MovesOk arch abi prog g moves)
     (empty : moves = [] → ∃ op, ops[k]? = some op ∧ (PlainOp op ∨ (op = .Ret ∧ prog.frameSize g = 0))) :
     BoundaryOp arch abi prog g ops (nextNonLabel ops k) := by
   cases moves with
@@ -75,8 +80,10 @@ theorem boundaryOp_moves {g : Nat} {ops moves : List mach.MachOp} {k : Nat}
       have h := laid 0 (by simp)
       rw [Nat.add_zero] at h
       exact h
-    have ok0 := movesOk m0 (List.mem_cons_self ..)
-    exact boundaryOp_at h0 (moveOk_not_label ok0) (.inl ok0)
+    cases movesOk with
+    | one ok0 _ => exact boundaryOp_at h0 (moveOk_not_label ok0) (.inl ok0)
+    | ptr p _ => exact boundaryOp_at h0 (xptr_plain p).1 (.inr (.inl (xptr_plain p)))
+    | pair p _ _ => exact boundaryOp_at h0 (xptr_plain p).1 (.inr (.inl (xptr_plain p)))
 
 /-- The op at the start of a frame exit (`ExitOps`): `FrameExit`, or the closing op itself when
 the frame is empty. -/

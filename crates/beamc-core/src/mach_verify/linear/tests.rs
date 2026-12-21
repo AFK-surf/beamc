@@ -393,8 +393,7 @@ fn outside_the_fragment_is_uncovered() {
             &two.functions[0].ssa,
             &two.atom_table,
             &two.functions,
-            &no_mctx(&two),
-            crate::mach::reg_info(Target::LinuxX86_64).args.len()
+            &no_mctx(&two)
         ),
         Some("TailCallDirect")
     ));
@@ -1268,10 +1267,10 @@ fn local_tail_call_mutants_are_rejected() {
     }
 }
 
-#[test]
-fn tail_calls_beyond_the_argument_registers_are_uncovered() {
+/// A tail call with `n` arguments (all `ValId(0)`) to a function of `n` parameters that
+/// returns its last.
+fn wide_tail_program(n: u32) -> LowProgram {
     let reds = SsaInstr::RedsCheck { cost: 1 };
-    let n = 9;
     let ps: Vec<ValId> = (0..n).map(ValId).collect();
     let f0 = func(
         0,
@@ -1284,18 +1283,65 @@ fn tail_calls_beyond_the_argument_registers_are_uncovered() {
             SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(0); n as usize] },
         )],
     );
-    let f1 = func(1, ps.clone(), n as usize, vec![block(0, ps, vec![reds], SsaTerm::Return(vec![ValId(0)]))]);
-    let prog = program_of(&[f0, f1]);
-    assert!(matches!(
-        super::matcher::uncovered_reason(
-            &prog.functions[0].ssa,
+    let f1 = func(1, ps.clone(), n as usize, vec![block(0, ps, vec![reds], SsaTerm::Return(vec![ValId(n - 1)]))]);
+    program_of(&[f0, f1])
+}
+
+/// Arguments beyond the argument registers go to the `ctx` x registers and then `x_extra`
+/// (`mach.rs` `arg_loc`): a tail call and its callee with 9 (`ctx` x registers) and 30
+/// (`x_extra` too on both targets) arguments are certified and the certificates check (30 on
+/// x86-64; see below for AArch64); one more than `CTX_X_MAX_ARGS` is outside the table.
+#[test]
+fn tail_calls_through_the_x_registers_are_certified() {
+    use crate::abi::CTX_X_MAX_ARGS;
+    use crate::mach_verify::cert::check_func_cert;
+    let mut mutated = 0;
+    for n in [9, 30] {
+        let prog = wide_tail_program(n);
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                assert!(v.accepted(), "n {n} fn {i} on {t:?}: {v:?}");
+                let c = cert.expect("accepted without a certificate");
+                let r = check_func_cert(&prog, i, t, &mf, &c).map_err(|e| e.why);
+                if n > 24 && t != Target::LinuxX86_64 {
+                    // On AArch64 a word moved memory to memory (an x register to a frame slot)
+                    // goes through the emitter's scratch register x17, which `EncodedA64`
+                    // keeps out of data ops (reason 66): not certified there yet.
+                    assert!(r == Ok(()) || r == Err(66), "n {n} fn {i} on {t:?}: {r:?}");
+                } else {
+                    assert_eq!(r, Ok(()), "n {n} fn {i} on {t:?}");
+                }
+                // An `x_extra` access goes through the pointer loaded right before it: loading
+                // that base from another `ctx` word instead is refused.
+                let mut k = 0;
+                while r == Ok(()) && k < mf.ops.len() {
+                    if let MachOp::Load { dst, base, off } = mf.ops[k] {
+                        if off == crate::abi::CTX_OFF_X_EXTRA {
+                            let mut bad = mf.clone();
+                            bad.ops[k] = MachOp::Load { dst, base, off: crate::abi::CTX_OFF_X_REGS };
+                            assert!(check_func_cert(&prog, i, t, &bad, &c).is_err(), "n {n} fn {i} on {t:?} op {k}");
+                            mutated += 1;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+        }
+    }
+    assert!(mutated > 0, "{mutated}");
+    let prog = wide_tail_program(CTX_X_MAX_ARGS as u32 + 1);
+    for i in 0..2 {
+        assert!(super::matcher::uncovered_reason(
+            &prog.functions[i].ssa,
             &prog.atom_table,
             &prog.functions,
-            &no_mctx(&prog),
-            crate::mach::reg_info(Target::LinuxX86_64).args.len()
-        ),
-        Some("TailCallDirect")
-    ));
+            &no_mctx(&prog)
+        )
+        .is_some());
+    }
 }
 
 /// Every function `linear_check` accepts gets a certificate that `check_func_cert` accepts,
@@ -1522,12 +1568,13 @@ fn export_arity_mutants_are_rejected() {
     assert!(tried > 0, "{tried}");
 }
 
-/// The Mach function's parameter count is the entry block's, within the argument registers
+/// The Mach function's parameter count is the entry block's, at most `CTX_X_MAX_ARGS`
 /// (reason 64): one more parameter is refused, and so is a function with more parameters than
-/// argument registers.
+/// `CTX_X_MAX_ARGS`.
 #[test]
 fn parameter_count_mutants_are_rejected() {
-    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    use crate::abi::CTX_X_MAX_ARGS;
+    use crate::mach_verify::cert::check_func_cert;
     let mut tried = 0;
     for prog in [program(), tail_program()] {
         for t in TARGETS {
@@ -1543,8 +1590,8 @@ fn parameter_count_mutants_are_rejected() {
                 let mut more = mf.clone();
                 more.nparams += 1;
                 assert_eq!(check_func_cert(&prog, i, t, &more, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
-                // A program whose function has more entry parameters than argument registers.
-                let n = arch_of(t).c_args.len() + 1;
+                // A program whose function has more entry parameters than `CTX_X_MAX_ARGS`.
+                let n = CTX_X_MAX_ARGS + 1;
                 let mut wide = prog.clone();
                 let entry = &mut wide.functions[i].ssa.blocks[0].params;
                 while entry.len() < n {

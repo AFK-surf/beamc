@@ -42,7 +42,7 @@ structure LitRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncC
     (dst : ssa.ValId) (lit : Nat) : Prop where
   ops : ∃ ops k moves, ∃ d : Std.U8, prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    MovesOk arch abi prog g moves ∧
     (∃ n : Std.U32, n.val = lit ∧ ops[k + moves.length]? = some (.LeaSym d (.Literal n))) ∧
     IsGpr d ∧ d.val ∉ pinned arch ∧
     fc.opAt (pc + 1) = some (k + moves.length + 1) ∧
@@ -64,6 +64,7 @@ theorem srcWord_set_ne {m : MState} {r : Nat} {v : BitVec 64} {l : Src}
     simp [srcWord, MState.set, MState.adv, Function.update_of_ne this]
   | slot o => simp [srcWord, MState.set, MState.adv, Function.update_of_ne sp]
   | ctxw o => simp [srcWord, MState.set, MState.adv, Function.update_of_ne ctx]
+  | xw o => simp [srcWord, MState.set, MState.adv, Function.update_of_ne ctx]
   | imm w => rfl
   | none => rfl
 
