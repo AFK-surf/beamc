@@ -79,6 +79,7 @@ E2E_CASES = [
     e2e("e2e_process_memory_grows_with_owned_heap", "process_memory"),
     e2e("e2e_user_io_ignores_exit_signals_other_than_kill", "e2e_user_exit_signals"),
     e2e("e2e_admitted_builtins_answer_the_same_after_an_early_drain", "e2e_fetch_local"),
+    e2e("e2e_a_decoded_fun_without_the_programs_uniq_is_badfun", "e2e_newfun_etf"),
     e2e("e2e_min_bin_vheap_size", "min_bin_vheap_size"),
     e2e("e2e_dead_binaries_are_collected_at_the_next_construction", "dead_binaries"),
     e2e("e2e_ram_file_driver", "ram_file_driver"),
