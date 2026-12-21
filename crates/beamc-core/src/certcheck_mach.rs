@@ -2306,6 +2306,12 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         st.mem_facts = st.mem.len();
         let mut t = 0;
         while t < terms.len() {
+            // BAR-RESULT-UNTAGGED: a result that is not a term yet has no tag fact. Its word is
+            // the one the call returns; a tag fact on it is about an earlier word (`branch_facts`
+            // records tags on any node), so it would claim a region for the new word: refused.
+            if !contains(&st.terms, terms[t]) && fact_of(&st.tags, terms[t]) != u64::MAX {
+                ok = false;
+            }
             st.terms.push(terms[t]);
             t += 1;
         }
@@ -3893,6 +3899,33 @@ mod tests {
         assert_eq!(st.flags, NONE);
         assert_eq!(st.epoch_regs, st.regs);
         assert_eq!(st.regs, alloc::vec![(0, res)]);
+    }
+
+    /// BAR-RESULT-UNTAGGED: a result that is not a term yet and already has a tag fact is
+    /// refused (the fact is about an earlier word); without the fact the barrier is accepted.
+    #[test]
+    fn barrier_refuses_tagged_new_term_result() {
+        let mut ar = Arena::new();
+        let r0 = ar.intern(in_reg(0));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let a = ar.val(1);
+        let res = ar.fresh();
+        for tagged in [false, true] {
+            let mut st = MState::new();
+            reg_set(&mut st, 0, a);
+            if tagged {
+                st.tags.push((res, crate::abi::TAG_PRIMARY_BOXED));
+            }
+            let mut cur = Cursor { step: 0, choice: 0 };
+            let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+            assert_eq!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur), !tagged);
+        }
     }
 }
 
