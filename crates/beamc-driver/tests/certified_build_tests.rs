@@ -11,14 +11,17 @@ use std::path::Path;
 fn driver(refs: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
     let built = beamc_driver::compile_beams_timed(refs, Target::LinuxX86_64, oracle, None, &mut Timings::default())
         .map_err(|e| format!("{e:?}"))?;
-    beamc_driver::write_object_with(&built.program, built.literals.as_ref().map(beamc_driver::CertifiedLiterals::get))
+    beamc_driver::write_object_with(&built.program, built.certified.as_ref())
 }
 
 /// The reference: core `compile_program_certified` on uncompressed inputs already in
 /// canonical module order (`Err`: the stage that refused the program).
 fn core(raws: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
     core_certified(raws, oracle)
-        .map(|c| beamc_driver::write_object_with(&c.program, Some(&c.literals)).unwrap())
+        .map(|c| {
+            let (program, image) = beamc_driver::CertifiedImage::split(c);
+            beamc_driver::write_object_with(&program, Some(&image)).unwrap()
+        })
         .map_err(str::to_string)
 }
 

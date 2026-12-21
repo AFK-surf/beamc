@@ -14,14 +14,14 @@ fn certified_write_needs_the_snapshot_taken_before_glue() {
     beamc_driver::set_certified_build(true);
     let certified = beamc_core::compile_program_certified(&[raw.as_slice()], Target::LinuxX86_64, &ProgramWitness::default())
         .expect("the F0 sample is certified");
-    let (mut p, snap) = (certified.program, certified.literals);
+    let (mut p, image) = beamc_driver::CertifiedImage::split(certified);
     let x = beamc_driver::entry_xentry_symbol(&p, "f0", "f", 0).expect("entry");
     beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
     beamc_driver::obj_elf::prune_executable_symbols(&mut p);
     let fallback = beamc_driver::write_object(&p);
-    let with = beamc_driver::write_object_with(&p, Some(&snap));
+    let with = beamc_driver::write_object_with(&p, Some(&image));
     beamc_driver::set_certified_build(false);
     let e = fallback.expect_err("a certified write without the snapshot is refused");
-    assert!(e.contains("no literal snapshot"), "{e}");
+    assert!(e.contains("no copy of the image"), "{e}");
     with.expect("the object matches the snapshot taken before glue");
 }

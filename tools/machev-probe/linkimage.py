@@ -5,8 +5,8 @@ when it exits (imgread.py); every address is the link map's plus the load bias. 
 
   code     (META-IMAGE, U-IMAGE-LINKED) the `.text` bytes are the object's at every byte no relocation
            covers, in mappings of the executable that are not writable. The object's `.text` is the
-           compiler's code (the Lean `Image.text`), then the driver's entry glue and padding; that
-           it starts with that code is META-DRIVER's, not measured here;
+           compiler's code (the Lean `Image.text`), then the driver's entry glue and padding; a
+           certified build checks that it starts with that code (certified_code.rs, META-DRIVER);
   target   (TCB-LINK, U-LINK-RESOLVE) every relocation of the code holds the address of the symbol it
            names: in the object, its section's address plus its offset; otherwise the address the
            image's symbol table gives the name;
@@ -185,9 +185,11 @@ def input_sections(path, obj_name):
     return out
 
 
-def archive_functions(path, names):
-    """name -> (bytes, covered offsets, [(offset, type, symbol, addend)]) of the functions `names` as
-    the archive defines them; the last lists the PC-relative fields that name a global symbol"""
+def archive_functions(path, names, unsized):
+    """name -> (bytes, covered offsets, [(offset, type, symbol, addend)], fields not checked) of the
+    functions `names` as the archive defines them; the third lists the PC-relative fields that name a
+    global symbol, the fourth counts the others (through the GOT, TLS, local symbols).
+    `unsized` collects the names without a size, whose bytes are taken up to the next symbol"""
     data, out, at = open(path, "rb").read(), {}, 8
     if data[:8] != b"!<arch>\n":
         fail(f"{path}: not an archive")
@@ -204,26 +206,31 @@ def archive_functions(path, names):
                 continue
             sec = elf.sections[shndx]
             if not sz:  # an assembly label without a size: up to the next symbol of its section
+                unsized.append(n)
                 sz = min([v for _, v, x, *_ in syms if x == shndx and v > value] + [sec[5]]) - value
-            hidden, refs = set(), []
+            hidden, refs, tls, inside = set(), [], set(), 0
             for off, typ, sym, add in elf.relocs(shndx):
                 span = ARCHIVE_SPAN.get(typ) if elf.machine == EM_X86_64 else (0, 4)
                 if value - 16 <= off < value + sz + 16:
                     if span is None:
                         fail(f"{n}: relocation type {typ} in the archive is not known")
                     hidden.update(range(off + span[0] - value, off + span[1] - value))
+                    inside += value <= off < value + sz
+                    if typ in (19, 20):  # its `call __tls_get_addr` is rewritten with it
+                        tls.update(range(off + span[0] - value, off + span[1] - value))
                     if typ in (2, 4) and elf.machine == EM_X86_64 and syms[sym][4] and value <= off < value + sz:
                         refs.append((off - value, typ, syms[sym][0], add))
             if n in out:
                 fail(f"{path} defines {n} twice")
-            out[n] = (elf.content(sec)[value:value + sz], {h for h in hidden if 0 <= h < sz}, refs)
+            refs = [r for r in refs if r[0] not in tls]
+            out[n] = (elf.content(sec)[value:value + sz], {h for h in hidden if 0 <= h < sz}, refs, inside - len(refs))
     return out
 
 
 def fits(body, image, place, address):
     """Whether the bytes `image` at address `place` start with the function `body` of
     `archive_functions`; `address(name)` is where the image has a symbol"""
-    code, hidden, refs = body
+    code, hidden, refs, _ = body
     return (len(image) >= len(code) and all(a == b or i in hidden for i, (a, b) in enumerate(zip(code, image)))
             and all(image[off:off + 4] == field_value(EM_X86_64, typ, address(n) + add, place + off) for off, typ, n, add in refs))
 
@@ -296,12 +303,16 @@ def main():
         fail("no relocation in the code or in the tables: nothing measured")
     externs = sorted({syms[r[2]][0] for _, _, rel, _ in secs.values() for r in rel if syms[r[2]][2] == 0})
     called = sorted({syms[r[2]][0] for r in relocs if syms[r[2]][2] == 0})
-    bodies = archive_functions(a.runtime, set(called))
+    unsized = []
+    bodies = archive_functions(a.runtime, set(called), unsized)
     lost = [n for n in called if n not in bodies]
     # the functions those name in turn; one the archive does not define (libc) is counted
     inner = {n for b in bodies.values() for _, _, n, _ in b[2]} - set(called)
-    bodies.update(archive_functions(a.runtime, inner))
-    checked = called + sorted(n for n in inner if n in bodies and bodies[n][0])
+    bodies.update(archive_functions(a.runtime, inner, unsized))
+    checked = called + sorted(n for n in inner if n in bodies)
+    blank = [n for n in checked if len(bodies[n][1]) == len(bodies[n][0]) and not bodies[n][2]]
+    if blank:
+        fail(f"no byte and no reference to compare in {blank[:10]}")
     if lost or not called:
         fail(f"{len(lost)} of the {len(called)} external symbols the code names have no definition in the archive: {lost[:5]}")
     table = [syms[i] for i in range(len(syms)) if syms[i][0] == "beamc_atom_table"]
@@ -377,24 +388,26 @@ def main():
     bad = [f"{t}: {k}: {x if isinstance(x, str) else hex(x)}" for t in ("entry", "exit") for k, v in verdict[t].items() for x in v[:20]]
     for t in ("entry", "exit"):
         bad += [f"{t}: code: {m}" for m in map_faults(meta[t + "_maps"], base + bias, base + bias + len(text), a.exe)]
-    # names whose bytes do not single them out: another called name's function fits at the same place
+    # a gate too: names whose bytes do not single them out: another called name's function fits at the same place
     alike = [n for n, im in zip(called, read["entry"][0][3:]) if any(m != n and extern_fits(m, n, im) for m in called)]
+    bad += [f"entry: extern: another called name's function would pass for {n}" for n in alike]
     count = {"text": len(text), "code_compared": len(text) - sum(1 for m in masks.values() if m == 0xFF),
              "targets": len(relocs), "targets_extern": sum(1 for r in relocs if syms[r[2]][2] == 0), "externs": len(called),
              "functions": len(checked), "function_bytes": sum(len(bodies[n][0]) - len(bodies[n][1]) for n in checked),
-             "function_refs": sum(len(bodies[n][2]) for n in checked), "outside_archive": len(inner) - (len(checked) - len(called)), "alike": len(alike),
+             "function_refs": sum(len(bodies[n][2]) for n in checked), "function_fields_unchecked": sum(bodies[n][3] for n in checked), "outside_archive": len(inner) - (len(checked) - len(called)), "alike": len(alike),
              "table_bytes": len(ro) + len(rel), "table_words": len(secs[".rodata"][2]) + len(rel_relocs), "atoms": len(atoms)}
     print("#LINKIMAGE " + " ".join(f"{k}={v}" for k, v in count.items()) + f" bias={bias:#x}")
     for t in ("entry", "exit"):
         print(f"#LINKIMAGE {t}: " + " ".join(f"{k}={len(v)}" for k, v in verdict[t].items()) + " (what fails each clause)")
     if not bad:
         print("#LINKIMAGE control: each clause reported its own change and nothing else")
-    if alike:
-        print(f"  extern: not told apart by their bytes: {' '.join(alike[:20])}")
+    if unsized:
+        print(f"  extern: no size in the archive, compared up to the next symbol: "
+              + " ".join(f"{n}={len(bodies[n][0])}" for n in sorted(unsized)[:40]))
     for b in bad[:50]:
         print("  " + b)
     if a.out:
-        json.dump({"count": count, "externs": called, "functions": checked, "outside_archive": sorted(n for n in inner if n not in checked), "data_externs": [n for n in externs if n not in called], "alike": alike,
+        json.dump({"count": count, "externs": called, "functions": checked, "outside_archive": sorted(n for n in inner if n not in checked), "data_externs": [n for n in externs if n not in called], "alike": alike, "unsized": sorted(unsized),
                    "bias": bias, "failures": bad[:200]}, open(a.out, "w"), indent=1)
     sys.exit(3 if bad else 0)
 

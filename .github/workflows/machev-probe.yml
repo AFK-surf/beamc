@@ -357,4 +357,6 @@ jobs:
             target/machev-probe/xcheck.txt
             target/machev-probe/linkdata.txt
             target/machev-probe/linkdata.json
+            target/machev-probe/linkimage.txt
+            target/machev-probe/linkimage.json
             target/machev-probe/gccheck.txt

@@ -72,7 +72,7 @@ def main():
     at = {"f": 0x5000, "g": 0x6000}
 
     def thunk(name):
-        return (b"\x55\xe8\0\0\0\0\xc3", {2, 3, 4, 5}, [(2, 4, name, -4)])
+        return (b"\x55\xe8\0\0\0\0\xc3", {2, 3, 4, 5}, [(2, 4, name, -4)], 0)
 
     image = b"\x55\xe8" + field_value(EM_X86_64, 4, at["f"] - 4, 0x4002) + b"\xc3"
     check("the thunk of f", fits(thunk("f"), image, 0x4000, at.get), True)

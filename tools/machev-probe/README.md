@@ -166,14 +166,16 @@ object as linked, at the link map's addresses plus the load bias:
 - **code**: the `.text` bytes no relocation covers (4 bytes of an x86-64 PC-relative field; the
   immediate bits of an AArch64 instruction) are the object's, in mappings of the executable that are `x`
   and not `w`. The object's `.text` starts with the Lean `Image.text`, then has the driver's entry glue
-  and padding; that it starts with that code is `META-DRIVER` (`obj_elf.rs` copies `CompiledProgram.text`;
-  `elf_text_padding_preserves_encoded_bytes` tests one program), not measured here.
+  and padding; a certified build refuses to write an object where it does not start with that code
+  (`beamc-driver` `certified_code.rs`; `META-DRIVER`).
 - **target**: each relocation of `.text` holds the address of the symbol it names: for one the object
   defines, its section's address plus its offset; else the address in the image's symbol table.
 - **extern**: at the address of each function the code calls in the runtime stand the bytes
   `libbeamrt.a` defines under that name, and its PC-relative fields hold the addresses of the symbols
   they name. The functions named there are checked the same way, one level deep: most thunks differ
-  only in the function they call. `alike` counts called names another's function would pass for.
+  only in the function they call. It is red when another called name's function
+  would pass for one (`alike`), and stops when a function leaves nothing to compare; the fields not
+  checked (GOT, TLS, local symbols) are counted.
 - **table**: `.rodata` and `.data.rel.ro` (the compiled tables, and the program descriptor beamrt
   registers them from) hold the object's bytes, and each relocated word its symbol's address.
 - **atom**: the names in beamrt's atom table (`ProgramAtoms.names`; `layout.py` gives the place) are

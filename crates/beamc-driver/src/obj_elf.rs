@@ -86,7 +86,7 @@ fn sec_index(s: SymSection) -> u16 {
     }
 }
 
-fn reloc_type(target: Target, k: RelocKind) -> Result<u32, String> {
+pub(crate) fn reloc_type(target: Target, k: RelocKind) -> Result<u32, String> {
     match (target, k) {
         (Target::LinuxX86_64, RelocKind::X86PcRel32) => Ok(R_X86_64_PLT32),
         (Target::LinuxX86_64, RelocKind::Abs64) => Ok(R_X86_64_64),

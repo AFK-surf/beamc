@@ -7,9 +7,10 @@
 //! process-wide certified switch on (a certified build writes the literal stream as encoded).
 
 use beamc_core::encode::verify::objfile::data_view;
-use beamc_core::encode::verify::objlits::{snapshot_for_test as snapshot, verify_object_literals, LitSnapshot};
+use beamc_core::encode::verify::objlits::{snapshot_for_test as snapshot, verify_object_literals};
 use beamc_core::encode::CompiledProgram;
-use beamc_core::Target;
+use beamc_core::{CertifiedProgram, Target};
+use beamc_driver::CertifiedImage;
 use std::path::Path;
 
 fn fixtures() -> Vec<Vec<u8>> {
@@ -26,13 +27,12 @@ fn fixtures() -> Vec<Vec<u8>> {
     raws
 }
 
-/// The fixture program for `target` and the literal snapshot of it as compiled; with startup
-/// glue (added after the snapshot) when `glue`, pruned symbols when `prune`.
-fn program(target: Target, glue: bool, prune: bool) -> (CompiledProgram, LitSnapshot) {
+/// The fixture program for `target` and the copy of it as compiled; with startup
+/// glue (added after the copy) when `glue`, pruned symbols when `prune`.
+fn program(target: Target, glue: bool, prune: bool) -> (CompiledProgram, CertifiedImage) {
     let raws = fixtures();
     let refs: Vec<&[u8]> = raws.iter().map(|r| r.as_slice()).collect();
-    let mut p = beamc_driver::compile_beams(&refs, target, true).expect("build");
-    let snap = snapshot(&p).expect("snapshot");
+    let (mut p, image) = as_compiled(beamc_driver::compile_beams(&refs, target, true).expect("build"));
     if glue {
         let x = beamc_driver::entry_xentry_symbol(&p, "arith", "fib", 1).expect("entry");
         beamc_driver::append_entry_glue(&mut p, &x, 1).expect("glue");
@@ -40,7 +40,13 @@ fn program(target: Target, glue: bool, prune: bool) -> (CompiledProgram, LitSnap
     if prune {
         beamc_driver::obj_elf::prune_executable_symbols(&mut p);
     }
-    (p, snap)
+    (p, image)
+}
+
+/// `program` with the copy a certified build would keep of it.
+fn as_compiled(program: CompiledProgram) -> (CompiledProgram, CertifiedImage) {
+    let literals = snapshot(&program).expect("snapshot");
+    CertifiedImage::split(CertifiedProgram { program, literals })
 }
 
 fn u16_at(b: &[u8], at: usize) -> usize {
@@ -108,7 +114,7 @@ fn is_lit(name: &str) -> bool {
 
 /// The stdlib program (OTP, when installed): large enough that the writer repacks the line and
 /// stack-map tables in front of the literal area.
-fn stdlib() -> Option<(CompiledProgram, LitSnapshot, u32)> {
+fn stdlib() -> Option<(CompiledProgram, CertifiedImage, u32)> {
     let home = std::env::var_os("HOME")?;
     let ebin = Path::new(&home).join(".cache/shelf/otp-29.1.2/erlang/lib/stdlib-8.1.1/ebin");
     let Ok(rd) = std::fs::read_dir(&ebin) else {
@@ -120,13 +126,12 @@ fn stdlib() -> Option<(CompiledProgram, LitSnapshot, u32)> {
     files.sort();
     let raws: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).expect("read")).collect();
     let refs: Vec<&[u8]> = raws.iter().map(|r| r.as_slice()).collect();
-    let mut p = beamc_driver::compile_beams(&refs, Target::LinuxX86_64, true).expect("stdlib build");
-    let snap = snapshot(&p).expect("snapshot");
+    let (mut p, image) = as_compiled(beamc_driver::compile_beams(&refs, Target::LinuxX86_64, true).expect("stdlib build"));
     let pure = p.symbols.iter().find(|s| s.name == "beamc_pure_literals").expect("area").offset;
     let x = beamc_driver::entry_xentry_symbol(&p, "lists", "reverse", 1).expect("entry");
     beamc_driver::append_entry_glue(&mut p, &x, 1).expect("glue");
     beamc_driver::obj_elf::prune_executable_symbols(&mut p);
-    Some((p, snap, pure))
+    Some((p, image, pure))
 }
 
 #[test]
@@ -139,24 +144,24 @@ fn certified_object_literals() {
             clean.push((target, glue, prune, program(target, glue, prune)));
         }
     }
-    let (mac, macsnap) = program(Target::MacOSAArch64, false, false);
-    let (mutated, msnap) = program(Target::LinuxX86_64, true, false);
+    let (mac, macimage) = program(Target::MacOSAArch64, false, false);
+    let (mutated, mimage) = program(Target::LinuxX86_64, true, false);
     let big = stdlib();
     let mobj = beamc_driver::write_object(&mac).expect("Mach-O object");
     beamc_driver::set_certified_build(true);
 
     // The written objects pass, on both ELF targets, plain, with startup glue, and pruned.
-    for (target, glue, prune, (p, snap)) in &clean {
-        let obj = beamc_driver::write_object_with(p, Some(snap)).expect("certified object");
-        verify_object_literals(snap, &obj).expect("clean object");
+    for (target, glue, prune, (p, image)) in &clean {
+        let obj = beamc_driver::write_object_with(p, Some(image)).expect("certified object");
+        verify_object_literals(image.literals(), &obj).expect("clean object");
         let v = data_view(&obj).expect("ELF view");
         assert!(v.data.symbols.iter().any(|s| is_lit(&s.name)), "{target:?} glue {glue} prune {prune}: literal symbols");
         assert!(v.outside.iter().all(|n| !is_lit(n)), "{target:?}: no literal reference leaves the object");
     }
 
     // The writer moved the literal area (stdlib): the comparison is area-relative.
-    if let Some((p, snap, image_pure)) = &big {
-        let obj = beamc_driver::write_object_with(p, Some(snap)).expect("stdlib certified object");
+    if let Some((p, image, image_pure)) = &big {
+        let obj = beamc_driver::write_object_with(p, Some(image)).expect("stdlib certified object");
         let v = data_view(&obj).expect("ELF view");
         let object_pure = v.data.symbols.iter().find(|s| s.name == "beamc_pure_literals").expect("area").offset;
         eprintln!("stdlib: beamc_pure_literals at {image_pure} in the image, {object_pure} in the object");
@@ -167,14 +172,14 @@ fn certified_object_literals() {
     // the Mach-O image's own (no target skips the check), and a certified write of a Mach-O
     // image fails.
     assert!(data_view(&mobj).is_none());
-    assert!(verify_object_literals(&msnap, &mobj).is_err());
-    assert!(verify_object_literals(&macsnap, &mobj).is_err());
-    assert!(beamc_driver::write_object_with(&mac, Some(&macsnap)).is_err(), "a certified Mach-O object is refused");
+    assert!(verify_object_literals(mimage.literals(), &mobj).is_err());
+    assert!(verify_object_literals(macimage.literals(), &mobj).is_err());
+    assert!(beamc_driver::write_object_with(&mac, Some(&macimage)).is_err(), "a certified Mach-O object is refused");
 
     // Each mutation of a written x86-64 object (startup glue, unpruned) is rejected.
     let p = &mutated;
-    let snap = &msnap;
-    let obj = beamc_driver::write_object_with(p, Some(snap)).expect("object");
+    let snap = mimage.literals();
+    let obj = beamc_driver::write_object_with(p, Some(&mimage)).expect("object");
     let e = elf(&obj);
     let referenced = e.referenced(&obj, ".rela.text");
     let lit_ix: Vec<usize> = (0..e.syms.len()).filter(|&i| is_lit(&e.syms[i].0)).collect();
@@ -289,5 +294,5 @@ fn certified_object_literals() {
     for ((what, _), r) in cases.iter().zip(&rejected) {
         assert!(r, "{what}: accepted");
     }
-    assert!(fallback.is_err_and(|e| e.contains("no literal snapshot")));
+    assert!(fallback.is_err_and(|e| e.contains("no copy of the image")));
 }
