@@ -41,17 +41,19 @@ theorem effect_of_quiet {runtime : Runtime World} {commutes : Nat → Nat → Na
   ⟨keep.pid, keep.mailbox, .inl ⟨hw, keep.world⟩⟩
 
 /-- **One builtin call on each side is one request.** The source runs silently from `σs` to `σ1` and calls there;
-the row called from `σt`. -/
+the row called from `σt`. `adm`: the site's builtin is admitted by name (its checker's fact; the
+row alone also runs an argument row's call, `F0BifCall`, for which `fetch_commutes` may fail). -/
 theorem effect_of_call {runtime : Runtime World} {arch : Arch} {prog : Prog} {names : List String}
     {σs σ1 σs' : State World} {σt : MachEv.State World} {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64}
     {modAtom funAtom arity : Nat} {args : List FullVal} (keep : ProcKeep σs σ1)
     (src : Called runtime σ1 σs' modAtom funAtom args)
     (tgt : BifCalled arch prog runtime σt tr w₁ argWord modAtom funAtom arity)
+    (adm : F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity)
     (hmod : prog.modAtom σt.func = σ1.currentModule)
     (same : ArgsRepr (heapView arch prog σt) ((List.range arity).map argWord) args)
     (hnames : ∀ n, prog.atomName n = names.getD n "") :
     EffectAhead runtime (fun m f a => F0Builtin (names.getD m "") (names.getD f "") a) σs σs' σt.proc.world w₁ := by
-  obtain ⟨args', outcome, len, adm, repr, step⟩ := tgt
+  obtain ⟨args', outcome, len, -, repr, step⟩ := tgt
   obtain rfl := argsRepr_functional repr same
   refine ⟨src.pid.trans keep.pid, src.mailbox.trans keep.mailbox,
     .inr ⟨σ1.currentModule, modAtom, funAtom, args', ?_, ?_, ?_⟩⟩
