@@ -4809,6 +4809,34 @@ fn t11a_review_boundary_guards() {
             let l = beamrt::heap::make_charlist(p.process(), text);
             assert!(bif(p, "erlang", "list_to_ref", &[l]).is_err(), "{text}");
         }
+        // The latin1 encoding of atom_to_binary/2, binary_to_atom/2 and
+        // binary_to_existing_atom/2, as OTP 29.1.2: one byte per character.
+        let e_acute = beamrt::atom::atom("\u{e9}");
+        let latin1 = a("latin1");
+        let b = p.call_bif("erlang", "atom_to_binary", &[e_acute, latin1]).unwrap();
+        assert_eq!(beamrt::heap::binary_bytes(b).unwrap(), [233]);
+        let zhong = beamrt::atom::atom("\u{4e2d}");
+        assert!(bif(p, "erlang", "atom_to_binary", &[zhong, latin1]).is_err());
+        let ff = p.binary(&[255]);
+        let y = p.call_bif("erlang", "binary_to_atom", &[ff, latin1]).unwrap();
+        assert_eq!(y, beamrt::atom::atom("\u{ff}"));
+        assert_eq!(p.call_bif("erlang", "binary_to_existing_atom", &[ff, latin1]).unwrap(), y);
+        let utf8 = a("utf8");
+        assert!(bif(p, "erlang", "binary_to_atom", &[ff, utf8]).is_err());
+        let max = p.binary(&[255; 255]);
+        assert!(bif(p, "erlang", "binary_to_atom", &[max, latin1]).is_ok());
+        let over = p.binary(&[255; 256]);
+        assert_eq!(
+            bif(p, "erlang", "binary_to_atom", &[over, latin1]),
+            Err("error:system_limit".to_string())
+        );
+        let ab = p.binary(b"ab");
+        for enc in [a("bogus"), Eterm::small(1)] {
+            assert!(bif(p, "erlang", "binary_to_atom", &[ab, enc]).is_err());
+            assert!(bif(p, "erlang", "binary_to_existing_atom", &[ab, enc]).is_err());
+            assert!(bif(p, "erlang", "atom_to_binary", &[a("ab"), enc]).is_err());
+        }
+        assert_eq!(ok(p, "erlang", "atom_to_binary", &[a("ab"), a("unicode")]), "<<\"ab\">>");
         // 3. Datetime conversions reject huge years without overflow/wrap.
         let big_d = p.tuple(&[
             Eterm::small(999_999_999_999_999),

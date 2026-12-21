@@ -1168,17 +1168,44 @@ fn b_atom_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = atom::name(a[0].atom_id()).unwrap_or("");
     Ok(heap::make_charlist(p, s))
 }
+/// The encoding argument of `atom_to_binary/2`, `binary_to_atom/2` and
+/// `binary_to_existing_atom/2`: `true` for `latin1`, `false` for `utf8` / `unicode` (and the
+/// one-argument forms); anything else is `badarg`, as in OTP 29.1.2.
+fn latin1_arg(a: &[Eterm]) -> Result<bool, Exc> {
+    match a.get(1) {
+        None => Ok(false),
+        Some(&e) if e == atom::atom("latin1") => Ok(true),
+        Some(&e) if e == atom::atom("utf8") || e == atom::atom("unicode") => Ok(false),
+        Some(_) => Err(Exc::badarg()),
+    }
+}
 fn b_atom_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let latin1 = latin1_arg(a)?;
     if !a[0].is_atom() {
         return Err(Exc::badarg());
     }
     let s = atom::name(a[0].atom_id()).unwrap_or("");
-    Ok(heap::make_binary(p, s.as_bytes()))
+    if !latin1 {
+        return Ok(heap::make_binary(p, s.as_bytes()));
+    }
+    // latin1: one byte per character; a character above 255 has no latin1 byte.
+    let bytes = s
+        .chars()
+        .map(|c| u8::try_from(u32::from(c)).map_err(|_| Exc::badarg()))
+        .collect::<Result<Vec<u8>, Exc>>()?;
+    Ok(heap::make_binary(p, &bytes))
 }
 fn to_atom(t: Eterm, existing: bool) -> BifResult {
+    to_atom_enc(t, existing, false)
+}
+fn to_atom_enc(t: Eterm, existing: bool, latin1: bool) -> BifResult {
     let bytes;
     let text;
-    let name = if t.is_binary() {
+    let name = if t.is_binary() && latin1 {
+        // latin1: each byte is the character of that code point.
+        text = crate::binary::borrow_or_pack(t).iter().map(|&b| char::from(b)).collect::<String>();
+        &text
+    } else if t.is_binary() {
         bytes = crate::binary::borrow_or_pack(t);
         std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?
     } else {
@@ -1207,16 +1234,18 @@ fn b_list_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
     to_atom(a[0], true)
 }
 fn b_binary_to_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let latin1 = latin1_arg(a)?;
     if !a[0].is_binary() {
         return Err(Exc::badarg());
     }
-    to_atom(a[0], false)
+    to_atom_enc(a[0], false, latin1)
 }
 fn b_binary_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let latin1 = latin1_arg(a)?;
     if !a[0].is_binary() {
         return Err(Exc::badarg());
     }
-    to_atom(a[0], true)
+    to_atom_enc(a[0], true, latin1)
 }
 fn radix_arg(a: &[Eterm]) -> Result<u32, Exc> {
     if a.len() < 2 {
