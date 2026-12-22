@@ -226,4 +226,34 @@ theorem branch_tagVal {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bool
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
       exact (repr_tag h2).1.symm.trans (sem E ρ pv lt)
 
+/-- **A boxed word whose header is a tuple's represents a tuple of the header's arity** (SIZE-VAL, BRANCH-FACTS). -/
+theorem tuple_of_header {h : BeamcProofs.Sim.HeapView} {w : BitVec 64} {v : BeamcProofs.Spec.FullVal}
+    (r : BeamcProofs.Sim.FullRepr h w v) (t : w.toNat % 4 = 2) {hd : UInt64}
+    (hh : h.stable (w.toNat - 2) = some hd) (tu : hd.toNat % 64 = 0) :
+    ∃ es, v = .tuple es ∧ hd.toNat / 64 = es.length := by
+  have ew : (w - 2#64).toNat = w.toNat - 2 :=
+    BeamcProofs.Sim.ReprRules.TypeShape.sub2_toNat (p := w.toNat - 2) (by omega)
+  have ht : ∃ es, v = .tuple es := by
+    rcases BeamcProofs.Sim.ReprRules.TypeShape.classify r with
+      ⟨_, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, e⟩ | ⟨_, _, _, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, st, ar, ha, hs, k⟩ | ⟨_, _, _, _, e⟩
+    all_goals try omega
+    rw [ew, hh] at hs
+    have e := Option.some.inj hs
+    have st0 : st < 64 → st = 0 := fun lt => by
+      rw [e, BeamcProofs.Spec.makeHeader_toNat st ar lt ha] at tu; omega
+    rcases k with ⟨_, k⟩ | ⟨rfl, _⟩ | ⟨rfl | rfl, _⟩ | ⟨rfl | rfl | rfl, _⟩ | ⟨rfl | rfl, _⟩ | ⟨rfl, _⟩ |
+      ⟨rfl | rfl | rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩
+    · exact k
+    all_goals exact absurd (st0 (by decide)) (by decide)
+  obtain ⟨es, rfl⟩ := ht
+  refine ⟨es, rfl, ?_⟩
+  cases r with
+  | legacy hl hc => simp [BeamcProofs.Sim.isCell] at hc
+  | entity al lt e => cases e
+  | @tuple p _ al lt len h1 he =>
+    rw [HeapZoneOf.ofNat_sub al lt (by omega), Nat.add_sub_cancel, h1] at hh
+    rw [← Option.some.inj hh, BeamcProofs.Spec.makeHeader_toNat _ _ (by decide) len]
+    simp only [BeamcProofs.Spec.hdrTuple]
+    omega
+
 end BeamcProofs.CertCheck.FactVal

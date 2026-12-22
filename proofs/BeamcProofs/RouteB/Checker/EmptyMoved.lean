@@ -111,7 +111,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
     have sh := BeamcProofs.CertCheck.JccSteps.call_shape c hop
     have hlen : c.pB.steps.val.length + 1 = c.pA.steps.val.length := by omega
     rcases sh with ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨h2, -⟩ | ⟨_, -, -, hks⟩⟩
-    · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨⟨_, h2⟩, -⟩⟩ := hx ⟨_, hst⟩
+    · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨⟨_, h2⟩, -⟩⟩ := hx.1 ⟨_, hst⟩
       · have := congrArg List.length k1
         simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this
         omega
@@ -142,7 +142,7 @@ theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : bea
     exact List.mem_of_getElem? hkj
   rcases BeamcProofs.CertCheck.JccSteps.call_shape c hop with
     ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨h2, -⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
-  · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := hx hst <;> have := key _ k1 <;> simp at this
+  · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := hx.1 hst <;> have := key _ k1 <;> simp at this
   · obtain ⟨_, hs⟩ := hst
     rw [hs] at h2
     cases Result.ok_injective h2
@@ -240,7 +240,7 @@ theorem LeadCall.arm {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
       rw [hks, hk] at h1
       simp [skel] at h1
   refine ⟨?_, hd⟩
-  obtain ⟨th, f | ⟨x, hx, -⟩⟩ := af
+  obtain ⟨th, ⟨-, f⟩ | ⟨x, hx, -⟩⟩ := af
   · exact f.symm
   · exfalso
     obtain ⟨cond, l, hop⟩ : ∃ cond l, c0.op = .Jcc cond l := by

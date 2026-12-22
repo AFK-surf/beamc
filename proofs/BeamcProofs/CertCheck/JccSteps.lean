@@ -327,7 +327,9 @@ after the call's `Branch` or its stub's `Float, Gc`. -/
 def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (label : U32)
     (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
   (NoEnd p p' ∧ NoStep r ∧
-    ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → StubPart p p' r)) ∨
+    ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → StubPart p p' r) ∧
+    (mach_verify.segprod.stub_at p mf label = ok none →
+      ∃ ks, kinds p' = kinds p ++ ks ∧ (ks = [] ∨ BranchKinds ks))) ∨
   (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' l' ks ∧
     ((mach_verify.segprod.stub_at p mf label = ok none ∧ l' = label ∧ BranchKinds ks) ∨
       ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks))
@@ -351,7 +353,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     have e := Result.ok_injective he
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
-    exact .inl ⟨(Adds.refl p).noEnd (by simp), ns, fun h => ⟨_, (Adds.refl p).eqk, .inr ⟨hs h, .inl rfl⟩⟩⟩
+    exact .inl ⟨(Adds.refl p).noEnd (by simp), ns, fun h => ⟨_, (Adds.refl p).eqk, .inr ⟨hs h, .inl rfl⟩⟩,
+      fun _ => ⟨_, (Adds.refl p).eqk, .inl rfl⟩⟩
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, hst, h⟩ := (bind_eq_ok _ _ _).mp h
   cases o with
@@ -359,7 +362,9 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     have fin : ((NoEnd p p' ∧ NoStep r ∧ StubPart p p' r) ∨ (r = .Ok .Done ∧ ∃ ks, StubKinds ks ∧ EndEdge p p' stub.back ks)) →
         JccShape p p' mf label r := by
       rintro (h | ⟨hr, ks, hk, he⟩)
-      · exact .inl ⟨h.1, h.2.1, fun _ => h.2.2⟩
+      · exact .inl ⟨h.1, h.2.1, fun _ => h.2.2, fun h0 => by
+          rw [hst] at h0
+          cases Result.ok_injective h0⟩
       · exact .inr ⟨hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
     dsimp only at h
     by_cases hn : stub.sp = opt_verify.seg.NONE
@@ -520,7 +525,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       have e := Result.ok_injective h17
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -⟩ := e
-      exact .inl ⟨a4.noEnd (by simp), fun _ _ h => (by cases h), fun h => (ns h).elim⟩
+      exact .inl ⟨a4.noEnd (by simp), fun _ _ h => (by cases h), fun h => (ns h).elim,
+        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
     rw [if_pos hcut] at h13
     obtain ⟨⟨r1, p5⟩, hp5, h14⟩ := (bind_eq_ok _ _ _).mp h13
     simp only [uncurry_eq] at h14
@@ -535,7 +541,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       obtain ⟨rfl, rfl, -⟩ := e
       have e4 := edge_err (first := first) (prev := prev) hp5
       subst e4
-      exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim⟩
+      exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
+        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
     dsimp only at h15
     obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h15
     have hi1v : i1.val = b.val := by

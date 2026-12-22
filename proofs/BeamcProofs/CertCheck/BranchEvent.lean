@@ -46,7 +46,7 @@ local macro "other_ev " h:ident : tactic =>
   `(tactic| (exfalso; have e := Result.ok_injective $h; simp at e))
 
 /-- **What an iteration that stops at a `Branch` event did**: the step at the cursor is a branch, the
-literal's node is its condition's substitution, and the polarity the choice's. -/
+literal's node is its condition's substitution, the polarity the choice's, and the walk goes on at that arm. -/
 theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step c : U32} {taken : Bool}
@@ -55,7 +55,7 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     ∃ stp cond th el ch ar1 st1, s.steps.val[cur.step.val]? = some stp ∧ stp.kind = .Branch cond th el ∧
       choices.val[cur.choice.val]? = some ch ∧ certcheck_mach.subst ar st cond = ok (c, ar1, st1) ∧
       c ≠ ssa_sym.sym.NONE ∧ certcheck_mach.branch_facts ar1 st1 c taken = ok (ar', st') ∧
-      taken = decide (ch.val = 0) := by
+      taken = decide (ch.val = 0) ∧ cur'.step = if taken then th else el := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -154,13 +154,17 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     have hd : decide (i8 = 0#u32) = decide (i8.val = 0) := by
       have : i8 = 0#u32 ↔ i8.val = 0 := ⟨fun e => by rw [e]; rfl, fun e => UScalar.eq_of_val_eq e⟩
       simp only [this]
-    have fin : ar2 = ar' ∧ st2 = st' ∧ cc = c ∧ decide (i8 = 0#u32) = taken := by
+    have fin : ar2 = ar' ∧ st2 = st' ∧ cc = c ∧ decide (i8 = 0#u32) = taken ∧
+        cur'.step = if taken then th else el := by
       by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
       · have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Branch.injEq] at e
-        exact ⟨e.1, e.2.1, e.2.2.2.1.2.1, by simpa [h80] using e.2.2.2.1.2.2⟩
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := fin
-    exact ⟨stp, cond, th, el, i8, ar1, st1, hstp, hk, hci, hs, hne, hb, hd⟩
+        have et : decide (i8 = 0#u32) = taken := by simpa [h80] using e.2.2.2.1.2.2
+        refine ⟨e.1, e.2.1, e.2.2.2.1.2.1, et, ?_⟩
+        rw [← et, ← e.2.2.1]
+        simp [h80]
+    obtain ⟨rfl, rfl, rfl, rfl, hcs⟩ := fin
+    exact ⟨stp, cond, th, el, i8, ar1, st1, hstp, hk, hci, hs, hne, hb, hd, hcs⟩
   case h_6 hk =>
     obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     change (if b = true then _ else _) = _ at h
@@ -346,7 +350,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   obtain ⟨ay, sy, cy, ey, run⟩ := y
   simp only at hrun
   subst hrun
-  obtain ⟨stp, cond, th, el, ch, ar1, st1, hstp, hk, hch, hs, hne, hbf, rfl⟩ := iter_branch_event hi
+  obtain ⟨stp, cond, th, el, ch, ar1, st1, hstp, hk, hch, hs, hne, hbf, rfl, -⟩ := iter_branch_event hi
   obtain ⟨mt, nf⟩ := cnd stp cond th el hstp hk
   -- the event: the literal is pushed, the rest of the record stays
   unfold certcheck_mach.path_check.tgt_event at hte

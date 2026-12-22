@@ -616,10 +616,11 @@ theorem Absorb.snoc {x y : Pt} (a : Absorb mf sigs atoms p0 x y) (c : Call mf si
 abbrev Follows (p0 : mach_verify.segprod.Prod) (c c' : Call mf sigs atoms) : Prop :=
   c = c' ∨ ∃ e, c.exit = some e ∧ Absorb mf sigs atoms p0 e c'.entry
 
-/-- An arm's call follows a branch's `Jcc` call on that arm. -/
+/-- An arm's call follows a branch's `Jcc` call on that arm. Only the `then` arm can stay in the same call: the cut
+edge the `Jcc` pushed itself; `else` always leaves it, for the next op. -/
 abbrev ArmFollows (p0 : mach_verify.segprod.Prod) (c : Call mf sigs atoms) (th : Bool)
     (c' : Call mf sigs atoms) : Prop :=
-  c = c' ∨ ∃ e, c.armExit th = some e ∧ Absorb mf sigs atoms p0 e c'.entry
+  (th = true ∧ c = c') ∨ ∃ e, c.armExit th = some e ∧ Absorb mf sigs atoms p0 e c'.entry
 
 /-- Layer 2's origin with the call fixed. -/
 inductive OriginAt (c : Call mf sigs atoms) (arF : XA) (j : Nat) (a : SymStep) : Prop
@@ -897,9 +898,7 @@ theorem inv_call_ent (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs 
       · rcases tt with tt | ⟨t1, t2⟩
         · exact absurd tt ht
         · exact own _ t1 t2
-      · rcases te with te | ⟨t1, t2⟩
-        · exact absurd te he
-        · exact own _ t1 t2
+      · exact absurd te he
 
 set_option maxHeartbeats 1000000 in
 /-- The resolver's own `CmpRI` changes nothing in the producer. -/
@@ -1055,10 +1054,8 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
       refine ⟨fun ht => ?_, fun he => ?_⟩
       · rcases tt with tt | ⟨t1, t2⟩
         · exact absurd tt ht
-        · exact ⟨c, extC_new t1 t2, .inl rfl⟩
-      · rcases te with te | ⟨t1, t2⟩
-        · exact absurd te he
-        · exact ⟨c, extC_new t1 t2, .inl rfl⟩
+        · exact ⟨c, extC_new t1 t2, .inl ⟨rfl, rfl⟩⟩
+      · exact absurd te he
 
 /-- **The walk's push** after a call that returned `Step kind ws`: the fresh step is the call's. -/
 theorem inv_push (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atoms)}

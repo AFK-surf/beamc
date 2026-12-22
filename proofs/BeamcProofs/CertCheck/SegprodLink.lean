@@ -30,15 +30,16 @@ theorem Tgt.mono {lo hi hi' : Nat} {x : U32} (t : Tgt lo hi x) (h : hi ≤ hi') 
   · exact .inl t
   · exact .inr ⟨a, by omega⟩
 
-/-- A kind's arms are targets in `[lo, hi)`. -/
+/-- The arms a call gives a branch it pushes: `then` a target in `[lo, hi)` (the cut edge a `Jcc` pushes itself);
+`else` unset, for the walk sets it when it runs that arm's task. -/
 def ArmsIn (lo hi : Nat) : StepKind → Prop
-  | .Branch _ t e => Tgt lo hi t ∧ Tgt lo hi e
+  | .Branch _ t e => Tgt lo hi t ∧ e = opt_verify.seg.NONE
   | _ => True
 
 theorem ArmsIn.mono {lo hi hi' : Nat} {k : StepKind} (a : ArmsIn lo hi k) (h : hi ≤ hi') :
     ArmsIn lo hi' k := by
   cases k <;> simp only [ArmsIn] at a ⊢
-  exact ⟨a.1.mono h, a.2.mono h⟩
+  exact ⟨a.1.mono h, a.2⟩
 
 /-- A kind as `push_step` pushes it: a branch's arms unset. -/
 def Bare : StepKind → Prop
@@ -47,7 +48,7 @@ def Bare : StepKind → Prop
 
 theorem Bare.arms {k : StepKind} (b : Bare k) (lo hi : Nat) : ArmsIn lo hi k := by
   cases k <;> simp only [Bare, ArmsIn] at b ⊢
-  exact ⟨.inl b.1, .inl b.2⟩
+  exact ⟨.inl b.1, b.2⟩
 
 /-- **The link discipline of one call**, from its start `(p0, f0, v0)` to `(p, f)`: the old steps
 keep their kinds and `next`s except that the pending step `v0` may now link to the call's first new
