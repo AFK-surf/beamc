@@ -177,8 +177,9 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
         })
         .collect();
     let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
-    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
-        let mut p = beamc_driver::compile_beams(&refs, target, false).expect("build");
+    let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+    let programs = beamc_driver::compile_beams_targets(&refs, &targets).expect("build");
+    for (target, mut p) in targets.into_iter().zip(programs) {
         let x = beamc_driver::entry_xentry_symbol(&p, "e2e_f2", "main", 0).expect("entry");
         beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
         let obj = beamc_driver::write_object(&p).expect("object");

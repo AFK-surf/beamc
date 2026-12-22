@@ -426,6 +426,67 @@ pub fn compile_beams(
     compile_beams_with_cache(raw, target, use_oracle, None)
 }
 
+/// Unoptimized (`use_oracle = false`) compile across multiple native targets, running the
+/// target-independent front end (`decode`, `lift`, V3 optimizer, and `V4.lower_rt`) once and
+/// reusing the lowered program for every target in `targets`. Output matches calling
+/// `compile_beams(raw, target, false)` for each target byte for byte.
+#[doc(hidden)]
+pub fn compile_beams_targets(
+    raw: &[&[u8]],
+    targets: &[Target],
+) -> Result<Vec<CompiledProgram>, CompileError> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    if targets.len() == 1 || pipeline::certified_build() {
+        return targets
+            .iter()
+            .map(|&target| compile_beams(raw, target, false))
+            .collect();
+    }
+    let fbip_path = fbip_stats_path(false)?;
+    let mut t = Timings::default();
+    let canonical = CanonicalInputs::new(raw, None, None)?;
+    let raw = canonical.raw.as_slice();
+    let (beam, first_reflection, _) =
+        module_reflection::decode_with_func_masks(raw, None, Some(canonical.modules))?;
+    let ssa = pipeline::lift_program_par_timed_with_mode(&beam, false, &mut t)?;
+    drop_in_background(beam);
+    let witness = ProgramWitness::default();
+    let (opt, stats) = pipeline::optimize_program_par(&ssa, &witness, None, &mut t)?;
+    pipeline::opt_verify_report(&stats)?;
+    write_fbip_stats(fbip_path.as_deref(), &ssa, 0, &mut t)?;
+    drop_in_background(ssa);
+    let low = pipeline::lower_program_par(&opt)?;
+    drop_in_background(opt);
+    let extra_external =
+        beamc_core::module_reflection::reflected_fun_ids_for_low(&low, &first_reflection);
+    let mut first_reflection = Some(first_reflection);
+    let mut out = Vec::with_capacity(targets.len());
+    for &target in targets {
+        let reflection = match first_reflection.take() {
+            Some(r) => r,
+            None => module_reflection::decode_with_func_masks(raw, None, None)?.1,
+        };
+        let options = AssemblyOptions {
+            emit_cabi_wrappers: true,
+            reflection: Some(&reflection),
+        };
+        let mach = pipeline::select_program_par_with_external(
+            &low,
+            target,
+            &witness.regalloc,
+            &extra_external,
+        )?;
+        let mut program = pipeline::encode_program_par_with_options(&mach, target, options)?;
+        drop_in_background(mach);
+        beamc_core::module_reflection::attach(&mut program, reflection)?;
+        out.push(program);
+    }
+    drop_in_background(low);
+    Ok(out)
+}
+
 /// Full pipeline with an optional IRC-witness CAS: identical to `compile_beams`, but when
 /// `cache` is `Some(cas)` the IRC register-allocation step consults the cache per function
 /// (keyed on `(target, canonical_func_bytes)`). The closed-world atom table, exports,
@@ -3651,5 +3712,27 @@ mod pre_treeshake_cas_tests {
         let mut x = base_inputs();
         x.native_inputs = true;
         assert_ne!(k_base, pre_treeshake_cache_key(&x));
+    }
+
+    #[test]
+    fn compile_beams_targets_matches_compile_beams() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let raws: Vec<Vec<u8>> = ["arith.beam", "data_ops.beam", "native_rec.beam", "proc_ring.beam"]
+            .into_iter()
+            .map(|name| std::fs::read(root.join(name)).expect("fixture"))
+            .collect();
+        let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
+        let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+        let shared = compile_beams_targets(&refs, &targets).expect("shared build");
+        assert_eq!(shared.len(), targets.len());
+        for (target, prog) in targets.into_iter().zip(shared) {
+            let single = compile_beams(&refs, target, false).expect("single build");
+            assert_eq!(
+                write_object(&prog).expect("shared object"),
+                write_object(&single).expect("single object"),
+                "{target:?}: compile_beams_targets object bytes differ from compile_beams"
+            );
+        }
+        assert!(compile_beams_targets(&refs, &[]).expect("empty targets").is_empty());
     }
 }

@@ -56,6 +56,14 @@ filter = 'binary_id(beamc-oracle::opt_cut_sim)'
 threads-required = 2
 priority = 23
 
+# Shares the target-independent front end across all three targets via `compile_beams_targets`,
+# with sequential pre-filter and per-target checks. Start it early while keeping one slot so
+# ordinary tests saturate the remaining cores with no idle reserved slots.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::inflate_differential_tests) & test(=beamrt_decodes_every_written_stream_as_the_core_decoder_does)'
+threads-required = 1
+priority = 22
+
 # Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
 # none of them sits in the tail idling 3 cores before the exclusive timing tests.
 [[profile.default.overrides]]
