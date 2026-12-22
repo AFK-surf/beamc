@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftTupleSetSite
 import BeamcProofs.Top.LiftOpcodeOrigin
+import BeamcProofs.Top.LiftFloatFamilySites
 
 /-! # `set_tuple_element` is a continuing site (`LIFT-COVER-NEW` / `LIFT-L4B`, F4: 67)
 
@@ -78,13 +79,14 @@ theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.Ssa
     (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   obtain ⟨-, active⟩ := placed_at_exec placementPieces setting (caughtInv_reachable setting clean reached) agree
-    fetched (by decide)
+    fetched (by simp [primFamily])
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
       placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
     obtain ⟨stop, stopAt, within⟩ :=
-      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by decide)
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched
+        (by simp [instrFamily, primFamily])
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
     obtain rfl := image_tuple_set image

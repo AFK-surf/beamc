@@ -82,7 +82,7 @@ theorem record_shape {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} 
       | exact .elements hop hargs
       | exact .updateRecord hop hargs
       | skip
-    rename_i fail id record dst hint fields _
+    rename_i fail id record dst hint fields
     by_cases created : record = .Nil
     · subst created
       cases id with
