@@ -73,7 +73,9 @@ def MTrace.macro {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTr
 target state is `(k, e)`, boundary `k` of `T` after `e` empty steps there. `E k` (a prophecy, like
 `cm` / `ma`, fixed by the caller from the walk) is the number of walk steps at boundary `k` that no
 machine op produces: a fall-through `Edge` pushed by the cut `Label` itself (`segprod.rs` `one_op`
-`Label`), or a later step of a call that pushes several (`OriginAt.inCall`). The state decides the
+`Label`), or a later step of a call that pushes several (`OriginAt.inCall`). At a cut point these are the steps of the
+path that **arrives** there only, none of a path that starts there (P4 12-22: with two cut `Label`s in a row, the path from
+the first starts at `(k, E k)` and its own `End Edge` is the macro step over the `Label`). The state decides the
 step: below `E k` only an **empty step** (no machine step, no event, a running machine: an exit
 takes no step, `exitFinal_cut`), at `E k` only a **macro step** to the next boundary. So a walk step
 that needs the machine to move never meets an empty step, and one that needs it to stay never meets
