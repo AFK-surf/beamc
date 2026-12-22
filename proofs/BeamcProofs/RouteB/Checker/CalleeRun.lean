@@ -112,7 +112,7 @@ theorem stackK_push {k : Kont World} (h : StackK P mabi row Site At ks σs σt) 
 after it, still keeps its own caller (`call`). -/
 theorem stackK_pop {k : Kont World} (h : StackK P mabi row Site At (k :: ks) σs σt)
     (hs : σs.stack = k.cont :: σs'.stack)
-    (exit : Kept P.arch mabi P.prog k.call σt →
+    (exit : Kept P.arch mabi P.prog k.call σt → Site k.call →
       CallBack P.arch mabi P.prog row k.call σt' ∧ StackLim mabi k.call σt')
     (call : ∀ s, Kept P.arch mabi P.prog s k.call → Site s → At s k.call → Site k.call →
       CallBack P.arch mabi P.prog row k.call σt' →
@@ -121,7 +121,7 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi row Site At (k :: ks) σs
   obtain ⟨h1, h2⟩ := h
   cases h2 with
   | cons top site at_ rest =>
-    obtain ⟨cb, sl⟩ := exit top
+    obtain ⟨cb, sl⟩ := exit top site
     unfold StackW at h1
     rw [top.frames, hs] at h1
     cases h1 with
