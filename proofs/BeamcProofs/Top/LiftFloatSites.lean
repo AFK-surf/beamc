@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftFloatRegs
+import BeamcProofs.Top.LiftDstNames
 import BeamcProofs.Top.LiftB0BifCaught
 import BeamcProofs.Top.LiftExecOutcome
 import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
@@ -768,7 +769,8 @@ theorem float_box_site
     (opcode : ins.opcode = LiftLiteral.floatOpcode .move)
     {a : U32} {dst : LiftFrame.Register}
     (argS : Slice.index_usize ins.args.deref 0#usize = ok (.FReg a))
-    (argD : Slice.index_usize ins.args.deref 1#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 1#usize = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (aRange : FloatReg site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatBox
@@ -783,7 +785,7 @@ theorem float_box_site
   have located := LiftSsaExt.module_function_at_of_callee unique site.linked
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
-  have dstFlag : LiftLiteral.floatRegister dst.operand = false := by cases dst <;> rfl
+  have dstFlag : LiftLiteral.floatRegister dstArg = false := by cases names <;> rfl
   simp only [LiftLiteral.floatBody, LiftLiteral.lowerFMove, argS, argD, bind_ok, dstFlag] at lowered
   simp only [LiftLiteral.floatRegister, LiftLiteral.moveFloatValue] at lowered
   obtain ⟨vId, st1, readRun, body⟩ := LiftLiteral.lift_continue_success lowered
@@ -791,6 +793,7 @@ theorem float_box_site
   simp only [lift, bind_ok] at body
   obtain ⟨d, emitted, destination, primRun, destRun, writeRun⟩ := float_prim_write_parts body
   obtain rfl := (Result.ok_injective destRun).symm
+  rw [names.write] at writeRun
   obtain ⟨x, sx, tx⟩ := read_f_agrees site.registers aRange bindA
   -- the primitive, as `new_val` then one row
   unfold FnLift.prim1 at primRun

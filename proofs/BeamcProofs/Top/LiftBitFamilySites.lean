@@ -3,6 +3,8 @@ import BeamcProofs.Top.LiftBitFloatSite
 import BeamcProofs.Top.LiftBitInitSite
 import BeamcProofs.Top.LiftFloatFamilySites
 import BeamcProofs.Top.PlacementFacts
+import BeamcProofs.Top.LabelNotTryBlock
+import BeamcProofs.Top.PlainBytecodeNarrow
 import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The F5 bit instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F5)
@@ -115,25 +117,19 @@ theorem bit_opcode {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {f
     · exact ⟨true, .utf32, h⟩
     · exact ⟨false, .utf32, h⟩
 
-/-- One bit-read instruction the sites cover. -/
-structure BitShape (ins : beam.BeamInstr) : Prop where
-  /-- `bs_get_utf*` stores into a plain X or Y register, not a typed one. -/
-  plainUtf : (∃ kind, ins.opcode.val = utfOpcode true kind) →
-    ∀ dst, ins.args.val[4]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty
-  /-- `bs_get_float2` too. -/
-  plainFloat : ins.opcode.val = 118 → ∀ dst, ins.args.val[6]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty
-  /-- The unit of `bs_get_float2` fits in 32 bits (`beam/validate.rs` `narrowed_positions`). -/
-  unitFits : ins.opcode.val = 118 → ∀ unit : U64, ins.args.val[4]? = some (.Unsigned unit) → unit.val ≤ U32.max
-
-/-- What `bit_family_sites` needs of the program. All but `notTry` are conditions on its bytecode. -/
+/-- What `bit_family_sites` needs of the program: its size and literals (`PlainBytecode`), and that no
+failure label names a `try` landing (`LABEL-NOT-TRY`). -/
 structure BitProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core) : Prop
     extends PlainBytecode real.beam where
-  shapes : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, BitShape ins
-  /-- `LABEL-NOT-TRY` for the failure labels of this program's bit reads. -/
-  notTry : ∀ {s t : Frame} (site : FramePlacement core s t) (ins : beam.BeamInstr),
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
-    (ins.opcode.val = 118 ∨ ∃ get kind, ins.opcode.val = utfOpcode get kind) →
-    ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
+  /-- No failure label names a `try` landing (`module_labels_not_try`). -/
+  tries : LabelNotTryBlock.TryLabels real.beam
+
+/-- An accepted program meets every condition (`check_narrow`; none of its parts used here looks at an
+opcode, but it still refuses the F5 opcodes today). -/
+theorem bitProgram_of_narrow {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) : BitProgram real where
+  toPlainBytecode := plain_of_narrow narrow
+  tries := LabelNotTryBlock.tryLabels_of_narrow narrow
 
 /-- **The outcome of the F5 bit reads**: on a `BitProgram`, from a clean entry, at every reachable agreeing pair
 whose source instruction is one of them and is not stuck, it continues or raises (`ExecOutcome`). -/
@@ -176,7 +172,6 @@ theorem bit_family_outcomes : BitOutcomes := by
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
-    have shape := fits.shapes _ inModule ins (List.mem_of_getElem? found)
     have linked := placed_immediates setting fits.recordFree site
     obtain ⟨f, rfl, bitF, same⟩ := image_bit image bit
     obtain rfl := LiftGuard.SourceInstruction.reference.inj same
@@ -185,14 +180,20 @@ theorem bit_family_outcomes : BitOutcomes := by
       inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site found
         (by subst single; simpa using lowered)
     have opcode := bit_opcode low bitF
-    have notTry := fits.notTry site ins found opcode
+    have others : ins.opcode.val ≠ 104 ∧ ins.opcode.val ≠ 61 := by
+      rcases opcode with is118 | ⟨get, kind, isUtf⟩
+      · omega
+      · rw [isUtf]; cases get <;> cases kind <;> decide
+    have notTry : ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label :=
+      fun label first _ => LabelNotTryBlock.site_label_not_try setting fits.codeFits fits.tries site found others.1
+        others.2 (List.mem_of_getElem? first)
     rcases opcode with is118 | ⟨get, kind, isUtf⟩
     · exact LiftBitFloatSite.get_float_decoded setting fits.codeFits site linked stopAt within found is118 below
-        xNarrow (shape.plainFloat is118) (shape.unitFits is118) notTry low fetched nextOf agree.process moves
+        xNarrow (DecoderFacts.decoded_unit real inModule (List.mem_of_getElem? found) is118) notTry low fetched nextOf agree.process moves
     · cases get with
       | true =>
         exact LiftBitReadSites.get_utf_decoded setting fits.codeFits site linked stopAt within found kind isUtf below
-          xNarrow (shape.plainUtf ⟨kind, isUtf⟩) notTry low fetched nextOf agree.process moves
+          xNarrow notTry low fetched nextOf agree.process moves
       | false =>
         exact LiftBitReadSites.skip_utf_decoded setting fits.codeFits site linked stopAt within found kind isUtf below
           notTry low fetched nextOf agree.process moves
