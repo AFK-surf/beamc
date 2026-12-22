@@ -257,7 +257,7 @@ theorem src_block_term {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_veri
   change (Std.bind _ _) = _ at h
   peel_bind h as lastOnly with hlo
   have hbyt' : ok (decide (arm ≥ nfail)) = ok byt := hbyt
-  obtain rfl := Result.ok_injective hbyt'
+  rw [← Result.ok_injective hbyt'] at hlo
   change (ite _ _ _) = _ at hmid
   rw [ite_eq_iff] at hmid
   rcases hmid with ⟨-, hmid⟩ | ⟨hge, hmid⟩
@@ -453,7 +453,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
     have hzR : RowAt f px pc (ar, ps, w, out, bi, going) bu.val sb bu fr z := by
       rcases hz with rfl | ⟨sb', bu', fr', h⟩
       · exact ⟨hg, hbk, rfl, hsb, ⟨arm, harm, hfr⟩, .refl, rfl⟩
-      · have e1 : bu' = bu := UScalar.eq_of_val_eq h.bu
+      · have e1 : bu' = bu := UScalar.eq_of_val_eq h.hbu
         have e2 : sb' = sb := Option.some.inj (h.hsb.symm.trans hsb)
         subst e1 e2
         obtain ⟨arm', ha', hf'⟩ := h.harm
