@@ -63,7 +63,7 @@ VERDICTS = {
         "the headline's loader field for TCB row LIT-AREA-LOADED (#2029); twin.sh twinlit on a certified image (12-21): read-only 8 / storage 2 words, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
     "RowSem.yield.1": ("tr = [.evYield]", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.yield.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
-    "RowSem.raise.1": ("tr = []", "probe:C6", ""),
+    "RowSem.raise.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event (C6 reads the result and the exception words)"),
     "RowSem.raise.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.raise.3": ("s'.m.regs arch.retReg = theNonValue", "probe:C6", ""),
     "RowSem.raise.4": ("(if arch.arg s.m 1 = 0", "probe:C6", "class / reason / trace words against the arguments"),
@@ -77,6 +77,7 @@ VERDICTS = {
     "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS counted c17-beyond-max-args; captures written past x15 go to ctx.x_extra (bufWrites, c17-xextra-write); export-fun arguments past x15 rooted by the MFA loop (c17-export-xextra)"),
     "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "probe:C17", "C17 judges each of x0..x(arity-1) FullRepr on hello88: 421 arguments, all FullRepr (main 6a9c7958), an argument without one red (C17 args FullRepr)"),
     "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "probe:C17", "local closure / badarity / badfun; an exported fun is the row's False case (counted)"),
+    "RowSem.applyFun.5.event": ("5 arms", "untested:U-RT-CALLS", "C17 reads the result, the exception words and the registers, not the event or the world"),
     "RowSem.bifDirect.1": ("prog.bifOfKey", "probe:C11", "the key decodes to a direct_bif.rs id on every call (rt-rows)"),
     "RowSem.bifDirect.2": ("2 + arity ≤ arch.cArgs.length", "probe:C9", "hello88: at most 3 arguments (BIFDIRECT-ARGS-4 measured)"),
     "RowSem.bifDirect.3": ("F0Builtin", "probe:C11", "the gate / ADMITTED check (b3 --gate log: 122 MFAs refused)"),
@@ -87,6 +88,7 @@ VERDICTS = {
     "RowSem.recvPeek.1": ("runtime.Fetches s.proc.pid s.proc.world msgs exit w₁", "untested:U-RT-CALLS", "receive rows (#1947): machev-probe has no RecvPeek / RecvNext / RecvRemove / RecvWait clause; no run compares their effect with the row; the fetch itself"),
     "RowSem.recvPeek.2": ("List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr", "untested:U-RT-CALLS", "the fetched messages' words and values"),
     "RowSem.recvPeek.3": ("let mbA := s.proc.mbox.arrive ws", "untested:U-RT-CALLS", "arrivals, pending exit and the peeked word (A2 only counts RecvPeek returning with an exit pending, observed)"),
+    "RowSem.recvPeek.3.event": ("1 arm", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.recvNext.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.recvNext.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.recvNext.3": ("s'.proc.mbox = s.proc.mbox.advance", "untested:U-RT-CALLS", "the save cursor (MsgQueue) is not decoded by the probe"),
@@ -95,24 +97,30 @@ VERDICTS = {
     "RowSem.recvRemove.1": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.recvRemove.2": ("s'.proc.pendingExit = s.proc.pendingExit", "untested:U-RT-CALLS", "RecvRemove is not a certified row; A1 checks pending_exit only on Yield / Raise / ApplyMfaPacked"),
     "RowSem.recvRemove.3": ("match s.proc.mbox.remove with", "untested:U-RT-CALLS", "the removed message and the queue after it are not decoded by the probe"),
+    "RowSem.recvRemove.3.event": ("2 arms", "untested:U-RT-CALLS", "one evRecv, of the message removed; none when nothing is peeked"),
     "RowSem.recvWait.1": ("(arch.arg s.m 1 = theNonValue ∧ duration = none", "untested:U-RT-CALLS", "the timeout argument's FullRepr (C9 does not read RecvWait)"),
     "RowSem.recvWait.2": ("∃ msgs exit wF ws, runtime.Fetches", "untested:U-RT-CALLS", "fetch, timeout and wake against Spec.waitTimeout; the blocking path is probed by B1 (#2058)"),
+    "RowSem.recvWait.2.event": ("3 arms", "untested:U-RT-CALLS", "B1 counts one context switch per blocked poll; the other arms and the world: none"),
     "RowSem.send.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) dest", "untested:U-RT-CALLS", "Send (#1947): not admitted, no machev-probe clause reads its arguments"),
     "RowSem.send.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) msg", "untested:U-RT-CALLS", ""),
     "RowSem.send.3": ("runtime.send s.proc.world s.proc.pid dest msg", "untested:U-RT-CALLS", "beamrt send against Runtime.send"),
     "RowSem.send.4": ("match outcome with | .returned _ => tr = [.evSend", "untested:U-RT-CALLS", "the trace event and the returned word"),
+    "RowSem.send.4.event": ("2 arms", "untested:U-RT-CALLS", "one evSend, of the message sent; none when the send raises"),
     "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
     "RowSem.applyMfa.packed.2": ("if arity < abi.xMax then", "probe:C9,C11,C25", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured), sfrows none past x15; 17 and 20 arguments by C25 on sfxx (xxrun.sh), all below xMax"),
     "RowSem.applyMfa.packed.2.then": ("resolveMfa arch abi prog runtime exportOf", "probe:C9,C11", "the MFA loop's own clauses: resolveMfa.* below"),
     "RowSem.applyMfa.packed.2.else": ("tr = [] ∧ w₁ = s.proc.world", "model", "dead on a certified image: a certified packed call has arity ≤ xRegs < xMax (TailMfaRowOk.xlt, decide on abiReal), so no hello88 run takes this branch; C26 (1) checks it word by word should one occur (0 on sfrows / sfxx)"),
+    "RowSem.applyMfa.packed.2.else.event": ("1 arm", "model", "dead on a certified image, as the arm"),
     "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "probe:C26", "C26 (2): the probe decodes M at every CallRt ApplyMfa call (a non-atom M is badarg)"),
     "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "probe:C26", "the badarg arm compares a non-atom F; an atom F is the MFA loop's"),
     "RowSem.applyMfa.terms.3": ("match vm, vf with", "probe:C26", "badarg / undef past xMax / the MFA loop, in resolve_call's order (sfrows 9 calls, sfxx 181)"),
+    "RowSem.applyMfa.terms.3.event": ("2 arms", "untested:U-RT-CALLS", "C26 reads the result and the exception words, not the event or the world"),
     "resolveMfa.1": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first (ROW-APPLY-NIF)"),
     "resolveMfa.2": ("¬ (prog.atomName modAtom = \"erlang\"", "probe:C11", "apply/2,3 never reaches the packed thunk's resolver as a builtin on hello88"),
     "resolveMfa.3": ("if F0Builtin", "probe:C11", "the gate / ADMITTED check"),
     "resolveMfa.3.then": ("∃ vals outcome", "probe:C9", "C9 arguments by arity (x_extra included) / result: applyMfa 635 calls on hello88, all FullRepr"),
     "resolveMfa.3.else": ("match exportOf", "probe:C26", "both arms: some = the export's x-entry with x0..x(A-1) unchanged (C17 / C26 export entry, sfxx 124), none = 0 with error:undef word by word (C26 against the image's export table and beamrt's builtin indexes: the dynamic source 4 times on sfrows / sfxx, the packed source 0 times, pack_apply_mfa packs only immediate operands; 10 builtin modules counted whole, an over-approximation)"),
+    "resolveMfa.3.else.event": ("2 arms", "untested:U-RT-CALLS", "C17 / C26 read the entry, the arguments and the exception words, not the event or the world"),
     "RowSem.gcAlloc.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.gcAlloc.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.gcAlloc.3": ("(s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat", "probe:C23", "heap_top + 8·words <= heap_limit at every beamrt_gc_alloc_thunk return (sfrows, hello88)"),
@@ -120,9 +128,9 @@ VERDICTS = {
     "RowSem.termCmp.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.termCmp.3": ("s'.m.regs arch.retReg = runtime.termCmpWord", "probe:C29", "the result word at every beamrt_bif_cmp_thunk return is termCmpCanon of compareTerm / exactEq's 0 / 1 on the operands where the model defines them, the values a witness termCmpWord returns (BIFCMP-ROW-TRUSTED (d))"),
     "RowSem.termCmp.4": ("∃ va vb, FullRepr", "probe:C29", "both operands' FullRepr at the call, and the result's sign / zero / canonical value against compareTerm (atom names from the linked table) or exactEq"),
-    "RowSem.grow.1": ("tr = []", "probe:C7", ""),
+    "RowSem.grow.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.grow.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
-    "RowSem.grow.3": ("∃ frame", "probe:C7", "a GrowStack op; stack_limit lowered by the frame, never under the guard"),
+    "RowSem.grow.3": ("∃ frame", "untested:U-RT-CALLS", "C7 checks only that stack_limit does not rise; the frame and the guard bound are R-GROW's"),
     "RowSat.1": ("(match row.resumes with", "probe:C1", "resumes = next; restart (hibernate) not seen on hello88"),
     "RowSat.2": ("s'.outcome = .running", "model", ""),
     "RowSat.3": ("s'.stackTop = s.stackTop", "probe:C33", "the process's stack_hi and stack_lo (the model's stackLo is stack_lo + 8 * CTX_X_EXTRA_COUNT) at the entry and the return of every probed call that returns, stack growths included, with SP between them; a restarting row (hibernate) is not seen"),
@@ -236,6 +244,16 @@ def if_parts(s):
     return t[th + 5:el].strip(), t[el + 5:].strip()
 
 
+def event_row(rid, src, text):
+    """The trace and world clauses inside the arms of a conjunct (`match`, `if`, `∃`): one more
+    assertion, `<id>.event`, so that a probe of the rest of the conjunct does not pass for a probe of
+    them. Its text counts the arms, so a new arm loses the verdict."""
+    n = len(re.findall(r"\btr = \[", text))
+    if n == 0 or re.fullmatch(r"tr = \[[^\]]*\]", text):
+        return []
+    return [(rid + ".event", src, "%d arm%s with a trace (and world) clause: %s" % (n, "s" * (n > 1), text))]
+
+
 def assertions():
     rows = []
     # LoadsImage fields
@@ -260,9 +278,9 @@ def assertions():
             rid = "RowSem.%s.%d" % (branch, k)
             rows.append((rid, "%s:%d" % (MACHEV, bline + 1), c))
             ip = if_parts(c)
-            if ip:
-                rows.append((rid + ".then", "%s:%d" % (MACHEV, bline + 1), ip[0]))
-                rows.append((rid + ".else", "%s:%d" % (MACHEV, bline + 1), ip[1]))
+            for part, t in ((".then", ip[0]), (".else", ip[1])) if ip else (("", c),):
+                src = "%s:%d" % (MACHEV, bline + 1)
+                rows.extend([(rid + part, src, t)] * bool(part) + event_row(rid + part, src, t))
     for i in range(hs, he):
         m = re.match(r"  \| \.(\w+)(?:\s+\(?\.(\w+))?[^=]*=>\s*(.*)$", mv[i])
         if m:
@@ -285,9 +303,9 @@ def assertions():
         rid = "resolveMfa.%d" % k
         rows.append((rid, "%s:%d" % (MACHEV, rs + 1), c))
         ip = if_parts(c)
-        if ip:
-            rows.append((rid + ".then", "%s:%d" % (MACHEV, rs + 1), ip[0]))
-            rows.append((rid + ".else", "%s:%d" % (MACHEV, rs + 1), ip[1]))
+        for part, t in ((".then", ip[0]), (".else", ip[1])) if ip else (("", c),):
+            src = "%s:%d" % (MACHEV, rs + 1)
+            rows.extend([(rid + part, src, t)] * bool(part) + event_row(rid + part, src, t))
     # RowSat conjuncts
     ss = next(i for i, l in enumerate(mv) if l.startswith("def RowSat"))
     se = next(i for i in range(ss + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
