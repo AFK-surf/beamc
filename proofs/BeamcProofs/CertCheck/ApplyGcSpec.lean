@@ -102,6 +102,12 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     ∃ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF := by
   unfold certcheck_mach.apply_gc at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    cases e.1
   obtain ⟨sv, hsv, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨o, ar3, st3⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   try simp only [bind_ok] at h
@@ -338,7 +344,14 @@ theorem barrierGc_grow (R : Reads) {ar ar2 : Arena} {st st2 : MState} {kind : op
     try dsimp only at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
-    · obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact refl
+      obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact gcBoundary_grow R h
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h <;>
