@@ -130,4 +130,26 @@ mod tests {
         // a map inside an allowed list
         assert!(!allowed(&[131, 108, 0, 0, 0, 1, 116, 0, 0, 0, 0, 106]));
     }
+
+    /// A local fun (`NEW_FUN_EXT`) decodes to one that names a function outside the program
+    /// (`beamrt::program::resolve_fun_entry`): refused as the tag it is, where nothing else of the
+    /// term would be. META-LOAD's "the runtime builds no local fun of its own" rests on it (V5, 12-22).
+    #[test]
+    fn a_local_fun_is_refused_wherever_it_stands() {
+        // Size, arity 1, uniq, index 0, no free variable, module m, old index 0, old uniq 0, pid nonode@nohost
+        let mut fun = alloc::vec![112u8, 0, 0, 0, 0, 1];
+        fun.extend_from_slice(&[7; 16]);
+        fun.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 119, 1, b'm', 97, 0, 97, 0, 88, 119, 13]);
+        fun.extend_from_slice(b"nonode@nohost");
+        fun.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        fun[4] = (fun.len() - 1) as u8;
+        // the term itself; the value of an attribute, [{f, [_]}]; the tail of a list. A string in its place passes
+        let string = alloc::vec![107u8, 0, 1, 1];
+        for (pre, post) in [(&[131u8][..], &[][..]), (&[131, 108, 0, 0, 0, 1, 104, 2, 119, 1, b'f', 108, 0, 0, 0, 1], &[106, 106]), (&[131, 108, 0, 0, 0, 1, 106], &[])] {
+            assert!(allowed(&[pre, &string[..], post].concat()));
+            assert!(!allowed(&[pre, &fun[..], post].concat()));
+        }
+        // one byte after the tag's own: refused by the tag, not by what a walk over it would leave
+        assert!(!super::tag_step(&fun, 1, 112).0);
+    }
 }

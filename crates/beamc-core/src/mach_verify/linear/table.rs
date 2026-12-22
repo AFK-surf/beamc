@@ -347,6 +347,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     // fun rows are exactly its MakeFun targets (`check_local_funs`), so admitting MakeFun is what
     // lets a certified image carry rows; then that check is the only gate between the runtime's
     // row of a closure (by x-entry) and the row `programFuns` takes (by module and FunT index).
+    // The same gate for the funs the runtime builds: `nothing_that_makes_a_local_fun_is_admitted`.
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
