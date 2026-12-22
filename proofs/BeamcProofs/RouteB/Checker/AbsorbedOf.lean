@@ -155,7 +155,7 @@ theorem Call_callInd_resolver {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
 
 /-- **What the absorbed ops are read with in function `g`**: its code, and the producer's call table of
-its segments (`CutCalls.CallsOf`), with its labels below its label count and bound once. -/
+its segments (`CutCalls.CallsOf`), none refused, with its labels below its label count and bound once. -/
 structure TableOf (P : WProg World) (g : Nat) : Prop where
   code : P.prog.funcs[g]? = some (P.W g).mf.ops.val
   inv : ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length),
@@ -163,6 +163,7 @@ structure TableOf (P : WProg World) (g : Nat) : Prop where
       ((P.W g).C ci)
   below : LabelsBelow (P.W g).mf
   uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val
+  noErr : ∀ (ci : Usize), ci.val < (P.X g).segs.val.length → NoErr ((P.W g).C ci)
 
 /-- **What a run's resolvers do**: the packed thunk is the resolver's, `beamc_xret` is no function entry,
 and a resolver that returned gave it back (`xret`, a named premise: LV's `event`). -/

@@ -73,7 +73,7 @@ theorem tableOf_of {target : BeamcCore.Opt.Target} {g : Nat} {P : WProg World}
     (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow (P.W g).mf)
     (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val) :
     BeamcProofs.RouteB.Checker.AbsorbedOf.TableOf P g :=
-  ⟨ops, hW.inv, below, uniq⟩
+  ⟨ops, hW.inv, below, uniq, hW.noErr⟩
 
 variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : State World}
 
