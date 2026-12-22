@@ -35,7 +35,7 @@ open BeamcProofs.Top.CutCalls
 
 variable {World : Type}
 
-/-- **`FnFacts` of an accepted function.** `ty`: SRC-TYPED and VAL-UNIQ; `link`, `lits`, `stat`: the linked
+/-- **`FnFacts` of an accepted function.** `ty`: SRC-TYPED; `link`, `lits`, `stat`: the linked
 program's facts of the function. -/
 theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
