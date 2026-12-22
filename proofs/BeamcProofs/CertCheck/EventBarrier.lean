@@ -78,11 +78,11 @@ def BarParts (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState)
     certcheck_mach.path_check.result_count (alloc.vec.Vec.deref ss.writes) = ok nres ∧
     certcheck_mach.path_check.tgt_event_loop0 ps step (alloc.vec.Vec.new Std.U32) 0#usize =
       ok t0 ∧
-    t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = vals ∧
+    t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = vals ∧
     certcheck_mach.path_check.tgt_event_loop1 ar nres (alloc.vec.Vec.new Std.U32) vals 0#usize =
       ok (ar1, res) ∧
     certcheck_mach.path_check.term_subset ar1 (alloc.vec.Vec.deref res)
-      (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) = ok terms
+      (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) = ok terms
 
 theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
@@ -95,9 +95,11 @@ theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MS
   peel_bind h as i with hi
   peel_bind h as ss with hss
   peel_bind h as nres with hn
-  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩ with h1
+  change (Std.bind _ _) = _ at h
+  peel_bind h as prev
   change (Std.bind _ _) = _ at h
   peel_bind h as terms with ht
   change (Std.bind _ _) = _ at h
@@ -106,21 +108,25 @@ theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MS
   split at h
   · rename_i hb
     subst hb
-    peel_bind h
-    peel_bind h as ⟨st3, l1, gce⟩ with hst
-    peel_bind h
-    ok_inj h
-    obtain ⟨-, rfl, hst2, -, rfl⟩ := h
-    have hs3 : st3 = st1 := by
-      split at hst
-      · peel_bind hst; peel_bind hst; ok_inj hst; exact hst.1.symm
-      · ok_inj hst; exact hst.1.symm
-    subst hs3; subst hst2
     have tsub := TgtBarrier.termSubset_sub ht
-    exact ⟨vals, ar1, res, terms, by simpa using TgtBarrier.loop0_vals h0 (.inl rfl),
-      TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
-        first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
-      i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
+    peel_bind h; peel_bind h; peel_bind h
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      ok_inj h
+      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      exact ⟨vals, ar1, res, terms, by simpa using TgtBarrier.loop0_vals h0 (.inl rfl),
+        TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
+          first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
+        i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      ok_inj h
+      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      exact ⟨vals, ar1, res, terms, by simpa using TgtBarrier.loop0_vals h0 (.inl rfl),
+        TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
+          first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
+        i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 
@@ -180,13 +186,13 @@ local macro "okc " h:ident : tactic =>
 theorem loop0_ps {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.Usize}
     {v0 : alloc.vec.Vec Std.U32} {out : _}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 j = ok out) :
-    out.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res := by
+    out.2.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
     (fun _ => True)
-    (fun out => out.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res)
+    (fun out => out.2.2.2.2.2.1 = ps.bars ∧ out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res)
     ?_ ?_ _ _ trivial h
   · rintro ⟨vs, jj⟩ y - step0
     unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
@@ -222,27 +228,41 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
   peel_bind h
   peel_bind h
   peel_bind h
-  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩
+  change (Std.bind _ _) = _ at h
+  peel_bind h as prev
   change (Std.bind _ _) = _ at h
   peel_bind h as terms
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨b, ar3, st1, cur1⟩
   change (if b = true then _ else _) = _ at h
   split at h
-  · peel_bind h
-    peel_bind h as ⟨st3, l1, gce⟩
-    peel_bind h as v11 with hpush
-    ok_inj h
-    obtain ⟨-, -, -, rfl, -⟩ := h
-    obtain ⟨hb3, hr6⟩ := loop0_ps h0
+  · obtain ⟨hb3, hr6⟩ := loop0_ps h0
     dsimp only at hb3 hr6
-    have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
-    refine ⟨hr6, fun b hb => ?_⟩
-    show b ∈ v11.val
-    rw [hv11, hb3]
-    exact List.mem_append_left _ hb
+    peel_bind h; peel_bind h; peel_bind h
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      peel_bind h as v11 with hpush
+      ok_inj h
+      obtain ⟨-, -, -, rfl, -⟩ := h
+      have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
+      refine ⟨hr6, fun b hb => ?_⟩
+      show b ∈ v11.val
+      rw [hv11, hb3]
+      exact List.mem_append_left _ hb
+    · peel_bind h; peel_bind h; peel_bind h
+      peel_bind h as v11 with hpush
+      ok_inj h
+      obtain ⟨-, -, -, rfl, -⟩ := h
+      have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
+      refine ⟨hr6, fun b hb => ?_⟩
+      show b ∈ v11.val
+      rw [hv11, hb3]
+      exact List.mem_append_left _ hb
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 
