@@ -355,6 +355,7 @@ theorem held_waitTimeout {s : State World} (around : Around Held s) (runtime : R
           have falls := held (by rw [value]; intro same; rw [Option.some.inj same] at finite; cases finite)
           exact ⟨⟨around.handlers, around.stack⟩, falls⟩
         · trivial
+      · exact True.intro
 
 /-! ## One instruction -/
 
