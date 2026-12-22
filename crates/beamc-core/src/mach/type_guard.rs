@@ -66,16 +66,15 @@ fn function_arity_inner(
     let tmp = s.ri.s0;
     let offset = s.ri.s1;
     let immediate = match constant {
-        Some(bits) => imm32(Some(u64::from((bits >> SMALL_SHIFT) as u32))),
+        Some(bits) => imm32(Some(bits >> SMALL_SHIFT)),
         None => None,
     };
     let expected = if immediate.is_none() {
         let expected = call_scratch(s, args, &[])?;
         get_into(s, args[1], expected)?;
         check_dynamic_arity_tag(s, constant.is_none(), expected, tmp, slow);
-        // The primitive compares the low 32 bits of the decoded small integer.
-        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: expected, amt: 32 - SMALL_SHIFT as u8 });
-        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: expected, amt: 32 });
+        // All of the small's bits, unsigned: a negative or an over-wide one equals no 32-bit arity.
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: expected, amt: SMALL_SHIFT as u8 });
         expected
     } else {
         offset

@@ -32683,9 +32683,7 @@ def mach.type_guard.function_arity_inner
       | some bits =>
         do
         let i1 ← bits >>> beamc_core.abi.SMALL_SHIFT
-        let i2 ← lift (UScalar.cast .U32 i1)
-        let i3 ← lift (core.convert.num.FromU64U32.from i2)
-        lower_rt.imm32 (some i3)
+        lower_rt.imm32 (some i1)
     let b1 := core.option.Option.is_none immediate
     if b1
     then
@@ -32702,57 +32700,54 @@ def mach.type_guard.function_arity_inner
           let s4 ←
             mach.type_guard.check_dynamic_arity_tag s3 b2 val s1.ri.s0 slow
           let i1 ← lift (UScalar.cast .U8 beamc_core.abi.SMALL_SHIFT)
-          let i2 ← 32#u8 - i1
-          let s5 ← mach.emit s4 (mach.MachOp.Shift mach.ShiftOp.Shl val i2)
-          let s6 ←
-            mach.emit s5 (mach.MachOp.Shift mach.ShiftOp.Shr val 32#u8)
+          let s5 ← mach.emit s4 (mach.MachOp.Shift mach.ShiftOp.Shr val i1)
           let vi1 ← Slice.index_usize args 0#usize
-          let (r2, s7) ← mach.get s6 vi1 s1.ri.s1
+          let (r2, s6) ← mach.get s5 vi1 s1.ri.s1
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
           | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i3 ← beamc_core.abi.HDR_FUN
-            let s8 ← mach.boxed_subtag_check s7 val1 s1.ri.s0 i3 slow
-            let i4 ←
+            let i2 ← beamc_core.abi.HDR_FUN
+            let s7 ← mach.boxed_subtag_check s6 val1 s1.ri.s0 i2 slow
+            let i3 ←
               mach.hot_path.boxed_word_offset
                 abi_names.term_layout.LOCAL_FUN_ENTRY
-            let s9 ← mach.emit s8 (mach.MachOp.Load s1.ri.s0 val1 i4)
-            let i5 ←
+            let s8 ← mach.emit s7 (mach.MachOp.Load s1.ri.s0 val1 i3)
+            let i4 ←
               lift (IScalar.hcast .U64
                 abi_names.term_layout.FUN_ENTRY_ARITY_OFFSET)
-            let s10 ← mach.emit s9 (mach.MachOp.MovRI s1.ri.s1 i5)
-            let s11 ←
-              mach.emit s10 (mach.MachOp.LoadIdx s1.ri.s0 s1.ri.s0 s1.ri.s1
+            let s9 ← mach.emit s8 (mach.MachOp.MovRI s1.ri.s1 i4)
+            let s10 ←
+              mach.emit s9 (mach.MachOp.LoadIdx s1.ri.s0 s1.ri.s0 s1.ri.s1
                 4#u8)
-            let s12 ←
-              mach.type_guard.emit_arity_compare s11 immediate s1.ri.s0 val
+            let s11 ←
+              mach.type_guard.emit_arity_compare s10 immediate s1.ri.s0 val
             match branch with
             | none =>
-              let (done1, s13) ← mach.new_label s12
-              let s14 ←
-                mach.emit s13 (mach.MachOp.SetCC mach.Cond.Eq s1.ri.s0)
+              let (done1, s12) ← mach.new_label s11
+              let s13 ←
+                mach.emit s12 (mach.MachOp.SetCC mach.Cond.Eq s1.ri.s0)
               let vi2 ← Slice.index_usize dsts 0#usize
-              let (r3, s15) ← mach.finish_bool s14 vi2 s1.ri.s0
+              let (r3, s14) ← mach.finish_bool s13 vi2 s1.ri.s0
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue _ =>
-                mach.hot_path.emit_prim_slow s15 dsts
+                mach.hot_path.emit_prim_slow s14 dsts
                   ssa.PrimOp.IsFunctionArity args fail1 slow done1
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r4, s15)
+                ok (r4, s14)
             | some t =>
               let (yes, no, next) := t
-              let s13 ← mach.type_guard.branch_eq s12 yes no next
-              mach.emit_prim_branch_slow s13 ssa.PrimOp.IsFunctionArity args
+              let s12 ← mach.type_guard.branch_eq s11 yes no next
+              mach.emit_prim_branch_slow s12 ssa.PrimOp.IsFunctionArity args
                 fail1 slow yes no
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r3, s7)
+            ok (r3, s6)
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

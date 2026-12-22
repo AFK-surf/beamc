@@ -5,6 +5,7 @@
 {matches,[[{1,1},{4,1}],{error,badarg}]}
 {is_function,[false,true,false,false,false,{error,badarg},{error,badarg},{error,badarg},true,false,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,false,{error,badarg},{error,badarg},{error,badarg}]}
 {is_function_guard,[no,yes,no,no,no,yes,no,no,no,no]}
+{is_function2,[no,yes,no,no,no,no,yes,no,no,no,no,no,no,yes,no,no,no,no]}
 {is_record_3,[true,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,{error,badarg},{error,badarg},{error,badarg}]}
 {is_record_2,[true,{error,badarg},false,{error,badarg},false,{error,badarg},false,{error,badarg}]}
 {list_to_binary,[<<>>,{error,badarg},{error,badarg},<<120,1,121>>,{error,badarg},{error,badarg},<<"x">>,<<"x">>,<<"x">>]}
