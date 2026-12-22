@@ -56,15 +56,16 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   have e1 := op_at hi2 hmo
   have e2 := op_at hi3 hmo1
   have e3 := op_at hi hmo2
-  have c1 : mo = .CmpRI p.ri.cret 0#i32 := by
+  have c1 : mo = .CmpRI p.ri.cret 0#i32 ∧ p = p1 := by
     cases mo <;> first
       | (simp at hcmp; done)
       | (rename_i a imm
          by_cases ha : a = p.ri.cret
          · subst ha
            simp only [↓reduceIte, bind_ok, ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at hcmp
-           rw [hcmp.2]
+           exact ⟨by rw [hcmp.2], hcmp.1⟩
          · simp [ha] at hcmp)
+  obtain ⟨c1, rfl⟩ := c1
   have c2 : ∃ l, mo1 = .Jcc .Eq l := by
     cases mo1 <;> first
       | (simp at hjcc; done)
