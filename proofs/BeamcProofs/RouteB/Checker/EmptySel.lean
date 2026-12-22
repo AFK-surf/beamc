@@ -59,11 +59,12 @@ theorem lead_notEdge (h : LeadCall c) : ¬ EdgeStep W c c.pB.steps.val.length :=
 variable (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci))
 include I
 
-/-- **From the first step of a call with an empty step first the walk goes on in the call** (`LeadCall.next` at any
-step). -/
+/-- **From the first step of a call with an empty step first the walk goes on in the call**, to no `End` it pushed
+(`LeadCall.next` at any step). -/
 theorem lead_stays (h : LeadCall c) {n : Nat} {a : SymStep} (ha : steps[n]? = some a) (hc : W.C ci n = some c)
     (hn : n = c.pB.steps.val.length) :
-    (∀ cd t e, a.kind ≠ .Branch cd t e) ∧ ∀ c', W.C ci a.next.val = some c' → c' = c := by
+    (∀ cd t e, a.kind ≠ .Branch cd t e) ∧ ∀ c', W.C ci a.next.val = some c' →
+      c' = c ∧ ¬ EdgeStep W c a.next.val := by
   obtain ⟨c1, h1, o, lk, -⟩ := I.get n a ha
   rw [hc] at h1
   cases h1
@@ -81,13 +82,14 @@ theorem lead_stays (h : LeadCall c) {n : Nat} {a : SymStep} (ha : steps[n]? = so
       obtain ⟨c2, hc2, f⟩ := lk hne
       rw [hc'] at hc2
       cases hc2
+      refine ⟨?_, fun h => by have h1 := h.1; rw [hr] at h1; cases h1⟩
       rcases f with f | ⟨_, hx, -⟩
       · exact f.symm
       · unfold Call.exit at hx
         rw [hr] at hx
         cases hx
     | Ok o' =>
-      obtain ⟨st, hs, hk, hin, -⟩ := h.float hr
+      obtain ⟨st, hs, hk, hin, hd⟩ := h.float hr
       have hlt := (List.getElem?_eq_some_iff.mp hs).1
       subst hn
       cases o with
@@ -99,9 +101,16 @@ theorem lead_stays (h : LeadCall c) {n : Nat} {a : SymStep} (ha : steps[n]? = so
           have h1 := same.1
           rw [hk] at h1
           exact kind_of_skel h1 fun _ _ _ e => by cases e
-        obtain ⟨h1, -⟩ := I.stay _ a c ha hc hin (.inl hka) hne
+        obtain ⟨h1, h2⟩ := I.stay _ a c ha hc hin (.inl hka) hne
         rw [hc'] at h1
-        exact Option.some.inj h1
+        refine ⟨Option.some.inj h1, ?_⟩
+        rintro ⟨hdone, -, b, hb, hkb⟩
+        rw [hr] at hdone
+        cases hdone
+        obtain ⟨sg, hsg, hn⟩ := hd rfl
+        rw [h2 (fun _ _ h => by rw [hr] at h; cases h) st hs, hsg] at hb
+        cases hb
+        exact hn hkb
 
 /-- A `Jcc`'s cut edge is an `End`. -/
 theorem edge_end {n : Nat} {a : SymStep} (ha : steps[n]? = some a) (h : EdgeStep W c n) (hc : W.C ci n = some c) :
@@ -366,7 +375,8 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep),
       tr[i]? = some (n, ch) ∧ tr[i + 1]? = some (n', ch') ∧ (P.W g).C ci n = some cl ∧ LeadCall cl ∧
       n = cl.pB.steps.val.length ∧ (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ n' = a.next.val ∧ n < n' ∧
-      (P.W g).C ci n' = some cl ∧ (P.X g).segs.val[ci.val].steps.val.length ≤ opt_verify.seg.NONE.val := by
+      (P.W g).C ci n' = some cl ∧ (P.X g).segs.val[ci.val].steps.val.length ≤ opt_verify.seg.NONE.val ∧
+      ¬ EdgeStep (P.W g) cl n' := by
   obtain ⟨hcc, hA, ht, hlt, hch⟩ := hr
   have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
     ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
@@ -398,19 +408,19 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     | _ => exact .inl trivial
   obtain ⟨a', ha'⟩ := armRun_step r h'
   obtain ⟨c', hc', -⟩ := I.get _ _ ha'
-  obtain rfl := hnx c' hc'
-  exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap⟩
+  obtain ⟨rfl, ne⟩ := hnx c' hc'
+  exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
 
 /-- **`EmptyPos` after an empty step** before the path's end (`StepHop`, `StepW`). -/
 theorem emptyPos_empty : EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
-  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -⟩ :=
+  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -, ne⟩ :=
     empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun _ _ h => by omega⟩
+  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, ne⟩⟩
   rcases h with h | h
   · exact absurd h (Nat.succ_ne_zero e)
   · exact absurd h nc
@@ -426,7 +436,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
     TgtSel (P.X g) (P.W g) T R.E pin' ci (k, e) k' y y' := by
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
-  obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap⟩ :=
+  obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, -⟩ :=
     empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by

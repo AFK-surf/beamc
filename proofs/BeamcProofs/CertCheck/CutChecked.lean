@@ -219,14 +219,15 @@ whether the walk is before the empty steps of its call or past them. Every accep
 * where no empty step of the path's own is taken yet (`k.2 = 0`, or the position is the path's cut point), the walk
   is at its path's first step, at the first step `cl` pushed, or at a step a macro step leads to inside one call: a
   `Jcc`'s `End Edge` (`EdgeStep`), with the machine at a cut point, a tail resolver's (`TailRes`);
-* past an empty step of the path's own it is not at `cl`'s first step. -/
+* past an empty step of the path's own it is at a later step of `cl`, the one the machine makes: not its first, and no
+  `End Edge`, which a `Jcc` to a cold stub pushes after its `Gc`. -/
 def EmptyPos (X : CutCtx World) (W : SegCalls) (Cut : Nat × Nat → Prop) (c : Nat) (π : Nat → Nat) (i : Nat)
     (k : Nat × Nat) : Prop :=
   ∀ pi ci ar0 w0 tr, InvPath X c π i pi ci ar0 w0 tr → ∀ n ch (cl : SegprodTrace.Call W.mf W.sigs W.atoms),
     tr[i]? = some (n, ch) → W.C ci n = some cl →
       ((k.2 = 0 ∨ Cut k) → i = 0 ∨ n = cl.pB.steps.val.length ∨
         (EdgeStep W cl n ∧ ∃ a, Cut (k.1, a)) ∨ TailRes W cl) ∧
-      (k.2 ≠ 0 → ¬ Cut k → n ≠ cl.pB.steps.val.length)
+      (k.2 ≠ 0 → ¬ Cut k → n ≠ cl.pB.steps.val.length ∧ ¬ EdgeStep W cl n)
 
 /-- At a path's start, a cut point. -/
 theorem emptyPos_start {X : CutCtx World} {W : SegCalls} {Cut : Nat × Nat → Prop} {c : Nat} {π : Nat → Nat}

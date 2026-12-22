@@ -389,9 +389,9 @@ theorem emptyPos_macro
           y.2.2.1.step.val ≠ cl.pB.steps.val.length := by
     intro pi ci ar0 w0 tr hr y ch hpc hstep cl hc lc
     obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
-    exact lead_gone h0 hz thunk T CL hlt hin hB nB R F.func hpc hc lc
-      (ep pi ci ar0 w0 tr ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩ _ ch cl
-        hstep hc).2
+    exact lead_gone h0 hz thunk T CL hlt hin hB nB R F.func hpc hc lc fun a b =>
+      ((ep pi ci ar0 w0 tr ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩ _ ch cl
+        hstep hc).2 a b).1
   refine emptyPos_arrive hI same T.noErr sf gone ?_
   intro pi ci ar0 w0 tr hr hs y ch v a cl hpc hstep ha hc hc' lt es hb
   have hI' : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
