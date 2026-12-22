@@ -26,7 +26,7 @@ theorem LeafOf.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {t v : Std.U32} (
 
 /-- `vs` are the leaves of the values `ds`, in order. -/
 def Leaves (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ds vs : List Std.U32) : Prop :=
-  vs.length = ds.length ∧ ∀ j t, vs[j]? = some t → ∃ v, ds[j]? = some v ∧ LeafOf ar t v
+  vs.length = ds.length ∧ ∀ (j : Nat) t, vs[j]? = some t → ∃ v, ds[j]? = some v ∧ LeafOf ar t v
 
 theorem Leaves.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ds vs : List Std.U32} (g : Grows ar ar')
     (h : Leaves ar ds vs) : Leaves ar' ds vs :=
@@ -56,7 +56,7 @@ theorem pair_results_loop_leaves {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × alloc.vec.Vec Std.U32 × Bool × Std.Usize =>
       (x.2.2.2.1 = false → x.2.2.1.val.length = x.2.2.2.2.val) ∧
-      ∀ j t, x.2.2.1.val[j]? = some t → ∃ v, defs.val[j]? = some v ∧ LeafOf x.1 t v)
+      ∀ (j : Nat) t, x.2.2.1.val[j]? = some t → ∃ v, defs.val[j]? = some v ∧ LeafOf x.1 t v)
     (fun y => y.2.2.2 = false → Leaves y.1 defs.val y.2.2.1.val)
     ?_ ?_ _ _ ⟨fun _ => by simp [hv], fun j t ht => by simp [hv] at ht⟩ h hd
   · rintro ⟨a, sn, v, dp, k⟩ x' ⟨I1, I2⟩ step

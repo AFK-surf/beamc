@@ -313,7 +313,7 @@ theorem caller_root_moves : ∃ Zn,
   obtain ⟨Zn, hz⟩ := BeamcProofs.CertCheck.BootMax.max_regionFacts (E := E) (ρ := ρ) (st := st 0#u32)
     rfl rfl rfl rfl (by decide)
   refine ⟨Zn, before hz, ?_, by decide⟩
-  refine cohAtP_applyGc_pin (frameStable_frame _ _ _) (frameStable_frame _ _ _) (rd m0) (rd m1) gc_run
+  refine cohAtP_applyGc_pin (wordStable_frame _ _ _).frame (wordStable_frame _ _ _).frame (rd m0) (rd m1) gc_run
     (before hz) facts ?_ (inArena 1#u32) (prem Zn)
   intro i w _ h
   exact noVal h
