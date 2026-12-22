@@ -9,7 +9,7 @@ of `BitProgram` (`bits_bytecode`). The other UTF opcodes have the same condition
 their operands (the skips).
 
 This says that the bytecode conditions are satisfiable by real bit code. It does not build a `RealLift`,
-and says nothing of `BitProgram.notTry` or of the shared rows `BitInputs`.
+and says nothing of `BitProgram.notTry`.
 -/
 
 namespace BeamcProofs.Top.LiftBitWitness

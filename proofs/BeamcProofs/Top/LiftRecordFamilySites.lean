@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftHopReads
 import BeamcProofs.Top.LiftB0Tuple
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftCleanEntry
+import BeamcProofs.Top.PlacementFacts
 import BeamcProofs.Top.LiftRecordOpcode
 
 /-! # Native record sites from the decoded instruction (G4 `record` family)
@@ -14,7 +15,7 @@ placement's program facts, so a record-family source instruction at a placement 
 site from:
 
 * `linked` (`READ-IMM-LINK`, `PlacementImmediates`), `below` (`READ-REG-RANGE`, `RegistersBelow`),
-  the cursor inside its block (`PlacementInsideAll`) and `nextPc` (`InBlock`): shared G4 rows;
+  the cursor inside its block (`PlacementInsideAll`) and `nextPc` (`InBlock`): shared placement facts (`PlacementFacts`);
 * `notTry` (`LABEL-NOT-TRY`): the LIFTHOP_OPEN row the sites already name (`FI-END-LABEL` is
   `FramePlacement.fi_end`, #1590);
 * `uncaught` and the placement itself: proved from a clean entry (`LiftCleanEntry.placed_at_exec`);
@@ -657,14 +658,6 @@ def RecordSites : Prop :=
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, ContinuingSite runtime folded lifted core s t width
 
-/-- The shared G4 rows (G3b, Front C) that `record_family_sites` takes and that have no general proof
-yet. -/
-structure RecordInputs : Prop where
-  pieces : PlacementPieces
-  pending : PendingDecodes
-  inside : PlacementInsideAll
-  inBlock : InBlock
-
 /-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
 (guards, data, selects, raises, trims) are in other families. -/
 theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
@@ -693,7 +686,7 @@ theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift co
 /-- **G4 `record` family**: a placed record instruction is decoded (`LiftRecordDecode`) and its site
 closed by the per-operation wrappers above; a pending block label fetches a `jump`. That the state is
 placed and catches nothing is proved from the clean entry (`LiftCleanEntry.placed_at_exec`). -/
-theorem record_family_sites (inputs : RecordInputs) : RecordSites := by
+theorem record_family_sites : RecordSites := by
   intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
     fetched family agree moves
   obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
@@ -707,14 +700,14 @@ theorem record_family_sites (inputs : RecordInputs) : RecordSites := by
         decide
       | _ => cases family
     | _ => cases family
-  obtain ⟨uncaught, active⟩ := LiftCleanEntry.placed_at_exec inputs.pieces setting
+  obtain ⟨uncaught, active⟩ := LiftCleanEntry.placed_at_exec placementPieces setting
     (LiftCleanEntry.caughtInv_reachable setting clean reached) agree fetched notBinary
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      placementDecodes_of_pieces inputs.pieces runtime core real lifted folded s t _ setting site fetched
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
     obtain ⟨stop, stopAt, within⟩ :=
-      inputs.inside runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     have linked := LiftCleanEntry.placed_immediates setting fits.recordFree site
     obtain ⟨inModule, xNarrow, -⟩ := LiftCleanEntry.placed_layout setting fits.toPlainBytecode site
@@ -729,7 +722,7 @@ theorem record_family_sites (inputs : RecordInputs) : RecordSites := by
       obtain ⟨rfl, rfl⟩ := pieces
       have head : (f :: l').head? = some f := rfl
       have nextOf : l' = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) :=
-        fun single => inputs.inBlock runtime core real lifted folded s t ins (.reference f) setting site found
+        fun single => inBlock runtime core real lifted folded s t ins (.reference f) setting site found
           (by subst single; simpa using lowered)
       have shape : RecordShape ins := fits.shapes _ inModule ins (List.mem_of_getElem? found)
         (LiftRecordOpcode.record_opcode low rfl (LiftRecordOpcode.image_record image family))
@@ -765,7 +758,7 @@ theorem record_family_sites (inputs : RecordInputs) : RecordSites := by
           op args below xNarrow
           (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e'])) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
-  · have jumpFamily := pendingBlockLabel_family inputs.pending setting label fetched
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
 

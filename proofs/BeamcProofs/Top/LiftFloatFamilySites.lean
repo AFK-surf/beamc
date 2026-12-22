@@ -1,14 +1,15 @@
 import BeamcProofs.Top.LiftFloatDecode
 import BeamcProofs.Top.LiftRecordFamilySites
 import BeamcProofs.Top.LiftCleanEntry
+import BeamcProofs.Top.PlacementFacts
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 
 /-! # The F3 float instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F3)
 
 `float_family_sites`: `LiftHopGeneric.FamilySites`'s conclusion, from a clean entry, for every state
 whose fetched source instruction runs a float primitive (`FloatSource`: opcodes 96–102,
-`LiftFloatDecode.float_opcode`). It takes the shared G4 rows `FloatInputs` and, of the program,
-the bytecode conditions `FloatBytecode`; that the state is placed and catches nothing is proved (`LiftCleanEntry.placed_at_exec`). The float
+`LiftFloatDecode.float_opcode`). It takes, of the program,
+the bytecode conditions `FloatBytecode`; the shared placement facts are theorems (`PlacementFacts`), and that the state is placed and catches nothing is proved (`LiftCleanEntry.placed_at_exec`). The float
 instructions are part of the family `arith`, so this is not `FamilySites .arith`. A continuing site is simulated step by step by
 `LiftMixed.ContinuingSite.simulate`: that is the L4b part of F3's continuing steps. A float instruction
 whose source step is not `.next` belongs to the coverage's stop cases (`LiftReverse.Coverage`, G5), which
@@ -373,7 +374,7 @@ theorem src_literal {ctx : Frontend.Context} {i : U32} {sv : FullBeam.Src}
   obtain ⟨v, at_, rfl⟩ := Option.map_eq_some_iff.mp mapped
   exact ⟨v, rfl, Frontend.literalValue_resolves at_⟩
 
-/-- What a placed float instruction needs beyond the shared G4 rows. -/
+/-- What a placed float instruction needs beyond the shared placement facts. -/
 structure FloatFacts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (ins : beam.BeamInstr) : Prop where
   /-- No caught exception is pending. -/
@@ -494,16 +495,8 @@ def FloatSites : Prop :=
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, ContinuingSite runtime folded lifted core s t width
 
-/-- The shared G4 rows (G3b, Front C) that `float_family_sites` takes and that have no general proof
-yet. -/
-structure FloatInputs : Prop where
-  pieces : PlacementPieces
-  pending : PendingDecodes
-  inside : PlacementInsideAll
-  inBlock : InBlock
-
 /-- **The F3 float instructions are continuing sites** (C3). -/
-theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
+theorem float_family_sites : FloatSites := by
   intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
     fetched float agree moves
   have family := floatSource_family float
@@ -519,13 +512,13 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
       | _ => exact False.elim float
     | _ => exact False.elim float
   obtain ⟨uncaught, active⟩ :=
-    placed_at_exec inputs.pieces setting (caughtInv_reachable setting clean reached) agree fetched notBinary
+    placed_at_exec placementPieces setting (caughtInv_reachable setting clean reached) agree fetched notBinary
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      placementDecodes_of_pieces inputs.pieces runtime core real lifted folded s t _ setting site fetched
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
     obtain ⟨stop, stopAt, within⟩ :=
-      inputs.inside runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, yNarrow⟩ := placed_layout setting fits.toPlainBytecode site
     have facts : FloatFacts site ins :=
@@ -536,9 +529,9 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
     exact float_decoded setting fits.codeFits site (placed_immediates setting fits.recordFree site) stopAt
       within found facts below low floatF fetched
-      (fun single => inputs.inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site
+      (fun single => inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site
         found (by subst single; simpa using lowered)) agree.process moves
-  · have jumpFamily := pendingBlockLabel_family inputs.pending setting label fetched
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
 

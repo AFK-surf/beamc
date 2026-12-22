@@ -2,6 +2,7 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftBitFloatSite
 import BeamcProofs.Top.LiftBitInitSite
 import BeamcProofs.Top.LiftFloatFamilySites
+import BeamcProofs.Top.PlacementFacts
 
 /-! # The F5 bit instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F5)
 
@@ -12,8 +13,9 @@ import BeamcProofs.Top.LiftFloatFamilySites
   `move` of an empty bitstring, which a `move` (64) can also lower to, so the statement names the placed
   opcode.
 
-Both take the shared G3b rows `BitInputs`. `bit_family_sites` also asks for a `BitProgram` and a clean
-entry; `init_writable_sites` asks for neither, only for the placement and the same process on both sides.
+`bit_family_sites` asks for a `BitProgram` and a clean entry; `init_writable_sites` asks for neither, only
+for the placement and the same process on both sides. The shared placement facts are theorems
+(`PlacementFacts`).
 They cover the continuing steps; the stop cases are G5.
 -/
 
@@ -131,13 +133,6 @@ structure BitProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core
     (ins.opcode.val = 118 ∨ ∃ get kind, ins.opcode.val = utfOpcode get kind) →
     ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
 
-/-- The shared G4 rows (G3b, `LIFTHOP_OPEN`) without a general proof yet. -/
-structure BitInputs : Prop where
-  pieces : PlacementPieces
-  pending : PendingDecodes
-  inside : PlacementInsideAll
-  inBlock : InBlock
-
 /-- **The statement for the F5 bit reads**, from a clean entry of a `BitProgram`. -/
 def BitSites : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
@@ -152,7 +147,7 @@ def BitSites : Prop :=
       ∃ width, ContinuingSite runtime folded lifted core s t width
 
 /-- **The F5 bit reads are continuing sites** (C3). -/
-theorem bit_family_sites (inputs : BitInputs) : BitSites := by
+theorem bit_family_sites : BitSites := by
   intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
     fetched bit agree moves
   obtain ⟨op, a, w, fl, rfl, notPiece, binary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
@@ -169,13 +164,13 @@ theorem bit_family_sites (inputs : BitInputs) : BitSites := by
     | _ => exact False.elim bit
   have family : instrFamily (.reference (.exec op a w fl)) = .binary := binary
   obtain ⟨-, active⟩ :=
-    placed_at_other_exec inputs.pieces setting (caughtInv_reachable setting clean reached) agree fetched notPiece
+    placed_at_other_exec placementPieces setting (caughtInv_reachable setting clean reached) agree fetched notPiece
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      placementDecodes_of_pieces inputs.pieces runtime core real lifted folded s t _ setting site fetched
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
     obtain ⟨stop, stopAt, within⟩ :=
-      inputs.inside runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
     have shape := fits.shapes _ inModule ins (List.mem_of_getElem? found)
@@ -184,7 +179,7 @@ theorem bit_family_sites (inputs : BitInputs) : BitSites := by
     obtain rfl := LiftGuard.SourceInstruction.reference.inj same
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
     have nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) := fun single =>
-      inputs.inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site found
+      inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site found
         (by subst single; simpa using lowered)
     have opcode := bit_opcode low bitF
     have notTry := fits.notTry site ins found opcode
@@ -198,12 +193,12 @@ theorem bit_family_sites (inputs : BitInputs) : BitSites := by
       | false =>
         exact LiftBitReadSites.skip_utf_decoded setting fits.codeFits site linked stopAt within found kind isUtf below
           notTry low fetched nextOf agree.process moves
-  · have jumpFamily := pendingBlockLabel_family inputs.pending setting label fetched
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
 
 /-- **A placed `bs_init_writable` is a continuing site.** -/
-theorem init_writable_sites (inputs : BitInputs)
+theorem init_writable_sites
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
@@ -211,7 +206,7 @@ theorem init_writable_sites (inputs : BitInputs)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (op : ins.opcode.val = 133) (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
-  obtain ⟨ins', pieces, insAt, lowered, _, each⟩ := inputs.pieces runtime core real lifted folded s t setting site
+  obtain ⟨ins', pieces, insAt, lowered, _, each⟩ := placementPieces runtime core real lifted folded s t setting site
   obtain rfl := Option.some.inj (found.symm.trans insAt)
   obtain ⟨f, l, low, rfl⟩ : ∃ f l, Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l) ∧
       pieces = .reference f :: l.map .reference := by
@@ -228,8 +223,8 @@ theorem init_writable_sites (inputs : BitInputs)
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   obtain ⟨instruction, fetched, image⟩ := each 0 _ rfl
   obtain rfl : instruction = .reference (.exec .move [.lit (.bitstring ⟨[]⟩)] [0] none) := image
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site fetched (by decide)
+  obtain ⟨stop, stopAt, within⟩ := placementInsideAll runtime core real lifted folded s t _ setting site fetched (by decide)
   exact LiftBitInitSite.init_writable_decoded setting site stopAt within found op low fetched
-    (fun _ => inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered) process
+    (fun _ => inBlock runtime core real lifted folded s t ins _ setting site found lowered) process
 
 end BeamcProofs.Top.LiftBitFamilySites
