@@ -8,7 +8,7 @@ any failure label and any handler, is a continuing site (`LiftB0BifCaught.bif_si
 
 * `BifImports`: the import that a BIF instruction names is a BIF, and not `erlang:apply`. The bytecode validator
   compares the arity alone, so a program could name one of its own exports there. OTP's loader refuses such a module
-  (`import %d not a BIF`). `check_narrow` does not check it yet, so `ProgramShape` does not have it.
+  (`import %d not a BIF`). `check_narrow` checks it (`ProgramShape.bifImports`).
 * `LiftTypedStep.MarkedReturns`: a call that the type analysis marks total returns
   (`LiftMarkedBif.marked_returns`).
 
@@ -28,6 +28,7 @@ open BeamcProofs.Top.LiftOpcodeSites
 open BeamcProofs.Top.LiftDataSites
 open BeamcProofs.Top.LiftDataOpcodes (placed_dispatch single_lowered)
 open BeamcProofs.Top.LiftArithmeticSite (mfa_import)
+open BeamcProofs.Top.NarrowBifImports (BifImports importPos callOpcodes)
 open BeamcProofs.Top.LiftMarkedBif (callPrim callPrim_cases startOf)
 open BeamcProofs.Top.LiftOpcodeOrigin (InstrOrigin Origin lowered_origin)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
@@ -357,20 +358,17 @@ theorem select_call {state ready : FnLift} {input : LiftInput} {m f erlang : U32
 
 /-! ## The import -/
 
-/-- **The import named by a BIF instruction with operands is a BIF**, and not `erlang:apply`. -/
-def BifImports (prog : BeamcCore.Lift.beam.BeamProgram) : Prop :=
-  ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val ∈ bifs →
-    ∀ (index : U64) (e : beam.ImportEntry) (modText funText : String),
-      ins.args.val[startOf ins.opcode.val - 1]? = some (.Unsigned index) → m.imports.val[index.val]? = some e →
-      m.atoms.val[e.mod_atom.val]? = some modText → m.atoms.val[e.fun_atom.val]? = some funText →
-      ∃ modView funView, alloc.string.String.Insts.CoreOpsDerefDerefStr.deref modText = ok modView ∧
-        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref funText = ok funView ∧
-        BeamcCore.Lift.ssa.bifs.resolves_to_bif modView funView e.arity = ok true ∧
-        ¬ (modText = "erlang" ∧ funText = "apply")
-
 variable {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
   {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry s t : State World} {op : Nat}
   {instruction : LiftGuard.SourceInstruction}
+
+private theorem call_opcode {op : Nat} (isBif : op ∈ bifs) : op ∈ callOpcodes := by
+  simp only [bifs, callOpcodes, List.mem_cons, List.not_mem_nil, or_false] at isBif ⊢
+  omega
+
+private theorem import_pos {op : Nat} (isBif : op ∈ bifs) : importPos op = startOf op - 1 := by
+  simp only [bifs, List.mem_cons, List.not_mem_nil, or_false] at isBif
+  rcases isBif with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- **The linked program calls the import of a placed BIF instruction as a builtin.** -/
 theorem import_builtin (imports : BifImports real.beam)
@@ -393,7 +391,8 @@ theorem import_builtin (imports : BifImports real.beam)
   rw [Option.some.inj (funNamed.symm.trans funName)] at funAt
   obtain ⟨modView, funView, modBytes, funBytes, resolves, notApply⟩ :=
     imports _ (placement_module_mem p.setting p.site) p.ins (List.mem_of_getElem? p.found)
-      (by rw [p.opcode]; exact isBif) index e modText funText (by rw [p.opcode]; exact importAt) eAt modAt funAt
+      (by rw [p.opcode]; exact call_opcode isBif) index e modText funText
+      (by rw [p.opcode, import_pos isBif]; exact importAt) eAt modAt funAt
   have contextNames : p.site.context.link.names = real.link.names := p.linkNames.trans real.linkNames.symm
   rw [contextNames] at modName funName
   have builtin := LiftBifTable.exports_builtin p.setting p.bifs modName funName modBytes funBytes resolves notApply

@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftRecordProgram
+import BeamcProofs.Top.NarrowBifImports
 
 /-! # Site totality by opcode family (G4)
 
@@ -41,6 +42,8 @@ structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends P
   ranges : ∀ m ∈ prog.modules.val, LiftFuncRows.FunctionRanges m
   /-- Every key of a select is an atom or a small integer (`SELECT-SWITCH-KEYS`). -/
   selectKeys : NarrowLiterals.SwitchKeysOk prog
+  /-- The import of a BIF instruction is a BIF, and not `erlang:apply` (`BIF-IMPORT`). -/
+  bifImports : NarrowBifImports.BifImports prog
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
@@ -51,6 +54,7 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
     NarrowRegisters.bsMatchUntyped_of_registers (NarrowRegisters.registers_of_narrow narrow m member)
   ranges := fun m member => ((Narrow.check_narrow_ok narrow).2.2.2 m member).1
   selectKeys := NarrowLiterals.switchKeysOk_of_narrow narrow
+  bifImports := NarrowBifImports.bifImports_of_narrow narrow
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a
