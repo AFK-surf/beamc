@@ -1,0 +1,210 @@
+import Batteries.Tactic.OpenPrivate
+import BeamcProofs.Top.CaughtAtHeadReal
+import BeamcProofs.Top.LiftHop.BsMatchSites
+import BeamcProofs.Top.LayoutNarrowY
+import BeamcProofs.Top.LiftLiteralSite
+import BeamcProofs.Top.NarrowRegisters
+
+/-! # Placement at a primitive, from a clean entry (shared by the G4 families)
+
+`FamilySites` takes any agreeing entry pair. Such a pair may already carry a caught exception that has
+nothing to do with the program: `PendingLanding` only asks that both sides carry the same one and
+stand on its handlers' targets. A family statement that then claims "the state is placed" of every
+reachable state is false for every program with an instruction of the family. A booted call starts
+clean (`cleanEntry_initial`), and from a clean entry the claim is a theorem (`placed_at_exec`).
+-/
+
+namespace BeamcProofs.Top.LiftCleanEntry
+
+open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftReadPrefix (ImmediatesLinked)
+
+set_option maxHeartbeats 2000000
+
+variable {World : Type}
+
+/-- An entry state of a booted call: no handler, nothing caught, no caller (`State.initial`). -/
+structure CleanEntry (entry : State World) : Prop where
+  handlers : entry.frame.handlers = []
+  caught : entry.frame.caught = none
+  stack : entry.stack = []
+
+theorem cleanEntry_initial (point : Point) (process : Process World) (args : List FullVal) :
+    CleanEntry (State.initial point process args) := ⟨rfl, rfl, rfl⟩
+
+/-- `CAUGHT-AT-HEAD` holds at a clean entry. -/
+theorem CleanEntry.caughtInv {entry : State World} (clean : CleanEntry entry)
+    (program : LiftGuard.SourceProgram) : LiftCaughtAtHead.CaughtInv program entry := by
+  refine ⟨fun h member => ?_, fun h e caught => ?_, fun k member => ?_⟩
+  · rw [clean.handlers] at member; cases member
+  · rw [clean.caught] at caught; cases caught
+  · rw [clean.stack] at member; cases member
+
+/-- `CAUGHT-AT-HEAD` is kept by every source run. -/
+theorem caughtInv_of_steps {runtime : Runtime World} {program : LiftGuard.SourceProgram}
+    (pushes : LiftCaughtAtHead.PushesHeaded program) {s t : State World} {trace : Trace}
+    (run : ProgramSimulation.Steps (LiftGuard.sourceStep runtime program) s trace t) :
+    LiftCaughtAtHead.CaughtInv program s → LiftCaughtAtHead.CaughtInv program t := by
+  induction run with
+  | refl => exact fun inv => inv
+  | next step _ ih =>
+    intro inv
+    have result := LiftCaughtAtHead.step_inv runtime pushes _ inv
+    rw [step] at result
+    exact ih result
+
+/-- From a clean entry of a real program's folded source, every reachable state keeps `CAUGHT-AT-HEAD`. -/
+theorem caughtInv_reachable
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {entry s : State World} (clean : CleanEntry entry)
+    (reached : ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s) :
+    LiftCaughtAtHead.CaughtInv folded s := by
+  have pushes : LiftCaughtAtHead.PushesHeaded folded := by
+    rw [setting.fold]
+    exact pushesHeaded_real real
+  obtain ⟨_, run⟩ := reached
+  exact caughtInv_of_steps pushes run (clean.caughtInv folded)
+
+open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
+  MatchCommand.equal lowerMatchCommand from BeamcProofs.Frontend.DecodeInstructions in
+/-- Every `bs_match` command lowers to a primitive of the `binary` family. -/
+theorem bsMatchPiece_binary {ctx : Frontend.Context} {fail : Option Nat} {c : Frontend.BsMatchCommand}
+    {lowered : FullBeam.Instr} (run : Frontend.bsMatchPiece ctx fail c = some lowered) :
+    ∃ op args dsts fail', lowered = .exec op args dsts fail' ∧ primFamily op = .binary := by
+  unfold Frontend.bsMatchPiece at run
+  cases c <;> simp only [lowerMatchCommand, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at run
+  all_goals first
+    | (obtain rfl := run; exact ⟨_, _, _, _, rfl, rfl⟩)
+    | (obtain ⟨_, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, rfl⟩)
+    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, by split <;> rfl⟩)
+    | (obtain ⟨_, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, rfl⟩)
+
+/-- The source image of a `binary` primitive is itself. -/
+theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
+    {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat} {instruction : LiftGuard.SourceInstruction}
+    (binary : primFamily op = .binary)
+    (image : SourceImage real point (.reference (.exec op a w fl)) instruction) :
+    instruction = .reference (.exec op a w fl) := by
+  unfold SourceImage at image
+  cases op <;> first
+    | exact image
+    | (cases binary; done)
+
+/-- **A reachable agreeing pair at a primitive outside the `binary` family is a frame placement or a
+pending block label**, and nothing is caught there. `CAUGHT-AT-HEAD` rules out a handler landing; the
+later pieces of `loop_rec_end` (a `jump`) and `bs_match` (`binary` primitives) are other
+instructions. -/
+theorem placed_at_exec (piecesDecode : PlacementPieces)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
+    (notBinary : primFamily op ≠ .binary) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) := by
+  have uncaught : s.frame.caught = none := LiftCaughtAtHead.uncaught_at_exec inv fetched
+  refine ⟨uncaught, ?_⟩
+  rcases agree.active with placed | landing | label | pieces
+  · exact .inl placed
+  · obtain ⟨_, _, _, caughtAt, _⟩ := landing
+    rw [uncaught] at caughtAt
+    cases caughtAt
+  · exact .inr label
+  · exfalso
+    rcases pieces with @⟨sourceStart, targetStart, bytecode, label, jumpTo, site, found, opcode, args,
+      target, sourceEq, _⟩ | piece
+    · obtain ⟨ins, lowered, insAt, lowerRun, _, each⟩ :=
+        piecesDecode runtime core real lifted folded ⟨sourceStart, s.stack, s.process⟩
+          ⟨targetStart, t.stack, t.process⟩ setting site
+      rw [found] at insAt
+      obtain rfl := Option.some.inj insAt
+      have lowering : LiftGuard.lowerSource site.context sourceStart.point.pc bytecode =
+          some [.reference (.exec .recvNext [] []), .reference (.jump jumpTo)] := by
+        unfold LiftGuard.lowerSource
+        rw [Frontend.lower_loop_rec_end _ _ _ label (by rw [opcode]; rfl) args, target]
+        rfl
+      obtain rfl := Option.some.inj (lowerRun.symm.trans lowering)
+      obtain ⟨other, fetchedNext, image⟩ := each 1 (.reference (.jump jumpTo)) rfl
+      rw [sourceEq] at fetched
+      obtain rfl := Option.some.inj (fetched.symm.trans fetchedNext)
+      cases image
+    · obtain ⟨fail, c, _, lowered, other, _, _, lowerRun, fetchedPiece, image⟩ :=
+        piece.source_command piecesDecode setting
+      obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
+      obtain ⟨op', _, _, _, rfl, binary⟩ := bsMatchPiece_binary lowerRun
+      cases image_binary binary image
+      exact notBinary binary
+
+/-! ## The program's side conditions, read off its bytecode -/
+
+/-- One instruction inside the register files: its X and Y operands, its implicit X count and the
+frame an `allocate*` asks for. -/
+structure InstrInFiles (ins : beam.BeamInstr) : Prop where
+  xBelow : ∀ a ∈ ins.args.val, LayoutNarrow.XBelow a
+  implicitX : ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024
+  yBelow : ∀ a ∈ ins.args.val, LayoutNarrow.YBelow a
+  alloc : LayoutNarrow.AllocBelow ins
+
+/-- What the placement facts need of the program: conditions on its bytecode and literals alone. -/
+structure PlainBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop where
+  /-- At most `u32::MAX` modules, each with at most `u32::MAX` instructions. -/
+  modulesFit : prog.modules.val.length ≤ 2 ^ 32 - 1
+  codeFits : ∀ m ∈ prog.modules.val, m.code.val.length ≤ U32.max
+  /-- No module literal holds a native record. -/
+  recordFree : LiftLiteralValue.RecordFreeLiterals prog
+  registers : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, InstrInFiles ins
+
+/-- The immediates of a placed function are linked, in a program without native record literals. -/
+theorem placed_immediates
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded)
+    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam) {s t : Frame} (site : FramePlacement core s t) :
+    ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
+  ⟨fun _ _ mapped => LiftAtomSite.placement_atoms setting site mapped,
+    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site recordFree mapped resolved,
+    site.lifted.pushed⟩
+
+/-- The register areas of a placed function are inside the register files. -/
+theorem placed_layout
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
+    {s t : Frame} (site : FramePlacement core s t) :
+    site.lifted.input.m ∈ real.beam.modules.val ∧
+      site.state.lay.nx.val ≤ 1024 ∧ site.state.lay.ny.val ≤ 1025 := by
+  obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := site.lifted.origin _ setting.prog
+  have inModule := List.mem_of_getElem? atM
+  have each := fits.registers _ inModule
+  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
+    LiftFuncRows.prepared_rows prepared info infoMem
+  have few := fits.modulesFit
+  have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
+  have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
+  rw [sameIndex] at atM
+  obtain rfl := Option.some.inj (atM'.symm.trans atM)
+  have marker := LiftScan.scanned_function_marker scanned (List.getElem_mem hf)
+  rw [← infoIs] at marker
+  have opcode : ∃ ins, site.lifted.input.m.code.val[info.info_idx.val]? = some ins ∧
+      ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO := by
+    unfold LiftScan.opcodeAt at marker
+    cases hc : site.lifted.input.m.code.val[info.info_idx.val]? with
+    | none => rw [hc] at marker; cases marker
+    | some ins => rw [hc] at marker; exact ⟨ins, rfl, Option.some.inj marker⟩
+  have arity := NarrowRegisters.arity_le_of_implicit operands opcode fun ins member => (each ins member).implicitX
+  refine ⟨inModule, LayoutNarrow.placement_nx_le site (by rw [readyFi]; exact arity) ?_, ?_⟩
+  · intro _ ins _ _ atJ
+    have ok := each ins (List.mem_of_getElem? atJ)
+    exact ⟨ok.xBelow, ok.implicitX⟩
+  · have := LayoutNarrow.placement_ny_le site fun _ ins atJ =>
+      ⟨(each ins (List.mem_of_getElem? atJ)).yBelow, (each ins (List.mem_of_getElem? atJ)).alloc⟩
+    omega
+
+end BeamcProofs.Top.LiftCleanEntry
