@@ -13,7 +13,7 @@ import BeamcProofs.Opt.FullPassSound.Trace
 
 namespace BeamcProofs.RouteB.Checker.MacroEmit
 
-open BeamcProofs.Spec FullMachine
+open BeamcProofs.Spec (Runtime Trace Final)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
