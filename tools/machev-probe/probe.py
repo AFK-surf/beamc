@@ -1352,7 +1352,7 @@ class Ret(gdb.Breakpoint):
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
                                     "heap_top": s["regs"]["r13"],
                                     "gc": gc_hits.get(s["regs"]["r15"], 0),
-                                    "regions": fun_regions(s["regs"]["r15"])}
+                                    "regions": fun_regions(s["regs"]["r15"]), "lit": LIT[0]}
                     if sym == "rt.MakeFun":
                         s["fun_out"]["fun"] = fun_cell(s["regs"]["rax"])
                     else:

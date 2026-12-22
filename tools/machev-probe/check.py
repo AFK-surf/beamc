@@ -786,15 +786,15 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
     right one is `resolveMfa` of the cell's `M:F/A` (MachEv.lean): no NIF, not `erlang:apply/2,3`,
     an admitted builtin returns through `beamc_xret` (or `0` with its exception), any other MFA
     returns its export's x-entry with `x0..x(A-1)` unchanged, else `0` with `error:undef`.
-    `exportOf = none` is decided with the image's export table (`exports`, globals.py: the
-    `{module atom, function atom, arity}` rows of `beamc_export_table`): an MFA that is neither an
+    `exportOf` is decided with the image's export table (`exports`, `export_map`: the rows of
+    `beamc_export_table`, read by globals.py): the entry returned is the row's own address
+    (`entry_addr_check`), and an MFA that is neither an
     admitted builtin nor `erlang:apply/2,3` nor a row must return `0` with `error:undef`
     (`<tag>-none-undef`); returning a compiled entry there is red. A builtin outside ADMITTED is
     still counted, not decided (its answer comes before the table). Without the table the arm is
     counted `<tag>-none-undecided`. Not decidable here: an MFA with a row answered `undef` (an
     `-on_load` module not loaded yet without an error handler, outside the certified scope;
-    counted `<tag>-export-listed-undef`), and the arity of a dotted x-entry alias
-    (`beamx.<mod>.<fun>`); an installed NIF (ROW-APPLY-NIF) is not told apart."""
+    counted `<tag>-export-listed-undef`); an installed NIF (ROW-APPLY-NIF) is not told apart."""
     def atom_id(w):
         return w >> 6 if w is not None and w & 0x3F == 0x0B else None
     m, f, aw = atom_id(fun.get("m")), atom_id(fun.get("f")), fun.get("arity_word")
@@ -880,10 +880,28 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
     # (gdb shows the dotted alias with each name `mangle_into`-escaped, `beamx.init.get_5fargument`)
     if not is_xentry(rs, mn, fn, a):
         fail(label + " export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
+    entry_addr_check(c, tag, label, (m, f, a), fo["rax"], exports, stats, fail)
     if any(v is None for v in fi["x"][:a] + fo["x"][:a]):
         stats[(c, "fun-undecided")] += 1
     elif fo["x"][:a] != fi["x"][:a]:
         fail(label + " export x registers", "after %r, arguments %r" % (fo["x"][:a], fi["x"][:a]))
+
+def export_map(rows, code_start):
+    """`exportOf` as the image has it: globals.py's rows as {(module, function, arity): run-time
+    x-entry}, the address `None` when the run's code start was not read; `None` without the table."""
+    return None if rows is None else {tuple(r[:3]): code_start + r[3] if code_start else None for r in rows}
+
+def entry_addr_check(c, tag, label, key, rax, exports, stats, fail):
+    """`resolveMfa`'s `retReg = entry` with `exportOf m f a = some entry`: the word returned is the
+    address in the image's own row for the MFA. Its symbol (`is_xentry`) cannot tell this: gdb's dotted
+    alias has no arity. Without a row or the code start: undecided."""
+    want = exports.get(key) if exports is not None else None
+    if want is None:
+        stats[(c, tag + "-export-addr-undecided")] += 1
+        return
+    stats[(c, tag + "-export-addr")] += 1
+    if rax != want:
+        fail(label + " export entry address", "returned %#x, the image's export row has %#x" % (rax, want))
 
 def mangle(name):
     """`encode/mod.rs` `mangle_into`: alphanumerics kept, every other byte `_%02x`."""
@@ -1014,6 +1032,7 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
             stats[(c, "c26-packed-export-args-undecided")] += n <= 16
             if not is_xentry(rs, atoms[m], atoms[f], n):
                 fail("C26 applyMfaPacked export entry", "%s returned %s" % (mfa, rs or hex(rax)))
+            entry_addr_check(c, "c26-packed", "C26 applyMfaPacked", (m, f, n), rax, exports, stats, fail)
         return
     if is_undef:
         stats[(c, "c26-packed-none-undef")] += 1
@@ -1331,6 +1350,16 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         return all(a + n <= lo or hi <= a for (lo, hi) in regs.values())
     if "stack" not in fo["regions"] or "young" not in fo["regions"]:
         stats[(c, "fun-regions-incomplete")] += 1
+    def descriptor_apart(fe, cl):
+        """`OffSeparated` on the descriptor's 40 bytes, words of `proc.off` no list of heap blocks has
+        (C20 / C30 read those): apart from young / old / stack / ctx, and from the constant area
+        (`lit`, probe.py `lit_ranges`; a run without PROBE_LITAREAS has none)."""
+        if not apart(fe["addr"], 40, fo["regions"]):
+            fail(cl + " OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+        if fo.get("lit"):
+            stats[(c, "fun-lit-apart")] += 1
+            if not apart(fe["addr"], 40, fo["lit"]):
+                fail(cl + " OffSeparated constant area", "FunEntry %#x meets %r" % (fe["addr"], fo["lit"]))
     if c == "rt.ApplyMfa":
         applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports)
         return
@@ -1340,6 +1369,8 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         stats[(c, "c16-checked")] += 1
         if f.get("kind") != "fun":
             fail("C16 makeFun result", "result %#x is a %s, not a fun cell" % (fo["rax"], f.get("kind"))); return
+        if f["cell"] % 8:
+            fail("C16 makeFun cell", "cell at %#x, not on a word" % f["cell"])
         if f["header_arity"] != 1 + nfree:
             fail("C16 makeFun cell", "header arity %d, nfree %d" % (f["header_arity"], nfree))
         fe = f.get("entry")
@@ -1368,8 +1399,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
             stats[(c, "fun-undecided")] += 1
         elif f["caps"] != fi["x"][:nfree]:
             fail("C16 makeFun captures", "captures %r, x0..x%d at the call %r" % (f["caps"], nfree - 1, fi["x"][:nfree]))
-        if not apart(fe["addr"], 40, fo["regions"]):
-            fail("C16 OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+        descriptor_apart(fe, "C16")
         return
     # C17 applyFun
     arity = fi["a2"]
@@ -1420,8 +1450,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
                 fail("C17 applyFun x registers", "after %r, expected args %r ++ captures %r" % (fo["x"][:arity + len(caps)], fi["x"][:arity], caps))
             if fo["heap_top"] != fi["heap_top"] or fo["gc"] != fi["gc"]:
                 fail("C17 applyFun allocates", "heap top %#x -> %#x, collections %d -> %d" % (fi["heap_top"], fo["heap_top"], fi["gc"], fo["gc"]))
-            if not apart(fe["addr"], 40, fo["regions"]):
-                fail("C17 OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+            descriptor_apart(fe, "C17")
             return
         stats[(c, "c17-badarity")] += 1
         r = fo["excReason"]
@@ -1604,12 +1633,12 @@ OBSERVED = {
     "C6": (("c6",), ()),
     "C9": (("c9-args", "c9-checked", "c9-send"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided")),
     "C16": (("c16-checked",), ("c16-module-undecided", "c16-caps-undecided")),
-    "C17": (("c17-checked",), ("fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
+    "C17": (("c17-checked", "c17-export-addr"), ("c17-export-addr-undecided", "fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
     "C20": (("c20",), ("c20-undecided",)),
     "C22": (("c22",), ("c22-undecided",)),
     "C23": (("c23",), ("c23-undecided",)),
     "C24": (("c24",), ()),
-    "C26": (("c26-packed", "c26-checked"), ("c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
+    "C26": (("c26-packed", "c26-checked", "c26-export-addr"), ("c26-export-addr-undecided", "c26-packed-export-addr-undecided", "c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
                                               "c26-packed-export-args-undecided")),
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
@@ -1776,12 +1805,11 @@ def main():
         rt_rows = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     ap = sys.argv[sys.argv.index("--atoms") + 1] if "--atoms" in sys.argv else None
     atoms = atom_names(ap) if ap and os.path.exists(ap) else None
-    # C17 / C26 `exportOf = none`: the image's export rows (globals.py), {(module, function, arity)}
+    # C17 / C26 `exportOf`: the image's export rows (globals.py), at the run's code start (its meta)
     exports = None
     if "--globals" in sys.argv:
         gj = json.load(open(sys.argv[sys.argv.index("--globals") + 1]))
-        if gj.get("exports") is not None:
-            exports = {tuple(x) for x in gj["exports"]}
+        exports = export_map(gj.get("exports"), meta.get("code_start"))
     # C16 / C17 index clause: the image's local fun table (funtab-extract.py), keyed by offsets
     # from `beamc_code_start`; the run-time code start is the probe's meta
     funtab = None
@@ -2357,10 +2385,14 @@ def main():
            cs("c26-export-entry"), cs("c26-none-undef"), cs("c26-none-undecided"), cs("c26-export-listed-undef"),
            cs("c26-export-apply-row-not-covered"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
            stats[("rt.ApplyMfa", "fun-undecided")]))
+    print("- C17 / C26 entry returned against the image's own export row: ApplyFun %d, ApplyMfa %d, packed %d; undecided %d" % (
+        cs("c17-export-addr"), cs("c26-export-addr"), cs("c26-packed-export-addr"),
+        cs("c17-export-addr-undecided") + cs("c26-export-addr-undecided") + cs("c26-packed-export-addr-undecided")))
     print("- C26 packed export entry %d (x0..x15 compared by nothing, arity <= 16: %d), the error handler of a module not loaded yet %d" % (
         cs("c26-packed-export-entry"), cs("c26-packed-export-args-undecided"), cs("c26-packed-undefined-function")))
     # sfxx (`--packed-args`): the packed export arm, entry and every argument
-    c25u = {k: cs(k) for k in ("c25-undecided", "c25-x-undecided", "c25-root-undecided", "c26-packed-export-args-undecided", "c26-packed-listed-undef")}
+    c25u = {k: cs(k) for k in ("c25-undecided", "c25-x-undecided", "c25-root-undecided", "c26-packed-export-args-undecided", "c26-packed-listed-undef",
+                                "c17-export-addr-undecided", "c26-export-addr-undecided", "c26-packed-export-addr-undecided")}
     if "--packed-args" in sys.argv and (any(c25u.values()) or not cs("c25-export") or not cs("c26-packed-export-entry")):
         print("C25 not observed: probe error (export arm %d, entries compared %d; %s)" % (
             cs("c25-export"), cs("c26-packed-export-entry"), ", ".join("%s %d" % kv for kv in c25u.items())))

@@ -33,6 +33,9 @@ for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
 grep -q '^{sfxx,40,' "$out/sfxx.out" || { echo "xxrun.sh: sfxx did not finish its 40 rounds"; exit 2; }
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
 python3 "$here/globals.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin"
+# as run.sh: the export table of an OTP boot image, entry by entry
+python3 "$here/exporttab.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin" | tee "$out/exporttab.txt" || {
+  rc=$?; echo "::error title=MachEv row check::exporttab.py (sfxx): $(tail -1 "$out/exporttab.txt")"; exit "$rc"; }
 python3 "$here/sm-extract.py" "$out/sfxx.exe" "$out/sm.bin" > /dev/null
 python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
