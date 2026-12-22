@@ -18,7 +18,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MailboxW (MsgRepr)
 open BeamcProofs.Sim.MachEv (Arch Abi Prog AbiRow RowSat RowSem WordsKeep XExtraSep heapView ArgsRepr
-  resolveMfa)
+  resolveMfa xWord)
 
 variable {World : Type}
 
@@ -134,12 +134,13 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
     {row : AbiRow} {σt σt' : MachEv.State World} {tr : Trace}
     (ahead : Ahead runtime arch prog σs σt) (sat : RowSat arch abi prog runtime signals row σt tr σt')
     (plain : row.sem.ownsMailbox = false) (guard : row.TouchesBuf abi σt.m → XExtraSep abi prog σt)
-    (alive : σt'.proc.pendingExit = none)
+    (alive : σt.proc.pendingExit = none)
     (own : ∀ w₁, RowSem.holds arch abi prog runtime row.sem σt tr w₁ σt' →
       EffectAhead runtime commutes σs σs' σt.proc.world w₁) :
     Ahead runtime arch prog σs' σt' := by
   obtain ⟨pid, pending, f, mbox⟩ := ahead
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -⟩, -⟩ := sat
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -, exits⟩, -⟩ := sat
+  have alive' := exits (fun h => by rw [h] at plain; cases plain) alive
   have eff := own w₁ holds
   rw [pid] at fc
   -- The words the call kept.
@@ -162,11 +163,8 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
         (msgs.map (·.1))).ctl := by
     split at arr
     · obtain ⟨msgs, exit, hf, new, -, ctl, pend⟩ := arr
-      rw [alive] at pend
-      have hexit : exit = none := by
-        cases hp : σt.proc.pendingExit with
-        | none => rw [hp] at pend; simpa using pend.symm
-        | some e => rw [hp] at pend; simp at pend
+      rw [alive', alive] at pend
+      have hexit : exit = none := by simpa using pend.symm
       subst hexit
       exact ⟨msgs, sig hf, new, ctl⟩
     · obtain ⟨hw, rest⟩ := arr
@@ -182,31 +180,43 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
 
 /-! ## The machine side of `EffectAhead`, read off the row -/
 
+/-- **The one builtin call a row made** from `s`: its arguments are the values of the words `argWord`, and it
+answered `outcome`, with the row's world `w₁` and trace `tr`. -/
+def BifCalled (arch : Arch) (prog : Prog) (runtime : Runtime World) (s : MachEv.State World) (tr : Trace)
+    (w₁ : World) (argWord : Nat → BitVec 64) (modAtom funAtom : Nat) : Prop :=
+  ∃ args outcome, F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) args.length ∧
+    ArgsRepr (heapView arch prog s) ((List.range args.length).map argWord) args ∧
+    runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args = (outcome, w₁, tr)
+
+/-- The resolver's own effect on the world: none, or one admitted builtin call on the x registers. -/
 theorem resolveMfa_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
     {modAtom funAtom arity : Nat}
     (h : resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom arity) :
-    w₁ = s.proc.world ∨ ∃ modAtom funAtom args,
-      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) args.length ∧
-      w₁ = (runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args).2.1 := by
+    w₁ = s.proc.world ∨ BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom := by
   obtain ⟨-, -, h⟩ := h
   split at h
   · rename_i adm
     obtain ⟨vals, outcome, repr, step, -⟩ := h
     have len : vals.length = arity := by simpa using (List.Forall₂.length_eq repr).symm
-    exact .inr ⟨modAtom, funAtom, vals, by rw [len]; exact adm, by rw [step]⟩
+    subst len
+    exact .inr ⟨vals, outcome, adm, repr, step⟩
   · split at h
     · exact .inl h.2.1
     · exact .inl h.2.1
 
-/-- **A row's own effect on the world**, `Send` and the receive rows apart: none, or one admitted builtin call. -/
+/-- **A row's own effect on the world**, `Send` and the receive rows apart: none, or one admitted builtin call.
+With `FetchLocal` for the source's answer, the second case is the machine side of `EffectAhead`'s. -/
 theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World} {sem : RowSem}
     {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
     (h : RowSem.holds arch abi prog runtime sem s tr w₁ s') (plain : sem.ownsMailbox = false)
     (notSend : sem ≠ .send) :
-    w₁ = s.proc.world ∨ ∃ modAtom funAtom args,
-      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) args.length ∧
-      w₁ = (runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args).2.1 := by
+    w₁ = s.proc.world ∨
+      -- `CallBifDirect`: the key names the builtin, the arguments are the C argument registers after it.
+      (∃ modAtom funAtom arity, prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+        BifCalled arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom) ∨
+      -- The resolver (`ApplyMfaPacked`, `ApplyMfa`, `ApplyFun` of an export): the x registers.
+      ∃ modAtom funAtom, BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom := by
   cases sem with
   | yield => exact .inl h.2
   | raise => exact .inl h.2.1
@@ -215,21 +225,22 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
   | gcAlloc => exact .inl h.2.1
   | termCmp => exact .inl h.2.1
   | bifDirect =>
-    obtain ⟨modAtom, funAtom, arity, vals, outcome, -, -, adm, repr, step, -⟩ := h
+    obtain ⟨modAtom, funAtom, arity, vals, outcome, key, -, adm, repr, step, -⟩ := h
     have len : vals.length = arity := by simpa using (List.Forall₂.length_eq repr).symm
-    exact .inr ⟨modAtom, funAtom, vals, by rw [len]; exact adm, by rw [step]⟩
+    subst len
+    exact .inr (.inl ⟨modAtom, funAtom, _, key, vals, outcome, adm, repr, step⟩)
   | applyMfa src exportOf =>
     cases src with
     | packed unpack =>
       obtain ⟨m, f, a, -, h⟩ := h
       split at h
-      · exact resolveMfa_world h
+      · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
       · exact .inl h.2.1
     | terms =>
       obtain ⟨vm, vf, -, -, h⟩ := h
       split at h
       · split at h
-        · exact resolveMfa_world h
+        · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
         · exact .inl h.2.1
       · exact .inl h.2.1
   | applyFun exportOf =>
@@ -241,7 +252,7 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
         · exact .inl h.2.1
       · exact .inl h.2.1
     · split at h
-      · exact resolveMfa_world h
+      · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
       · exact .inl h.2.1
     · exact h.elim
     · exact .inl h.2.1
