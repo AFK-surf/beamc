@@ -43,7 +43,7 @@ theorem stepGlue_cut {X : CutCtx World}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (hCB : ∀ j, Cut j → B j)
+    (hCB : ∀ x, Cut x → B x.1)
     (hop : StepHop X mabi T B Cut E W cm ma pw paths) (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
     BeamcProofs.RouteB.Checker.CutCompose.StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) :=
   stepOb_cut gcGrows (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) hCB hop src

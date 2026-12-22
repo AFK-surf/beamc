@@ -123,11 +123,6 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
     obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
     simp [startP, alloc.vec.Vec.new] at hpos
-  have y0 : y.2.2.1.step.val = 0 := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := ht
-    obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
-    first | rfl | simp
-  rw [seen_zero y0] at hc
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩
 
 end BeamcProofs.CertCheck.Inv0Max
