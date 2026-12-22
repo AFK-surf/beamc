@@ -521,9 +521,9 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      placementDecodes_of_pieces inputs.pieces runtime core real lifted folded s t instruction setting site fetched
+      placementDecodes_of_pieces inputs.pieces runtime core real lifted folded s t _ setting site fetched
     obtain ⟨stop, stopAt, within⟩ :=
-      inputs.inside runtime core real lifted folded s t instruction setting site fetched (by rw [family]; decide)
+      inputs.inside runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, yNarrow⟩ := placed_layout setting fits.toPlainBytecode site
     have facts : FloatFacts site ins :=
