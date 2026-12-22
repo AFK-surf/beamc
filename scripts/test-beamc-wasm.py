@@ -99,6 +99,8 @@ E2E_CASES = [
         invocations=(Invocation(expected=E2E / "preloaded_overrides/spawn_apply_probe.expected"),)),
     e2e("e2e_bif_arguments_answer_as_otp", "e2e_bif_arguments",
         invocations=(Invocation(expected=E2E / "e2e_bif_arguments.expected"),)),
+    e2e("e2e_ets_arguments_answer_as_otp", "e2e_ets_arguments",
+        invocations=(Invocation(expected=E2E / "e2e_ets_arguments.expected"),)),
     e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",
         invocations=(Invocation(expected=E2E / "e2e_process_bifs.expected"),)),
     e2e("e2e_process_info_items_answer_as_otp", "e2e_process_info_items",

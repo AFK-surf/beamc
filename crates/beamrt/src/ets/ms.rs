@@ -10,7 +10,7 @@
 
 use crate::nif::atom;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
-use crate::term::InlineStack;
+use crate::term::{Eterm, InlineStack};
 use core::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -88,6 +88,51 @@ fn is_ground(root: Term) -> bool {
                 stack.extend_from_slice(vals);
             }
             _ => {}
+        }
+    }
+    true
+}
+
+/// Whether the body expression `expr` (`quoted`: the term itself, inside `const`) gives exactly the
+/// term the head pattern `pattern` matched. As in ERTS, never for a pattern with a map or `'_'`.
+fn builds(expr: Term, pattern: Term, quoted: bool) -> bool {
+    let mut stack = vec![(expr, pattern, quoted)];
+    while let Some((expr, pattern, quoted)) = stack.pop() {
+        if let Some(var) = var_index(pattern) {
+            if quoted || var_index(expr) != Some(var) {
+                return false;
+            }
+            continue;
+        }
+        let same = match (heap::view(expr), heap::view(pattern)) {
+            (View::Cons(h, t), View::Cons(ph, pt)) => {
+                stack.push((t, pt, quoted));
+                stack.push((h, ph, quoted));
+                true
+            }
+            (View::Tuple(e), p) if !quoted => match (e, p) {
+                (&[f, term], _) if heap::atom_text(f) == Some("const") => {
+                    stack.push((term, pattern, true));
+                    true
+                }
+                (&[tuple], View::Tuple(p)) => heap::tuple_elems(tuple).is_some_and(|e| {
+                    stack.extend(e.iter().zip(p).map(|(&e, &p)| (e, p, false)));
+                    e.len() == p.len()
+                }),
+                _ => false,
+            },
+            (View::Tuple(e), View::Tuple(p)) => {
+                stack.extend(e.iter().zip(p).map(|(&e, &p)| (e, p, true)));
+                e.len() == p.len()
+            }
+            (View::Map { .. }, _) | (_, View::Map { .. }) => false,
+            _ => {
+                let special = matches!(heap::atom_text(expr), Some("$_" | "$$")) && !quoted;
+                !special && heap::atom_text(pattern) != Some("_") && heap::eq_exact(expr, pattern)
+            }
+        };
+        if !same {
+            return false;
         }
     }
     true
@@ -187,7 +232,6 @@ fn is_valid_guard_bif(f: &str, arity: usize) -> bool {
                     | "map_get"
                     | "is_map_key"
                     | "is_function"
-                    | "is_record"
                     | "min"
                     | "max"
                     | "binary_part",
@@ -399,6 +443,37 @@ impl MatchSpec {
         Some(out)
     }
 
+    /// Whether every clause gives an object with the key (at `keypos`) of the one it matched, as far as
+    /// its form shows (ERTS `db_match_keeps_key`): the body is `'$_'`, or a tuple whose key is
+    /// `{element, KeyPos, '$_'}` or builds what the head has there.
+    pub fn keeps_key(&self, keypos: usize) -> bool {
+        self.clauses.iter().all(|c| {
+            let [body] = c.body.as_slice() else {
+                return false;
+            };
+            let at_key = |t: Term| heap::tuple_elems(t).and_then(|e| e.get(keypos - 1).copied());
+            if heap::atom_text(body.term()) == Some("$_") {
+                return true;
+            }
+            let Some(head_key) = at_key(c.head.term()) else {
+                return false;
+            };
+            match heap::tuple_elems(body.term()) {
+                Some(&[object]) => at_key(object).is_some_and(|key| {
+                    matches!(heap::tuple_elems(key), Some(&[f, pos, object])
+                        if heap::atom_text(f) == Some("element")
+                            && heap::int_value(pos) == Some(keypos as i128)
+                            && heap::atom_text(object) == Some("$_"))
+                        || builds(key, head_key, false)
+                }),
+                Some(&[f, object]) if heap::atom_text(f) == Some("const") => {
+                    at_key(object).is_some_and(|key| builds(key, head_key, true))
+                }
+                _ => false,
+            }
+        })
+    }
+
     /// Runs the spec against `obj`; returns the body result of the first matching clause.
     pub fn run(&self, obj: Term, out: &mut Heap) -> Option<Term> {
         self.run_with_pid(obj, out, 0)
@@ -572,7 +647,10 @@ impl Eval<'_> {
     }
 
     /// Iterative guard/body evaluator using explicit frame and value stacks.
+    ///
+    /// A call that fails ends a guard (`None`); in a body it gives `'EXIT'` and the rest goes on with that.
     fn eval(&mut self, root: Term, out: &mut Heap, in_body: bool) -> Option<Term> {
+        let failed = |r: Option<Term>| if in_body { r.or_else(|| Some(heap::mk_atom("EXIT"))) } else { r };
         let mut frames = InlineStack::new();
         frames.push(EvalFrame::Eval(root));
         let mut vals: Vec<Term> = Vec::new();
@@ -619,9 +697,9 @@ impl Eval<'_> {
                                     && self.mode == MatchSpecMode::Trace
                                     && is_valid_trace_action(f, 0)
                                 {
-                                    vals.push(self.run_trace_action(f, &[], out)?);
+                                    vals.push(failed(self.run_trace_action(f, &[], out))?);
                                 } else {
-                                    vals.push(bif(f, &[], out, self.self_pid)?);
+                                    vals.push(failed(bif(f, &[], out, self.self_pid))?);
                                 }
                                 continue;
                             }
@@ -636,14 +714,18 @@ impl Eval<'_> {
                                     if args.is_empty() {
                                         return None;
                                     }
-                                    frames.push(EvalFrame::AndAlso(&args[1..]));
+                                    if args.len() > 1 {
+                                        frames.push(EvalFrame::AndAlso(&args[1..]));
+                                    }
                                     frames.push(EvalFrame::Eval(args[0]));
                                 }
                                 "orelse" => {
                                     if args.is_empty() {
                                         return None;
                                     }
-                                    frames.push(EvalFrame::OrElse(&args[1..]));
+                                    if args.len() > 1 {
+                                        frames.push(EvalFrame::OrElse(&args[1..]));
+                                    }
                                     frames.push(EvalFrame::Eval(args[0]));
                                 }
                                 _ => {
@@ -720,14 +802,14 @@ impl Eval<'_> {
                 }
                 EvalFrame::Call { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
-                    let r = bif(f, &vals[start..], out, self.self_pid)?;
+                    let r = failed(bif(f, &vals[start..], out, self.self_pid))?;
                     vals.truncate(start);
                     vals.push(r);
                 }
                 EvalFrame::TraceAction { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
                     let args: Vec<Term> = vals.drain(start..).collect();
-                    let r = self.run_trace_action(f, &args, out)?;
+                    let r = failed(self.run_trace_action(f, &args, out))?;
                     vals.push(r);
                 }
                 EvalFrame::AndAlso(args) => {
@@ -735,12 +817,13 @@ impl Eval<'_> {
                     if v == heap::false_term() {
                         vals.push(v);
                     } else if v != heap::true_term() {
-                        return None;
+                        vals.push(failed(None)?);
                     } else if let Some((&next, rest)) = args.split_first() {
-                        frames.push(EvalFrame::AndAlso(rest));
+                        // The value of the last operand is the result, whatever it is.
+                        if !rest.is_empty() {
+                            frames.push(EvalFrame::AndAlso(rest));
+                        }
                         frames.push(EvalFrame::Eval(next));
-                    } else {
-                        vals.push(heap::true_term());
                     }
                 }
                 EvalFrame::OrElse(args) => {
@@ -748,12 +831,12 @@ impl Eval<'_> {
                     if v == heap::true_term() {
                         vals.push(v);
                     } else if v != heap::false_term() {
-                        return None;
+                        vals.push(failed(None)?);
                     } else if let Some((&next, rest)) = args.split_first() {
-                        frames.push(EvalFrame::OrElse(rest));
+                        if !rest.is_empty() {
+                            frames.push(EvalFrame::OrElse(rest));
+                        }
                         frames.push(EvalFrame::Eval(next));
-                    } else {
-                        vals.push(heap::false_term());
                     }
                 }
             }
@@ -892,21 +975,8 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("is_binary", [x]) => b(matches!(heap::binary_data(*x), Some((_, bits)) if bits % 8 == 0)),
         ("is_bitstring", [x]) => b(heap::binary_data(*x).is_some()),
         ("is_boolean", [x]) => b(as_bool(*x).is_some()),
-        ("is_record", [x, tag]) => {
-            if !heap::is_atom(*tag) {
-                return None;
-            }
-            b(matches!(heap::tuple_elems(*x), Some(e) if !e.is_empty() && heap::eq_exact(e[0], *tag)))
-        }
         ("is_record", [x, tag, size]) => {
-            if !heap::is_atom(*tag) {
-                return None;
-            }
-            let sz = int(*size)?;
-            b(match heap::tuple_elems(*x) {
-                Some(e) => !e.is_empty() && heap::eq_exact(e[0], *tag) && sz == e.len() as i128,
-                None => false,
-            })
+            b(crate::bif::is_record3(Eterm(*x), Eterm(*tag), Eterm(*size))?)
         }
         ("is_map_key", [k, m]) => {
             heap::map_parts(*m)?;

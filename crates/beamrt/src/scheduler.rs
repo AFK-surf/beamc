@@ -4924,7 +4924,9 @@ impl ExitState {
             match crate::ets::exit_table(me.0) {
                 Some(crate::ets::ExitTable::Delete(table)) => self.table = Some(table),
                 Some(crate::ets::ExitTable::Transfer(heir, msg)) => {
-                    send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(msg.term(), f));
+                    if let Some(msg) = msg {
+                        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(msg.term(), f));
+                    }
                 }
                 None => self.ets_done = true,
             }

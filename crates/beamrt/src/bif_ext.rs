@@ -334,22 +334,19 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
-    let pairs: Vec<Eterm> = if x[2].is_tuple() {
-        vec![x[2]]
-    } else {
-        list_vec(x[2])?
-    };
-    let mut ups = Vec::with_capacity(pairs.len());
-    for pr in pairs {
-        let e = if pr.is_tuple() { pr.tuple_elems() } else { &[] };
-        if e.len() != 2 {
-            return Err(Exc::badarg());
-        }
-        ups.push((small_usize(e[0])?, to_nif(e[1], &mut h)));
-    }
+    let pairs = if x[2].is_tuple() { Ok(vec![x[2]]) } else { list_vec(x[2]) };
+    let ups = pairs.and_then(|pairs| {
+        pairs
+            .into_iter()
+            .map(|pair| match if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
+                &[pos, value] => Ok((small_usize(pos)?, to_nif(value, &mut h))),
+                _ => Err(Exc::badarg()),
+            })
+            .collect::<Result<Vec<_>, _>>()
+    });
     let default = x.get(3).map(|d| to_nif(*d, &mut h));
     Ok(bool_term(
-        tab.update_element(caller(p), key, &ups, default)
+        tab.update_element(caller(p), key, ups.as_deref().ok(), default)
             .map_err(ets_err)?,
     ))
 }
@@ -899,26 +896,24 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("read_concurrency") {
         bool_term(tab.opts.read_concurrency)
     } else if item == a("write_concurrency") {
-        if ty == TableType::OrderedSet {
-            bool_term(tab.opts.write_concurrency.is_enabled())
-        } else {
-            match tab.opts.write_concurrency {
-                ets::WriteConcurrency::Off => Eterm::FALSE,
-                ets::WriteConcurrency::On => Eterm::TRUE,
-                ets::WriteConcurrency::Auto => a("auto"),
-                ets::WriteConcurrency::FixedLocks(n) => heap::make_tuple(
-                    p,
-                    &[
-                        a("debug_hash_fixed_number_of_locks"),
-                        Eterm::small(n as i64),
-                    ],
-                ),
-            }
+        match tab.opts.write_concurrency {
+            ets::WriteConcurrency::Off => Eterm::FALSE,
+            ets::WriteConcurrency::On => Eterm::TRUE,
+            ets::WriteConcurrency::FixedLocks(_) if ty == TableType::OrderedSet => Eterm::TRUE,
+            ets::WriteConcurrency::Auto => a("auto"),
+            ets::WriteConcurrency::FixedLocks(n) => heap::make_tuple(
+                p,
+                &[
+                    a("debug_hash_fixed_number_of_locks"),
+                    Eterm::small(n as i64),
+                ],
+            ),
         }
     } else if item == a("decentralized_counters") {
         bool_term(tab.opts.decentralized_counters)
-    } else if item == a("compressed")
-        || item == a("fixed")
+    } else if item == a("compressed") {
+        bool_term(tab.opts.compressed)
+    } else if item == a("fixed")
         || item == a("safe_fixed")
         || item == a("safe_fixed_monotonic_time")
     {

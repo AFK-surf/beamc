@@ -34,6 +34,13 @@ impl Objs {
         }
     }
 
+    pub fn as_mut_slice(&mut self) -> &mut [OwnedTerm] {
+        match self {
+            Objs::One(o) => core::slice::from_mut(o),
+            Objs::Many(v) => v,
+        }
+    }
+
     #[inline]
     pub fn first_mut(&mut self) -> Option<&mut OwnedTerm> {
         match self {
@@ -508,7 +515,7 @@ impl HashShard {
         }
     }
 
-    /// Replaces matching live single objects in place (for `ets:select_replace/2` on `set`).
+    /// Replaces matching live objects in place, their keys unchanged (`ets:select_replace/2`).
     /// Keeps the index's cached root pointers synchronized.
     pub fn replace_matching<E>(
         &mut self,
@@ -516,22 +523,29 @@ impl HashShard {
     ) -> Result<usize, E> {
         let mut replaced = 0usize;
         for slot_idx in 0..self.slots.len() {
-            let (hash, key, new_obj) = {
-                let slot = &self.slots[slot_idx];
-                let State::Live(Objs::One(o)) = &slot.state else {
-                    continue;
-                };
-                let Some(new_term) = f(o.term())? else {
-                    continue;
-                };
-                (slot.hash, self.slot_key(slot), OwnedTerm::new(new_term))
+            let slot = &self.slots[slot_idx];
+            let pos = self.find(slot.hash, self.slot_key(slot)).map(|(p, _)| p);
+            let State::Live(objs) = &mut self.slots[slot_idx].state else {
+                continue;
             };
-            let pos = self.find(hash, key).map(|(p, _)| p);
-            self.slots[slot_idx].state = State::Live(Objs::One(new_obj));
+            let mut result = Ok(());
+            for obj in objs.as_mut_slice() {
+                match f(obj.term()) {
+                    Ok(None) => {}
+                    Ok(Some(new)) => {
+                        *obj = OwnedTerm::new(new);
+                        replaced += 1;
+                    }
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                }
+            }
             if let Some(pos) = pos {
                 self.index[pos].root = Self::root_of(&self.slots[slot_idx]);
             }
-            replaced += 1;
+            result?;
         }
         Ok(replaced)
     }

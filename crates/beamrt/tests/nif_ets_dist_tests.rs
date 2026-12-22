@@ -898,7 +898,7 @@ fn ets_ordered_set_bag_duplicate_bag_semantics() {
     let ho = ets::new_table(
         a("t5_heir"),
         TableOpts {
-            heir: Some((heir, a("gift"))),
+            heir: Some((heir, Some(a("gift")))),
             named_table: true,
             ..Default::default()
         },

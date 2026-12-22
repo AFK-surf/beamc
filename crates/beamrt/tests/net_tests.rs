@@ -1306,6 +1306,8 @@ fn queued_output_after_owner_end(f: Flush) -> PeerRead {
         use std::io::Read as _;
         let port = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        // While the connection is up: macOS refuses it (`EINVAL`) once both ends are shut down.
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         if f.peer_sends {
             stream.write_all(&[b'r'; 1000]).unwrap();
         }
@@ -1317,9 +1319,6 @@ fn queued_output_after_owner_end(f: Flush) -> PeerRead {
             stream.shutdown(std::net::Shutdown::Write).unwrap();
         }
         std::thread::sleep(f.read_after);
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
         let mut got = Vec::with_capacity(QUEUED_TOTAL);
         let end = stream.read_to_end(&mut got).map(|_| ());
         PeerRead { got, end }

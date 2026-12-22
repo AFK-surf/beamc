@@ -596,21 +596,20 @@ fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
         r.is_tuple() && !r.tuple_elems().is_empty() && r.tuple_elems()[0] == a[1],
     ))
 }
-/// `is_record(Term, Tag, Size)` for a tuple, `is_record(Term, Module, Name)` for a native record.
-fn b_is_record3(_: &mut Process, a: &[Eterm]) -> BifResult {
-    let r = a[0];
-    if !a[1].is_atom() || !(a[2].is_atom() || a[2].is_small()) {
-        return Err(Exc::badarg());
+/// `is_record(Term, Tag, Size)` for a tuple, `is_record(Term, Module, Name)` for a native record;
+/// `None` for arguments that can be neither.
+pub(crate) fn is_record3(r: Eterm, tag: Eterm, size: Eterm) -> Option<bool> {
+    if !tag.is_atom() || !(size.is_atom() || size.is_small()) {
+        return None;
     }
     if r.is_record() {
-        return Ok(Eterm::from_bool(
-            record::module(r) == a[1] && record::name(r) == a[2],
-        ));
+        return Some(record::module(r) == tag && record::name(r) == size);
     }
-    let n = as_usize(a[2]).unwrap_or(usize::MAX);
-    Ok(Eterm::from_bool(
-        r.is_tuple() && r.tuple_elems().len() == n && n > 0 && r.tuple_elems()[0] == a[1],
-    ))
+    let elems = if r.is_tuple() { r.tuple_elems() } else { &[] };
+    Some(elems.first() == Some(&tag) && size.as_small() == Some(elems.len() as i64))
+}
+fn b_is_record3(_: &mut Process, a: &[Eterm]) -> BifResult {
+    is_record3(a[0], a[1], a[2]).map(Eterm::from_bool).ok_or_else(Exc::badarg)
 }
 
 // ---- tuples ----

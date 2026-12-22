@@ -1035,9 +1035,9 @@ pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {
 fn checksum_combine(x: &[Eterm], combine: fn(u32, u32, u64) -> u32) -> BifResult {
     let len = Int::from_term(x[2])
         .and_then(|value| value.to_i64())
-        .and_then(|value| u64::try_from(value).ok())
+        .and_then(|value| u32::try_from(value).ok())
         .ok_or_else(Exc::badarg)?;
-    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, len);
+    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, u64::from(len));
     Ok(Eterm::small(i64::from(value)))
 }
 

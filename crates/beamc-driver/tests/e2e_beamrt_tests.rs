@@ -570,6 +570,20 @@ fn e2e_bif_arguments_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// ETS at the edges of its arguments: which specs `ets:select_replace/2` takes, options, default
+/// objects, absent keys, a heir with and without data. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_ets_arguments_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_ets_arguments",
+        &[e2e_fixture("e2e_ets_arguments.beam")],
+        "e2e_ets_arguments",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_ets_arguments.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 /// Process BIFs: signal order after `exit(Pid, kill)`, monitors, aliases, timers and refused
 /// options. Expected = OTP 29.1.2 `erl`.
 #[test]
