@@ -736,7 +736,7 @@ theorem startShape_of_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certf
     (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) {T : Arena} (g : Grows ar T)
     (no : T.overflow = false) : StartShape T st lits := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf,
-    hnew, -, -, hloop, hheap, hv11, hst, hl0, -, -, -, -, hfacts⟩ := h
+    hnew, -, -, ⟨alive0, arA, -, hloop⟩, hheap, hv11, hst, hl0, -, -, -, -, hfacts⟩ := h
   unfold certcheck_mach.MState.new at hnew
   obtain rfl := Result.ok_injective hnew
   obtain ⟨-, frm, nm⟩ := path_loop0_named (by

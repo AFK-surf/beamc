@@ -256,7 +256,7 @@ theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     exact ⟨h1, h2, h3⟩
   · push_neg at he
     obtain ⟨hpc, he⟩ := he
-    obtain ⟨-, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, -, -⟩ := src_walk_of_accepted hA
+    obtain ⟨hpc', hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, -, -⟩ := src_walk_of_accepted hA
     obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
     have ok0 := arOK_down (src_walk_empty_fr hwalk he) (fin hpc hpx _ _ _ _ hwalk)
     obtain ⟨_, _, ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, -, hbk, -⟩⟩ := sy
