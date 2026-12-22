@@ -208,7 +208,7 @@ structure FlagLaws (ops : List mach.MachOp) (fl : Nat → mach.Cond → Prop) : 
 
 theorem flagLaws_of {ops : List mach.MachOp} {bf hr : Nat → U32} {ins : List U32}
     (m : MeetTo ops bf ins ops.length) (r : ReadTo ops ins hr ops.length)
-    (hlab : ∀ k l, ops[k]? = some (.Label l) → l ≠ BeamcCore.CertCheck.mach_verify.cert.NONE) :
+    (hlab : ∀ (k : Nat) (l : U32), ops[k]? = some (.Label l) → l ≠ BeamcCore.CertCheck.mach_verify.cert.NONE) :
     FlagLaws ops (fun k c => HasC (flagSet ops ins hr k) c) := by
   have below := below_here m r
   -- the set at a label
@@ -248,12 +248,10 @@ theorem flagLaws_of {ops : List mach.MachOp} {bf hr : Nat → U32} {ins : List U
         have := labBf h0 h
         rw [m.zero] at this
         exact hasC_zero c this
-      · dsimp only at h
-        rw [offL h0 (fun l e => hl ⟨l, e⟩), r.zero] at h
+      · rw [offL h0 (fun l e => hl ⟨l, e⟩), r.zero] at h
         exact hasC_zero c h
   · intro k op c hk hnj h
     have hkl := (List.getElem?_eq_some_iff.mp hk).1
-    dsimp only at h ⊢
     -- the set past `op`: at a label bounded by the first pass's, else the second's
     have cases_next : HasC (bf (k + 1)) c ∨
         ((∀ l, ops[k + 1]? ≠ some (.Label l)) ∧ HasC (hr (k + 1)) c) := by
@@ -292,7 +290,6 @@ theorem flagLaws_of {ops : List mach.MachOp} {bf hr : Nat → U32} {ins : List U
       · exact ⟨bf k, bf (k + 1), m.step k op hkl hk hn, hb, fun d hd => below k (by omega) d hd⟩
       · exact ⟨hr k, hr (k + 1), r.step k op hkl hk hn, hh, fun d hd => hd⟩
   · intro k j l c hk hj h
-    dsimp only at h ⊢
     obtain ⟨w, hw, hc⟩ := atL hj h
     have hkl : k < ops.length := by
       rcases hk with e | ⟨_, e⟩ <;> exact (List.getElem?_eq_some_iff.mp e).1
@@ -302,7 +299,6 @@ theorem flagLaws_of {ops : List mach.MachOp} {bf hr : Nat → U32} {ins : List U
     rw [e]
     exact below k (by omega) c hb
   · intro k c hk
-    dsimp only
     have hkl : k < ops.length := by
       rcases hk with ⟨_, e⟩ | ⟨_, e⟩ <;> exact (List.getElem?_eq_some_iff.mp e).1
     have e : flagSet ops ins hr k = hr k := by
