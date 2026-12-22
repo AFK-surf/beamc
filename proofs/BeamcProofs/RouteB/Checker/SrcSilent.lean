@@ -144,8 +144,9 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
 
 /-! ## The static facts and the walk's position -/
 
-/-- What rule 8 needs of the src function, the lowered program and the src valuation. -/
-structure SrcStatics (runtime : Runtime World) (code : Program) (names : ExtCtx)
+/-- What rule 8 needs of the src function, the lowered program and the src valuation. `Ls`: the
+linked literals (`EnvSide`). -/
+structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Program) (names : ExtCtx)
     (f : BeamcCore.Opt.ssa.SsaFunction) (base m : Nat) (entry : List BeamcCore.Opt.ssa.ValId)
     (link : Link) (E : Env) : Prop where
   rows : ∀ b, b < f.blocks.val.length → RowsAt names code m f base entry link b
@@ -161,14 +162,14 @@ structure SrcStatics (runtime : Runtime World) (code : Program) (names : ExtCtx)
     f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins
   arms : ∀ (b : Nat) (blk : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some blk →
     ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
-  just : JustifiesFails E (Ok f E)
+  just : JustifiesFails E (Ok Ls f E)
 
 /-- The arena did not overflow, has room, and it and its prefixes are well formed. -/
 def ArOK (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   a.overflow = false ∧ (absArena a).length + 4 < NONE ∧ FinUnder a
 
 /-- **The src machine is at the walk's position** `(b, k)` with walk state `(ar, ps)`. -/
-structure SrcAtPos (runtime : Runtime World) (code : Program)
+structure SrcAtPos (Ls : Nat → Prop) (runtime : Runtime World) (code : Program)
     (f : BeamcCore.Opt.ssa.SsaFunction) (base m : Nat) (entry : List BeamcCore.Opt.ssa.ValId)
     (E : Env) (b k : Nat) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
     (s : State World) : Prop where
@@ -176,7 +177,7 @@ structure SrcAtPos (runtime : Runtime World) (code : Program)
   pc : s.frame.point.pc = blockPc f base b + k
   env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b, k)
   reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, k)
-  ok : Ok f E ar ps
+  ok : Ok Ls f E ar ps
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s
 
 abbrev SSt := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64
@@ -243,15 +244,15 @@ theorem jframe_any :
   have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
   exact ⟨g.absPre, absWF_wordGrow g⟩
 
-theorem justOk_any {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
+theorem justOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
     ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
-      KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps :=
+      KidsIn ar' ∧ ArenaWF ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps :=
   fun _ _ _ _ _ _ _ _ _ _ h fin o => justOk_of h fin.1 fin.2 o
 
 /-- The fields of the walk state `Ok` reads, kept from `p` to `q`. -/
 def LitsEq (p q : certcheck_mach.path_check.P) : Prop :=
-  q.lits = p.lits ∧ (q.lit_at, q.lits_ep, q.bars, q.next_bar) = (p.lit_at, p.lits_ep, p.bars, p.next_bar)
+  q.lits = p.lits ∧ (q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive) = (p.lit_at, p.lits_ep, p.bars, p.next_bar, p.alive)
 
 /-- The edge of a `Jump` / `Branch` keeps the literals (its decision and the join rows of
 BRANCH-JOIN read them). -/
@@ -279,18 +280,18 @@ theorem goto_lits {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b 
 /-- **One step of a silent src run.** -/
 theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
-    {link : Link} {E : Env} (S : SrcStatics runtime code names f base m entry link E)
+    {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
     {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
-    ∀ s : State World, SrcAtPos runtime code f base m entry E b k st.1 st.2.1 s →
+    ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
-        SrcAtPos runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by
+        SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by
   induction run with
   | refl b k st => exact fun s h => ⟨s, [], .refl s, rfl, h⟩
   | @row b' k' st' ar ar1 ps ps1 w w1 bu kk n lt h np fin _ ih =>
     intro s hs
     obtain ⟨nov, bd, fu⟩ := fin
     have wf : (absArena ar).WF := hs.ok.2.1.1
-    have okS : OkStep (Ok f E) (fun a => KidsIn a ∧ ArenaWF a) f px bu :=
+    have okS : OkStep (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a) f px bu :=
       okStep_src S.envT S.dsafe jframe_forall justOk_forall
     obtain ⟨-, ok1⟩ := okS _ _ _ _ _ _ _ h np wf
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2 v i hv ne⟩) nov bd

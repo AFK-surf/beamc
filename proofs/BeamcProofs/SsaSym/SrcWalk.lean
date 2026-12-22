@@ -97,7 +97,7 @@ inductive RowsNext (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathE
       (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b kk false w =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w'))
       (keep : ps''.env = ps'.env ∧ ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧
-        (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar))
+        (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive))
       (noPair : ps'.next_pair = ps.next_pair)
       (rest : RowsNext f px b (k + 1) (ar', ps'', w') m st) :
       RowsNext f px b k (ar, ps, w) m st
@@ -1207,12 +1207,12 @@ def TailNext (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertChec
   (s3.kind = .Marker ∧ ar' = ar2 ∧ ps' = ps ∧ w' = w) ∨
   (s3.kind = .Pure ∧ ar' = ar2 ∧ w' = w ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
     envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.readable = ps.readable ∧
-    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar))) ∨
+    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))) ∨
   (s3.kind = .Fallible ∧ ∃ vi i1 d ps1, s3.defs.val = [(vi, i1)] ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar2 ps1 px d s3.fails false w = ok (true, ar', w') ∧ ar'.overflow = false ∧
     envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.readable = ps.readable ∧
-    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar)))
+    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)))
 
 theorem len_one {α} {v : alloc.vec.Vec α} (h : ¬ (alloc.vec.Vec.len v != 1#usize) = true) :
     ∃ x, v.val = [x] := by
@@ -1569,7 +1569,7 @@ theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar') ∧ ar'.overflow = false ∧
       ((s3.kind = .Marker ∧ ps' = ps ∧ saved' = saved) ∨
        (s3.kind = .Pure ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
-        envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) ∧
+        envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
         (∀ v : Nat, ps'.readable.val[v]? = some true → ps.readable.val[v]? = some true) ∧
         ps'.readable.val = ps.readable.val.set vi.val false ∧ vi.val < (envOf ps).length ∧
         ∃ (u : Usize) (old : U32), u.val = vi.val ∧ saved'.val = saved.val ++ [(u, old)])) := by
@@ -1638,12 +1638,12 @@ theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 /-- `join_cond`'s second loop (unbinding the join rows' values) leaves the literals. -/
 theorem join_loop1_lits {saved : alloc.vec.Vec (Usize × U32)} :
     ∀ {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}, BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps' →
-      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) := by
+      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
   intro ps ps' j h
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar))
-    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar)) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
+    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))
+    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
   · rintro ⟨p1, j1⟩ x' inv step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at step
     dsimp only at step
@@ -3210,7 +3210,7 @@ theorem join_row_wf {f : ssa.SsaFunction}
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (lanes : EnvLanes f ar ps) :
     (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ EnvLanes f ar' ps' ∧
-      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) := by
+      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
   obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, hq, -, tk⟩ := join_row_true h
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   have rel := instr_sym_realizes hq nov bound
@@ -3361,7 +3361,7 @@ def L0Shape (ps0 ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (saved : 
   (∀ v : Nat, ps.readable.val[v]? = some true → ps0.readable.val[v]? = some true) ∧
   (∀ x ∈ saved.val, ps.readable.val[x.1.val]? ≠ some true ∧ x.1.val < (envOf ps).length) ∧
   (∀ v : Nat, (∀ x ∈ saved.val, x.1.val ≠ v) → (envOf ps)[v]? = (envOf ps0)[v]?) ∧
-  (envOf ps).length = (envOf ps0).length ∧ ps.lits = ps0.lits ∧ (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) = (ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar)
+  (envOf ps).length = (envOf ps0).length ∧ ps.lits = ps0.lits ∧ (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) = (ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar, ps0.alive)
 
 /-- After the join, from `ps0`: readable only shrinks, and every value keeps its binding or is
 unbound and unreadable. -/
@@ -3673,7 +3673,7 @@ def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_c
 /-- `Ok` reads only the walk's literals (`lits`, `lit_at`, `lits_ep`) and which of
 them precede the next unpaired barrier (`bars`, `next_bar`). -/
 def OkLits (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) : Prop :=
-  ∀ a q q', q'.lits = q.lits → (q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar) = (q.lit_at, q.lits_ep, q.bars, q.next_bar) → Ok a q → Ok a q'
+  ∀ a q q', q'.lits = q.lits → (q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) = (q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive) → Ok a q → Ok a q'
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, pure segments.** -/
@@ -3958,7 +3958,7 @@ theorem foldl_write (regs : RegFile) :
 theorem bind_params_spec {f : ssa.SsaFunction} {ps ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {t : U32} {a : Slice U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f ps t a = ok (true, ps'')) :
     ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.val.length ∧
-      ps''.readable = ps.readable ∧ ps''.lits = ps.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) ∧
+      ps''.readable = ps.readable ∧ ps''.lits = ps.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf ps'').length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps)[w.val]?) ∧
       (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.val.length),
@@ -3983,12 +3983,12 @@ theorem bind_params_spec {f : ssa.SsaFunction} {ps ps'' : BeamcCore.CertCheck.ce
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.bind_params_loop at hl1
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.2.val ≤ prm.val.length ∧
-      st.1.readable = ps.readable ∧ st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) ∧
+      st.1.readable = ps.readable ∧ st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf st.1).length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ prm.val.take st.2.val → (envOf st.1)[w.val]? = (envOf ps)[w.val]?) ∧
       (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length), q < st.2.val →
         (envOf st.1)[(prm.val[q]'h1).val]? = some (a.val[q]'h2).val))
-    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.readable = ps.readable ∧ r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) ∧
+    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.readable = ps.readable ∧ r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf r).length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ prm.val → (envOf r)[w.val]? = (envOf ps)[w.val]?) ∧
       (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length),
@@ -4141,7 +4141,7 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
       ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges))
     (he : edges.val[arm.val]? = some e) (het : e.1 = t) (hav : a = e.2)
     (bind : ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.deref.val.length ∧
-      ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) ∧
+      ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) ∧
       (envOf ps'').length = (envOf ps').length ∧
       (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps')[w.val]?) ∧
       (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.deref.val.length),
@@ -4435,7 +4435,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     -- the walk state after the join
     have sh0 := join_loop0_shape hl0 (L0Shape.start { ps with next_dec := n })
     obtain ⟨shA, shB⟩ := join_loop1_shape sh0 hl1
-    have litsP : ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) := by
+    have litsP : ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
       obtain ⟨m1, m2⟩ := join_loop1_lits hl1
       exact ⟨m1.trans sh0.2.2.2.2.1, m2.trans sh0.2.2.2.2.2⟩
     have okP : Ok ar' ps' := okLits _ ps ps' litsP.1 litsP.2 okT

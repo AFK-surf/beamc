@@ -197,7 +197,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
       ValLinkV arS arS vn Es ∧
-      BeamcProofs.RouteB.Cut.Word.EpsOk X.f Es arS psS ep ∧
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 

@@ -184,6 +184,10 @@ theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE :
     (BeamcProofs.CertCheck.MachSyms.ofNat32 n.val))) = _
   rw [BeamcProofs.CertCheck.MachSyms.ofNat32_val, h.lit n a ha]
 
+/-- **The linked literals**: those the image has an address for (`EnvSide`'s `S`, `Ok`'s first
+argument). -/
+def CutCtx.linked (X : CutCtx World) (n : Nat) : Prop := (X.litAddr n).isSome = true
+
 /-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
 
