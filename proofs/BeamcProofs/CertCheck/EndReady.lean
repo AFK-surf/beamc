@@ -202,7 +202,15 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     rcases h2 with ⟨hc, -⟩ | ⟨hc, h2⟩
     · subst hc; exact ⟨ar10, w4, hex⟩
     · ok_inj h2; exact absurd h2.1 hc
-  | Raise c r => exact ⟨a, w, key rfl h⟩
+  | Raise c r =>
+    have h2 := key rfl h
+    change (Std.bind _ _) = _ at h2
+    obtain ⟨⟨c, ar10, w4⟩, hex, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+    change (ite _ _ _) = _ at h2
+    rw [ite_eq_iff] at h2
+    rcases h2 with ⟨hc, -⟩ | ⟨hc, h2⟩
+    · subst hc; exact ⟨ar10, w4, hex⟩
+    · ok_inj h2; exact absurd h2.1 hc
 
 /-- The target walk stops at one end: the `End` event a walk state's next iteration raises is the path's. -/
 theorem TgtEnd.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
