@@ -83,12 +83,14 @@ theorem pend_leaf {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-! ## A node's value reads its `Val` leaves only -/
 
 theorem absNode_op {n : BeamcCore.Opt.ssa_sym.sym.Node} {o a b : Nat}
-    (h : absNode n = .op o a b) : ∃ o' a' b', n = .Op o' a' b' ∧ a'.val = a ∧ b'.val = b := by
+    (h : absNode n = .op o a b) : ∃ o' x y, n = .Op o' x y ∧ (a = x.val ∨ a = y.val) ∧
+      (b = x.val ∨ b = y.val) := by
   cases n with
-  | Op o' a' b' =>
+  | Op o' x y =>
     simp only [absNode] at h
-    split_ifs at h <;> simp only [BeamcProofs.SsaSym.Node.op.injEq, reduceCtorEq] at h
-    exact ⟨o', a', b', rfl, h.2.1, h.2.2⟩
+    split_ifs at h <;> simp only [BeamcProofs.SsaSym.Node.op.injEq] at h
+    · exact ⟨o', x, y, rfl, .inr h.2.1.symm, .inl h.2.2.symm⟩
+    · exact ⟨o', x, y, rfl, .inl h.2.1.symm, .inr h.2.2.symm⟩
   | _ => simp [absNode] at h
 
 theorem absNode_val {n : BeamcCore.Opt.ssa_sym.sym.Node} {k : Nat}
@@ -127,20 +129,20 @@ theorem denote_congr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {E E' : Env}
       | fresh k => show E'.fresh k = E.fresh k; rw [hf]
       | op o a b =>
         obtain ⟨n, h1, h2⟩ := node hg
-        obtain ⟨o', a', b', rfl, rfl, rfl⟩ := absNode_op h2
-        have ka : VKid ar i a'.val := ⟨o', a', b', .inl h1, .inl rfl⟩
-        have kb : VKid ar i b'.val := ⟨o', a', b', .inl h1, .inr rfl⟩
-        have ea : a'.val < i → denote (absArena ar) E' a'.val = denote (absArena ar) E a'.val :=
+        obtain ⟨o', x, y, rfl, hx, hy⟩ := absNode_op h2
+        have ka : VKid ar i a := ⟨o', x, y, .inl h1, hx⟩
+        have kb : VKid ar i b := ⟨o', x, y, .inl h1, hy⟩
+        have ea : a < i → denote (absArena ar) E' a = denote (absArena ar) E a :=
           fun lt => ih _ lt fun z hz => h z (.head ka hz)
-        have eb : b'.val < i → denote (absArena ar) E' b'.val = denote (absArena ar) E b'.val :=
+        have eb : b < i → denote (absArena ar) E' b = denote (absArena ar) E b :=
           fun lt => ih _ lt fun z hz => h z (.head kb hz)
         dsimp only
-        by_cases la : a'.val < i
-        · rw [if_pos la, if_pos la, ea la, hn]
-          by_cases lb : b'.val < i
+        by_cases la : a < i
+        · rw [ite_eq_left la, ite_eq_left la, ea la, hn]
+          by_cases lb : b < i
           · rw [eb lb]
-          · simp only [if_neg lb]
-        · rw [if_neg la, if_neg la]
+          · simp only [ite_eq_right lb]
+        · rw [ite_eq_right la, ite_eq_right la]
       | _ => rfl
 
 /-! ## The prophecy put in at the start -/
@@ -180,7 +182,7 @@ theorem retEnv_named (hbr : ps.bar_res = br)
     (retEnv pw ps ar4 Es).val k = Es.val k := by
   unfold retEnv
   simp only
-  rw [if_neg]
+  rw [ite_eq_right]
   rintro ⟨y, hy, v, hv, rfl⟩
   obtain ⟨k', h1, h2⟩ := pend_leaf hbr hpr nov hy
   rw [hv] at h1
@@ -200,14 +202,14 @@ theorem retEnv_denote (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
     (nov : ar4.overflow = false) {i : Nat} (h : StartRead rd ar3 i) :
     denote (absArena ar3) (retEnv pw ps ar4 Es) i = denote (absArena ar3) Es i :=
-  denote_congr rfl rfl rfl i fun z hz k hk => retEnv_named hbr hpr nov (h.2 z hz k hk)
+  denote_congr (E := Es) (E' := retEnv pw ps ar4 Es) rfl rfl rfl i fun z hz k hk => retEnv_named hbr hpr nov (h.2 z hz k hk)
 
 theorem retVn_start (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
     (nov : ar4.overflow = false) {vn} {i : Nat} (h : StartRead rd ar3 i) :
     retVn pw ps ar3 ar4 rd vn i = vn i := by
   unfold retVn
-  rw [if_neg (startRead_notPend hbr hpr nov i h), if_pos h]
+  rw [ite_eq_right (startRead_notPend hbr hpr nov i h), ite_eq_left h]
 
 /-- **`PendVal` at the start.** -/
 theorem pendVal_ret (hbr : ps.bar_res = br)
@@ -218,9 +220,9 @@ theorem pendVal_ret (hbr : ps.bar_res = br)
   refine ⟨k.val, ⟨k, h1, rfl⟩, ?_, ?_⟩
   · unfold retEnv
     simp only
-    rw [if_pos ⟨y, hy, k, h1, rfl⟩]
+    rw [ite_eq_left ⟨y, hy, k, h1, rfl⟩]
   · unfold retVn
-    rw [if_pos hy, h1]
+    rw [ite_eq_left hy, h1]
 
 /-- **The two sides meet** (`ValLinkV`) with the returned values in, over any arena past the start's. -/
 theorem valLink_ret (hbr : ps.bar_res = br)
@@ -234,7 +236,7 @@ theorem valLink_ret (hbr : ps.bar_res = br)
   by_cases hp : Pend ps i
   · obtain ⟨k, h1, -⟩ := pend_leaf hbr hpr nov hp
     unfold retVn at hv
-    rw [if_pos hp, h1] at hv
+    rw [ite_eq_left hp, h1] at hv
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
     obtain ⟨x, hx, -, rfl⟩ := hv
     have hS : (absArena arS)[i]? = some (.val k.val) := by
@@ -244,9 +246,9 @@ theorem valLink_ret (hbr : ps.bar_res = br)
     show (retEnv pw ps ar4 Es).val k.val = some x
     unfold retEnv
     simp only
-    rw [if_pos ⟨i, hp, k, h1, rfl⟩, hx]
+    rw [ite_eq_left ⟨i, hp, k, h1, rfl⟩, hx]
   · unfold retVn at hv
-    rw [if_neg hp] at hv
+    rw [ite_eq_right hp] at hv
     split at hv
     · rename_i hsr
       have hi : i < (absArena ar3).length := by simpa [absArena] using hsr.1
@@ -254,6 +256,14 @@ theorem valLink_ret (hbr : ps.bar_res = br)
       rw [BeamcProofs.SsaSym.denote_prefix _ preA i hi, retEnv_denote hbr hpr nov hsr]
       exact link i t v hsr.1 hv
     · cases hv
+
+/-- A constant row's leaf is no `Val`, nor an operation. -/
+theorem leaf_const {f' : BeamcCore.Opt.ssa.SsaFunction} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {v : BeamcCore.Opt.ssa.ValId} {n : BeamcProofs.SsaSym.Node}
+    (hr : BeamcProofs.SsaSym.Ext.baseRecipe f' ins [] = .pure v (.leaf n)) :
+    (∀ k, n ≠ .val k) ∧ ∀ o a b, n ≠ .op o a b := by
+  cases ins <;> simp only [BeamcProofs.SsaSym.Ext.baseRecipe, BeamcProofs.SsaSym.Ext.boxT] at hr <;>
+    (repeat' split at hr) <;> simp_all <;> (try (obtain ⟨-, rfl⟩ := hr; simp))
 
 /-- The start's registers read the same through the changed valuation. -/
 theorem envDenote_ret {ar : BeamcProofs.SsaSym.Arena} {q : certcheck_mach.path_check.P} {entry regs pos}
@@ -288,13 +298,7 @@ theorem envDenote_ret {ar : BeamcProofs.SsaSym.Arena} {q : certcheck_mach.path_c
       | val k => exact absurd rfl (hv k)
       | op o a b => exact absurd rfl (ho o a b)
       | _ => rfl
-    refine key n ?_ ?_ <;>
-    · intros
-      rintro rfl
-      revert hr
-      unfold BeamcProofs.SsaSym.Ext.baseRecipe
-      simp only
-      split <;> (repeat' split) <;> simp
+    exact key n (leaf_const hr).1 (leaf_const hr).2
 end
 
 end BeamcProofs.CertCheck.PendFreeStart
