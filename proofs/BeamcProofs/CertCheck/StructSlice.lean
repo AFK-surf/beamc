@@ -61,14 +61,14 @@ macro "bstep " h:ident " using " l:ident : tactic => `(tactic| (
 macro "bstepP " h:ident : tactic => `(tactic| (
   obtain ⟨⟨a, b⟩, e, h'⟩ := (bind_eq_ok _ _ _).mp $h
   refine (bind_eq_ok _ _ _).mpr ⟨(a, b), by first | exact e | with_unfolding_all exact e, ?_⟩
-  dsimp only at h' ⊢
+  try dsimp only at h' ⊢
   clear $h
   rename' h' => $h))
 
 macro "bstepP " h:ident " using " l:ident : tactic => `(tactic| (
   obtain ⟨⟨a, b⟩, e, h'⟩ := (bind_eq_ok _ _ _).mp $h
   refine (bind_eq_ok _ _ _).mpr ⟨(a, b), $l e, ?_⟩
-  dsimp only at h' ⊢
+  try dsimp only at h' ⊢
   clear $h
   rename' h' => $h))
 
@@ -76,7 +76,7 @@ macro "bstepP " h:ident " using " l:ident : tactic => `(tactic| (
 macro "bstepQ " h:ident : tactic => `(tactic| (
   obtain ⟨⟨a, b, c, d⟩, e, h'⟩ := (bind_eq_ok _ _ _).mp $h
   refine (bind_eq_ok _ _ _).mpr ⟨(a, b, c, d), by first | exact e | with_unfolding_all exact e, ?_⟩
-  dsimp only at h' ⊢
+  try dsimp only at h' ⊢
   clear $h
   rename' h' => $h))
 
