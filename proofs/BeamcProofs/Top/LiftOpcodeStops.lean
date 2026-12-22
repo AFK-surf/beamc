@@ -238,7 +238,7 @@ theorem arith_stops_of_opcodes (each : ∀ op ∈ arithOpcodes, OpcodeStops .ari
 theorem binary_stops_of_opcodes (each : ∀ op ∈ binaryOpcodes, OpcodeStops .binary op) : FamilyStops .binary := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
     instruction reached _ fetched family agree noNext
-  rcases placed_or_piece setting shape bifs clean exported safe reached agree fetched (.inr family) with
+  rcases placed_or_piece setting shape bifs clean exported safe reached agree fetched (.inr (.inl family)) with
     ⟨op, ⟨placed⟩⟩ | ⟨-, ⟨piece⟩⟩
   · obtain ⟨_, _, _, _, _, inside⟩ := binary_lowered placed.lowered family
     rw [placed.opcode] at inside

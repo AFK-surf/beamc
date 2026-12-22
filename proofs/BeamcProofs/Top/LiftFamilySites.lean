@@ -9,9 +9,9 @@ The entry is a booted call's (`CleanEntry`, `ExportedEntry`). An entry pair that
 exception unrelated to the program agrees without a placement (`PendingLanding`), so the claim fails there.
 
 `ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
-labels, the operands of `bs_match` and the function extents. Another family may need more of what `check_narrow`
-checks without looking at an opcode (distinct atoms, refused functions, ...); it is added here when that
-family's proof needs it.
+labels, the operands of `bs_match`, the keys of selects and the function extents. Another family may need more of
+what `check_narrow` checks without looking at an opcode (distinct atoms, refused functions, ...); it is added here
+when that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
 because the certified build refuses its instructions today.
 
@@ -39,6 +39,8 @@ structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends P
       ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty
   /-- The scan of a module cuts it into functions with a label in front and no gap between them. -/
   ranges : ∀ m ∈ prog.modules.val, LiftFuncRows.FunctionRanges m
+  /-- Every key of a select is an atom or a small integer (`SELECT-SWITCH-KEYS`). -/
+  selectKeys : NarrowLiterals.SwitchKeysOk prog
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
@@ -48,6 +50,7 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
   untyped := fun m member =>
     NarrowRegisters.bsMatchUntyped_of_registers (NarrowRegisters.registers_of_narrow narrow m member)
   ranges := fun m member => ((Narrow.check_narrow_ok narrow).2.2.2 m member).1
+  selectKeys := NarrowLiterals.switchKeysOk_of_narrow narrow
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a

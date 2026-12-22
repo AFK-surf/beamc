@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftB0Arms
 import BeamcProofs.Top.LiftB0Test
 import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Sim.BeamToSsa.LiftBranchSites
@@ -5,8 +6,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 import BeamcProofs.Top.LiftEdgeLabelLanding
 import BeamcProofs.Sim.BeamToSsa.LiftSwitchKeys
 
-/-! Batch-0 lift row L9, `select_val` (59) on an X register with atom keys: a placed
-`select_val` is a `LocalStepSite.selectToLabel`.
+/-! Batch-0 lift row L9, `select_val` (59) and `select_tuple_arity` (60) with table keys: a placed
+select is a `LocalStepSite.selectAfterRead`, for any subject the lifter reads silently (`select_read_site`).
 
 The source decodes it to one `.select` (`LiftGuard.decodeSelect`): read the subject, read the
 keys, jump to the first case whose key is exactly equal, else to the fail label. When every key
@@ -70,9 +71,9 @@ theorem select_dispatch {state after : FnLift} {input : LiftInput} {index block 
 /-! ### The target side: the placed row's terminator is fetched as `.select` -/
 
 set_option maxHeartbeats 800000 in
-/-- **The closed switch row at the placement.** When the dispatch at a placement closes the
-current row with `Switch value kind cases default args` and emits nothing else, the placement's
-target point fetches the linked `.select` of that switch: the compaction keeps the keys and
+/-- **The closed switch row at the placement.** When the dispatch at a placement reads the subject up to
+`readState` (current row `readRow`) and closes the row with `Switch value kind cases default args`, the target
+point after the read's rows fetches the linked `.select` of that switch: the compaction keeps the keys and
 remaps each case target and the default through the compaction's ids, and the linker turns each
 remapped case into an edge to its dense row. -/
 theorem switch_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
@@ -86,11 +87,14 @@ theorem switch_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     {value : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {defaultTarget : ssa.BlockId} {defaultArgs : alloc.vec.Vec ssa.ValId}
-    (closed : FnLift.terminate site.state (.Switch value kind cases defaultTarget defaultArgs) = ok after) :
+    {readState : FnLift} {readRow : ssa.SsaBlock} (readActive : readState.cur = some site.current)
+    (readAt : readState.blocks.val[site.current.val]? = some readRow)
+    (grows : site.prefixRow.instrs.val <+: readRow.instrs.val)
+    (closed : FnLift.terminate readState (.Switch value kind cases defaultTarget defaultArgs) = ok after) :
     ∃ (visited ids : alloc.vec.Vec U32) (count : U32) (updated : alloc.vec.Vec ssa.SwitchCase)
         (newDefault : U32) (edges : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge),
       site.original.term = .Switch value kind cases defaultTarget defaultArgs ∧
-      site.original.instrs = site.prefixRow.instrs ∧
+      site.original.instrs = readRow.instrs ∧
       visited.val.length = site.lifted.emitted.blocks.val.length ∧
       (∀ i, BeamcProofs.Ssa.marked visited.val i ↔ LiftReachability.Reachable site.lifted.emitted.blocks i) ∧
       ssa.verify.compact_ids (alloc.vec.Vec.deref visited) = ok (ids, count) ∧
@@ -102,31 +106,33 @@ theorem switch_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
       CoreToFullSsa.edge site.fn site.base site.entry.params.val newDefault defaultArgs.val = some fallback ∧
       (∀ j, LiftReachability.Reachable site.lifted.emitted.blocks j →
         ∃ id : U32, ids.val[j]? = some id ∧ id.val = LiftNumbering.reachableRank site.visited.val j) ∧
-      program.fetch t.point =
+      program.fetch { t.point with
+          pc := t.point.pc + (readRow.instrs.val.length - site.prefixRow.instrs.val.length) } =
         some (.select kind (CoreToFullSsa.operand site.entry.params.val value) edges fallback) := by
+  have le := grows.length_le
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
     simp [U32.max, U32.numBits] at this
     omega
-  have inside : site.current.val < site.state.blocks.val.length :=
-    (List.getElem?_eq_some_iff.mp site.prefixAt).1
-  obtain ⟨afterEq, rows⟩ := terminate_fields site.active inside closed
+  have inside : site.current.val < readState.blocks.val.length :=
+    (List.getElem?_eq_some_iff.mp readAt).1
+  obtain ⟨afterEq, rows⟩ := terminate_fields readActive inside closed
   have cleared : after.cur = none := by rw [afterEq]
   have insideAfter : site.current.val < after.blocks.val.length := by
     rw [rows, List.length_set]; exact inside
   have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
     (by rw [cleared]; intro h; cases h) insideAfter bounded
   have closedAt : after.blocks.val[site.current.val]? =
-      some { site.prefixRow with term := .Switch value kind cases defaultTarget defaultArgs } := by
-    have pre : site.state.blocks.val[site.current.val] = site.prefixRow :=
-      Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans site.prefixAt)
+      some { readRow with term := .Switch value kind cases defaultTarget defaultArgs } := by
+    have pre : readState.blocks.val[site.current.val] = readRow :=
+      Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans readAt)
     rw [rows, List.getElem?_set_self inside, pre]
   rw [← final, site.originalAt] at closedAt
   have rawEq := Option.some.inj closedAt
   have rawTerm : site.original.term = .Switch value kind cases defaultTarget defaultArgs := by
     rw [rawEq]
-  have rawBody : site.original.instrs = site.prefixRow.instrs := by rw [rawEq]
+  have rawBody : site.original.instrs = readRow.instrs := by rw [rawEq]
   -- the compacted row
   obtain ⟨visited, ids, count, width, _, _, reachable, compacted, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -148,7 +154,8 @@ theorem switch_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     LiftBranchSites.linked_switch site.lifted.installed located projected site.rowAt (termAt.trans shape)
   rw [site.entryAt] at head
   obtain rfl := Option.some.inj head
-  have offsetEq : site.offset = site.row.instrs.val.length := by
+  have offsetEq : site.offset + (readRow.instrs.val.length - site.prefixRow.instrs.val.length) =
+      site.row.instrs.val.length := by
     have := site.offsetEq
     have lower := site.widthLower
     have upper := site.widthUpper
@@ -169,7 +176,9 @@ theorem switch_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
   refine ⟨visited, ids, count, updated, newDefault, edges, fallback, rawTerm, rawBody, width, reachable,
     compacted, by simpa only [BeamcProofs.Ssa.deref_val] using defaultAt, size, casesAt, linked,
     linkedDefault, ranks, ?_⟩
-  rw [site.targetPc, offsetEq]
+  rw [site.targetPc]
+  simp only
+  rw [Nat.add_assoc, offsetEq]
   exact fetched
 
 /-! ### The case table: one case per key/label pair -/
@@ -274,31 +283,6 @@ theorem decode_select_val {ctx : Frontend.Context} {ins : beam.BeamInstr} {instr
         exact ⟨rfl, small, rfl, rfl, rfl⟩
   · simp [small, Frontend.immediate] at decoded
 
-/-- **The decoded `select_tuple_arity`.** On `[x r, fail, list]` the decoder's select is
-`TupleArity` on register `r`, with the decoded pairs and the fail label's pc. -/
-theorem decode_select_arity {ctx : Frontend.Context} {ins : beam.BeamInstr} {instruction : LiftGuard.SourceSelect}
-    {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (opcode : ins.opcode = 60#u16) (args : ins.args.val = [.XReg r, failArg, .List list])
-    (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
-    instruction.kind = .TupleArity ∧ r.val < 1024 ∧ instruction.operand = .reg r.val ∧
-      selectCases ctx list.val = some instruction.cases ∧
-      ctx.jumpTarget failArg = some instruction.fallback := by
-  have op : ins.opcode.val = 60 := by rw [opcode]; rfl
-  unfold LiftGuard.decodeSelect at decoded
-  simp only [op, args, Frontend.Context.src, Frontend.source, Frontend.register] at decoded
-  by_cases small : r.val < 1024
-  · simp [small, Frontend.immediate] at decoded
-    cases hcs : selectCases ctx list.val with
-    | none => simp [hcs] at decoded
-    | some cs =>
-      cases hpc : ctx.jumpTarget failArg with
-      | none => simp [hcs, hpc] at decoded
-      | some pc =>
-        simp [hcs, hpc] at decoded
-        subst decoded
-        exact ⟨rfl, small, rfl, rfl, rfl⟩
-  · simp [small, Frontend.immediate] at decoded
-
 /-- The production kind of a select opcode: `Exact` for 59, `TupleArity` for 60. -/
 theorem selectKind_of (ins : beam.BeamInstr) :
     LiftLiteral.selectKind ins = (if ins.opcode = 60#u16 then .TupleArity else .Exact) := by
@@ -307,23 +291,49 @@ theorem selectKind_of (ins : beam.BeamInstr) :
     unfold beam.opcodes.OP_SELECT_TUPLE_ARITY; rfl
   rw [same]
 
-/-- **The decoded select, either opcode.** -/
+/-- **The decoded select, either opcode, any subject.** -/
 theorem decode_select {ctx : Frontend.Context} {ins : beam.BeamInstr} {instruction : LiftGuard.SourceSelect}
-    {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16) (args : ins.args.val = [.XReg r, failArg, .List list])
+    {subject failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg} {more : List beam.BeamArg}
+    (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16)
+    (args : ins.args.val = subject :: failArg :: .List list :: more)
     (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
-    instruction.kind = LiftLiteral.selectKind ins ∧ r.val < 1024 ∧ instruction.operand = .reg r.val ∧
+    instruction.kind = LiftLiteral.selectKind ins ∧ ctx.src subject = some instruction.operand ∧
       selectCases ctx list.val = some instruction.cases ∧
       ctx.jumpTarget failArg = some instruction.fallback := by
   rw [selectKind_of ins]
+  unfold LiftGuard.decodeSelect at decoded
   rcases opcode with op | op
-  · obtain ⟨kind, rest⟩ := decode_select_val op args decoded
-    have : ¬ ins.opcode = 60#u16 := by rw [op]; decide
-    rw [if_neg this]
-    exact ⟨kind, rest⟩
-  · obtain ⟨kind, rest⟩ := decode_select_arity op args decoded
+  · have number : ins.opcode.val = 59 := by rw [op]; rfl
+    have other : ¬ ins.opcode = 60#u16 := by rw [op]; decide
+    rw [if_neg other]
+    simp only [number, args] at decoded
+    cases subjectIs : ctx.src subject with
+    | none => simp [subjectIs] at decoded
+    | some src =>
+      cases casesIs : selectCases ctx list.val with
+      | none => simp [subjectIs, casesIs] at decoded
+      | some cs =>
+        cases failIs : ctx.jumpTarget failArg with
+        | none => simp [subjectIs, casesIs, failIs] at decoded
+        | some pc =>
+          simp [subjectIs, casesIs, failIs] at decoded
+          subst decoded
+          exact ⟨rfl, rfl, rfl, rfl⟩
+  · have number : ins.opcode.val = 60 := by rw [op]; rfl
     rw [if_pos op]
-    exact ⟨kind, rest⟩
+    simp only [number, args] at decoded
+    cases subjectIs : ctx.src subject with
+    | none => simp [subjectIs] at decoded
+    | some src =>
+      cases casesIs : selectCases ctx list.val with
+      | none => simp [subjectIs, casesIs] at decoded
+      | some cs =>
+        cases failIs : ctx.jumpTarget failArg with
+        | none => simp [subjectIs, casesIs, failIs] at decoded
+        | some pc =>
+          simp [subjectIs, casesIs, failIs] at decoded
+          subst decoded
+          exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- An atom key decodes to its literal atom, read as the decoder's atom id. -/
 theorem atom_key_read {ctx : Frontend.Context} {i g : U32} {key : FullBeam.Src} {regs : RegFile}
@@ -395,12 +405,12 @@ theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} :
 /-! ### L9 -/
 
 set_option maxHeartbeats 800000 in
-/-- **A table select (`select_val` 59 / `select_tuple_arity` 60) on an X register with table keys,
-at a frame placement.** The source reads the subject and the keys and jumps to the selected case's
-label or the fail label; the target fetches the linked `.select kind` on the subject's slot with
-the same keys in the same order; the chosen arm (case or default) lands through
+/-- **A table select (`select_val` 59 / `select_tuple_arity` 60) with table keys, at a frame placement.**
+`reads` runs the rows that read the subject. The source reads the subject and the keys and jumps to the selected
+case's label or the fail label; the target runs the read, then fetches the linked `.select kind` on the
+subject's slot with the same keys in the same order; the chosen arm (case or default) lands through
 `EDGE-LABEL-LANDING`. -/
-theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+theorem select_read_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {real : LiftHopGeneric.RealLift core}
     {s t : State World}
     (setting : LiftHopGeneric.Setting runtime core real program source)
@@ -410,15 +420,27 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    {ins : beam.BeamInstr} {subject failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    {more : List beam.BeamArg}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16)
-    (args : ins.args.val = [.XReg r, failArg, .List list]) (keys : SwitchKeys list.val)
-    (srcRange : r.val < site.state.lay.nx.val)
+    (args : ins.args.val = subject :: failArg :: .List list :: more) (keys : SwitchKeys list.val)
     {instruction : LiftGuard.SourceSelect}
     (decoded : LiftGuard.decodeSelect site.context ins = some instruction)
     (fetched : source.fetch s.frame.point = some (.select instruction))
-    {value : FullVal} (read : s.frame.regs r.val = some value)
+    {value : FullVal} (subjectRead : instruction.operand.read s.frame.regs = some value)
+    (reads : ∀ (id : ssa.ValId) (readState : FnLift),
+      FnLift.read site.state site.lifted.input subject site.bytecode = ok (.Ok id, readState) →
+      ∀ readRow, readState.blocks.val[site.current.val]? = some readRow →
+        readRow.instrs.val <+: site.original.instrs.val →
+        readState.val_types.val <+: site.fn.val_types.val →
+        readState.new_lits.val <+: site.lifted.emitted.new_lits.val →
+        ∃ ready events, LiftBranchTrace.Prefix runtime program t ready events ∧
+          LiftReadPrefix.ReadDone site readState readRow ready ∧
+          (CoreToFullSsa.operand site.entry.params.val id).read ready.frame.regs = some value ∧
+          ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+            ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+              t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     (codeFits : LiftHopGeneric.F0CodeFits real) :
     ∃ width, ContinuingSite runtime source program core s t width := by
@@ -431,22 +453,40 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   obtain rfl := (Option.some.inj operandAt).symm
   obtain rfl := (Option.some.inj entriesAt).symm
   obtain rfl := (Option.some.inj failAt).symm
-  obtain ⟨rfl, binding⟩ := read_x readRun
   simp only [BeamcCore.Lift.ssa.lift.list_of] at listed
   obtain rfl := (Result.ok_injective listed).symm
   have entriesVal : (alloc.vec.Vec.deref list).val = list.val := BeamcProofs.Ssa.deref_val list
   obtain ⟨rfl, tableSize, rows⟩ := switch_cases_keys (by rw [entriesVal]; exact keys) switched
   rw [entriesVal] at tableSize rows
-  have closed : FnLift.terminate site.state
+  have closed : FnLift.terminate readState
       (.Switch id (LiftLiteral.selectKind ins) table defaultTarget defaultArgs) = ok after := by
     cases finished with
     | table closed => exact closed
-  -- the target: the linked select
-  obtain ⟨visited, ids, count, updated, newDefault, edges, fallback, rawTerm, _, _, _, _, defaultAt, updatedSize,
-    remapped, linkedCases, linkedDefault, ranks, targetAt⟩ :=
-    switch_target site projected unique fits stopAt within dispatch closed
+  -- the target: the subject's rows, then the linked select
+  have mono := LiftReadPrefix.read_mono readRun site.active
+  have readActive : readState.cur = some site.current := mono.fields.2.2.1.trans site.active
+  obtain ⟨readRow, readAt, grows⟩ := mono.row _ site.prefixAt
+  obtain ⟨visited, ids, count, updated, newDefault, edges, fallback, rawTerm, rawBody, _, _, _, defaultAt,
+    updatedSize, remapped, linkedCases, linkedDefault, ranks, targetAt⟩ :=
+    switch_target site projected unique fits stopAt within dispatch readActive readAt grows closed
+  obtain ⟨_, typesKept, litsKept, _⟩ := dispatch_bounds site fits stopAt within dispatch
+  obtain ⟨afterEq, _⟩ := terminate_fields readActive (List.getElem?_eq_some_iff.mp readAt).1 closed
+  have sameTypes : after.val_types = readState.val_types := by rw [afterEq]
+  have sameLits : after.new_lits = readState.new_lits := by rw [afterEq]
+  have sameLabels : after.label_block = readState.label_block := by rw [afterEq]
+  have sameParams : after.param_regs = readState.param_regs := by rw [afterEq]
+  have sameNumbers : after.ssa_of = readState.ssa_of := by rw [afterEq]
+  obtain ⟨ready, events, setup, done, selectorRead, kept⟩ := reads _ _ readRun readRow readAt
+    ⟨[], by rw [rawBody, List.append_nil]⟩ (sameTypes ▸ typesKept) (sameLits ▸ litsKept)
+  have grown := LiftEmissionGrowth.lift_instr_grows dispatch
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
+    (LiftBoundsFields.lift_instr_bounds dispatch)
+  simp only [LiftBoundsFields.effectTable] at bounds
+  have labels : readState.label_block = site.state.label_block := sameLabels.symm.trans bounds
+  have params : readState.param_regs = site.state.param_regs := sameParams.symm.trans grown.params
+  have numbers : readState.ssa_of = site.state.ssa_of := sameNumbers.symm.trans grown.numbers
   -- the source: the decoded select
-  obtain ⟨kindIs, small, operandIs, casesDecoded, fallbackIs⟩ := decode_select opcode args decoded
+  obtain ⟨kindIs, -, casesDecoded, fallbackIs⟩ := decode_select opcode args decoded
   obtain ⟨decodedSize, decodedRows⟩ := selectCases_spec casesDecoded
   -- every decoded key is the table's atom
   have atoms := fun (i : Nat) (g : U32) (mapped : site.lifted.input.mc.atom_map.val[i]? = some g) =>
@@ -474,7 +514,7 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   -- a label of the select: resolved, listed, at its source pc, linked through the compaction
   let aligned : Nat → FullSsa.Edge → Prop := fun pc edge =>
     ∃ (label : U32) (target : ssa.BlockId) (eargs : alloc.vec.Vec ssa.ValId) (dense : U32),
-      FnLift.target site.state site.lifted.input label site.bytecode = ok (.Ok (target, eargs)) ∧
+      FnLift.target readState site.lifted.input label site.bytecode = ok (.Ok (target, eargs)) ∧
       (∀ st e0, FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) → label ∈ e0.edges.val) ∧
       site.context.pc label.val = some pc ∧ ids.val[target.val]? = some dense ∧
       CoreToFullSsa.edge site.fn site.base site.entry.params.val dense eargs.val = some edge ∧
@@ -535,7 +575,10 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   obtain ⟨destLabel, target, eargs, dense, resolved, isListed, atPc, denseAt, edgeIs, k, edgeAt⟩ :=
     LiftBranchTrace.select_paired (kind := instruction.kind) (value := value) paired defaultAligned
   -- the chosen arm lands through `EDGE-LABEL-LANDING`
-  obtain ⟨dest, named, numbered, present, edgeArgs⟩ := target_parts resolved
+  obtain ⟨dest, ⟨number, numberAt, notNone, destEq⟩, numbered, present, edgeArgs⟩ := target_parts resolved
+  have named : LiftHandlerAnalysis.LabelBlock site.state destLabel dest :=
+    ⟨number, by rw [← labels]; exact numberAt, notNone, destEq⟩
+  rw [numbers] at numbered
   have siteOther : LiftEffectFields.handlerOpcode ins.opcode = false := by
     rcases opcode with h | h <;> rw [h] <;> decide
   have siteBif : LiftBifFields.bifOpcode ins.opcode = false := by
@@ -543,7 +586,8 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   obtain ⟨pc, destination, final, dense', writes, pcAt, destRow, reached, denseRank, finalAt, finalParams, _,
     writesRead, landingAll, pending⟩ :=
     LiftHopGeneric.edge_label_landing argsRead LiftHopGeneric.placementEntered setting codeFits site stopAt within found siteOther
-      siteBif named numbered present edgeArgs isListed edgeAt t.frame.regs (fun _ _ => rfl)
+      siteBif named numbered present (LiftB0Arms.edge_args_congr mono.fields.1 params edgeArgs) isListed edgeAt
+      ready.frame.regs kept
   obtain ⟨id', idAt, idRank⟩ := ranks _ reached
   rw [denseAt] at idAt
   obtain rfl := Option.some.inj idAt
@@ -561,30 +605,35 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     split at h
     · exact (Option.some.inj h).symm
     · cases h
-  have readEdge : LiftBranchTrace.EdgeWrites t e writes := by
+  have readEdge : LiftBranchTrace.EdgeWrites ready e writes := by
     unfold LiftBranchTrace.EdgeWrites
     rw [shape]
     rw [finalParams]
     exact writesRead
-  have start : ((LiftBranchTrace.writeEdge t writes).atPc e.target).frame.point =
+  have start : ((LiftBranchTrace.writeEdge ready writes).atPc e.target).frame.point =
       ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
     simp only [LiftBranchTrace.writeEdge, State.atPc, State.withRegs]
-    rw [shape, site.targetPc]
+    rw [shape, done.point, site.targetPc]
   have path := landingAll _ start
-  have selectorRead : (CoreToFullSsa.operand site.entry.params.val id).read t.frame.regs = some value := by
-    have agree := site.registers.1 r.val srcRange id binding
-    show t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) = some value
-    rw [← agree]
-    exact read
-  have subject : instruction.operand.read s.frame.regs = some value := by
-    rw [operandIs]; exact read
-  rw [← kindIs] at targetAt
-  exact ⟨some (final.instrs.val.length - destination.instrs.val.length + 1),
-    .placed site (.selectToLabel fetched subject readKeys targetAt selectorRead
-      (paired.imp fun _ _ pair => pair.1) readEdge path pending)⟩
+  have targetReady : program.fetch ready.frame.point = some (.select (LiftLiteral.selectKind ins)
+      (CoreToFullSsa.operand site.entry.params.val id) edges fallback) := by
+    rw [done.point]; exact targetAt
+  rw [← kindIs] at targetReady
+  obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
+  have destination' : PendingBlockLabel core
+      (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame
+      { ((LiftBranchTrace.writeEdge ready writes).atPc e.target).frame with
+        point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+          (final.instrs.val.length - destination.instrs.val.length)⟩ } := by
+    have sourceEq : ∀ pc : Nat, (s.atPc pc).frame = { s.frame with point := ⟨s.frame.point.modAtom, pc⟩ } :=
+      fun _ => rfl
+    rw [sourceEq]
+    convert pending using 2
+    all_goals first | exact readHandlers | exact readCaught | rfl
+  exact ⟨none, .placed site (.selectAfterRead fetched subjectRead readKeys setup targetReady selectorRead
+    (paired.imp fun _ _ pair => pair.1) readEdge path destination')⟩
 
-
-/-- **L9: `select_val` (59) on an X register with table keys, at a frame placement** (`select_site`). -/
+/-- **L9: `select_val` (59) on an X register with table keys, at a frame placement** (`select_read_site`). -/
 theorem select_val_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {real : LiftHopGeneric.RealLift core}
     {s t : State World}
@@ -606,35 +655,16 @@ theorem select_val_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     {value : FullVal} (read : s.frame.regs r.val = some value)
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     (codeFits : LiftHopGeneric.F0CodeFits real) :
-    ∃ width, ContinuingSite runtime source program core s t width :=
-  select_site setting site projected unique fits stopAt within found (.inl opcode) args keys srcRange decoded fetched read
-    argsRead codeFits
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  obtain ⟨_, _, operandIs, _, _⟩ := decode_select_val opcode args decoded
+  refine select_read_site setting site projected unique fits stopAt within found (.inl opcode) args keys decoded
+    fetched (by rw [operandIs]; exact read) (fun id readState readRun readRow readAt _ _ _ => ?_) argsRead codeFits
+  obtain ⟨rfl, binding⟩ := read_x readRun
+  obtain rfl := Option.some.inj (site.prefixAt.symm.trans readAt)
+  refine ⟨t, [], LiftBranchTrace.Prefix.refl runtime program t, LiftReadPrefix.ReadDone.start site, ?_,
+    fun _ _ => rfl⟩
+  show t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) = some value
+  rw [← site.registers.1 r.val srcRange id binding]
+  exact read
 
-/-- **M1: `select_tuple_arity` (60) on an X register with table keys, at a frame placement**
-(`select_site`): the target fetches the linked `.select .TupleArity`; the source jumps by the
-subject's tuple arity. -/
-theorem select_tuple_arity_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {real : LiftHopGeneric.RealLift core}
-    {s t : State World}
-    (setting : LiftHopGeneric.Setting runtime core real program source)
-    (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
-    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
-    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
-    (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
-    (opcode : ins.opcode = 60#u16)
-    (args : ins.args.val = [.XReg r, failArg, .List list]) (keys : SwitchKeys list.val)
-    (srcRange : r.val < site.state.lay.nx.val)
-    {instruction : LiftGuard.SourceSelect}
-    (decoded : LiftGuard.decodeSelect site.context ins = some instruction)
-    (fetched : source.fetch s.frame.point = some (.select instruction))
-    {value : FullVal} (read : s.frame.regs r.val = some value)
-    (argsRead : LiftHopGeneric.EdgeArgsRead)
-    (codeFits : LiftHopGeneric.F0CodeFits real) :
-    ∃ width, ContinuingSite runtime source program core s t width :=
-  select_site setting site projected unique fits stopAt within found (.inr opcode) args keys srcRange decoded fetched read
-    argsRead codeFits
 end BeamcProofs.Top.LiftB0Select
