@@ -107,7 +107,8 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (nc : P.tbl.calleeAt P.prog g c.pos.val = none) (out : ¬ InRes P τ.st k) :
     ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
-        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) := by
+        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) ∧
+        τ.st (k + n) = movePc (τ.st k) c.pos.val ∧ ∀ m, k ≤ m → m < k + n → Passed P τ.st m := by
   have I := T.inv ci hs
   obtain ⟨n, h1, h2, h3⟩ := run_absorbedLJ h0 hz thunk T (cutLabels_of F E0) hin a
     (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k out (fun _ => R.unw) hf rfl
@@ -122,7 +123,8 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
   have hpi : (τ.st (k + n)).m.pc = c.pos.val := by rw [hsi]; rfl
   have hopi : P.prog.opAt (τ.st (k + n)).func (τ.st (k + n)).m.pc = some c.op :=
     call_opAt c (by rw [hfi]; exact T.code) hpi
-  refine ⟨n, h1, fun i a b => notB_of_passed R a fun m a' b' => pass m a' (by omega), b_of_produced ?_ ?_ ?_⟩
+  refine ⟨n, h1, fun i a b => notB_of_passed R a fun m a' b' => pass m a' (by omega), b_of_produced ?_ ?_ ?_, hsi,
+    pass⟩
   · unfold Produced
     rw [hfi]
     exact ⟨hg, ci, hs, _, c, I.lt hc, hc, hpi.symm, nl⟩
@@ -188,8 +190,9 @@ theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) 
   rw [o2] at hop
   cases hop
 
-/-- **A silent step's macro step** (HOP-EFF's `run`), a `FrameExit` of a return too. -/
-theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat}
+/-- **A silent step's macro step**, a `FrameExit` of a return too: the run stands at `c`'s op after `n` silent calls,
+which moved the pc alone. -/
+theorem silent_run_at (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat}
     (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (R : BranchRun P τ.st k) (hf : (τ.st k).func = g)
     {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j = some c) {d : I64}
@@ -197,7 +200,8 @@ theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (nc : P.tbl.calleeAt P.prog g c.pos.val = none) :
     ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
-        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) := by
+        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) ∧
+        τ.st (k + n) = movePc (τ.st k) c.pos.val ∧ ∀ m, k ≤ m → m < k + n → Passed P τ.st m := by
   by_cases hx : ∃ f, c.op = .FrameExit f
   swap
   · exact silent_run_out h0 hz thunk T F E0 hg hlt hin hB R hf hs hc a nl nj nc
@@ -217,7 +221,7 @@ theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (
       rw [← hx]
       exact call_opAt c (by rw [hf]; exact T.code) hpi
     refine ⟨0, .refl _, fun i a b => by omega, b_of_produced ?_ ?_
-      (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop)⟩
+      (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop), by rw [← hpi]; rfl, fun m a b => by omega⟩
     · unfold Produced
       rw [hf]
       exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, nl⟩
@@ -237,6 +241,19 @@ theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (
     unfold opOf MachEv.Prog.opAt
     rw [hf, T.code, e]
     exact c'.atOp
+
+/-- **A silent step's macro step** (HOP-EFF's `run`), as `silent_run_at` without the states. -/
+theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat}
+    (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (R : BranchRun P τ.st k) (hf : (τ.st k).func = g)
+    {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j = some c) {d : I64}
+    (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
+    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) :
+    ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
+        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) :=
+  have ⟨n, h1, h2, h3, _⟩ := silent_run_at (mabi := mabi) h0 hz thunk T hP F E0 hg hlt hin hB R hf hs hc a nl nj nc
+  ⟨n, h1, h2, h3⟩
 
 end Run
 
