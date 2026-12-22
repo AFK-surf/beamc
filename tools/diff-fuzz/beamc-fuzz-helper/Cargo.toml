@@ -7,3 +7,14 @@ edition = "2021"
 
 [dependencies]
 beamc-core = { path = "../../../crates/beamc-core" }
+beamc-oracle = { path = "../../../crates/beamc-oracle", optional = true }
+beamc-driver = { path = "../../../crates/beamc-driver", optional = true }
+flate2 = { version = "1", optional = true }
+
+[features]
+# `stage-trace` and `stage-cover`: they also need the oracle and the object writer.
+stages = ["dep:beamc-oracle", "dep:beamc-driver", "dep:flate2", "beamc-core/test-snapshot"]
+
+# `stage-cover` (scripts/stage-cover.py) needs the coverage runtime.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_run)'] }

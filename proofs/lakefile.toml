@@ -41,3 +41,9 @@ root = "DiffFuzzMain.BeamRunner"
 [[lean_exe]]
 name = "spec_fuzz"
 root = "SpecFuzz.Main"
+
+# Every extracted stage on real modules, compared with Rust's (`scripts/stage-diff.py`): compiled,
+# because the interpreter needs minutes a module.
+[[lean_exe]]
+name = "stage_runner"
+root = "DiffFuzzMain.StageRunner"
