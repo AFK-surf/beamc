@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.StayAt
 import BeamcProofs.RouteB.Checker.AheadStay
 import BeamcProofs.RouteB.Checker.CutStepGlue
 import BeamcProofs.RouteB.Checker.EmptyWire
+import BeamcProofs.RouteB.Checker.SilentOp
 import BeamcProofs.RouteB.Checker.StackRun
 
 /-!
@@ -10,15 +11,14 @@ import BeamcProofs.RouteB.Checker.StackRun
 At a plain step of a listed path that goes on, at no paired call, the source stays (`plain_stay`):
 
 * the step shows no event and the machine stays some fetches ahead (`kept_next`, by the walk's step, `walk_step`:
-  `AheadStay`'s cases);
+  `AheadStay`'s cases; the op of a silent step's call falls through or moves the frame, P4's `SilentOp.silent_op`);
 * the invariant holds at the next index (`StayAt.inv_stay`);
 * the next position is no cut point, `EmptyPos` there (`EmptyWire.plain_next`);
 * the stack relation is kept (`CalleeRun.stackK_keep`).
 
 Named premises: `StayRuns` (per accepted run: `Hop`, CUT-P-STEP-HOP; `StayTgt`, BRANCH-HOP, GC-TGT, OPEN-SIDE);
-`StubStays` (T6, G7); `sil`, the op of a silent step's call falls through (`SilOp`, `LandPrem.adv`; P4); `bnd`, a
-boundary after a tail resolver's `FrameExit` (TAIL-LAND); `own`, the running callee keeps its caller (CUT-P-CALLEE);
-and `EmptyWire.plain_next`'s.
+`StubStays` (T6, G7); `bnd`, a boundary after a tail resolver's `FrameExit` (TAIL-LAND); `own`, the running callee
+keeps its caller (CUT-P-CALLEE); and `EmptyWire.plain_next`'s.
 -/
 
 namespace BeamcProofs.RouteB.Checker.PlainStay
@@ -299,11 +299,6 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
     (stub : StubStays R k.1)
-    (sil : k.2 = R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
-      ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) y psT lits y' cl,
-      TgtAt (P.X g) pi ci ar0 w0 i y psT lits → Iter (P.X g).segs.val[ci.val]
-        (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' → y'.2.2.2.2 = true →
-      (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl → SilOp cl.op)
     (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
       (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
@@ -323,7 +318,9 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
        else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           StackR P mabi row ks σs' (R.T.st k'.1)) := by
   obtain ⟨⟨run, np⟩, sk, ahead⟩ := stack
-  have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub sil bnd
+  have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
+    (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
+      fun he => (mac he).1) bnd
     (fun he => (mac he).1) ahead np
   have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
