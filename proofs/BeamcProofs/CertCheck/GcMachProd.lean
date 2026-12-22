@@ -126,7 +126,8 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
           BeamcProofs.Sim.FullRepr view' (R'.mem.read64 (evalC (wArena ar1) E ρ R ad.val)) v) ∧
       (∀ w v, w &&& 3#64 = 3#64 → BeamcProofs.Sim.FullRepr E.view w v →
         BeamcProofs.Sim.FullRepr view' w v) ∧
-      (∀ b k w, 0 < w.val → TermWord b k w st' → ((wArena ar1)[b.val]?.any isValueNode) = true →
+      (∀ b k w, 0 < w.val → TermWord b k w st' → StateNode st1 b.val →
+        ((wArena ar1)[b.val]?.any isValueNode) = true →
         (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
         Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val)
   /-- A `saved` register (`kept`, and the callee-saved registers) that is no root and holds a
@@ -594,7 +595,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       show (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
         Zn'.heap (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat w.val
       rw [cvOld _ hb (.inr hvb)]
-      exact gZone b k w hw ht hvb
+      exact gZone b k w hw ht (.inr (.inr (.inr (.inr ⟨b, (hT b hbT).1, rfl⟩)))) hvb
   · -- the kept literals' value nodes keep their words, and no kept literal reads an entry word
     intro p hp
     rcases lk p hp with hs | ⟨nl, hi⟩
