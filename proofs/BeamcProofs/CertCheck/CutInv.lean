@@ -43,11 +43,11 @@ open BeamcProofs.RouteB.Checker.MachInv
 variable {World : Type}
 
 /-- What `check_mach` checks of the arena a listed path ends in (`arena_facts_ok` on the run's last arena, which
-the path's arena is a prefix of: `CheckMachAll`), with room for the source walk's fresh nodes; and every
-operation node's operands have its code's lanes (SRC-TYPED). -/
+the path's arena is a prefix of: `CheckMachAll`), with room for the source walk's fresh nodes; every
+operation node's operands have its code's lanes (SRC-TYPED); and no value has two leaves (`ValUniq`). -/
 def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   BeamcProofs.CertCheck.Walk.Facts a ∧ a.nodes.val.length + 4 < 4294967295 ∧
-    BeamcProofs.SsaSym.TypedOps f (absArena a)
+    BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a
 
 /-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`, and the arena it ends
 in is well formed, in bounds and typed (`EndFacts`). -/

@@ -242,7 +242,7 @@ theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
 accepted on `X`'s data (its BIF keys `X.bifs`) and at most `2 ^ 32` segments (cut indices are
 `U32`), every path of a cut has an accepted `path` run at that cut. `arena_facts_ok` accepted the last arena,
 so each run's end is well formed; `typed`, the named premise SRC-TYPED (`EndFacts`), asks of that one arena that
-its operation nodes be typed. -/
+its operation nodes be typed, and `vu` that no value have two leaves there. -/
 theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     {vals : Slice BeamcCore.Opt.witness.ValFact}
@@ -251,6 +251,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     (hb : certcheck_mach.path_check.bif_keys X.f X.abi = ok bv)
     (hfa : certcheck_mach.arena_facts_ok ar' = ok true)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena ar'))
+    (vu : BeamcProofs.CertCheck.Walk.ValUniq ar')
     (hbifs : X.bifs = alloc.vec.Vec.deref bv) (hseg : X.segs.val.length ≤ 2 ^ 32) :
     ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
@@ -262,7 +263,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
   obtain ⟨ar0, w0, ar'', fr, H⟩ := all p' (by rw [hpx]; exact hp)
   obtain ⟨w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)
   refine ⟨p', ci', ar0, w0, hpx, hcx, ar'', w'', ?_,
-    BeamcProofs.CertCheck.PathGrows.endFacts_down fr ⟨fa, by omega, typed⟩⟩
+    BeamcProofs.CertCheck.PathGrows.endFacts_down fr ⟨fa, by omega, typed, vu⟩⟩
   rw [hbifs]; exact hrun
 
 end BeamcProofs.CertCheck.CheckMachAll

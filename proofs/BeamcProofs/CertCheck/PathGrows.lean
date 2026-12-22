@@ -287,7 +287,7 @@ theorem typedOps_down {f : BeamcCore.Opt.ssa.SsaFunction} {A A' : BeamcProofs.Ss
 /-- An arena that grew into a well formed, typed one is well formed and typed (`EndFacts`). -/
 theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {a e : Arena} (g : Fr a e) (h : EndFacts f e) :
     EndFacts f a := by
-  obtain ⟨fa, bd, ty⟩ := h
+  obtain ⟨fa, bd, ty, vu⟩ := h
   have hlen : (BeamcProofs.SsaSym.Ext.absArena e).length = e.nodes.val.length := by
     simp [BeamcProofs.SsaSym.Ext.absArena]
   have pre : a.nodes.val <+: e.nodes.val := by
@@ -302,9 +302,8 @@ theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {a e : Arena} (g : Fr 
   have fa' : BeamcProofs.CertCheck.Walk.Facts a :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (a, st)) (b := (e, st)) ⟨pre, g.1⟩ fa
   refine ⟨fa', by have := pre.length_le; omega, typedOps_down (pre.map _)
-    (BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa' a (List.prefix_refl _)).2.1 ?_ ty⟩
-  rw [hlen]
-  simp only [BeamcProofs.SsaSym.NONE]
+    (BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa' a (List.prefix_refl _)).2.1 ?_ ty, vu.of_prefix pre⟩
+  simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   omega
 
 /-! ## A whole path -/

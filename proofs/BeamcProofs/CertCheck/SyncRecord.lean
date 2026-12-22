@@ -199,7 +199,7 @@ theorem typed_of_accepted {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     subst this
     exact src_walk_nv hwalk he
   have hE := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
-  suffices frE : Fr arS arE from (PathGrows.endFacts_down frE hE).2.2
+  suffices frE : Fr arS arE from (PathGrows.endFacts_down frE hE).2.2.1
   obtain ⟨_, _, ⟨he, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
   · exact src_walk_empty_fr hwalk he
   · have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by

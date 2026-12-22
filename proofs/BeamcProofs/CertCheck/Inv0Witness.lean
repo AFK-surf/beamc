@@ -112,26 +112,85 @@ theorem typedB_sound {f : BeamcCore.Opt.ssa.SsaFunction} {A : BeamcProofs.SsaSym
   · exact opB_sound (all _ (List.mem_of_getElem? hj))
   · exact opB_sound (all _ (List.mem_of_getElem? hj))
 
+/-- No value of `l` is in `seen` or has two leaves, as a test. -/
+def valsB : List BeamcCore.Opt.ssa_sym.sym.Node → List Nat → Bool
+  | [], _ => true
+  | .Val k :: t, seen => !seen.contains k.val && valsB t (k.val :: seen)
+  | _ :: t, seen => valsB t seen
+
+theorem valsB_sound : ∀ (l : List BeamcCore.Opt.ssa_sym.sym.Node) (seen : List Nat), valsB l seen = true →
+    (∀ (i : Nat) (k : Std.U32), l[i]? = some (.Val k) → k.val ∉ seen) ∧
+    ∀ (i j : Nat) (k : Std.U32), l[i]? = some (.Val k) → l[j]? = some (.Val k) → i = j := by
+  intro l
+  induction l with
+  | nil => exact fun seen _ => ⟨fun i k h => by simp at h, fun i j k h => by simp at h⟩
+  | cons n t ih =>
+    intro seen h
+    by_cases hn : ∃ k, n = .Val k
+    · obtain ⟨k0, rfl⟩ := hn
+      simp only [valsB, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
+      obtain ⟨h0, h1⟩ := h
+      obtain ⟨a, b⟩ := ih _ h1
+      refine ⟨fun i k hi => ?_, fun i j k hi hj => ?_⟩
+      · cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq,
+            BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hi
+          subst hi; exact h0
+        | succ i => exact fun hm => a i k (by simpa using hi) (List.mem_cons_of_mem _ hm)
+      · cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq,
+            BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hi
+          subst hi
+          cases j with
+          | zero => rfl
+          | succ j => exact (a j _ (by simpa using hj) (List.mem_cons_self ..)).elim
+        | succ i =>
+          cases j with
+          | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq,
+              BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hj
+            subst hj
+            exact (a i _ (by simpa using hi) (List.mem_cons_self ..)).elim
+          | succ j => rw [b i j k (by simpa using hi) (by simpa using hj)]
+    · have ht : valsB t seen = true := by
+        cases n <;> first | exact h | exact (hn ⟨_, rfl⟩).elim
+      obtain ⟨a, b⟩ := ih _ ht
+      have h0 : ∀ k, (n :: t)[0]? ≠ some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) := by
+        intro k e
+        exact hn ⟨k, by simpa using e⟩
+      refine ⟨fun i k hi => ?_, fun i j k hi hj => ?_⟩
+      · cases i with
+        | zero => exact (h0 k hi).elim
+        | succ i => exact a i k (by simpa using hi)
+      · cases i with
+        | zero => exact (h0 k hi).elim
+        | succ i =>
+          cases j with
+          | zero => exact (h0 k hj).elim
+          | succ j => rw [b i j k (by simpa using hi) (by simpa using hj)]
+
 /-- Path `pi` of cut 0 from `run`'s arena: its verdict, and of the arena it ends in `arena_facts_ok`, no
-overflow, and `TypedOps`. -/
-def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool × Bool) := do
+overflow, `TypedOps` and `ValUniq`. -/
+def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool × Bool × Bool) := do
   let (_, _, _, _, ar) ← pre
   let (c, a, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
     Witness.abi 0#u64
   let b ← certcheck_mach.arena_facts_ok a
-  ok (c, b, a.overflow, typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a))
+  ok (c, b, a.overflow, typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a), valsB a.nodes.val [])
 
-theorem accR0 : accR 0#usize = ok (0#u8, true, false, true) := by
+theorem accR0 : accR 0#usize = ok (0#u8, true, false, true, true) := by
   unfold accR pre
   certcheck_eval
 
-theorem accR1 : accR 1#usize = ok (0#u8, true, false, true) := by
+theorem accR1 : accR 1#usize = ok (0#u8, true, false, true, true) := by
   unfold accR pre
   certcheck_eval
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
-theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false, true)) :
+theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false, true, true)) :
     ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
       Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) ∧ EndFacts maxFn a := by
   unfold accR at h
@@ -140,9 +199,9 @@ theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false, true
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, no, ty⟩ := e
+  obtain ⟨rfl, rfl, no, ty, vu⟩ := e
   obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hb no
-  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega, typedB_sound ty⟩
+  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega, typedB_sound ty, (valsB_sound _ _ vu).2⟩
 
 variable {World : Type}
 
