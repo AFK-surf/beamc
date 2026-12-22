@@ -386,8 +386,9 @@ theorem resPin_of {pw npin fz : Nat → Option (BitVec 64)} {ps : certcheck_mach
     (l1 : BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val)
     (once : ∀ b ∈ ps.bars.val, b.step ≠ step) (no1 : ar1.overflow = false)
     (gB : BeamcProofs.CertCheck.AddSound.Grows ar1 arB)
-    (pp : PendPinned pw ps npin)
-    (pwRet : ∀ r y w, RegHolds st' r y → Pend ps y → pw y = some w → R'.reg r = w) :
+    {arP : Arena} (pp : PendPinned pw arP ps npin)
+    (pwRet : ∀ r y k w, RegHolds st' r y → Pend ps y → ValAt arP y k → pw k = some w →
+      R'.reg r = w) :
     ∀ e ∈ st'.regs.val, e.2 ∈ (alloc.vec.Vec.deref res).val → ∀ k,
       (wArena arB)[e.2.val]? = some (.Val k) →
       (npin e.2.val).or (fz e.2.val) = some (R'.reg e.1.val) := by

@@ -1,5 +1,6 @@
 import BeamcCore.CertCheck.Types
 import BeamcProofs.CertCheck.LiveWalk
+import BeamcProofs.CertCheck.AddSound
 
 /-! # Pending paired results and their pins (LV, BAR-RES-REPR)
 
@@ -12,7 +13,11 @@ barrier lemmas read (`pairRepr`, `regsOld`).
 
 * `Pend ps y`: `y` is a paired result of a `bar_res` entry whose step the walk record `ps` has not
   yet passed (no `Bar` of that step in `ps.bars`).
-* `PendPinned pw ps npin`: every pending result is pinned to its prophecy word.
+* `PendPinned pw ar ps npin`: every pending result is a `Val k` leaf of the arena `ar`, pinned to the
+  prophecy word of the SSA value `k`. The prophecy is keyed by the value, not by the node: the walk's
+  invariant ranges over every accepted start arena, and one node number is different values in two
+  of them (reviewer B, 12-22), while a path defines each value once (`paired_results` refuses a
+  repeated one).
 * `PendFree ps lits a`: no node the walk state `a` names, nor any literal, reaches a pending result
   (LV; P1's `PendOK` at a collection follows from it, a `Val` leaf not being a state node).
 -/
@@ -26,10 +31,28 @@ open BeamcCore.CertCheck
 def Pend (ps : certcheck_mach.path_check.P) (y : Nat) : Prop :=
   ∃ e ∈ ps.bar_res.val, (∀ b ∈ ps.bars.val, b.step ≠ e.1) ∧ ∃ v ∈ e.2.val, v.val = y
 
-/-- Every pending result is pinned to the word its call returns (`pw`, a prophecy of the run). -/
-def PendPinned (pw : Nat → Option (BitVec 64)) (ps : certcheck_mach.path_check.P)
-    (npin : Nat → Option (BitVec 64)) : Prop :=
-  ∀ y, Pend ps y → ∃ w, pw y = some w ∧ npin y = some w
+/-- Node `y` of the arena is the leaf of the SSA value `k`. -/
+def ValAt (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (y k : Nat) : Prop :=
+  ∃ v : Std.U32, ar.nodes.val[y]? = some (.Val v) ∧ v.val = k
+
+theorem ValAt.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (pre : ar.nodes.val <+: ar'.nodes.val) {y k : Nat} (h : ValAt ar y k) : ValAt ar' y k := by
+  obtain ⟨v, hv, hk⟩ := h
+  exact ⟨v, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hv, hk⟩
+
+/-- Every pending result is a value's leaf, pinned to the word the value's call returns (`pw`, a
+prophecy of the run, by SSA value). -/
+def PendPinned (pw : Nat → Option (BitVec 64)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64)) : Prop :=
+  ∀ y, Pend ps y → ∃ k w, ValAt ar y k ∧ pw k = some w ∧ npin y = some w
+
+/-- `PendPinned` survives a step that grows the arena and keeps the pending results' pins. -/
+theorem PendPinned.keep {pw : Nat → Option (BitVec 64)} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {npin npin' : Nat → Option (BitVec 64)}
+    (h : PendPinned pw ar ps npin) (pre : ar.nodes.val <+: ar'.nodes.val)
+    (keep : ∀ y, Pend ps y → npin' y = npin y) : PendPinned pw ar' ps npin' := fun y hy => by
+  obtain ⟨k, w, hv, h1, h2⟩ := h y hy
+  exact ⟨k, w, hv.mono pre, h1, (keep y hy).trans h2⟩
 
 /-- Passing a barrier (a `Bar` pushed onto `bars`, `bar_res` unchanged) only shrinks `Pend`. -/
 theorem Pend.of_push {ps ps' : certcheck_mach.path_check.P} (hr : ps'.bar_res = ps.bar_res)
@@ -44,11 +67,13 @@ def PendFree (ps : certcheck_mach.path_check.P) (lits : certcheck_word.Lits)
   LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧ LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits
 
 /-- `PendPinned` survives passing a barrier, for a pin that agrees on the still-pending results. -/
-theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)} {ps ps' : certcheck_mach.path_check.P}
-    {npin npin' : Nat → Option (BitVec 64)} (h : PendPinned pw ps npin)
+theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
+    {npin npin' : Nat → Option (BitVec 64)} (h : PendPinned pw ar ps npin)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
     (hr : ps'.bar_res = ps.bar_res) (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val)
-    (keep : ∀ y, Pend ps' y → npin' y = npin y) : PendPinned pw ps' npin' := fun y hy => by
-  obtain ⟨w, h1, h2⟩ := h y (Pend.of_push hr hb hy)
-  exact ⟨w, h1, by rw [keep y hy]; exact h2⟩
+    (keep : ∀ y, Pend ps' y → npin' y = npin y) : PendPinned pw ar' ps' npin' := fun y hy => by
+  obtain ⟨k, w, hv, h1, h2⟩ := h y (Pend.of_push hr hb hy)
+  exact ⟨k, w, hv.mono pre, h1, by rw [keep y hy]; exact h2⟩
 
 end BeamcProofs.CertCheck.PendPin

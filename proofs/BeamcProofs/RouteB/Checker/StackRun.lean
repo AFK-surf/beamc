@@ -15,6 +15,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CalleeRun
+open BeamcProofs.RouteB.Checker.Callee (AtCall)
 open BeamcProofs.RouteB.Checker.MacroEnds
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowKeepsNoExit)
 
