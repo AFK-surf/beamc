@@ -584,7 +584,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
 theorem bind_params_bar {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
     (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) : q.next_bar = p.next_bar := by
   obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
-  exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).2
+  exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).2).1
 
 theorem bind_params_log {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
     (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) :
