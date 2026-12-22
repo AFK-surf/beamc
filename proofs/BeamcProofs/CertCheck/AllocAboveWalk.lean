@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.AllocAbove
 import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.Tactics
+import BeamcProofs.CertCheck.BarrierRow
 
 /-!
 # `AllocAbove` along the target walk: the checker half (`YOUNG-BELOW-HEAP0`)
@@ -161,6 +162,9 @@ theorem iter_heap0 (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP`: the writes, then `new_epoch`
       obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

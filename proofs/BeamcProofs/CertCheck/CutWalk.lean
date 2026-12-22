@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CutShape
+import BeamcProofs.CertCheck.BarrierRow
 
 /-! # The cut walk interface: the target walk's cursor follows the path's arm run (LV, CUT-SWITCH)
 
@@ -232,6 +233,9 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     · bad h nb
   · -- Barrier
     rename_i op imm args hk
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` (BIFCMP-FLOAT-NOT-BARRIER): BITMAP-PROVENANCE on its arguments, the writes,
       -- then a new epoch; a `Gc` event
