@@ -6,8 +6,8 @@ import BeamcProofs.RouteB.Checker.EmptyArrive
 
 At a step of a path that goes on, `StepHop` and `StepW` ask that the path is on the machine's arm (`OnArm`), that the
 position after it is no cut point, and `EmptyPos` there. `step_empty` gives the three at a step the machine does not
-make, `step_macro` the last two at a macro step on the machine's arm; where a callee returned they are
-`EmptyArrive.notCut_ret` and `emptyPos_barrier`.
+make, `step_macro` the last two at a macro step on the machine's arm, `plain_next` both as one step of the run; where
+a callee returned they are `EmptyArrive.notCut_ret` and `emptyPos_barrier`.
 
 Named premises of `step_macro`: `nst` (T6: the boundary after it is inside no cold stub), `fn'` and `fr` (the step stays
 in the function's frame: no `call` step), `np` (UNW-BOUNDARY), `win` (MACRO-FACTS) and `tail` (`TailCut.tail_notCut`,
@@ -234,5 +234,88 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
   intro ci n cl cond l sb y hpc hn hc hne nE hop hst
   subst hn
   exact ⟨atBack_of h0 hz thunk F T CL hlt hin hB nB R nst hpc hc nE hop hst, fn'⟩
+
+/-! ## One step of the run -/
+
+/-- The run of `R` as a trajectory from its first state. -/
+def trajOf (R : WRun P mabi) : Traj (edgeW P mabi) (R.T.st 0) where
+  st := R.T.st
+  ev := R.T.ev
+  len := R.T.len
+  start := rfl
+  step := fun k h => R.T.step k h
+
+/-- **A listed path that goes on past step `i`** is an accepted run with its choices. -/
+theorem runAt_of (F : FnFacts P g) (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) :
+    ∃ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr := by
+  obtain ⟨xp, c', hxp, hsg, tr, hpo, harm, hpe⟩ := (F.paths p).mp hp
+  have lenp : p.shape.len = tr.length := by rw [hpe]; rfl
+  have chp : ∀ j, p.choice j = BeamcProofs.CertCheck.CutShape.choiceAt tr j := fun j => by rw [hpe]; rfl
+  have cst : p.shape.startCut = c' := by rw [hpe]; rfl
+  obtain ⟨pi, ci, ar0, w0, hpi, hci, hA⟩ := F.acc xp c' hsg hpo
+  subst hpi hci
+  obtain ⟨hc, -, hch⟩ := hx
+  refine ⟨pi, ci, ar0, w0, tr, cst.symm.trans hc, hA, ⟨hxp, hsg, harm⟩, by omega, fun j hj => ?_⟩
+  rw [← chp]
+  unfold push
+  split
+  · next h => rw [h]
+  · exact hch j (by omega)
+
+/-- **The next position of a step that stays in the frame**, empty or macro: what `StepW` (at a `plain` step) and
+`StepHop` ask of a path `p` on the machine's arm that goes on. `mac`: the premises of `step_macro`, at a macro step
+only; `arm`: `OnArm` there (at an empty step it holds of every path, `step_empty`). -/
+theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hRB : R.B = B P R.T.st)
+    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false)
+    (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
+    {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} {k0 : Nat}
+    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1)
+    (trav : R.Trav g c k0 i k) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+      (P.W g).arF.nodes.val <+: y.1.nodes.val)
+    (hop : R.T.hop R.B R.E k ev k') (hp : p ∈ P.paths g) (hx : Extends p c π i)
+    (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
+    (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
+      (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ InProp P R.T.st k'.1 ∧
+      ¬ InWindow P R.T.st k'.1 ∧
+      ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
+        (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 →
+          ¬ AtCut P (R.T.st k'.1)) :
+    OnArm (P.X g) eC pin c π i p (R.T.st k.1) ∧
+      (i + 1 < p.shape.len →
+        (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+          EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k') := by
+  obtain ⟨k, e⟩ := k
+  obtain ⟨k', e'⟩ := k'
+  rcases hop with ⟨he, hk, -, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, -⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk
+    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hg CL no stubB sf trav he hI ep pre
+    refine ⟨oa, fun hl => ?_⟩
+    obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
+    obtain ⟨a, b⟩ := nx pi ci ar0 w0 tr hr
+    exact ⟨⟨a, rfl⟩, b⟩
+  · obtain rfl : e' = 0 := h2
+    refine ⟨arm he, fun hl => ?_⟩
+    obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
+    obtain ⟨run, nst, fn', fr, np, win, tail⟩ := mac he
+    have hin : InLen R.T.len k' := fun n h => by
+      have h1 : k < k' := hlt
+      have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
+      omega
+    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
+      have h1 : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
+      rw [← hC, ← h1]
+      exact ep
+    rw [hRB] at hB nB
+    obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
+      (arm he) pre nst fn' (Nat.le_of_eq fr) np win tail hr
+    rw [hC]
+    exact ⟨⟨a, fr⟩, b⟩
 
 end BeamcProofs.RouteB.Checker.EmptyWire
