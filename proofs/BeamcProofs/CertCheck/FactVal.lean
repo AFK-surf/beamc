@@ -191,15 +191,27 @@ theorem branchFacts_tag {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
         dsimp only at h
         obtain ⟨⟨w, off⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
         change (if off = (-2)#i64 then _ else _) = ok (ar', st') at h
-        repeat' (first
-          | exact .inl (triv h)
-          | exact .inl (by
-              have e := Result.ok_injective h
-              simp only [Prod.mk.injEq] at e
-              rw [← e.2])
-          | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             try dsimp only at h)
-          | (split at h))
+        split at h
+        swap
+        · exact .inl (triv h)
+        split at h
+        swap
+        · exact .inl (triv h)
+        obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        swap
+        · exact .inl (triv h)
+        obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        swap
+        · exact .inl (triv h)
+        obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        exact .inl (by rw [← e.2])
       all_goals exact .inl (triv h)
     all_goals exact .inl (triv h)
   all_goals exact .inl (triv h)
