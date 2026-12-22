@@ -274,14 +274,17 @@ structure WRun (P : WProg World) (mabi : MachEv.Abi) where
   E : Nat → Nat
 
 /-- **A call returns** (reviewer B P1 on #2100): from the walk boundary `x` (a macro step's start,
-`x.2 = E x.1`) the machine enters a callee, which returns into the same frame at boundary `kr`: the
-frame stack is deeper at every index strictly between (at least one: the callee runs, so a plain
+`x.2 = E x.1`) the machine takes the ops the producer absorbs up to the call at `kc` (no boundary, the frame's own
+depth; none when `kc = x.1`; P4 12-23) and enters a callee, which returns into the same frame at boundary `kr`: the
+frame stack is deeper at every index strictly between `kc` and `kr` (at least one: the callee runs, so a plain
 step is not a `Returns`, Fable P2 on #2100) and back to its depth at `kr`. -/
 def WRun.Returns {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Nat × Nat)
     (kr : Nat) : Prop :=
   x.2 = R.E x.1 ∧ x.1 + 1 < kr ∧ R.B kr ∧
     (R.T.st kr).frames.length = (R.T.st x.1).frames.length ∧
-    (∀ j, x.1 < j → j < kr → (R.T.st x.1).frames.length < (R.T.st j).frames.length) ∧
+    (∃ kc, x.1 ≤ kc ∧ kc + 1 < kr ∧
+      (∀ j, x.1 < j → j ≤ kc → ¬ R.B j ∧ (R.T.st j).frames.length = (R.T.st x.1).frames.length) ∧
+      ∀ j, kc < j → j < kr → (R.T.st x.1).frames.length < (R.T.st j).frames.length) ∧
     (∀ j, j < kr → ∀ n, R.T.len = some n → j < n)
 
 /-- **An activation's traversal** (`MTrace.ATrav` for the whole program; reviewer B P1 on #2100): the
@@ -306,8 +309,8 @@ def WRun.Trav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (g c k0 i 
   R.ATrav k0 i x ∧ (R.T.st k0).m.pc = cutPc (P.X g) c
 
 /-- **Where an activation's traversal is**: at its start's frame depth, at the start's boundary or past it, with no cut
-point of that depth after the start up to where it is. The callee states a `call` skips are deeper, and a hop passes no
-boundary, so nothing is asked of either. -/
+point of that depth after the start up to where it is. The callee states a `call` skips are deeper, the
+absorbed ops before it start no boundary, and a hop passes none, so nothing is asked of any. -/
 theorem WRun.ATrav.shape {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1) {k0 i : Nat} {x : Nat × Nat} (h : R.ATrav k0 i x) :
     (R.T.st x.1).frames.length = (R.T.st k0).frames.length ∧ ∃ a, R.Cut (k0, a) ∧ ((x.1 = k0 ∧ a ≤ x.2) ∨
@@ -341,7 +344,7 @@ theorem WRun.ATrav.shape {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
         rw [← h0]; exact hw
   | @call i x kr _ hr hw ih =>
     obtain ⟨d, a, hc, ih⟩ := ih
-    obtain ⟨he, hlt, -, hd, deep, -⟩ := hr
+    obtain ⟨he, hlt, -, hd, ⟨kc, -, -, absorbed, deep⟩, -⟩ := hr
     refine ⟨hd.trans d, a, hc, .inr ⟨?_, fun j e h1 h2 hdj hj => ?_, fun e he' => ?_⟩⟩
     · show k0 < kr
       rcases ih with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
@@ -353,8 +356,10 @@ theorem WRun.ATrav.shape {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
         rcases ih with ⟨h3, -⟩ | ⟨-, -, h3⟩
         · omega
         · exact h3 e (by rw [he]; exact (hCB _ hj).2) hj
-      · have := deep j h h2
-        omega
+      · rcases Nat.lt_or_ge kc j with hk | hk
+        · have := deep j hk h2
+          omega
+        · exact (absorbed j h hk).1 (hCB _ hj).1
     · have h' : e ≤ 0 := he'
       obtain rfl : e = 0 := by omega
       exact hw

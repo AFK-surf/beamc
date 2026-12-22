@@ -86,15 +86,18 @@ def MTrace.hop {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrac
   (x.2 = E x.1 ∧ x'.2 = 0 ∧ T.macro B x.1 evs x'.1)
 
 /-- **A call that returns** (LV / P4 12-21, the pause–resume of the activation): from the boundary
-`x` (at its macro step, `x.2 = E x.1`) the machine runs a callee and first comes back to the call's
-frame depth at the boundary `kr`; every state in between is deeper (the callee's) and there is
-one at least (`x.1 + 1 < kr`: the call enters the callee, so an ordinary step is no `Returns`; Fable
+`x` (at its macro step, `x.2 = E x.1`) the machine takes the ops the producer absorbs up to the call at `kc` (no
+boundary, the frame's own depth; none when `kc = x.1`; P4 12-23), runs a callee and first comes back to the call's
+frame depth at the boundary `kr`; every state between `kc` and `kr` is deeper (the callee's) and there is
+one at least (`kc + 1 < kr`: the call enters the callee, so an ordinary step is no `Returns`; Fable
 P2 on `a786ba9d`), and every step up to `kr` exists. The raise path (propagation) is not a return: it is the unwind's. -/
 def MTrace.Returns {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
     (B : Nat → Prop) (E : Nat → Nat) (x : Nat × Nat) (kr : Nat) : Prop :=
   x.2 = E x.1 ∧ x.1 + 1 < kr ∧ B kr ∧
   (T.st kr).frames.length = (T.st x.1).frames.length ∧
-  (∀ j, x.1 < j → j < kr → (T.st x.1).frames.length < (T.st j).frames.length) ∧
+  (∃ kc, x.1 ≤ kc ∧ kc + 1 < kr ∧
+    (∀ j, x.1 < j → j ≤ kc → ¬ B j ∧ (T.st j).frames.length = (T.st x.1).frames.length) ∧
+    ∀ j, kc < j → j < kr → (T.st x.1).frames.length < (T.st j).frames.length) ∧
   (∀ j, j < kr → ∀ n, T.len = some n → j < n)
 
 /-- **One step of the activation**: a macro hop (`hop`), or a call with its return, the callee's
