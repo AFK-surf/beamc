@@ -1,7 +1,11 @@
 import BeamcProofs.CertCheck.SegprodGrows
 
-/-! TEMP copy of #2131 `StartGrows.lean` up to `instrSym_grows` (same namespace): dropped for an import of
-`StartGrows` once #2131 is on main. -/
+/-!
+# `instr_sym` only grows the arena (LV)
+
+The leaf half of START-GROWS (`StartGrows.startGrows`), on its own so that the source walk (`SrcFrame`) and the
+start's alive nodes (`AliveStart`) read it without the target's preamble.
+-/
 
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -498,7 +502,5 @@ theorem instrSym_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl⟩ := e
     exact Grows.refl _
-
-/-! ## `const_node` -/
 
 end BeamcProofs.CertCheck.StartGrows

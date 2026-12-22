@@ -75,7 +75,7 @@ theorem startTerm_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- **`start_loc` keeps the homes.** -/
 theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
-    (h : certcheck_mach.path_check.start_loc ar f p st work = ok (code, ar', st', work')) :
+    {alive : Slice U32} (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
     st'.csr_homes = st.csr_homes := by
   obtain ⟨l, mng⟩ := p
   unfold certcheck_mach.path_check.start_loc at h
@@ -155,16 +155,14 @@ theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- **The start-contract loop keeps the homes.** -/
 theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {code : U8} {i : Usize}
+    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize}
     {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
       alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
       alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
-    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) :
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
     r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes := by
   unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success
-    (fun (y : Arena × U64 × MState × U8 × Usize) =>
-      certcheck_mach.path_check.path_loop0.body f k y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
+  refine loop_success _
     (fun y => y.2.2.1.csr_homes = st.csr_homes)
     (fun r => r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes)
     ?_ ?_ (ar, work, st, code, i) r rfl h
@@ -217,7 +215,7 @@ theorem startRun_homes {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     ∃ homes ar1, certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) =
       ok (homes, ar1) ∧ st.csr_homes = homes := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
-    -, -, hch, hloop, hheapRd, -, hst, -⟩ := h
+    -, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
   refine ⟨homes, ar1, hch, ?_⟩
   have e1 : st1.csr_homes = homes := pathLoop0_homes hloop
   have e2 : st2.csr_homes = st1.csr_homes := by
@@ -253,7 +251,7 @@ theorem homesInv_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cut
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∃ arH, HomesInv arH (y.1, y.2.1) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
   subst hci
   obtain ⟨homes, ar1, hch, hh⟩ := startRun_homes hsr
   have g13 := sg ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch

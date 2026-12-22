@@ -224,7 +224,8 @@ theorem savedKeep_of_kept {arch : Arch} {abi : Abi} {P : Prog} {s s' : State W} 
 /-- **`SavedKeep` across a collecting row** that resumes at the next op (an inline `CallRt`). -/
 theorem savedKeep_of_row {arch : Arch} {abi : Abi} {P : Prog}
     {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
     {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace}
     (sat : RowSat arch abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
@@ -243,7 +244,8 @@ theorem savedKeep_of_row {arch : Arch} {abi : Abi} {P : Prog}
 /-- **`SavedKeep` across a row that does not collect** (`GrowStack`): it keeps every CSR. -/
 theorem savedKeep_of_keep {arch : Arch} {abi : Abi} {P : Prog}
     {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
     {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace}
     (sat : RowSat arch abi P runtime signals row s tr s')
     (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
