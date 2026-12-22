@@ -96,7 +96,7 @@ theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
 (`no_trap_call`). The other fields are `later_of_tgtPc`'s premises, asked of the steps before `n` only. -/
 structure AtWalk (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat) : Prop where
   walk : ∃ (g : Nat) (pin : EntryPin) (ci : Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState),
-    g < P.nfun ∧ (P.X g).func = g ∧ P.prog.funcs[g]? = some (P.W g).mf.ops.val ∧
+    g < P.nfun ∧ (P.X g).func = g ∧ (P.X g).prog = P.prog ∧ P.prog.funcs[g]? = some (P.W g).mf.ops.val ∧
     TgtPc (P.X g) (P.W g) pin ci (st k) y ∧
     (∀ i, i < n → AbsorbedAt P st g i) ∧
     (∀ c, (P.W g).C ci y.2.2.1.step.val = some c → c.op ≠ .Trap) ∧
@@ -138,7 +138,7 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
 /-- **From a walk boundary, before the next one**: at no `Trap`, inside a stub, or inside a resolver's call. -/
 theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : NoTrap P (st j) ∨ InStub P st j ∨ InWindow P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hfn, ht, step, hnt, cutLabel, moved, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, tail⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
@@ -182,7 +182,7 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
       left
       intro e
       rcases MidState.tailAt_op (X := P.X g) (by rw [hf]; exact hfn') tl with ⟨_, h⟩ | ⟨_, h⟩ <;>
-        (have := h.symm.trans e; cases this)
+        (rw [hpr] at h; have := h.symm.trans e; cases this)
 
 /-- **DEAD-NO-TRAP along a run**: at every position up to `n` the machine is at no `Trap`, given at every
 boundary a walk position or a propagation op (the guard's relation), and that no state inside a cold stub
