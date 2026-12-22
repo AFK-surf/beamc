@@ -131,9 +131,8 @@ theorem storeZone_of_ok {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
     congr 1
     apply BitVec.eq_of_toInt_eq
     have e : k.bv.toInt = k.val := rfl
-    rw [e, hk, BitVec.toInt_ofNat]
-    have : abiReal.ctxOff (.xReg i) = 0x68 + 8 * i := rfl
-    rw [this, Int.bmod_def]
+    have x : abiReal.ctxOff (.xReg i) = 0x68 + 8 * i := rfl
+    rw [e, hk, x, BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
     split <;> omega
   · right; right
     obtain ⟨-, z⟩ := rf.alloc b k 8#u8 h8 ha

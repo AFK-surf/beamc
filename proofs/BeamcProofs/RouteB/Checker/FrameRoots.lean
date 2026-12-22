@@ -97,7 +97,7 @@ theorem rootsInStack_of_frameChain (ff : FrameFacts prog) {s : MachEv.State Worl
       Nat.mod_eq_of_lt (by omega)]
   cases x with
   | slot off =>
-    have hoff := ff.slot hx
+    have hoff : off + 8 ≤ prog.frameSize fr.func := ff.slot hx
     simp only [frameLoc, Loc.slot.injEq] at hb
     subst hb
     rw [BitVec.toNat_add, base fr hfr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := off) (by omega),
@@ -116,11 +116,14 @@ theorem rootsInStack_of_frameChain (ff : FrameFacts prog) {s : MachEv.State Worl
       obtain ⟨lo', hi'⟩ := frame_bounds h f hf'
       cases he
       have e := base f hf'
+      replace hs : saveSlot Arch.x86 prog f.func (f.sp + BitVec.ofNat 64 Arch.x86.raPush) r =
+        some _ := hs
       have := ff.save hs (by omega)
       omega
     · split at hcur
       · simp only [List.mem_singleton, Prod.mk.injEq] at hcur
         obtain ⟨rfl, rfl⟩ := hcur
+        replace hs : saveSlot Arch.x86 prog s.func (s.m.regs Arch.x86.spReg) r = some _ := hs
         have := ff.save hs (by omega)
         omega
       · simp at hcur
