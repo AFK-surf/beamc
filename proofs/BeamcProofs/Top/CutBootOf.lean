@@ -11,18 +11,16 @@ x86-64, with every premise it names discharged from the acceptance or the boot s
 * `link` — BOOT-FCLINK, `fcLink_cutCtxOf` (`fc = certCut.funcs g`);
 * `ea` — `entryAbiCtx_cutCtxOf` (left: `VerifiedFacts`, `fits`, whole-program facts of the
   optimizer's checks, `rechecked`);
-* `bootCtx` — `CutBootNative.bootCtxArgs_of_fits` from the call's arity (`hargs : args.length ≤
-  |cArgs|`). Its only source is SCOPE_REJECT NARROW (2) (`check_narrow` refuses functions with more
-  than 6 parameters); the native boot's `exports` bound no longer gives it (≤ 256 since #2045), and the
-  cut route's `cut_args_fit` admits `6 + 16`. Widening NARROW (2) moves it to BOOT-ARGS-IN-REGS /
-  CUT-NPARAMS (the `ctx`-word arguments).
-* `hrg` — `entryRegions_real`: `hyh` (BOOT-HEAP-TOP, `CutBootNative.x86BootState_youngHp` at the
-  native boot), and **ENTRY-STACK-WINDOW on x86-64** (`hlo0` / `hhi`): `cut_abi` on x86-64 sets
+* `bootCtx` — `CutBootNative.bootCtxArgs_of_bootOk`: `BootOk` gives every argument at its
+  `argWord`, and the acceptance bounds the parameters by `|cArgs| + 16` (`cut_args_fit`,
+  `args_fit_of_accepts`), so every argument past the registers is in a `ctx` x-register word;
+* `hrg` — `entryRegions_real` (`youngLo ≤ heapReg`, BOOT-HEAP-TOP, is in `Init`), and **ENTRY-STACK-WINDOW on x86-64** (`hlo0` / `hhi`): `cut_abi` on x86-64 sets
   `stack_lo = frame_size + 32 ≥ 0` and `stack_hi = 8 = raPush` (`cut_abi_stack_x86`).
 
-The remaining premises are the boot state's (`Init`, `BootOk`, `SafeFrom`, `hyh`, the arity),
-which the composition takes from the native boot (`x86BootState`). When #1986 lands, `bootAt_cut_ctx`
-takes the walk trace (`T`, `hT`); this lemma passes them through.
+The remaining premises are the boot state's (`Init`, `BootOk`, `SafeFrom`),
+which the composition takes from the native boot (`x86BootState`). `bootContract_cutCtxOf` is the
+contract alone, which the whole-program boot (`Top/CutWholeBootOf.lean`) reads; `bootAt_cutCtxOf`
+puts it on a walk trace (`T`, `hT`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -86,8 +84,69 @@ theorem cut_abi_stack_x86 {names : Slice String} {fs : Std.U32} {np : Std.Usize}
   show 0 ≤ i3.val
   omega
 
-/-- **Rule 12 at `X_g`** (x86-64): the boot state of function `g` enters `X_g`'s entry cut. -/
-theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
+/-- **The call's arguments fit the registers and the `ctx` words** (`hfit` of
+`bootCtxArgs_of_bootOk`): as many arguments as entry parameters (`BootOk.count`), which the
+acceptance bounds by `|cArgs| + 16` (`cut_args_fit`). -/
+theorem args_fit_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
+    (hd : d.Accepts low target mach certs sigs g) {p : BeamcCore.Opt.ssa.SsaProgram}
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
+    {args : List FullVal} (count : args.length = fc.entry.length) :
+    args.length ≤ (BeamcProofs.CertCheck.CutArgLoc.regArgs target).length + 16 := by
+  simp only [certCut, hd.lf, Option.map_some, Option.some.injEq] at hfc
+  subst hfc
+  have hc : args.length = (BeamcProofs.Top.General.entryOf d.lf.ssa).length := count
+  rw [hc, entryOf_length hd.nparams]
+  exact cut_args_fit_le hd.fit
+
+/-- **The entry contract at `X_g`'s boot state** (x86-64): `CutBoot.bootContract_ctx` at `X_g`, with
+every premise it names discharged from the acceptance or the boot state (file header). -/
+theorem bootContract_cutCtxOf
+    {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
+    {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
+    (hd : d.Accepts low .LinuxX86_64 mach certs sigs g)
+    (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
+    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (harch : E.arch = BeamcProofs.Sim.MachEv.Arch.x86)
+    (ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa)
+    (fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32)
+    {s0 : BeamcProofs.Sim.MachEv.State World}
+    (init : BeamcProofs.Sim.MachEv.Init E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog g s0)
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
+    {process : Process World} {args : List FullVal}
+    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog E.runtime s0 fc
+      process args)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+  obtain ⟨ar, vals, ar', hl⟩ := hd.listed
+  have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
+    rw [harch]; rfl
+  obtain ⟨hlo0, hhi⟩ := cut_abi_stack_x86 hd.abi
+  have hbc : BootCtxArgs (cutCtxOf E p t g d).arch BeamcProofs.Sim.F0.AbiWitness.abiReal
+      (cutCtxOf E p t g d).prog s0 fc args := by
+    refine BeamcProofs.RouteB.Checker.CutBootNative.bootCtxArgs_of_bootOk boot ?_
+    show args.length ≤ E.arch.cArgs.length + 16
+    rw [hc]
+    exact args_fit_of_accepts hd hfc boot.count
+  have hrg : EntryRegions (cutCtxOf E p t g d)
+      (s0.m.regs (cutCtxOf E p t g d).arch.spReg) s0.proc.ctxAddr := by
+    refine entryRegions_real (X := cutCtxOf E p t g d) init hlo0 ?_ ?_
+    · show d.abi.stack_hi.val ≤ E.arch.raPush
+      rw [hhi, harch]; decide
+    · show E.arch.raPush ≤ 8
+      rw [harch]; decide
+  obtain ⟨e, -, -, eC, pin, h⟩ := bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init
+    (fcLink_cutCtxOf hd E p t hfc) (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot hbc safe hrg
+  exact ⟨e, eC, pin, h⟩
+
+/-- **Rule 12 at `X_g`** (x86-64): the boot state of function `g` enters `X_g`'s entry cut
+(`bootContract_cutCtxOf`, on a walk trace `T` that is at `s0` at `k`). -/
+theorem bootAt_cutCtxOf
+    {low : BeamcCore.Mach.lower_rt.LowProgram}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low .LinuxX86_64 mach certs sigs g)
@@ -104,8 +163,6 @@ theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     {process : Process World} {args : List FullVal}
     (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog E.runtime s0 fc
       process args)
-    (hargs : args.length ≤ BeamcProofs.Sim.MachEv.Arch.x86.cArgs.length)
-    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs E.arch.heapReg).toNat)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
@@ -115,19 +172,10 @@ theorem bootAt_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
-  obtain ⟨ar, vals, ar', hl⟩ := hd.listed
-  have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
-    rw [harch]; rfl
-  obtain ⟨hlo0, hhi⟩ := cut_abi_stack_x86 hd.abi
-  refine bootAt_cut_ctx (X := cutCtxOf E p t g d) hl rfl init hT
-    (fcLink_cutCtxOf hd E p t hfc) (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot ?_ safe ?_
-  · show BootCtxArgs E.arch _ E.prog s0 fc args
-    rw [harch]
-    exact BeamcProofs.RouteB.Checker.CutBootNative.bootCtxArgs_of_fits hargs
-  · refine entryRegions_real (X := cutCtxOf E p t g d) init hyh hlo0 ?_ ?_
-    · show d.abi.stack_hi.val ≤ E.arch.raPush
-      rw [hhi, harch]; decide
-    · show E.arch.raPush ≤ 8
-      rw [harch]; decide
+  obtain ⟨e, eC, pin, h⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
+  refine ⟨.atCut e, ?_⟩
+  show ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1)
+  rw [hT]
+  exact ⟨eC, pin, h⟩
 
 end BeamcProofs.Top.CutBootOf
