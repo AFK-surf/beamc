@@ -12,8 +12,10 @@ import BeamcProofs.RouteB.Checker.WalkStateAt
 
 The run's prophecy `pw` (`PendPin.PathRets`) names, for each source value a call of the path defines, the word
 the call returns and the value it represents. Here it is read off the target's run alone (`pwOf`), from the
-machine's reads `R` and heap view `H` at every walk index (`R n`: as the walk's state sees the machine,
-`CutInv.seen`: past a tail resolver's `Float` the return register has moved). Nothing of the source is in it:
+machine's reads `R` and heap view `H` at every walk index (`R ar0 w0 n`: as this
+path's walk sees the machine there, `CutInv.seen`: past a tail resolver's `Float` the return register has moved;
+at `n = j + 1` both are of the state where the call has returned into this frame, not of the callee's `Ret`).
+That the `n`-th boundary of a traversal is one machine state is **ATRAV-ONE** (RULES). Nothing of the source is in it:
 the prophecy is fixed before the simulation, whose source state is any that the invariant relates (reviewer B,
 12-22: a prophecy of the source's own registers could not be one for every such state).
 
@@ -399,28 +401,29 @@ abbrev BarHeld (X : CutCtx World) (ci pi : Std.Usize) (ar0 : Arena) (w0 : Std.U6
 
 open Classical in
 /-- **What the calls of a path's run return**, read off the target's run: for a value the walk passes at index
-`j`, the word of the register holding it at `j + 1` (`R`: the machine's reads at every index) and the value that
+`j`, the word of the register holding it at `j + 1` (`R`: the machine's reads at every index of this
+path's walk, as the walk sees them, `CutInv.seen`: the walk's state there is one, `walkRun_det`) and the value that
 word represents in the heap there (`H`). For any other value nothing is asked: a word and no value. `ci`: the
 cut the paths start at. -/
-noncomputable def pwOf (X : CutCtx World) (R : Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
+noncomputable def pwOf (X : CutCtx World) (R : Arena → Std.U64 → Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
     (ci pi : Std.Usize) : PathRets := fun ar0 w0 k =>
   if h : ∃ p, BarHeld X ci pi ar0 w0 k p then
-    some ((R (h.choose.1 + 1)).reg h.choose.2.2.2,
-      retVal X.f (H (h.choose.1 + 1)) ((R (h.choose.1 + 1)).reg h.choose.2.2.2) k)
+    some ((R ar0 w0 (h.choose.1 + 1)).reg h.choose.2.2.2,
+      retVal X.f (H (h.choose.1 + 1)) ((R ar0 w0 (h.choose.1 + 1)).reg h.choose.2.2.2) k)
   else some (0, none)
 
 /-- **The prophecy has a word for every value** (`StartInv.PairedWords`). -/
-theorem pwOf_some (X : CutCtx World) (R : Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView) (ci pi : Std.Usize)
+theorem pwOf_some (X : CutCtx World) (R : Arena → Std.U64 → Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView) (ci pi : Std.Usize)
     (ar0 : Arena) (w0 : Std.U64) (k : Nat) : ∃ w, (pwOf X R H ci pi ar0 w0).word k = some w := by
   unfold Rets.word pwOf
   split <;> exact ⟨_, rfl⟩
 
-theorem pairedWords_pwOf (X : CutCtx World) (R : Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
+theorem pairedWords_pwOf (X : CutCtx World) (R : Arena → Std.U64 → Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
     (ci : Std.Usize) (c : Nat) : BeamcProofs.CertCheck.CutWalk.PairedWords X c (pwOf X R H ci) :=
   fun pi _ ar0 w0 _ _ _ _ _ _ _ k _ _ => pwOf_some X R H ci pi ar0 w0 k.val
 
 /-- **RETS-TYPED**: a value the prophecy names is of its SSA value's type. -/
-theorem retsTyped_pwOf (X : CutCtx World) (R : Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
+theorem retsTyped_pwOf (X : CutCtx World) (R : Arena → Std.U64 → Nat → Reads) (H : Nat → BeamcProofs.Sim.HeapView)
     (ci pi : Std.Usize) (ar0 : Arena) (w0 : Std.U64) :
     BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pwOf X R H ci pi ar0 w0) := by
   intro k t x ht hx
@@ -430,11 +433,11 @@ theorem retsTyped_pwOf (X : CutCtx World) (R : Nat → Reads) (H : Nat → Beamc
   · simp at hx
 
 /-- **The prophecy at a value the barrier at `j` passes**, held by `r` after it. -/
-theorem pwOf_eq {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem pwOf_eq {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j k x : Nat} {st2 : certcheck_mach.MState}
     (h : BarAt X pi ci ar0 w0 j k x st2) {r : Nat} (hr : RegHolds st2 r x) :
     pwOf X R H ci pi ar0 w0 k =
-      some ((R (j + 1)).reg r, retVal X.f (H (j + 1)) ((R (j + 1)).reg r) k) := by
+      some ((R ar0 w0 (j + 1)).reg r, retVal X.f (H (j + 1)) ((R ar0 w0 (j + 1)).reg r) k) := by
   have hex : ∃ p, BarHeld X ci pi ar0 w0 k p := ⟨(j, x, st2, r), h, hr⟩
   obtain ⟨hb, hr'⟩ := hex.choose_spec
   obtain ⟨e1, e2, e3⟩ := h.det hb
@@ -444,20 +447,20 @@ theorem pwOf_eq {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.
   rw [dif_pos hex, e1, er]
 
 /-- **The prophecy word is the returned one**: the word, after the call, of the register holding the value. -/
-theorem pwOf_word {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem pwOf_word {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j k x : Nat} {st2 : certcheck_mach.MState}
     (h : BarAt X pi ci ar0 w0 j k x st2) {r : Nat} (hr : RegHolds st2 r x) :
-    (pwOf X R H ci pi ar0 w0).word k = some ((R (j + 1)).reg r) := by
+    (pwOf X R H ci pi ar0 w0).word k = some ((R ar0 w0 (j + 1)).reg r) := by
   unfold Rets.word
   rw [pwOf_eq h hr]
   rfl
 
 /-- **The prophecy value is the one the returned word represents**, in the lane of the value's type. -/
-theorem pwOf_val {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem pwOf_val {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j k x : Nat} {st2 : certcheck_mach.MState}
     (h : BarAt X pi ci ar0 w0 j k x st2) {r : Nat} (hr : RegHolds st2 r x) {t : BeamcCore.Opt.ssa.ValType}
     {v : FullVal} (ht : X.f.val_types.val[k]? = some t)
-    (rep : BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R (j + 1)).reg r) v) :
+    (rep : BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R ar0 w0 (j + 1)).reg r) v) :
     (pwOf X R H ci pi ar0 w0).val k = some v := by
   unfold Rets.val
   rw [pwOf_eq h hr, retVal_eq ht rep]
@@ -605,7 +608,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
 /-- **PW-VAL** (`srcPart_barrier`'s `pwVal`): the prophecy names, for a value the barrier at index `j` passes,
 the source's value of it after the call. `row`, a fact of the call's row at this very source state: the returned
 word represents, in the lane of the value's type, what the source has for it. -/
-theorem pwVal_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem pwVal_of {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j : Nat}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : Arena}
@@ -619,7 +622,7 @@ theorem pwVal_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs
     {regs : BeamcProofs.Spec.FullMachine.RegFile}
     (row : ∀ r x (d : BeamcCore.Opt.ssa.ValId), RegHolds st2 r x → Pend psT x → ValAt ar x d.val →
       ∃ t v, X.f.val_types.val[d.val]? = some t ∧ regs (slot X.entry d) = some v ∧
-        BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R (j + 1)).reg r) v) :
+        BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R ar0 w0 (j + 1)).reg r) v) :
     ∀ (d : BeamcCore.Opt.ssa.ValId) (x : Std.U32), Pend psT x.val → ¬ Pend ps' x.val → ValAt ar x.val d.val →
       (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ x ∈ bar.results.val) →
       (pwOf X R H ci pi ar0 w0).val d.val = regs (slot X.entry d) := by
@@ -636,7 +639,7 @@ theorem pwVal_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs
 
 /-- **`pwRet`** (`BarResPin.resPin_of`'s premise) for the run's own prophecy: a register holding a pending
 result after the barrier at index `j` holds the word the prophecy names. -/
-theorem pwRet_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem pwRet_of {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j : Nat}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : Arena}
@@ -649,14 +652,14 @@ theorem pwRet_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs
     (fa : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st))
     (pf : PendFree psT psT.lits (ar, st)) (pf' : PendFree ps' ps'.lits (ar2, st2)) :
     ∀ r x k w, RegHolds st2 r x → Pend psT x → ValAt ar x k →
-      (pwOf X R H ci pi ar0 w0).word k = some w → (R (j + 1)).reg r = w := by
+      (pwOf X R H ci pi ar0 w0).word k = some w → (R ar0 w0 (j + 1)).reg r = w := by
   intro r x k w hr hp hv hw
   rw [pwOf_word (barAt_of hpc hs ht hi hte fa uq ba pf pf' hp hv hr) hr] at hw
   exact Option.some.inj hw
 
 /-- **`retRepr`** (`EventBarrier.pairRepr_of_pend`'s premise, for the results registers hold), from one fact of
 the call's row (`row`): the returned word represents some value in the lane of its SSA value's type. -/
-theorem retRepr_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
+theorem retRepr_of {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} {pi ci : Std.Usize}
     {ar0 : Arena} {w0 : Std.U64} {j : Nat}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : Arena}
@@ -671,9 +674,9 @@ theorem retRepr_of {X : CutCtx World} {R : Nat → Reads} {H : Nat → BeamcProo
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {Es : BeamcProofs.SsaSym.Env}
     (pv : PendVal (pwOf X R H ci pi ar0 w0) ar psT vn Es)
     (row : ∀ r x k, RegHolds st2 r x → Pend psT x → ValAt ar x k →
-      ∃ t v, X.f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R (j + 1)).reg r) v) :
+      ∃ t v, X.f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R ar0 w0 (j + 1)).reg r) v) :
     ∀ r x, RegHolds st2 r x → Pend psT x →
-      ∃ t v, vn x = some (t, v) ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R (j + 1)).reg r) v := by
+      ∃ t v, vn x = some (t, v) ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R ar0 w0 (j + 1)).reg r) v := by
   intro r x hr hp
   obtain ⟨k, hv, -, hvn⟩ := pv x hp
   obtain ⟨t, v, hty, hrep⟩ := row r x k hr hp hv
