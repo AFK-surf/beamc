@@ -254,19 +254,21 @@ private theorem call_keepsOff {arch : Arch} {abi : Abi} {prog : Prog} {s : State
     simp only [hra] at hmem
     rw [hmem]; exact keepsOff_write64 keepsOff_refl (w hra)
 
-/-- **A non-runtime edge keeps the ghost state and writes only writable bytes**: every `MachEv`
-edge is a runtime call satisfying its row (`RowSat`), or keeps `proc` and the stack bounds and
-changes only bytes that may be written, when what it writes may be written (`StepWritesKeep`). -/
-theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+/-- `machEvStep_frame` with the runtime call named: every `MachEv` edge is a runtime call, at a
+call site (`calleeAt`), satisfying its row, or keeps `proc` and the stack bounds and changes only
+bytes that may be written. At a state on no runtime call (`calleeAt = none`) the second case
+holds. -/
+theorem machEvStep_frame_at {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {s s' : State W} {tr : Trace}
     (h : MachEvStep arch abi prog tbl runtime s tr s')
     (w : StepWritesKeep arch abi prog s) :
-    (∃ c, RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s') ∨
+    (∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
+      RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s') ∨
     (s'.proc = s.proc ∧ s'.stackLo = s.stackLo ∧ s'.stackTop = s.stackTop ∧
       KeepsOff abi prog s s'.m.mem) := by
   cases h with
   | localOp _ hf hstep => exact .inr ⟨rfl, rfl, rfl, localOp_keepsOff hf hstep w.1⟩
-  | rtCall _ _ _ hrow => exact .inl ⟨_, hrow⟩
+  | rtCall _ hc _ hrow => exact .inl ⟨_, hc, hrow⟩
   | callFunc _ hop _ _ _ hpost =>
     exact .inr ⟨rfl, rfl, rfl, call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))⟩
   | callInd running hop hf _ _ hpost hx =>
@@ -324,6 +326,29 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
     rw [hmem]; exact keepsOff_refl
+
+/-- **A non-runtime edge keeps the ghost state and writes only writable bytes**: every `MachEv`
+edge is a runtime call satisfying its row (`RowSat`), or keeps `proc` and the stack bounds and
+changes only bytes that may be written, when what it writes may be written (`StepWritesKeep`). -/
+theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {s s' : State W} {tr : Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (w : StepWritesKeep arch abi prog s) :
+    (∃ c, RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s') ∨
+    (s'.proc = s.proc ∧ s'.stackLo = s.stackLo ∧ s'.stackTop = s.stackTop ∧
+      KeepsOff abi prog s s'.m.mem) :=
+  (machEvStep_frame_at h w).imp_left fun ⟨c, _, hrow⟩ => ⟨c, hrow⟩
+
+/-- **A step that keeps `proc` and changes only bytes that may be written keeps the
+`ctx.heap_limit` word** (`LimitByte`). -/
+theorem heapLimit_keep {abi : Abi} {prog : Prog} {s s' : State W} (proc : s'.proc = s.proc)
+    (keep : KeepsOff abi prog s s'.m.mem) :
+    ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit := by
+  unfold ctxWord
+  rw [proc]
+  refine read64_congr fun i hi => ?_
+  by_contra hne
+  exact (keep _ hne).2.1 ⟨i, hi, rfl⟩
 
 /-- **Every `MachEv` edge keeps `OffInMem` and `OffSeparated`** (MACHEV-OFF-IN-MEM): the runtime
 rows by their contract (`RowSat`, R-RT-SEPARATED; given `XExtraSep`, which a row that writes or
