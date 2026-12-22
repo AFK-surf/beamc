@@ -187,7 +187,7 @@ end PlacedAt
 /-- The opcodes that lower to a reference instruction of the family `arith`. -/
 def arithReferenceOpcodes : List Nat :=
   [11, 17, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 64, 66, 67, 77, 96, 97, 98, 99, 100, 101, 102,
-    114, 115, 125, 129, 133, 159, 162, 163, 164, 170, 182, 186, 187, 190]
+    114, 115, 125, 129, 133, 159, 162, 163, 164, 182, 186, 187, 190]
 
 /-- The opcodes that lower to an instruction of the family `arith`: the reference ones, the decoded type
 guards and the decoded data instructions. -/

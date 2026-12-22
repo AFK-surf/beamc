@@ -380,33 +380,33 @@ theorem fixed_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.Bea
     rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges usedSize, LiftB0MapSite.use_arg_edges used]
     exact LiftB0BifTrampoline.fail_arg_label nonzero failed )
 
-/-- The `effect_of` of `bs_start_match3` lists its failure label. -/
+/-- The `effect_of` of `bs_start_match3` and `bs_start_match4` lists its failure label. -/
 theorem start_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
-    (atIndex : input.m.code.val[j.val]? = some ins) (opcode : ins.opcode = 166#u16)
+    (atIndex : input.m.code.val[j.val]? = some ins) (opcode : ins.opcode = 166#u16 ∨ ins.opcode = 170#u16)
     {e0 : BeamcCore.Lift.ssa.lift.Eff} (run : FnLift.effect_of s input j = ok (.Ok e0))
     {label : U32} (failArg : ins.args.val[0]? = some (.Label label)) (nonzero : label ≠ 0#u32) :
     label ∈ e0.edges.val := by
   unfold FnLift.effect_of at run
   rw [LiftRegisters.indexed_of_getElem? _ _ _ atIndex, bind_ok] at run
   obtain ⟨e, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [opcode] at run
-  reduce_at run
-  obtain ⟨a0, a0At, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e1, failed, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e2, used, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e3, defined, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
-  have same : a0 = .Label label := by
-    obtain ⟨inside, a0Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a0At
-    have hh : ins.args.val[(0#usize).val]? = some a0 := by rw [List.getElem?_eq_getElem inside, a0Val]
-    change ins.args.val[0]? = some a0 at hh
-    rw [hh] at failArg
-    exact Option.some.inj failArg
-  subst same
-  rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges used]
-  exact LiftB0BifTrampoline.fail_arg_label nonzero failed
+  rcases opcode with opcode | opcode <;> rw [opcode] at run <;>
+  ( reduce_at run
+    obtain ⟨a0, a0At, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e1, failed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e2, used, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e3, defined, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
+    have same : a0 = .Label label := by
+      obtain ⟨inside, a0Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a0At
+      have hh : ins.args.val[(0#usize).val]? = some a0 := by rw [List.getElem?_eq_getElem inside, a0Val]
+      change ins.args.val[0]? = some a0 at hh
+      rw [hh] at failArg
+      exact Option.some.inj failArg
+    subst same
+    rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges used]
+    exact LiftB0BifTrampoline.fail_arg_label nonzero failed )
 
 /-- The bytes of the literal `all`. -/
 theorem all_bytes : beamc_core.utf8Bytes "all" = (toStr "all").val := by
@@ -643,7 +643,7 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
       p.site.lifted.installed located caught)
   exact (LiftRecordFamily.fail_prim_site_process edgeArgsRead p.setting p.shape.codeFits p.site p.uncaught p.stopAt
     p.within p.found (by rw [opcode]; decide) (by rw [opcode]; decide) dispatch skipZero
-    (fun nonzero st e0 ran => start_edges p.found opcode ran (by simp [args]) nonzero)
+    (fun nonzero st e0 ran => start_edges p.found (.inl opcode) ran (by simp [args]) nonzero)
     (fun _ => LabelNotTryBlock.site_label_not_try p.setting p.shape.codeFits p.shape.tries p.site p.found
       (by rw [opcode]; decide) (by rw [opcode]; decide) (by simp [args]))
     (read_mono readRun p.site.active)
