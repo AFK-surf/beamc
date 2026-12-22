@@ -1849,7 +1849,7 @@ local macro "proj_start" : tactic => `(tactic| (
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
       LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart,
-      LiftAdmit.specGetHd, LiftAdmit.specEqExact, LiftAdmit.specSelectVal] at op shape
+      LiftAdmit.specGetHd, LiftAdmit.specEqExact] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -2275,13 +2275,19 @@ private theorem selectCases_isSome (ctx : Context) : ∀ (l : List beam.BeamArg)
   | [_], _, _ => by simp [selectCases]
 
 open private selectCases from BeamcProofs.Sim.BeamToSsa.LiftGuard in
-/-- `select_val` (59): the reference front end does not lower it; with an x register subject, table
-keys and defined non-zero labels it lowers through `LiftGuard.decodeSelect`. -/
-theorem proj_selectVal : ProjOk LiftAdmit.specSelectVal := by
+/-- `select_val` (59) / `select_tuple_arity` (60): the reference front end does not lower them; with
+an x register subject, table keys and defined non-zero labels they lower through
+`LiftGuard.decodeSelect`. -/
+theorem proj_select {spec : LiftAdmit.OpSpec} (specOp : spec.opcode = 59 ∨ spec.opcode = 60)
+    (specShape : spec.shape = LiftAdmit.selectValShape) : ProjOk spec := by
+  obtain ⟨specOpcode, specShape'⟩ := spec
+  obtain rfl : specShape' = LiftAdmit.selectValShape := specShape
   proj_start
-  obtain ⟨r, f, items, args, nz, _, _, pairs⟩ := shape
-  have op59 : ins.opcode.val = 59 := op
-  have rr : r.val < 1024 := rng (.XReg r) (by simp [args])
+  obtain ⟨a, r, f, items, args, subj, nz, _, _, pairs⟩ := shape
+  have opSel : ins.opcode.val = 59 ∨ ins.opcode.val = 60 := by rw [op]; exact specOp
+  have rr : r.val < 1024 := by
+    have inRange := rng a (by simp [args])
+    rcases subj with rfl | ⟨hint, rfl⟩ <;> exact inRange
   have itemsIn : ∀ a ∈ items.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
     unfold beam.validate.check_args_ranges at hr
     obtain ⟨err, run, hr'⟩ := (bind_tc_ok_iff _ _ _).mp hr
@@ -2344,17 +2350,23 @@ theorem proj_selectVal : ProjOk LiftAdmit.specSelectVal := by
       exact labelOk l lnz (by rw [← hl']; exact itemsIn _ (List.getElem_mem hk)))
   obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp casesOk
   obtain ⟨tf, htf⟩ := Option.isSome_iff_exists.mp (labelOk f nz (rng (.Label f) (by simp [args])))
-  have hv : ctx.src (.XReg r) = some (.reg r.val) := by
+  have hv : ctx.src a = some (.reg r.val) := by
     unfold Context.src
     rw [hlink, hm, hlit]
-    simp [source, register, rr]
+    rcases subj with rfl | ⟨hint, rfl⟩ <;> simp [source, register, rr]
   cases hl0 : lowerInstruction ctx pc ins with
   | some _ => simp [LiftGuard.lowerSource, hl0]
   | none =>
     have guard : LiftGuard.decodeTypeGuard ctx ins = none := by
-      simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op59]
-    have data : LiftGuard.decodeData ctx ins = none := by simp [LiftGuard.decodeData, op59]
-    simp [LiftGuard.lowerSource, hl0, guard, data, LiftGuard.decodeSelect, op59, args, hv, hcs, htf]
+      rcases opSel with o | o <;> simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, o]
+    have data : LiftGuard.decodeData ctx ins = none := by
+      rcases opSel with o | o <;> simp [LiftGuard.decodeData, o]
+    rcases opSel with o | o <;>
+      simp [LiftGuard.lowerSource, hl0, guard, data, LiftGuard.decodeSelect, o, args, hv, hcs, htf]
+
+theorem proj_selectVal : ProjOk LiftAdmit.specSelectVal := proj_select (.inl rfl) rfl
+
+theorem proj_selectArity : ProjOk LiftAdmit.specSelectArity := proj_select (.inr rfl) rfl
 
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
@@ -2365,7 +2377,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_callFun) (projOk_of_ref proj_makeFun) (projOk_of_ref proj_callFun2)
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
-    (projOk_of_ref proj_getHd) (projOk_of_ref proj_eqExact) proj_selectVal
+    (projOk_of_ref proj_getHd) (projOk_of_ref proj_eqExact) proj_selectVal proj_selectArity
 
 /-- Every admitted instruction of a decoded module lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
