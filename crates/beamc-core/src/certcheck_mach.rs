@@ -5512,7 +5512,8 @@ mod path_check {
     }
 
     /// The instruction at src step `ss` of the certificate's src path (`src_walk`'s numbering:
-    /// one step per row, then one for the terminator); `None` for a terminator or past the path.
+    /// one step per row, then one for the terminator; a block left at its failure row stops there);
+    /// `None` for a terminator or past the path.
     fn src_row_at(f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32) -> Option<(usize, usize)> {
         let mut step: u32 = 0;
         let mut out = None;
@@ -5520,14 +5521,21 @@ mod path_check {
         let mut bi = 0;
         while bi < pc.f_blocks.len() && out.is_none() && !bad {
             let b = pc.f_blocks[bi] as usize;
-            if b >= f.blocks.len() {
+            if b >= f.blocks.len() || bi >= pc.f_arms.len() {
                 bad = true;
             } else {
-                let n = f.blocks[b].instrs.len();
+                // A block left at its failure row takes a step per row up to that one, and none
+                // for its terminator (`src_block`).
+                let fr = failure_row(&f.blocks[b], pc.f_arms[bi]);
+                let left = fr != NONE;
+                let n = if left { fr as usize + 1 } else { f.blocks[b].instrs.len() };
                 if ss >= step && ((ss - step) as usize) < n {
                     out = Some((b, (ss - step) as usize));
                 }
-                step = step.saturating_add(n as u32).saturating_add(1);
+                step = step.saturating_add(n as u32);
+                if !left {
+                    step = step.saturating_add(1);
+                }
             }
             bi += 1;
         }
@@ -8316,6 +8324,29 @@ mod path_check {
                 paths: alloc::vec![p],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// CUT-PAIR-ROW: `src_row_at` numbers the src steps as `src_walk` does. A block left at its
+        /// failure row takes a step per row up to that row and none for its terminator.
+        #[test]
+        fn src_row_at_counts_a_block_left_at_its_failure_row() {
+            let add = SsaInstr::Add { dst: ValId(2), lhs: ValId(0), rhs: ValId(1), overflow: Some(BlockId(1)) };
+            let call = |d: u32| SsaInstr::CallBif { dst: ValId(d), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None };
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: alloc::vec![add, call(3)], term: SsaTerm::Return(alloc::vec![ValId(3)]) };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: alloc::vec![call(4), call(5)], term: SsaTerm::Return(alloc::vec![ValId(5)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::I64, ValType::I64, ValType::I64, ValType::Term, ValType::Term, ValType::Term]);
+            let path = |f_blocks: Vec<u32>, f_arms: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks, f_arms, end: PathEnd::Exit };
+            // Arm 0 of block 0 is the failure of its row 0; the walk is then at step 1.
+            let fails = path(alloc::vec![0, 1], alloc::vec![0, 0]);
+            assert_eq!(src_row_at(&f, &fails, 0), Some((0, 0)));
+            assert_eq!(src_row_at(&f, &fails, 1), Some((1, 0)));
+            assert_eq!(src_row_at(&f, &fails, 2), Some((1, 1)));
+            assert_eq!(src_row_at(&f, &fails, 3), None);
+            // Arm 1 of block 0 is its terminator: every row, then one step.
+            let through = path(alloc::vec![0, 1], alloc::vec![1, 0]);
+            assert_eq!(src_row_at(&f, &through, 1), Some((0, 1)));
+            assert_eq!(src_row_at(&f, &through, 2), None);
+            assert_eq!(src_row_at(&f, &through, 3), Some((1, 0)));
         }
 
         #[test]
