@@ -362,6 +362,8 @@ private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
 
 structure FuzzWorld where
   pending : List (Bool × FullVal) := []
+  /-- The last fetch brought nothing: a timed wait ends at once. -/
+  idle : Bool := false
   nextRef : Nat := 1
   /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). The
   run takes the k-th answer for the k-th call; `runLine` then checks that each answer was
@@ -973,12 +975,9 @@ private def runLine (recorded : List (String × String)) (line : String) : Strin
               (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
             else (.returned msg, world)
           | _ => (.raised badargExc, world)
-        wait := fun world _ duration =>
-          if !world.pending.isEmpty then
-            (.arrived world.pending, { world with pending := [] })
-          else if duration.isSome then
-            (.timedOut, world)
-          else (.blocked, world)
+        fetch := fun world _ => ({ messages := world.pending }, { world with pending := [], idle := world.pending.isEmpty })
+        expired := fun world _ _ => world.idle
+        look := fun world _ => some (world.pending, { world with pending := [], idle := false })
       }
       -- `SourceBoot` looks the entry up in `source.tables.exports`.
       match program.tables.exports modAtom funAtom entryArgs.length with

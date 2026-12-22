@@ -672,9 +672,9 @@ mailbox, so the two must agree:
 * taking a message out of the mailbox (`evRecv`) leaves the world unchanged, as in the source
   (`FullPrim.lean:432`): arrivals happen only through the runtime's wait;
 * calls through `apply` / a fun (`evApply`, `evFunCall`) leave the world unchanged.
-The arrival of messages while waiting (`runtime.wait`) has no native event of its own in
-`EventEdge` yet: the native wait is a runtime call whose ABI V2's `R-RT-RecvWait` contract will
-fix. Until then "the native wait agrees with `runtime.wait`" stays in `TCB-ORACLE`; it becomes a
+The arrival of messages while waiting (`Runtime.wait`: one `runtime.fetch`, read with
+`runtime.expired`) has no native event of its own in `EventEdge` yet: the native wait is a runtime call whose ABI V2's `R-RT-RecvWait` contract will
+fix. Until then "the native wait agrees with `Runtime.wait`" stays open (`RT-RECVWAIT`); it becomes a
 clause here once that contract names the native edge. -/
 def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop :=
   (∀ s pid destination message world next t,

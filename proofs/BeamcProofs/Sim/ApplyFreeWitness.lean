@@ -36,7 +36,6 @@ def runtime : Runtime FullVal where
     | 1, [_, v] => (.returned (.atom 1), v)
     | _, _ => (.returned store, store)
   send := fun store _ _ m => (.returned m, store)
-  wait := fun store _ _ => (.blocked, store)
 
 theorem bad_not : ¬ bad.ApplyFree names := by
   intro h
@@ -58,7 +57,7 @@ theorem kept : WorldStoreApplyFree names runtime (·.ApplyFree names) where
     · exact ⟨.atom 1, ha _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))⟩
     · exact ⟨hw, hw⟩
   send w _ _ _ hw _ _ := ⟨fun _ h => (by cases h), hw⟩
-  wait w _ _ hw := ⟨fun _ h => (by cases h), hw⟩
+  look _ _ _ _ _ h := by cases h
   fetch w _ hw := ⟨fun _ h => (by cases h), fun _ h => (by cases h), hw⟩
   pending _ _ _ h := by cases h
 

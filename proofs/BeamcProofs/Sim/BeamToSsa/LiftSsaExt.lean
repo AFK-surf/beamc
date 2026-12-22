@@ -1308,7 +1308,7 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
   | some (some ticks) =>
     if ticks = 0 then true
     else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
-      | .timedOut => true
+      | .timedOut _ => true
       | _ => false
   | _ => false
 
@@ -1355,13 +1355,14 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
     | some value => FullSsa.execEdge runtime s (selectDestination kind value cases fallback)
   | .recvPeek message flag =>
-    let peeked := s.process.mailbox.peek
+    let process := runtime.lookIn s.process
+    let peeked := process.mailbox.peek
     -- An empty peek has no BEAM value. The emitted branch tests the flag
     -- before control can reach a block that uses the message slot.
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+      process := { process with mailbox := { process.mailbox with peeked } } }
   | .recvWait duration timedOut =>
     match duration.read s.frame.regs with
     | some value => execWait runtime p s value (some timedOut)

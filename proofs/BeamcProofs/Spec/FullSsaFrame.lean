@@ -419,10 +419,12 @@ def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (tim
           s.process.mailbox
         let next := { next with process := { next.process with mailbox } }
         (fJump runtime next resume).prepend [.evYield]
-      | .timedOut =>
+      | .timedOut messages =>
         if duration.isSome then
+          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
+            next.process.mailbox
           .ofState [.evYield] { next.advance with process := { next.process with
-            mailbox := next.process.mailbox.reset } }
+            mailbox := mailbox.reset } }
         else .blocked [.evYield] next.frame [] next.process
       | .blocked => .blocked [.evYield] next.frame [] next.process
 
@@ -834,11 +836,12 @@ def fExecExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBloc
     | none => .stuck
     | some value => fExecEdge runtime s (selectDestination kind value cases fallback)
   | .recvPeek message flag =>
-    let peeked := s.process.mailbox.peek
+    let process := runtime.lookIn s.process
+    let peeked := process.mailbox.peek
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .ofState [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+      process := { process with mailbox := { process.mailbox with peeked } } }
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
     | some value => fExecWait runtime s value (some timedOut) resume

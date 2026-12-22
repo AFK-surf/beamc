@@ -693,7 +693,7 @@ private theorem waitTimeout_on_successor (runtime : Runtime World) (state : Stat
           obtain ⟨_, rfl⟩ := takes
           obtain ⟨target, regs⟩ := jump_effect _ _ _ step
           exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
-      | timedOut =>
+      | timedOut messages =>
         simp only [oracle] at takes
         split at takes
         · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
@@ -1145,7 +1145,7 @@ private theorem stackSuffix_wait (runtime : Runtime World) (state : State World)
         | arrived messages =>
           rw [stackSuffix_prepend]
           exact stackSuffix_jump runtime _ pc
-        | timedOut =>
+        | timedOut messages =>
           by_cases finite : duration.isSome
           · simp only [ite_eq_left finite]
             exact ⟨[], rfl⟩

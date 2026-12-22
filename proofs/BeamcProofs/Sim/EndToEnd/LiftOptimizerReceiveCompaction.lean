@@ -142,7 +142,7 @@ private theorem compacted_exec_wait (runtime : Runtime World) (before after : Pr
     cases outcome with
     | blocked =>
       simp [execWait, waitTimeout, valid, zero, wait, relocateReceiveStep, State.atPc]
-    | timedOut =>
+    | timedOut messages =>
       cases ticks <;>
         simp [execWait, waitTimeout, valid, zero, wait, waitExpires, relocateReceiveStep,
           State.atPc, State.advance]
@@ -195,7 +195,7 @@ theorem remove_unreachable_linked_peek {source target : ssa.SsaFunction} {base r
         let before := Program.extended beforeTables beforeRows
         let after := Program.extended afterTables afterRows
         let pc := CoreToFullSsa.blockPc target base dense.val + index
-        let dest := if state.process.mailbox.peek.isSome then yesId else noId
+        let dest := if (runtime.lookIn state.process).mailbox.peek.isSome then yesId else noId
         execReceivePair runtime after (state.atPc pc) =
           relocateReceiveStep (CoreToFullSsa.blockPc target base dest.val) pc
             (execReceivePair runtime before state) := by
@@ -254,20 +254,21 @@ theorem remove_unreachable_linked_peek {source target : ssa.SsaFunction} {base r
   simp only [
     recv_peek_branch runtime before state distinct branchBefore,
     recv_peek_branch runtime after (state.atPc pc) distinct branchAfter]
-  have samePeek : (state.atPc pc).process.mailbox.peek.isSome = state.process.mailbox.peek.isSome := rfl
+  have samePeek : (runtime.lookIn (state.atPc pc).process).mailbox.peek.isSome =
+      (runtime.lookIn state.process).mailbox.peek.isSome := rfl
   rw [samePeek]
   have preserve (edge : CompactedReceiveEdge (CoreToFullSsa.blockPc source base row + index + 1)
       (pc + 1)) :
-      (FullSsa.execEdge runtime (recvPeekState (state.atPc pc) messageSlot flagSlot) edge.after).prepend [] =
+      (FullSsa.execEdge runtime (recvPeekState runtime (state.atPc pc) messageSlot flagSlot) edge.after).prepend [] =
         relocateReceiveStep edge.after.target pc
-          ((FullSsa.execEdge runtime (recvPeekState state messageSlot flagSlot) edge.before).prepend []) := by
-    have same : recvPeekState (state.atPc pc) messageSlot flagSlot =
-        (recvPeekState state messageSlot flagSlot).atPc (pc + 1) := rfl
+          ((FullSsa.execEdge runtime (recvPeekState runtime state messageSlot flagSlot) edge.before).prepend []) := by
+    have same : recvPeekState runtime (state.atPc pc) messageSlot flagSlot =
+        (recvPeekState runtime state messageSlot flagSlot).atPc (pc + 1) := rfl
     rw [same]
     exact compacted_receive_transfer runtime _ (pc + 1) pc
       ⟨edge.before, edge.after, edge.bindings,
         by simpa only [recvPeekState, State.withRegs, State.advance, State.atPc, point] using edge.direction⟩ []
-  cases hasMessage : state.process.mailbox.peek.isSome
+  cases hasMessage : (runtime.lookIn state.process).mailbox.peek.isSome
   · simpa [hasMessage, noPc, pc] using preserve noEdge
   · simpa [hasMessage, yesPc, pc] using preserve yesEdge
 

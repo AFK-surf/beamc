@@ -621,12 +621,10 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
     · exact .next ⟨related.advance.frame, rfl, related.stack⟩
     · cases waited : runtime.wait folded.process.world folded.process.pid duration with
       | mk outcome world =>
-        have outcomeEq := congrArg Prod.fst waited
-        have worldEq := congrArg Prod.snd waited
-        rw [outcomeEq, worldEq]
+        dsimp only
         cases outcome with
         | arrived messages => exact ((related.withProcess _).jump runtime resume).prepend [_]
-        | timedOut =>
+        | timedOut messages =>
           dsimp only
           by_cases valid : duration.isSome = true
           · simp only [ite_eq_left valid]
