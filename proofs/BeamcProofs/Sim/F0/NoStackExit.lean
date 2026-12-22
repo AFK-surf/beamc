@@ -7,7 +7,7 @@ import BeamcProofs.Top.F0.RunData
 `MachEv.StackExit` holds only at a `GrowStack` op (`Sim/MachEv.lean`, R-GROW). A program none of
 whose functions contains a `GrowStack` never reaches it (`stackExit_absent`), so its permitted
 middle terminals (`MidStop` of the second hop, `Sim/F0/Hop.lean`) are the instance-level
-fail-stops `MachEv.Halts` alone.
+fail-stops `MachEv.Halts` and the kill `MachEv.Killed` (none with no exit pending, `killed_absent`).
 
 The F0 sample's selected functions (`stF0.mach`, `Top/F0/RunData.lean`) contain no `GrowStack`:
 function 0 is a leaf without a frame, functions 1 and 2 have an 8-byte frame within the stack
