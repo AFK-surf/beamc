@@ -221,14 +221,19 @@ theorem wordKeeps_of_storeZone {arch : Arch} {prog : Prog} {s : MachEv.State Wor
     have n1 := (sep.ctxApart _ real).1
     have n2 := (sep.ctxApart .heapLimit trivial).1
     have n3 := (sep.ctxApart .xExtra trivial).1
+    have n4 := (sep.ctxApart .stackLimit trivial).1
     have e1 : abiReal.ctxOff (.xReg i) = 0x68 + 8 * i := rfl
     have e2 : abiReal.ctxOff .heapLimit = 0x08 := rfl
     have e3 : abiReal.ctxOff .xExtra = 0xe8 := rfl
-    refine wordKeeps_ctx sep.ctxApart os bs real ?_ ?_
+    have e4 : abiReal.ctxOff .stackLimit = 0x10 := rfl
+    refine wordKeeps_ctx sep.ctxApart os bs real ?_ ?_ ?_
     · rw [e1, e2] at *
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
       omega
     · rw [e1, e3] at *
+      simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
+      omega
+    · rw [e1, e4] at *
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
       omega
   · obtain ⟨lo, hi⟩ := alloc _ _ h

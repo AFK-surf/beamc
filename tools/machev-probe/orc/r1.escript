@@ -69,11 +69,15 @@ check(M, F, Args, Ret, A) ->
             end
     catch _:_ -> bump(Key, types_error, A)
     end.
-%% make_type_from_value/1 gives `any` for identifiers; their types are the atoms pid / reference / port
+%% make_type_from_value/1 gives `any` for identifiers; their types are the atoms pid / reference / port,
+%% also inside a tuple (spawn_monitor/3's {Pid, Ref})
 vtype('$any_argument') -> any;
 vtype(V) when is_pid(V) -> pid;
 vtype(V) when is_reference(V) -> reference;
 vtype(V) when is_port(V) -> port;
+vtype(V) when is_tuple(V) ->
+    {t_tuple, N, true, Es} = beam_types:make_type_from_value(V),
+    {t_tuple, N, true, lists:foldl(fun({I, X}, A) -> beam_types:set_tuple_element(I, vtype(X), A) end, Es, lists:enumerate(tuple_to_list(V)))};
 vtype(V) -> beam_types:make_type_from_value(V).
 bump(Key, What, A) -> maps:update_with({Key, What}, fun(N) -> N + 1 end, 1, A).
 local('$float', [Bits]) -> <<F:64/float>> = <<Bits:64>>, F;

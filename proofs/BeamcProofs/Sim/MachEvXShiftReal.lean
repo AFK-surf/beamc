@@ -196,7 +196,7 @@ theorem wordKeeps_xbuf {prog : Prog} {s : State W} (cs : CtxApart abiReal s)
   have hst := s.stackLo.isLt
   have e : (a + BitVec.ofNat 64 i).toNat = a.toNat + i := add8_toNat (by omega) hi8
   obtain ⟨-, -, ctxs, offs, bins⟩ := xs
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · rintro ⟨b, hb, j, hj, he⟩
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hb
     obtain ⟨nw, -⟩ := os b hb
@@ -221,6 +221,11 @@ theorem wordKeeps_xbuf {prog : Prog} {s : State W} (cs : CtxApart abiReal s)
     have := congrArg BitVec.toNat he
     rw [e, add8_toNat nw hj] at this
     rcases ctxs .xExtra trivial with h | h <;> omega
+  · rintro ⟨j, hj, he⟩
+    obtain ⟨nw, -⟩ := cs .stackLimit trivial
+    have := congrArg BitVec.toNat he
+    rw [e, add8_toNat nw hj] at this
+    rcases ctxs .stackLimit trivial with h | h <;> omega
 
 theorem sext232 : x86ShiftCfg.offXE.bv.signExtend 64 = BitVec.ofNat 64 232 := by
   show (BitVec.ofInt 32 232).signExtend 64 = _
