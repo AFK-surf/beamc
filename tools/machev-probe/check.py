@@ -1004,14 +1004,15 @@ def recv_check(e, stats, fail, infinity=None):
       RecvNext    the peeked message is seen, nothing peeked; returns 0;
       RecvRemove  the peeked message leaves the queue and is returned; every message unseen (nothing
                   peeked: THE_NON_VALUE, the queue as it was);
-      RecvWait    (timeout, ignore) arrivals; 0: ignore = 0 and a message is unseen, the queue
-                  otherwise as it was; 1: the timeout is finite and ignore or no message is unseen,
-                  every message unseen, nothing peeked.
+      RecvWait    (timeout, ignore) arrivals; 0 (scan again): the timeout is not 0, ignore = 0 and
+                  a message is unseen, the queue otherwise as it was; 1 (timed out): the timeout is
+                  finite, and it is 0 or ignore or no message is unseen; every message unseen,
+                  nothing peeked. So a timeout of 0 ends the wait whatever has arrived, as in OTP.
 
-    This is what beamrt does, and `RowSem` as #1947 restates it with #2160's `enqueue`. In one case
-    both differ from OTP and the source semantics, which time out: timeout 0 with an unseen message.
-    beamrt and the row are to change there, and this rule with them. The rows on main have no step
-    for the cases counted under `c34-row:`."""
+    The word is the thunk's: `recv_wait_impl` answers 0 where `recv_wait_body` answers 1, and 1 where
+    it answers 0. This is what beamrt does, and `RowSem` as #1947 restates it with #2160's `enqueue`
+    and the timeout of 0 tested before the messages. The rows before those have no step for the
+    cases counted under `c34-row:`."""
     c = e["callee"]
     qa, qb = e["pre"].get("mq"), e["post"].get("mq")
     if qa is None or qb is None:
@@ -1091,6 +1092,7 @@ def recv_check(e, stats, fail, infinity=None):
     else:
         timeout, ignore = e["pre"]["regs"]["rsi"], e["pre"]["regs"]["rdx"]
         finite = timeout & 0xF == 0xF and timeout >> 63 == 0
+        zero = finite and timeout >> 4 == 0
         if infinity is None and timeout & 0x3F == 0x0B:
             # an atom, and the run gives no atom table (`--atoms`) to name it
             stats[(c, "c34-undecided")] += 1
@@ -1104,18 +1106,18 @@ def recv_check(e, stats, fail, infinity=None):
         blocked = any(p[2] == RW_BLOCK for p in (e["post"].get("rw") or {}).get("polls") or [])
         stats[(c, "c34-wait-%s" % (("returned-%d" % ret) if ret in (0, 1) else "other"))] += 1
         if ret == 0:
-            if ignore or not first:
-                fail("C34 GATE RecvWait returned 0", "ignore %d, no unseen message: %s" % (ignore, not first))
+            if zero or ignore or not first:
+                fail("C34 GATE RecvWait returned 0", "timeout 0: %s, ignore %d, no unseen message: %s" % (zero, ignore, not first))
         elif ret == 1:
-            if not finite or (first and not ignore):
+            if not finite or (first and not ignore and not zero):
                 fail("C34 GATE RecvWait timed out", "finite %s, ignore %d, an unseen message: %s" % (finite, ignore, bool(first)))
             reset()
         else:
             fail("C34 GATE RecvWait result", "returned %#x" % ret)
         if timeout == NON_VALUE:
             note("no `after`, the timeout word is no term")
-        if finite and timeout >> 4 == 0 and ret == 0:
-            note("timeout 0, a message arrives before the wait")
+        if zero and new:
+            stats[(c, "c34-wait-0-arrival")] += 1
         if ignore and mq_next(a):
             note("no clauses, a message is queued")
         if ret == 1 and new:

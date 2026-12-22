@@ -4626,12 +4626,20 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
 }
 
 /// Body of `receive` waiting: 1 = examine new messages, 0 = timed out, [`BLOCK`] = suspend.
-/// `timeout_ms < 0` means `infinity`. When `ignore_msgs` is true (clauseless `receive after T`),
-/// existing or arriving messages do not interrupt the wait.
+/// `timeout_ms < 0` means `infinity`; 0 times out at once, without looking for new messages. When
+/// `ignore_msgs` is true (clauseless `receive after T`), existing or arriving messages do not
+/// interrupt the wait.
 pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
         return exit_helper(p);
+    }
+    // A zero timeout ends the wait whatever `fetch_signals` just brought: the scan already found
+    // the mailbox empty, and OTP's `wait_timeout` with 0 goes straight to the `after` branch
+    // (`msg_instrs.tab` `wait.src`). A message that came since is there for the next receive.
+    if timeout_ms == 0 {
+        p.mbox.reset();
+        return 0;
     }
     if !ignore_msgs && p.mbox.has_unexamined() {
         return 1;
@@ -5385,6 +5393,25 @@ mod tests {
                 dest: Eterm::NIL,
                 msg: OwnedTerm::immediate(Eterm::NIL),
             },
+        }
+    }
+
+    /// A message that arrives between the scan and a wait of 0 ms does not send the receive back
+    /// to the scan (OTP 29.1.2): the wait times out and the message is there for the next one. A
+    /// longer wait does examine it.
+    #[test]
+    fn a_zero_timeout_does_not_rescan() {
+        for (timeout, ignore_msgs, waited) in [(0, false, 0), (0, true, 0), (5000, false, 1)] {
+            let (pr, _) = make_process(Entry::Compiled(0), &SpawnOpts::default(), None);
+            // This process is never enqueued; it counts as running, so the message does not wake it.
+            pr.sh.state.store(ST_RUNNING, Ordering::SeqCst);
+            let p = unsafe { pr.proc_mut() };
+            assert_eq!(p.mbox.peek(), None);
+            let _ = send(None, p.pid(), Eterm::small(7), false);
+            assert_eq!(recv_wait_body(p, timeout, ignore_msgs), waited);
+            assert!(p.recv_timer.is_none());
+            assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
     }
 
