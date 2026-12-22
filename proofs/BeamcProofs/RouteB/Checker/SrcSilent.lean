@@ -77,18 +77,12 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
     simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at h
     subst h
     unfold certcheck_mach.path_check.bind_params_loop at hl
-    obtain ⟨y', hy, s⟩ := loop_sim _
-      (fun (x : certcheck_mach.path_check.P × Std.Usize) =>
-        certcheck_mach.path_check.bind_params_loop.body a sb.params x.1 x.2)
-      (fun x x' => x.1 = { x'.1 with step := n } ∧ x.2 = x'.2)
-      (fun y y' => y = { y' with step := n }) ?_ ?_ (x' := (p, 0#usize)) ⟨rfl, rfl⟩ hl
-    · refine ⟨y', ?_, s⟩
-      have : certcheck_mach.path_check.bind_params_loop p a sb.params 0#usize = ok y' := by
-        unfold certcheck_mach.path_check.bind_params_loop
-        exact hy
-      rw [this]
-      simp
-    · rintro ⟨x, j⟩ ⟨x', j'⟩ b ⟨rfl, rfl⟩ hb
+    have hc : ∀ (u u' : certcheck_mach.path_check.P × Std.Usize) (v : certcheck_mach.path_check.P × Std.Usize),
+        (u.1 = { u'.1 with step := n } ∧ u.2 = u'.2) →
+        certcheck_mach.path_check.bind_params_loop.body a sb.params u.1 u.2 = ok (cont v) →
+        ∃ v', certcheck_mach.path_check.bind_params_loop.body a sb.params u'.1 u'.2 = ok (cont v') ∧
+          (v.1 = { v'.1 with step := n } ∧ v.2 = v'.2) := by
+      rintro ⟨x, j⟩ ⟨x', j'⟩ b ⟨rfl, rfl⟩ hb
       dsimp only at hb ⊢
       unfold certcheck_mach.path_check.bind_params_loop.body at hb ⊢
       dsimp only at hb ⊢
@@ -109,7 +103,12 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
         rw [h4]; simp only [Std.bind_ok]
         rw [h5]; simp only [Std.bind_ok]
       · simp at hb
-    · rintro ⟨x, j⟩ ⟨x', j'⟩ y ⟨rfl, rfl⟩ hb
+    have hd : ∀ (u u' : certcheck_mach.path_check.P × Std.Usize) (v : certcheck_mach.path_check.P),
+        (u.1 = { u'.1 with step := n } ∧ u.2 = u'.2) →
+        certcheck_mach.path_check.bind_params_loop.body a sb.params u.1 u.2 = ok (done v) →
+        ∃ v', certcheck_mach.path_check.bind_params_loop.body a sb.params u'.1 u'.2 = ok (done v') ∧
+          v = { v' with step := n } := by
+      rintro ⟨x, j⟩ ⟨x', j'⟩ y ⟨rfl, rfl⟩ hb
       dsimp only at hb ⊢
       unfold certcheck_mach.path_check.bind_params_loop.body at hb ⊢
       dsimp only at hb ⊢
@@ -124,6 +123,20 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
         rw [if_neg hlt]
         simp only [Result.ok.injEq, ControlFlow.done.injEq] at hb
         exact ⟨x', rfl, hb.symm⟩
+    obtain ⟨y', hy, s⟩ := loop_sim
+      (fun (x : certcheck_mach.path_check.P × Std.Usize) =>
+        certcheck_mach.path_check.bind_params_loop.body a sb.params x.1 x.2)
+      (fun (x : certcheck_mach.path_check.P × Std.Usize) =>
+        certcheck_mach.path_check.bind_params_loop.body a sb.params x.1 x.2)
+      (fun x x' => x.1 = { x'.1 with step := n } ∧ x.2 = x'.2)
+      (fun y y' => y = { y' with step := n }) hc hd (x := ({ p with step := n }, 0#usize))
+      (x' := (p, 0#usize)) ⟨rfl, rfl⟩ hl
+    refine ⟨y', ?_, s⟩
+    have : certcheck_mach.path_check.bind_params_loop p a sb.params 0#usize = ok y' := by
+      unfold certcheck_mach.path_check.bind_params_loop
+      exact hy
+    rw [this]
+    first | done | rfl | simp
 
 /-! ## The static facts and the walk's position -/
 
