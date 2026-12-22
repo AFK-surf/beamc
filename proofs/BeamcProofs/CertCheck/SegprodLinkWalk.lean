@@ -1219,7 +1219,7 @@ theorem goto_prev_kind (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
     cases o with
     | none => exact (np (congrArg _ (SegprodSound.jcc_goto h1 ho).2.1)).elim
     | some stub =>
-      obtain ⟨_, -, -, sg, hsg, _, _, _, hk⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc ho h1
+      obtain ⟨_, -, -, sg, hsg, _, _, _, _, hk⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc ho h1
       intro a ha
       rw [hsg] at ha
       cases ha
