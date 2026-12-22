@@ -187,7 +187,7 @@ theorem segments_run {runtime : Runtime World} {source : LiftGuard.SourceProgram
           ((grows2.kept a inMid).trans (grows1.kept a small))
     rw [List.map_cons, List.map_cons] at split
     cases link with
-    | @both _ ss sizeSource notUtf made pair =>
+    | @both ss sizeSource notUtf made pair =>
       rw [List.cons_append, List.nil_append, List.mapM_cons] at moreRead
       obtain ⟨y', sizeRead, moreRead⟩ := Option.bind_eq_some_iff.mp moreRead
       obtain ⟨us, usRead, e⟩ := Option.bind_eq_some_iff.mp moreRead
@@ -260,7 +260,7 @@ theorem create_parts {st after : FnLift} {input : LiftInput} {ins : beam.BeamIns
     cases (Prod.mk.inj (Result.ok_injective run)).1
   rename_i whole
   have groups : items.val.length % 6 = 0 := by
-    have zero : remainder = 0#usize := by simpa using whole
+    have zero : remainder = 0#usize := UScalar.eq_of_val_eq (by simpa using whole)
     rw [← remainderVal, zero]
     simp
   obtain ⟨⟨segments, values⟩, final, walked, run⟩ := LiftLiteral.lift_continue_success run

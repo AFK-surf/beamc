@@ -391,7 +391,7 @@ theorem source_owes (fits : Fits real) (marked : MarkedReturns runtime real)
     (held : Held real s.frame.point s.frame.regs)
     (caught : s.frame.caught ≠ none → Free (Held real) s.frame.point) {ins : LiftGuard.SourceInstruction}
     (fetched : real.folded.fetch s.frame.point = some ins) : SourceOwes (Held real) runtime s ins := by
-  have here : ∀ regs, regs.writeMany [] [] = some regs := fun _ => rfl
+  have here : ∀ regs : RegFile, regs.writeMany [] [] = some regs := fun _ => rfl
   cases ins with
   | reference x =>
     cases x with
