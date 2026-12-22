@@ -55,9 +55,8 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧
       CallsOf (cutCtxOf E p t g d) target W := by
   classical
-  obtain ⟨ar, ar1, out, hprod, hsegs, hmatch⟩ := hd.segs
-  obtain ⟨_, _, _, hl⟩ := hd.listed
-  obtain ⟨-, hlen, -⟩ := checkMachListed_meta hl
+  obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
+  obtain ⟨-, hlen, -⟩ := checkMachListed_meta hd.listed
   obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
   obtain ⟨nl, tab⟩ := htab small
   obtain ⟨hcl, hlab⟩ := BeamcProofs.CertCheck.CutPos.cut_labels_match_ok hmatch
@@ -77,7 +76,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     else fun _ => none
   have hC : ∀ (ci : Usize) (h : ci.val < d.segs.val.length), ∃ (a : Usize) (b : I64),
       starts.val[ci.val]? = some a ∧ sps.val[ci.val]? = some b ∧
-      Inv d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 d.segs.val[ci.val].steps.val ar1 (C ci) ∧
+      Inv d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 d.segs.val[ci.val].steps.val d.arP (C ci) ∧
       (∃ c0, C ci 0 = some c0 ∧ Absorb d.mf sigs (alloc.vec.Vec.deref low.atom_table) (a.val, b) c0.entry) ∧
       EndsInv (C ci) d.segs.val[ci.val].steps.val d.segs.val[ci.val].ends.val := by
     intro ci h
@@ -86,7 +85,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     rw [e]
     exact ⟨_, _, hs.1, hs.2.1, hs.2.2.choose_spec⟩
   have hopsX : (cutCtxOf E p t g d).prog.funcs[(cutCtxOf E p t g d).func]? = some d.mf.ops.val := ops
-  refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, ar1, p0, C⟩, rfl, rfl, rfl, ?_⟩
+  refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, d.arP, p0, C⟩, rfl, rfl, rfl, ?_⟩
   refine ⟨hri, fun ci h => ?_, fun ci h => ?_, ⟨fr, hfr, fun ci h => ?_⟩, fun ci h j c l hc hop => ?_⟩
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact I

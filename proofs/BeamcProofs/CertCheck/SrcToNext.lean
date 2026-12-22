@@ -104,7 +104,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       (∀ e, fo = .Bad e → e = opt_verify.VALID) ∧
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
-      EndFacts X.f arE := by
+      EndFacts X.f X.linked arE := by
   obtain ⟨a, w, h, hE⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
@@ -238,7 +238,7 @@ theorem end_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
     ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → EndFacts X.f arE := by
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → EndFacts X.f X.linked arE := by
   intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
   obtain ⟨_, _, _, _, _, _, _, _, _, hs', hw', -, -, hE⟩ := src_walk_of_acceptedE hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'

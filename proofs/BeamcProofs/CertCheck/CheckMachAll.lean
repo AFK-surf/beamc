@@ -242,8 +242,9 @@ theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- **`CHECKMACH-ALL-PATHS` for the cut hop** (`rank_of_pathsOf`'s `acc`): with `check_mach_listed`
 accepted on `X`'s data (its BIF keys `X.bifs`) and at most `2 ^ 32` segments (cut indices are
 `U32`), every path of a cut has an accepted `path` run at that cut. `arena_facts_ok` accepted the last arena,
-so each run's end is well formed and no value has two leaves there (`ValKeys.valUniq_of_check`); `typed`, the named premise SRC-TYPED (`EndFacts`), asks of that one arena that
-its operation nodes be typed. -/
+so each run's end is well formed and no value has two leaves there (`ValKeys.valUniq_of_check`). `typed`, the
+named premise SRC-TYPED (`EndFacts`), asks of that one arena that its operation nodes be typed, and `lin`
+(LITS-IN) that its literal addresses be linked ones. -/
 theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     {vals : Slice BeamcCore.Opt.witness.ValFact}
@@ -252,6 +253,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     (hb : certcheck_mach.path_check.bif_keys X.f X.abi = ok bv)
     (hfa : certcheck_mach.arena_facts_ok ar' = ok true)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena ar'))
+    (lin : BeamcProofs.RouteB.Cut.Wexpand.LitsIn X.linked ar')
     (hbifs : X.bifs = alloc.vec.Vec.deref bv) (hseg : X.segs.val.length ≤ 2 ^ 32) :
     ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
@@ -263,7 +265,8 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
   obtain ⟨ar0, w0, ar'', fr, H⟩ := all p' (by rw [hpx]; exact hp)
   obtain ⟨w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)
   refine ⟨p', ci', ar0, w0, hpx, hcx, ar'', w'', ?_,
-    BeamcProofs.CertCheck.PathGrows.endFacts_down fr ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa⟩⟩
+    BeamcProofs.CertCheck.PathGrows.endFacts_down fr
+      ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa, lin⟩⟩
   rw [hbifs]; exact hrun
 
 end BeamcProofs.CertCheck.CheckMachAll

@@ -80,7 +80,7 @@ theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
   intro i hi
   obtain ⟨y, psi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
   exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf, w1'⟩,
-    hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.of_prefix gy.1⟩
+    hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1⟩
 
 /-- **What the walk's position is read with in function `g`**: `cutCtxOf`'s identities, the listed paths, their
 acceptance (`CutCtxOf.acc_cutCtxOf`), the producer's call table (`CutCalls.CallsOf`) and the static facts of

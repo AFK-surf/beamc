@@ -122,7 +122,7 @@ theorem bootContract_cutCtxOf
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
       (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
-  obtain ⟨ar, vals, ar', hl⟩ := hd.listed
+  have hl := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl
   obtain ⟨hlo0, hhi⟩ := cut_abi_stack_x86 hd.abi

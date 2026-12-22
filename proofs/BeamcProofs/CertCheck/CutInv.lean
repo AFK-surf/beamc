@@ -6,6 +6,7 @@ import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.WalkSide
 import BeamcProofs.RouteB.Checker.EpochOk
 import BeamcProofs.RouteB.Checker.SrcSilent
+import BeamcProofs.RouteB.Checker.SideOf
 
 /-! # The cut walk invariant (LV, CUT-SWITCH `Checked.Inv`)
 
@@ -44,17 +45,19 @@ variable {World : Type}
 
 /-- What `check_mach` checks of the arena a listed path ends in (`arena_facts_ok` on the run's last arena, which
 the path's arena is a prefix of: `CheckMachAll`), with room for the source walk's fresh nodes; every
-operation node's operands have its code's lanes (SRC-TYPED); and no value has two leaves (`ValUniq`). -/
-def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+operation node's operands have its code's lanes (SRC-TYPED); no value has two leaves (`ValUniq`); and every
+literal address in it is one of `S`, the literals the image has an address for (LITS-IN; `X.linked`). -/
+def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   BeamcProofs.CertCheck.Walk.Facts a ∧ a.nodes.val.length + 4 < 4294967295 ∧
-    BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a
+    BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a ∧
+    BeamcProofs.RouteB.Cut.Wexpand.LitsIn S a
 
 /-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`, and the arena it ends
-in is well formed, in bounds and typed (`EndFacts`). -/
+in is well formed, in bounds and typed, with linked literals only (`EndFacts`). -/
 def Accepted (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) : Prop :=
   ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 =
-    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f ar'
+    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar'
 
 /-- The path's arm trace (rule 3, `ArmsReach.ArmRun`): its step index and choice per step. -/
 def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : Prop :=

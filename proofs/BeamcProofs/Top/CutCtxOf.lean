@@ -4,6 +4,8 @@ import BeamcProofs.CertCheck.BootAccept
 import BeamcProofs.Top.MachSimNarrow
 import BeamcProofs.RouteB.E2.SigsOf
 import BeamcProofs.CertCheck.StructProg
+import BeamcProofs.RouteB.Checker.LitLeaves
+import BeamcProofs.Top.NoLiteralLeaCut
 
 /-!
 # One checked function of a CUT build as a `CutCtx` (BOOT-FCLINK, CUT-SELHOP's per-function part; G7)
@@ -334,8 +336,8 @@ theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
-    ∃ ar1, certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
-      ok (opt_verify.VALID, ar1) ∧ certcheck_mach.arena_facts_ok ar1 = ok true := by
+    certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi = ok (opt_verify.VALID, ar') ∧
+      certcheck_mach.arena_facts_ok ar' = ok true := by
   unfold certcheck_mach.path_check.check_mach at h
   obtain ⟨⟨code, ar1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if (code != opt_verify.VALID) = true then _ else _) = _ at h
@@ -349,7 +351,35 @@ theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   rw [if_neg hc] at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
-  | true => exact ⟨ar1, hl, hb⟩
+  | true =>
+    -- each later exit returns the arena `check_mach_listed` ended in
+    have e : ar1 = ar' := by
+      rw [if_pos rfl] at h
+      obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | false =>
+        rw [if_neg (by simp)] at h
+        exact congrArg Prod.snd (Result.ok_injective h)
+      | true =>
+        rw [if_pos rfl] at h
+        obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b2 with
+        | false =>
+          rw [if_neg (by simp)] at h
+          exact congrArg Prod.snd (Result.ok_injective h)
+        | true =>
+          rw [if_pos rfl] at h
+          obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases b3 with
+          | false =>
+            rw [if_neg (by simp)] at h
+            exact congrArg Prod.snd (Result.ok_injective h)
+          | true =>
+            rw [if_pos rfl] at h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            exact congrArg Prod.snd (Result.ok_injective h)
+    subst e
+    exact ⟨hl, hb⟩
   | false =>
     rw [if_neg (by simp)] at h
     ok_inj h
@@ -366,6 +396,12 @@ structure CutFnData where
   nparams : Std.Usize
   abi : certcheck_mach.path_check.Abi
   bifs : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)
+  /-- The value facts it passed to `check_mach`. -/
+  vals : Slice BeamcCore.Opt.witness.ValFact
+  /-- The arena `produce` ended in, which `check_mach` started from. -/
+  arP : BeamcCore.Opt.ssa_sym.sym.Arena
+  /-- The arena `check_mach` ended in. -/
+  arE : BeamcCore.Opt.ssa_sym.sym.Arena
 
 /-- **`check_function_cut` accepted function `g` with data `d`.** -/
 structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCore.Opt.Target)
@@ -378,8 +414,10 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   /-- CUT-STRUCT-UNCHECKED: its structural checks passed. -/
   struct : ∃ fi : Std.Usize, fi.val = g ∧
     mach_verify.cert.check_func_struct low fi target d.mf = ok (.Ok ())
-  segs : ∃ ar ar1 out, mach_verify.segprod.produce ar d.mf target (alloc.vec.Vec.len d.lf.ssa.blocks)
-      sigs (alloc.vec.Vec.deref low.atom_table) = ok (.Ok out, ar1) ∧
+  /-- The producer ran from the empty arena, to `d.arP`. -/
+  segs : ∃ ar out, ssa_sym.sym.Arena.new = ok ar ∧
+    mach_verify.segprod.produce ar d.mf target (alloc.vec.Vec.len d.lf.ssa.blocks)
+      sigs (alloc.vec.Vec.deref low.atom_table) = ok (.Ok out, d.arP) ∧
     d.segs = alloc.vec.Vec.deref out.segs ∧
     certcheck_mach.path_check.cut_labels_match (alloc.vec.Vec.deref d.cert.cut.cuts)
       (alloc.vec.Vec.deref out.cut_labels) = ok true
@@ -387,16 +425,18 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   fit : certcheck_mach.path_check.cut_args_fit target d.nparams = ok true
   abi : certcheck_mach.path_check.cut_abi target (alloc.vec.Vec.deref low.atom_table)
     d.mf.frame_size d.nparams d.mf.saved_csr_mask = ok d.abi
-  /-- `check_mach` accepted (`check_mach_listed`, then `arena_facts_ok` and `tgt_cover`: rule 4's
-  `CutGood`, `TgtCover.tgt_cover_sound`), and every literal address of its final arena is one the
-  function's code takes (LITS-IN, `lit_leaves_ok`). -/
-  checked : ∃ ar vals ar', certcheck_mach.path_check.check_mach ar d.lf.ssa vals d.segs d.cert
-    d.abi = ok (opt_verify.VALID, ar') ∧
-    ∃ v, mach_verify.cert.literal_leas d.mf = ok v ∧
-      certcheck_mach.lit_leaves_ok ar' (alloc.vec.Vec.deref v) = ok true
-  /-- Its first part, `check_mach_listed`, accepted (`checkMachListed_of_checkMach`). -/
-  listed : ∃ ar vals ar', certcheck_mach.path_check.check_mach_listed ar d.lf.ssa vals d.segs d.cert
-    d.abi = ok (opt_verify.VALID, ar')
+  /-- `check_mach` accepted, from `d.arP` to `d.arE` (`check_mach_listed`, then `arena_facts_ok` and
+  `tgt_cover`: rule 4's `CutGood`, `TgtCover.tgt_cover_sound`). -/
+  checked : certcheck_mach.path_check.check_mach d.arP d.lf.ssa d.vals d.segs d.cert d.abi =
+    ok (opt_verify.VALID, d.arE)
+  /-- Its first part, `check_mach_listed`, accepted, to the same arena (`checkMachListed_of_checkMach`). -/
+  listed : certcheck_mach.path_check.check_mach_listed d.arP d.lf.ssa d.vals d.segs d.cert d.abi =
+    ok (opt_verify.VALID, d.arE)
+  /-- `arena_facts_ok` accepted that arena. -/
+  facts : certcheck_mach.arena_facts_ok d.arE = ok true
+  /-- Every literal address in it is one the function's code takes (LITS-IN, `lit_leaves_ok`). -/
+  lits : ∃ v, mach_verify.cert.literal_leas d.mf = ok v ∧
+    certcheck_mach.lit_leaves_ok d.arE (alloc.vec.Vec.deref v) = ok true
   bifs : certcheck_mach.path_check.bif_keys d.lf.ssa d.abi = ok d.bifs
 
 /-- **`check_function_cut` unfolded**: accepting function `g` gives its data. -/
@@ -427,7 +467,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   try dsimp only at h
   obtain ⟨cert, hcert, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hic, ec⟩ := sidx_ok _ _ _ hcert
-  obtain ⟨ar, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ar, hnew, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨r, ar1⟩, hprod, h⟩ := (bind_eq_ok _ _ _).mp h
   change (match r with | core.result.Result.Ok out => _ | core.result.Result.Err _ => _) = _ at h
   rcases r with out | e
@@ -466,21 +506,24 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   · exact absurd (Result.ok_injective h) valid_ne_literalUnlinked
   rename_i hb3t
   subst hb3t
-  obtain ⟨ar3, hl, -⟩ := checkMachListed_of_checkMach hcm
+  obtain ⟨hl, hfa⟩ := checkMachListed_of_checkMach hcm
   obtain ⟨-, -, bv, hbv⟩ := checkMachListed_meta hl
-  refine ⟨⟨lf, mf, cert, alloc.vec.Vec.deref out.segs, nparams, abi, bv⟩, ?_⟩
+  refine ⟨⟨lf, mf, cert, alloc.vec.Vec.deref out.segs, nparams, abi, bv,
+    alloc.vec.Vec.deref vals, ar1, ar2⟩, ?_⟩
   exact {
     lf := by rw [List.getElem?_eq_getElem hil, el]
     mf := by rw [List.getElem?_eq_getElem him, em]
     cert := by rw [List.getElem?_eq_getElem hic, ec]
     noLit := hb
     struct := ⟨fi, rfl, hrs⟩
-    segs := ⟨ar, ar1, out, hprod, rfl, hb1⟩
+    segs := ⟨ar, out, hnew, hprod, rfl, hb1⟩
     nparams := hnp
     fit := hb2
     abi := habi
-    checked := ⟨ar1, _, ar2, hcm, leas, hleas, hb3⟩
-    listed := ⟨ar1, _, ar3, hl⟩
+    checked := hcm
+    listed := hl
+    facts := hfa
+    lits := ⟨leas, hleas, hb3⟩
     bifs := hbv }
 
 /-- **An accepted `check_program_cut` gives every function's data**, and its signature table's
@@ -682,20 +725,40 @@ theorem segs_le_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Be
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
     (cutCtxOf E p t g d).segs.val.length ≤ 2 ^ 32 := by
-  obtain ⟨_, _, _, hl⟩ := hd.listed
-  obtain ⟨hc, hs, -⟩ := checkMachListed_meta hl
+  obtain ⟨hc, hs, -⟩ := checkMachListed_meta hd.listed
   show d.segs.val.length ≤ 2 ^ 32
   omega
 
-/-- **SRC-TYPED** (named premise): a `check_mach` run that accepted `d` ends in an arena whose operation nodes
-are typed. -/
+/-- **SRC-TYPED** (named premise): the operation nodes of the arena the accepted `check_mach` run ends in are
+typed. -/
 def CutFnData.TypedRun (d : CutFnData) : Prop :=
-  ∃ ar vals ar1, certcheck_mach.path_check.check_mach_listed ar d.lf.ssa vals d.segs d.cert d.abi =
-      ok (opt_verify.VALID, ar1) ∧ certcheck_mach.arena_facts_ok ar1 = ok true ∧
-    BeamcProofs.SsaSym.TypedOps d.lf.ssa (BeamcProofs.SsaSym.Ext.absArena ar1)
+  BeamcProofs.SsaSym.TypedOps d.lf.ssa (BeamcProofs.SsaSym.Ext.absArena d.arE)
+
+/-- An accepted function's code takes no literal's address (refusal code 73). -/
+theorem not_takesLit {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
+    {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
+    (hd : d.Accepts low target mach certs sigs g) (n : Std.U32) :
+    ¬ BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n := by
+  rintro ⟨r, hm⟩
+  obtain ⟨j, hj, e⟩ := List.getElem_of_mem hm
+  exact BeamcProofs.Top.NoLiteralLeaCut.no_literal_lea_true hd.noLit j hj r n e
+
+/-- **LITS-IN of an accepted function**: the arena its accepted `check_mach` run ends in has only literal
+addresses `S` holds of, for any `S`: `LitLeaves.litsIn_of_check` leaves the premise that `S` holds of every
+literal whose address the code takes, and an accepted function takes none (`not_takesLit`). Whoever lifts 73
+gives that premise from `Top/LitAddr.lean`'s `litAddr_isSome` (at `LeaLit`: each such literal's kinds covered). -/
+theorem litsIn_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
+    {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
+    (hd : d.Accepts low target mach certs sigs g) (S : Nat → Prop) :
+    BeamcProofs.RouteB.Cut.Wexpand.LitsIn S d.arE := by
+  obtain ⟨v, hv, hl⟩ := hd.lits
+  exact BeamcProofs.RouteB.Checker.LitLeaves.litsIn_of_check hv hl
+    (fun n hn => absurd hn (not_takesLit hd n)) (List.prefix_refl _)
 
 /-- **Every path of a cut of `X_g` has an accepted run** (`acc_of_checkMach` with its inputs from
-the acceptance), given a typed run (`TypedRun`). -/
+the acceptance), given its typed end (`TypedRun`). -/
 theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
@@ -705,9 +768,9 @@ theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcC
       PathOfCut (cutCtxOf E p t g d).cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted (cutCtxOf E p t g d) pi ci' ar0 w0 := by
-  obtain ⟨ar, vals, ar1, hl, hfa, typed⟩ := ty
   exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-    (X := cutCtxOf E p t g d) (vals := vals) hl hd.bifs hfa typed rfl (segs_le_cutCtxOf hd E p t)
+    (X := cutCtxOf E p t g d) (vals := d.vals) hd.listed hd.bifs hd.facts ty (litsIn_of_accepts hd _) rfl
+    (segs_le_cutCtxOf hd E p t)
 
 /-! ## PATHS-OF-EXISTS -/
 
