@@ -102,8 +102,8 @@ theorem own_frame_exit_ok {i : Std.Usize}
     BeamcProofs.CertCheck.GcOpening.hcast_val mf.frame_size (by scalar_tac)
   obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
     (IScalar.neg_step (UScalar.hcast .I64 mf.frame_size) (by rw [hv]; scalar_tac))
-  rw [hz] at hj1
-  cases Result.ok_injective hj1
+  have ez : z = j1 := Result.ok_injective (hz.symm.trans hj1)
+  subst ez
   have hs : sp = z := by simpa using Result.ok_injective h
   exact ⟨vidx_some hmo, by rw [hs, hzv, hv]⟩
 
@@ -529,7 +529,8 @@ theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
   have e12 := lift_eq hi12
   subst e0 es e10 e11 e12
   obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, -, c10, c11, c12⟩ :=
-    SegprodTrace.push_three hprev hp1 hl1 hp3 hl2 hp5 hl3
+    SegprodTrace.push_three
+      (p := { p with resolved := some (m, f, n), resolver_pos := pos }) hprev hp1 hl1 hp3 hl2 hp5 hl3
   exact ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, htb,
     admitted_builtin_ok hab, by rw [← hi8v]; exact hop, hsp, rfl, args, imm, roots, ws, wx, vs, r8,
     nd, v, b, x, e, ar1, ar2, ar3, ar4, hx, two_val himm, vidx_some hr8, hws, hroots, hwx, hnd, hv,
