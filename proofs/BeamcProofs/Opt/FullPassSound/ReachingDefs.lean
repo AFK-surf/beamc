@@ -667,7 +667,9 @@ private theorem waitTimeout_on_successor (runtime : Runtime World) (state : Stat
   cases decoded : timeoutValue runtime value with
   | none =>
     simp only [decoded] at takes
-    obtain ⟨edge, effect⟩ := raise_on_handler state _ handlers takes stack
+    obtain ⟨edge, effect⟩ := raise_on_handler
+      { state with process := { state.process with mailbox := state.process.mailbox.reset } }
+      _ handlers takes stack
     exact ⟨by simp [edge], effect⟩
   | some duration =>
     simp only [decoded] at takes
@@ -1127,7 +1129,9 @@ private theorem stackSuffix_wait (runtime : Runtime World) (state : State World)
     (timeout : FullVal) : stackSuffixResult state.stack (waitTimeout runtime state pc timeout) := by
   unfold waitTimeout
   cases decoded : timeoutValue runtime timeout with
-  | none => exact stackSuffix_raise state _
+  | none =>
+    exact stackSuffix_raise
+      { state with process := { state.process with mailbox := state.process.mailbox.reset } } _
   | some duration =>
     simp only
     by_cases immediate : duration = some 0

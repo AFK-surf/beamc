@@ -203,7 +203,7 @@ theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st') :
+      step ar st results terms ar' st' P) :
     BeamcProofs.CertCheck.Walk.CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c hP R R' h c fa nnv sia col
     (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
@@ -226,8 +226,8 @@ theorem cohAtP_finishBarrier_c'_keepPend {P : BeamcProofs.SsaSym.W.WEnv → Prop
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
-    (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPremK Pend Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st')
+    (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
+      step ar st results terms ar' st' P)
     (pok : BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK Pend R lits s step ar st results terms ar'
       st') :
     BeamcProofs.CertCheck.Walk.CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits

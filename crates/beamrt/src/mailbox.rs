@@ -1136,6 +1136,12 @@ impl MsgQueue {
         format!("{:?} {} {markers:?} {}", place(self.cur_prio, self.cur_ord), self.peeked as u32, self.next_marker)
     }
 
+    /// The fragments of the messages in the queue (`rt_calls`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn fragments(&self) -> impl Iterator<Item = &HeapFrag> {
+        self.frags.iter()
+    }
+
     // ---- receive markers (OTP 28/29 recv_marker_*) ----
 
     /// `recv_marker_reserve`: marks the current end of both queues; returns the marker id.

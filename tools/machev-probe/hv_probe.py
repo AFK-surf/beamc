@@ -58,6 +58,7 @@ CHECKS = {  # name: (what runs it, which must be in the tree; where it is red)
     "grow_thunk": (["crates/beamrt/src/asm_ctx.rs"], "cargo test in CI (grow_thunk_meets_the_lean_contract), x86-64 and AArch64"),
     "refsem-check": (["scripts/refsem-check.sh"], "the gate's main backstop on every new main"),
     "image-check": (["crates/beamc-driver/tests/image_read_tests.rs", "scripts/image-check.sh"], "cargo test in CI; the Lean half V5's station health check"),
+    "orch-glue": (["scripts/orch-glue-check.py"], "machev-probe CI, its own step"),
     "kernel-recheck": (["proofs/scripts/kernel-recheck.py"], "V5 runs it, the station health check, daily; red goes to the lead"),
 }
 
@@ -183,7 +184,7 @@ VERDICTS = {
     "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),
     "TCB.RT-COLLECT-CONTRACT": ("META-RT, Front B (b)", "untested:RT-COLLECT-DIFF", ""),
     "TCB.TCB-ISA": ("the Lean ISA models", "untested:U-ISA-X86-CI", "no run-dependent behaviour of hello88"),
-    "TCB.TCB-ORCH-FUNINDEX": ("the hand-written cross-slice wrapper", "untested:U-ORCH-GLUE", "same class as FunsExternal.lean's other wrappers"),
+    "TCB.TCB-ORCH-FUNINDEX": ("the hand-written cross-slice wrapper", "probe:orch-glue", "scripts/orch-glue-check.py (CI): every definition of FunsExternal.lean is its own stage function's translation, called with its own arguments; besides, by hand (12-22, 140 cases, 1,024 functions, 0 differences), scripts/orch-diff.py: the extracted compile_program_with run through it gives Rust's program, image and refusals"),
     "TCB.R-RT-ROW-DATA": ("META-RT, row family", "untested:U-RT-CALLS", "red: suspends (C11), fetch_local (F1), ctx_writes (C5), collects = false (C28), on sfrows and hello88, every admitted builtin called (halt/2 on sfrows: badarg and the instance's end); footprint and may_exit: rt_calls, on the calls it makes of each thunk row; of the builtins' rows: none"),
     "TCB.TCB-REFSEM": ("the reference semantics", "probe:refsem-check", "scripts/refsem-check.sh (SpecFuzz Prim.eval and diff_beam 3-way against OTP 29.1.2 with their known lists), run by the gate's main backstop on every new main (V5's duty loop before 12-17 22:10); first green run main 35de4c77 on tha-1"),
     "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),

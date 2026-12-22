@@ -28,12 +28,12 @@ structure Mailbox where
 
 namespace Mailbox
 
+/-- An arrival is appended and moves nothing else, whichever its lane (beamrt `MsgQueue::push`): its
+id is past both cursors, so the scan reaches it, and the peeked message stays the peeked one. -/
 def enqueue (mb : Mailbox) (priority : Bool) (value : FullVal) : Mailbox :=
   { mb with
     messages := mb.messages ++ [⟨mb.nextMessage, priority, value⟩]
-    nextMessage := mb.nextMessage + 1
-    priorityCursor := if priority then 0 else mb.priorityCursor
-    peeked := if priority then none else mb.peeked }
+    nextMessage := mb.nextMessage + 1 }
 
 def peek (mb : Mailbox) : Option Message :=
   (mb.messages.find? fun m => m.priority && m.id ≥ mb.priorityCursor).orElse fun _ =>
@@ -196,10 +196,11 @@ structure Runtime (World : Type) where
   process on an exit fetched *during* the call, so at the call's entry `pending_exit` is still
   unset, and the runtime's reason to end the process there is that fetch. The link to
   `Runtime.fetch` is the law `ArrivalsOk.exitFetched`: the next fetch from `w` delivers it. "Kills on": the process does not trap exits and the reason is not `normal`, or
-  the signal is a direct (non-link) exit signal with reason `kill` (`scheduler.rs:4178`; a `kill`
-  over a link to a trapping process is trapped like any other reason; a normal-reason signal to a
-  non-trapping process is dropped; a trapped one
-  becomes an `{'EXIT', From, Reason}` message on the message channel). Besides a signal, beamrt
+  the signal is a direct (non-link) exit signal with reason `kill`, or the process does not trap
+  exits and sent itself a `normal` one (`exit(self(), normal)`); beamrt decides it in `handle_exit`
+  (`scheduler.rs`). A `kill` over a link to a trapping process is trapped like any other reason; any
+  other normal-reason signal to a non-trapping process is dropped; a trapped one becomes an
+  `{'EXIT', From, Reason}` message on the message channel. Besides a signal, beamrt
   sets `pending_exit` itself on stack exhaustion (`exports.rs:976-984`, the `stackExhausted` end,
   not this) and when a collection hits `max_heap_size` (`max_heap.rs:124-126`); the latter is out
   of the certified scope: no process of a certified image has a heap limit (default size 0,

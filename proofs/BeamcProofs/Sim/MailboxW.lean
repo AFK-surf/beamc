@@ -42,9 +42,7 @@ namespace MailboxW
 def enqueue (mb : MailboxW) (priority : Bool) (word : BitVec 64) : MailboxW :=
   { mb with
     messages := mb.messages ++ [⟨mb.nextMessage, priority, word⟩]
-    nextMessage := mb.nextMessage + 1
-    priorityCursor := if priority then 0 else mb.priorityCursor
-    peeked := if priority then none else mb.peeked }
+    nextMessage := mb.nextMessage + 1 }
 
 def peek (mb : MailboxW) : Option MsgW :=
   (mb.messages.find? fun m => m.priority && m.id ≥ mb.priorityCursor).orElse fun _ =>
@@ -136,10 +134,7 @@ theorem wf_enqueue {mb : Mailbox} (w : mb.WF) (priority : Bool) (v : FullVal) :
     · exact Nat.lt_succ_of_lt (w.below m hm)
     · exact Nat.lt_succ_self _
   · intro m hm
-    simp only [Mailbox.enqueue] at hm ⊢
-    cases priority
-    · exact List.mem_append_left _ (w.peekedIn m (by simpa using hm))
-    · simp at hm
+    exact List.mem_append_left _ (w.peekedIn m hm)
 
 theorem wf_setPeeked {mb : Mailbox} (w : mb.WF) {m : Option Message}
     (hm : ∀ x, m = some x → x ∈ mb.messages) : ({ mb with peeked := m } : Mailbox).WF :=
@@ -240,14 +235,10 @@ theorem repr_empty (h : HeapView) : Repr h {} {} :=
 theorem repr_enqueue {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (priority : Bool) {w : BitVec 64} {v : FullVal} (hv : FullRepr h w v) :
     Repr h (mbw.enqueue priority w) (mb.enqueue priority v) := by
-  refine ⟨?_, by simp [enqueue, Mailbox.enqueue, r.nextMessage], r.nextMarker, ?_, r.ordinaryCursor,
-    ?_, r.markers, MailboxWF.wf_enqueue r.wf priority v⟩
-  · simp only [enqueue, Mailbox.enqueue]
-    exact List.rel_append r.messages (.cons ⟨r.nextMessage, rfl, hv⟩ .nil)
-  · simp [enqueue, Mailbox.enqueue, r.priorityCursor]
-  · cases priority
-    · simpa [enqueue, Mailbox.enqueue] using r.peeked
-    · simp [enqueue, Mailbox.enqueue]
+  refine ⟨?_, by simp [enqueue, Mailbox.enqueue, r.nextMessage], r.nextMarker, r.priorityCursor,
+    r.ordinaryCursor, r.peeked, r.markers, MailboxWF.wf_enqueue r.wf priority v⟩
+  simp only [enqueue, Mailbox.enqueue]
+  exact List.rel_append r.messages (.cons ⟨r.nextMessage, rfl, hv⟩ .nil)
 
 /-- `find?` over related lists with predicates that agree on related elements. -/
 theorem find?_rel {α β : Type} {R : α → β → Prop} {p : α → Bool} {q : β → Bool} :

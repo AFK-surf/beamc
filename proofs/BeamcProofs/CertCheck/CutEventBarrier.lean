@@ -54,7 +54,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fz : Nat → Option (BitVec 64))
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz lits ar
-      seg st psT cur step ar2 st2 cur2)
+      seg st psT cur step ar2 st2 cur2
+      (BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ar psT npin)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn)
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' lits (ar2, st2))

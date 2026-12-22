@@ -2475,9 +2475,16 @@ covered by `prefixes` only. Not an `Ends` (it was `Ends.exited` before ENV-END),
 Empty on every state with no pending exit (`killed_absent`). -/
 def MachEv.Killed {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
-  (s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
-    MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExit = true ∨
-   (∃ w, s.outcome = .returned w)) ∧
+  ((s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
+      MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExit = true) ∨
+    (∃ w, s.outcome = .returned w)) ∧
     ∃ r, s.proc.pendingExit = some r ∧ trace = [.evExit (MachEv.exitOf r)]
+
+/-- The second branch is reached: a top-level return with an exit pending is a kill. -/
+theorem MachEv.killed_returned {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {s : MachEv.State W} {w : BitVec 64}
+    {r : FullVal} (returned : s.outcome = .returned w) (pending : s.proc.pendingExit = some r) :
+    MachEv.Killed arch abi prog tbl s [.evExit (MachEv.exitOf r)] :=
+  ⟨.inr ⟨w, returned⟩, r, pending, rfl⟩
 
 end BeamcProofs.Sim
