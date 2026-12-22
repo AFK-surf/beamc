@@ -296,7 +296,7 @@ theorem join_loop0_pair {f : ssa.SsaFunction} {t : Usize} {ar ar' : ssa_sym.sym.
 theorem join_loop1_pair {saved : alloc.vec.Vec (Usize × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps') : ps'.next_pair = ps.next_pair := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
-  exact loop_keeps_pair _ (fun st rr hs => by
+  exact loop_keeps_pair (β := BeamcCore.CertCheck.certcheck_mach.path_check.P) _ (fun st rr hs => by
     rcases st with ⟨p1, d1⟩
     change BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body saved p1 d1 = ok rr at hs
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at hs
@@ -452,7 +452,7 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
       obtain ⟨-, c2, arJ, hjc, hc2, -⟩ := branch_join_step_join hbj
       obtain ⟨t', arL, psL, saved, uses', ops', hl0, -, -, -, hl1⟩ := join_cond_some hjc hc2
-      exact (join_loop1_pair hl1).trans (join_loop0_pair hl0)
+      exact (join_loop1_pair hl1).trans (join_loop0_pair (f := f) hl0)
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
   obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb

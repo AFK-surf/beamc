@@ -304,7 +304,7 @@ theorem bind_params_pair {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : 
   ok_inj h
   obtain ⟨-, rfl⟩ := h
   unfold certcheck_mach.path_check.bind_params_loop at hl
-  exact BeamcProofs.SsaSym.Ext.loop_keeps_pair _ (fun st rr hs => by
+  exact BeamcProofs.SsaSym.Ext.loop_keeps_pair (β := certcheck_mach.path_check.P) _ (fun st rr hs => by
     rcases st with ⟨p1, d1⟩
     change certcheck_mach.path_check.bind_params_loop.body a sb.params p1 d1 = ok rr at hs
     unfold certcheck_mach.path_check.bind_params_loop.body at hs
