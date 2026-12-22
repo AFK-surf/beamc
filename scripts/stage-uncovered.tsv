@@ -1,0 +1,522 @@
+# Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
+# what the columns are. Constants and derived impls are not listed.
+slice	state	scope	function
+Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
+CertCheck	not executed	cut	<beamc_core::certcheck_word::Lits>::has
+CertCheck	not executed	cut	beamc_core::certcheck_derive::base_off
+CertCheck	not executed	cut	beamc_core::certcheck_derive::const_cond
+CertCheck	not executed	cut	beamc_core::certcheck_derive::find_term_cmp
+CertCheck	not executed	cut	beamc_core::certcheck_derive::known
+CertCheck	not executed	cut	beamc_core::certcheck_derive::load_at
+CertCheck	not executed	cut	beamc_core::certcheck_derive::low_mask
+CertCheck	not executed	cut	beamc_core::certcheck_derive::mask_not
+CertCheck	not executed	cut	beamc_core::certcheck_derive::pick
+CertCheck	not executed	cut	beamc_core::certcheck_derive::row_hdr
+CertCheck	not executed	cut	beamc_core::certcheck_derive::row_type
+CertCheck	not executed	cut	beamc_core::certcheck_derive::row_type_inv
+CertCheck	not executed	cut	beamc_core::certcheck_derive::sadd
+CertCheck	not executed	cut	beamc_core::certcheck_derive::shape
+CertCheck	not executed	cut	beamc_core::certcheck_derive::uadd
+CertCheck	not executed	cut	beamc_core::certcheck_derive::word_ne
+CertCheck	not executed	cut	beamc_core::certcheck_derive::words_eq
+CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree
+CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree_node
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::after_reduction_header
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::binary_rule
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::const_node
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::defines_const
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fix_lit
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fixnum_fact
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::handler_at
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::hdr_none_of
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::hdr_says
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::lands_on
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::masked_word
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::masked_word_says
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::unborn_results
+CertCheck	not executed	cut	beamc_core::certcheck_mach::slot_carries
+CertCheck	not executed	cut	beamc_core::certcheck_mach::term_result_op
+CertCheck	not executed	cut	beamc_core::certcheck_word::eq_lit
+CertCheck	not executed	cut	beamc_core::certcheck_word::is_small
+CertCheck	not executed	cut	beamc_core::certcheck_word::no_ovf
+CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
+CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::prim_fail_sentinel
+CertCheck	not executed	cut	beamc_core::mach_verify::segprod::float_un
+CertCheck	not executed	cut	beamc_core::mach_verify::segprod::four
+CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_exc_value
+CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_query_call
+CertCheck	not executed	cut	beamc_core::ssa_sym::ssa::all3
+CertCheck	not executed	none	<beamc_core::ssa_sym::sym::Arena>::clear
+CertCheck	not executed	none	beamc_core::certcheck::any_none
+CertCheck	not executed	none	beamc_core::certcheck::barrier
+CertCheck	not executed	none	beamc_core::certcheck::barrier_shapes_pair
+CertCheck	not executed	none	beamc_core::certcheck::bind
+CertCheck	not executed	none	beamc_core::certcheck::blocks_work
+CertCheck	not executed	none	beamc_core::certcheck::bs_read
+CertCheck	not executed	none	beamc_core::certcheck::bs_start
+CertCheck	not executed	none	beamc_core::certcheck::check_ssa
+CertCheck	not executed	none	beamc_core::certcheck::check_ssa_work
+CertCheck	not executed	none	beamc_core::certcheck::claimed
+CertCheck	not executed	none	beamc_core::certcheck::claims_ok
+CertCheck	not executed	none	beamc_core::certcheck::clear_avail
+CertCheck	not executed	none	beamc_core::certcheck::contains
+CertCheck	not executed	none	beamc_core::certcheck::contract_code
+CertCheck	not executed	none	beamc_core::certcheck::contracts_ok
+CertCheck	not executed	none	beamc_core::certcheck::copies
+CertCheck	not executed	none	beamc_core::certcheck::copy_root
+CertCheck	not executed	none	beamc_core::certcheck::ctx_eq
+CertCheck	not executed	none	beamc_core::certcheck::denote
+CertCheck	not executed	none	beamc_core::certcheck::denote_pure
+CertCheck	not executed	none	beamc_core::certcheck::end_avail
+CertCheck	not executed	none	beamc_core::certcheck::end_claims
+CertCheck	not executed	none	beamc_core::certcheck::end_live
+CertCheck	not executed	none	beamc_core::certcheck::entry_live
+CertCheck	not executed	none	beamc_core::certcheck::entry_ok
+CertCheck	not executed	none	beamc_core::certcheck::entry_param
+CertCheck	not executed	none	beamc_core::certcheck::env_new
+CertCheck	not executed	none	beamc_core::certcheck::env_reset
+CertCheck	not executed	none	beamc_core::certcheck::env_set
+CertCheck	not executed	none	beamc_core::certcheck::erase_edge
+CertCheck	not executed	none	beamc_core::certcheck::exit_ok
+CertCheck	not executed	none	beamc_core::certcheck::f_end
+CertCheck	not executed	none	beamc_core::certcheck::f_sym
+CertCheck	not executed	none	beamc_core::certcheck::fact_of
+CertCheck	not executed	none	beamc_core::certcheck::fact_premises
+CertCheck	not executed	none	beamc_core::certcheck::find_eq
+CertCheck	not executed	none	beamc_core::certcheck::fixnum
+CertCheck	not executed	none	beamc_core::certcheck::floating_row
+CertCheck	not executed	none	beamc_core::certcheck::g_sym
+CertCheck	not executed	none	beamc_core::certcheck::has_sorted
+CertCheck	not executed	none	beamc_core::certcheck::heap_free_op
+CertCheck	not executed	none	beamc_core::certcheck::infeasible
+CertCheck	not executed	none	beamc_core::certcheck::inv_end
+CertCheck	not executed	none	beamc_core::certcheck::inv_sym
+CertCheck	not executed	none	beamc_core::certcheck::is_konst
+CertCheck	not executed	none	beamc_core::certcheck::is_start_sym
+CertCheck	not executed	none	beamc_core::certcheck::justifies
+CertCheck	not executed	none	beamc_core::certcheck::kind_code
+CertCheck	not executed	none	beamc_core::certcheck::konst_sym
+CertCheck	not executed	none	beamc_core::certcheck::leaf_sym
+CertCheck	not executed	none	beamc_core::certcheck::lit_at
+CertCheck	not executed	none	beamc_core::certcheck::mark_avail
+CertCheck	not executed	none	beamc_core::certcheck::negated_cmp
+CertCheck	not executed	none	beamc_core::certcheck::next_dec
+CertCheck	not executed	none	beamc_core::certcheck::param_node
+CertCheck	not executed	none	beamc_core::certcheck::path
+CertCheck	not executed	none	beamc_core::certcheck::run_block
+CertCheck	not executed	none	beamc_core::certcheck::run_f
+CertCheck	not executed	none	beamc_core::certcheck::run_row
+CertCheck	not executed	none	beamc_core::certcheck::run_side
+CertCheck	not executed	none	beamc_core::certcheck::run_term
+CertCheck	not executed	none	beamc_core::certcheck::same_key
+CertCheck	not executed	none	beamc_core::certcheck::same_switch
+CertCheck	not executed	none	beamc_core::certcheck::set_avail
+CertCheck	not executed	none	beamc_core::certcheck::set_sym
+CertCheck	not executed	none	beamc_core::certcheck::single_arg
+CertCheck	not executed	none	beamc_core::certcheck::sort_u32
+CertCheck	not executed	none	beamc_core::certcheck::sorted_strict
+CertCheck	not executed	none	beamc_core::certcheck::st_set_def
+CertCheck	not executed	none	beamc_core::certcheck::start_sym
+CertCheck	not executed	none	beamc_core::certcheck::stutter_rank_bad
+CertCheck	not executed	none	beamc_core::certcheck::switch_ok
+CertCheck	not executed	none	beamc_core::certcheck::sym_of
+CertCheck	not executed	none	beamc_core::certcheck::syms_of
+CertCheck	not executed	none	beamc_core::certcheck::touches_heap
+CertCheck	not executed	none	beamc_core::certcheck::tuple_field_ok
+CertCheck	not executed	none	beamc_core::certcheck::unary
+CertCheck	not executed	none	beamc_core::certcheck::uses_match_ctx
+CertCheck	not executed	none	beamc_core::certcheck::walk_work
+CertCheck	not executed	none	beamc_core::certcheck::work_size
+CertCheck	not executed	none	beamc_core::opt_verify::const_sym
+CertCheck	not executed	none	beamc_core::opt_verify::cut::arm_count
+CertCheck	not executed	none	beamc_core::opt_verify::cut::block_edges
+CertCheck	not executed	none	beamc_core::opt_verify::cut::check_structure
+CertCheck	not executed	none	beamc_core::opt_verify::cut::cover_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::cover_path
+CertCheck	not executed	none	beamc_core::opt_verify::cut::cut_inv_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::cuts_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::dead_block
+CertCheck	not executed	none	beamc_core::opt_verify::cut::dead_edges_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::dead_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::edges_of
+CertCheck	not executed	none	beamc_core::opt_verify::cut::expr_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::fval_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::infeasible_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::infeasible_targets
+CertCheck	not executed	none	beamc_core::opt_verify::cut::interior_cut
+CertCheck	not executed	none	beamc_core::opt_verify::cut::inv_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::is_exit
+CertCheck	not executed	none	beamc_core::opt_verify::cut::is_self_tail
+CertCheck	not executed	none	beamc_core::opt_verify::cut::leaf_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::mark_dead
+CertCheck	not executed	none	beamc_core::opt_verify::cut::path_ok
+CertCheck	not executed	none	beamc_core::opt_verify::cut::reach_and_indegree
+CertCheck	not executed	none	beamc_core::opt_verify::cut::stutter_cycle
+CertCheck	not executed	none	beamc_core::opt_verify::cut::stutter_cycle_edge
+CertCheck	not executed	none	beamc_core::opt_verify::cut::unbox_row
+CertCheck	not executed	none	beamc_core::opt_verify::cut::walk
+CertCheck	not executed	none	beamc_core::opt_verify::is_const
+CertCheck	not executed	none	beamc_core::opt_verify::share::const_sym
+CertCheck	not executed	none	beamc_core::opt_verify::share::is_const
+CertCheck	not executed	none	beamc_core::ssa_sym::ssa::bif_call_key
+Encode	guarded	certified	<beamc_core::encode::x86_64::X86Emitter>::jcc32
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::alu_ri
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::alu_ri3
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::alu_rr
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::alu_rr3
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::cmp_ri
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::fuse_mov
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::lea
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::load
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::mov_imm
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::new
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::patch
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::pos
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::read
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::shift
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::shift3
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::sp_adjust
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::store
+Encode	not executed	none	<beamc_core::encode::aarch64::A64Emitter>::w
+Encode	not executed	none	beamc_core::encode::aarch64::add_ext
+Encode	not executed	none	beamc_core::encode::aarch64::addsub_imm
+Encode	not executed	none	beamc_core::encode::aarch64::addsub_reg
+Encode	not executed	none	beamc_core::encode::aarch64::adr
+Encode	not executed	none	beamc_core::encode::aarch64::adrp
+Encode	not executed	none	beamc_core::encode::aarch64::b
+Encode	not executed	none	beamc_core::encode::aarch64::b_cond
+Encode	not executed	none	beamc_core::encode::aarch64::bl
+Encode	not executed	none	beamc_core::encode::aarch64::blr
+Encode	not executed	none	beamc_core::encode::aarch64::br
+Encode	not executed	none	beamc_core::encode::aarch64::clo
+Encode	not executed	none	beamc_core::encode::aarch64::cond_code
+Encode	not executed	none	beamc_core::encode::aarch64::cset
+Encode	not executed	none	beamc_core::encode::aarch64::cto
+Encode	not executed	none	beamc_core::encode::aarch64::ctz
+Encode	not executed	none	beamc_core::encode::aarch64::decode_bitmask
+Encode	not executed	none	beamc_core::encode::aarch64::emit_frame_exit
+Encode	not executed	none	beamc_core::encode::aarch64::emit_op
+Encode	not executed	none	beamc_core::encode::aarch64::emit_ops
+Encode	not executed	none	beamc_core::encode::aarch64::encode_bitmask
+Encode	not executed	none	beamc_core::encode::aarch64::fcmp
+Encode	not executed	none	beamc_core::encode::aarch64::fcvtzs
+Encode	not executed	none	beamc_core::encode::aarch64::fmov_d_d
+Encode	not executed	none	beamc_core::encode::aarch64::fmov_d_x
+Encode	not executed	none	beamc_core::encode::aarch64::fmov_x_d
+Encode	not executed	none	beamc_core::encode::aarch64::fneg
+Encode	not executed	none	beamc_core::encode::aarch64::fp_dp2
+Encode	not executed	none	beamc_core::encode::aarch64::fsqrt
+Encode	not executed	none	beamc_core::encode::aarch64::is_mask
+Encode	not executed	none	beamc_core::encode::aarch64::is_shifted_mask
+Encode	not executed	none	beamc_core::encode::aarch64::last_hw_not
+Encode	not executed	none	beamc_core::encode::aarch64::ldp_off
+Encode	not executed	none	beamc_core::encode::aarch64::ldp_post
+Encode	not executed	none	beamc_core::encode::aarch64::ldr_d_reg
+Encode	not executed	none	beamc_core::encode::aarch64::ldr_d_uimm
+Encode	not executed	none	beamc_core::encode::aarch64::ldr_reg
+Encode	not executed	none	beamc_core::encode::aarch64::ldr_reg_sized
+Encode	not executed	none	beamc_core::encode::aarch64::ldr_uimm
+Encode	not executed	none	beamc_core::encode::aarch64::ldur
+Encode	not executed	none	beamc_core::encode::aarch64::ldur_d
+Encode	not executed	none	beamc_core::encode::aarch64::logic_imm_enc
+Encode	not executed	none	beamc_core::encode::aarch64::logic_reg
+Encode	not executed	none	beamc_core::encode::aarch64::madd
+Encode	not executed	none	beamc_core::encode::aarch64::mov_reg
+Encode	not executed	none	beamc_core::encode::aarch64::movk
+Encode	not executed	none	beamc_core::encode::aarch64::movn
+Encode	not executed	none	beamc_core::encode::aarch64::movz
+Encode	not executed	none	beamc_core::encode::aarch64::msub
+Encode	not executed	none	beamc_core::encode::aarch64::r
+Encode	not executed	none	beamc_core::encode::aarch64::rev
+Encode	not executed	none	beamc_core::encode::aarch64::ror_imm
+Encode	not executed	none	beamc_core::encode::aarch64::sbfm
+Encode	not executed	none	beamc_core::encode::aarch64::scvtf
+Encode	not executed	none	beamc_core::encode::aarch64::sdiv
+Encode	not executed	none	beamc_core::encode::aarch64::smulh
+Encode	not executed	none	beamc_core::encode::aarch64::stp_off
+Encode	not executed	none	beamc_core::encode::aarch64::stp_pre
+Encode	not executed	none	beamc_core::encode::aarch64::str_d_reg
+Encode	not executed	none	beamc_core::encode::aarch64::str_d_uimm
+Encode	not executed	none	beamc_core::encode::aarch64::str_reg
+Encode	not executed	none	beamc_core::encode::aarch64::str_uimm
+Encode	not executed	none	beamc_core::encode::aarch64::stur
+Encode	not executed	none	beamc_core::encode::aarch64::stur_d
+Encode	not executed	none	beamc_core::encode::aarch64::ubfm
+Encode	not executed	none	beamc_core::encode::put_u16
+Encode	not executed	none	beamc_core::encode::read_u32
+Encode	not executed	none	beamc_core::encode::x86_64::emit_ops
+Lift	guarded	certified	beamc_core::ssa::program::list_untyped
+Lift	not executed	none	beamc_core::ssa::program::lift_finish
+Lift	not executed	none	beamc_core::ssa::program::lift_planned
+Lift	not executed	none	beamc_core::ssa::program::lift_program
+Lift	orch-diff	certified	beamc_core::ssa::program::first_module_with_atom
+Lift	orch-diff	certified	beamc_core::ssa::program::fun_free_in
+Lift	orch-diff	certified	beamc_core::ssa::program::fun_free_of
+Lift	orch-diff	certified	beamc_core::ssa::program::fun_index_in
+Lift	orch-diff	certified	beamc_core::ssa::program::fun_index_of
+Lift	orch-diff	certified	beamc_core::ssa::program::fun_index_table
+LowerRt/StackMap	not executed	none	beamc_core::lower_rt::instr_may_collect
+LowerRt/StackMap	not executed	none	beamc_core::lower_rt::low_program_from
+LowerRt/StackMap	not executed	none	beamc_core::lower_rt::lower_program
+Mach	guarded	certified	beamc_core::mach::byte_scan::add_byte_bias
+Mach	guarded	certified	beamc_core::mach::byte_scan::write_ascii_prefix
+Mach	not executed	none	beamc_core::mach::frame_size_for
+Mach	not executed	none	beamc_core::mach::freg_allowed
+Mach	not executed	none	beamc_core::mach::reg_allowed
+Mach	not executed	none	beamc_core::mach::select_and_validate
+Mach	not executed	none	beamc_core::mach::select_and_validate_with_external
+Mach	not executed	none	beamc_core::mach::select_function
+Mach	not executed	none	beamc_core::mach::select_function_with_match_ctx
+MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::make_fun_at
+MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::row_sync
+MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::xvals_ok
+MachVerify	guarded	certified	beamc_core::mach_verify::cert::float_commutes
+MachVerify	guarded	certified	beamc_core::mach_verify::cert::int_cond
+MachVerify	not executed	none	beamc_core::mach_verify::linear::linear_check
+Opt	not executed	default	<beamc_core::opt::escape::NoescapeRun>::enqueue_live_claim
+Opt	not executed	default	<beamc_core::ssa_sym::sym::Arena>::clear
+Opt	not executed	default	beamc_core::opt::escape::add_tree_child
+Opt	not executed	default	beamc_core::opt::escape::add_tree_children
+Opt	not executed	default	beamc_core::opt::escape::block_send_result
+Opt	not executed	default	beamc_core::opt::escape::block_use_count
+Opt	not executed	default	beamc_core::opt::escape::count_uses
+Opt	not executed	default	beamc_core::opt::escape::heap_tuple
+Opt	not executed	default	beamc_core::opt::escape::is_immediate
+Opt	not executed	default	beamc_core::opt::escape::last_send
+Opt	not executed	default	beamc_core::opt::escape::last_send_in_block
+Opt	not executed	default	beamc_core::opt::escape::reuse_block
+Opt	not executed	default	beamc_core::opt::escape::reuse_ok
+Opt	not executed	default	beamc_core::opt::escape::reuse_reads
+Opt	not executed	default	beamc_core::opt::escape::reuse_use_allowed
+Opt	not executed	default	beamc_core::opt::escape::send_result
+Opt	not executed	default	beamc_core::opt::escape::sends_message
+Opt	not executed	default	beamc_core::opt::escape::unique_tree
+Opt	not executed	default	beamc_core::opt::escape::unused_send_result
+Opt	not executed	default	beamc_core::opt::escape::use_count
+Opt	not executed	default	beamc_core::opt::facts::div_fact
+Opt	not executed	default	beamc_core::opt::facts::no_args_edge_ok
+Opt	not executed	default	beamc_core::opt::facts::rem_fact
+Opt	not executed	default	beamc_core::opt::facts::threshold_below
+Opt	not executed	default	beamc_core::opt::inline::bif_may_load_nif
+Opt	not executed	default	beamc_core::opt::inline::block_loads_nif
+Opt	not executed	default	beamc_core::opt::inline::instr_loads_nif
+Opt	not executed	default	beamc_core::opt::inline::loads_nif
+Opt	not executed	default	beamc_core::opt::inline::term_loads_nif
+Opt	not executed	default	beamc_core::opt::note_verify_reject
+Opt	not executed	default	beamc_core::opt::rewrite::has_remat_const
+Opt	not executed	default	beamc_core::opt::rewrite::schedule_candidate
+Opt	not executed	default	beamc_core::opt::rewrite::take_validated
+Opt	not executed	default	beamc_core::opt::spec::insert_position_read
+Opt	not executed	default	beamc_core::opt_verify::block
+Opt	not executed	default	beamc_core::opt_verify::const_sym
+Opt	not executed	default	beamc_core::opt_verify::env_reset
+Opt	not executed	default	beamc_core::opt_verify::env_set
+Opt	not executed	default	beamc_core::opt_verify::float_one
+Opt	not executed	default	beamc_core::opt_verify::has_none
+Opt	not executed	default	beamc_core::opt_verify::header_ok
+Opt	not executed	default	beamc_core::opt_verify::is_const
+Opt	not executed	default	beamc_core::opt_verify::is_floating
+Opt	not executed	default	beamc_core::opt_verify::is_i64_arith
+Opt	not executed	default	beamc_core::opt_verify::run_end
+Opt	not executed	default	beamc_core::opt_verify::same_conv
+Opt	not executed	default	beamc_core::opt_verify::same_exit_runs
+Opt	not executed	default	beamc_core::opt_verify::same_vals
+Opt	not executed	default	beamc_core::opt_verify::segment
+Opt	not executed	default	beamc_core::opt_verify::shape::bid
+Opt	not executed	default	beamc_core::opt_verify::shape::bs_kind_code
+Opt	not executed	default	beamc_core::opt_verify::shape::cases
+Opt	not executed	default	beamc_core::opt_verify::shape::cmp_op_code
+Opt	not executed	default	beamc_core::opt_verify::shape::fid
+Opt	not executed	default	beamc_core::opt_verify::shape::float_op_code
+Opt	not executed	default	beamc_core::opt_verify::shape::inline_bif_code
+Opt	not executed	default	beamc_core::opt_verify::shape::int_bit_op
+Opt	not executed	default	beamc_core::opt_verify::shape::obid
+Opt	not executed	default	beamc_core::opt_verify::shape::one_case
+Opt	not executed	default	beamc_core::opt_verify::shape::oval
+Opt	not executed	default	beamc_core::opt_verify::shape::prim_op
+Opt	not executed	default	beamc_core::opt_verify::shape::record
+Opt	not executed	default	beamc_core::opt_verify::shape::record_name
+Opt	not executed	default	beamc_core::opt_verify::shape::same_instr_shape
+Opt	not executed	default	beamc_core::opt_verify::shape::same_term_shape
+Opt	not executed	default	beamc_core::opt_verify::shape::scope
+Opt	not executed	default	beamc_core::opt_verify::shape::segment
+Opt	not executed	default	beamc_core::opt_verify::shape::segments
+Opt	not executed	default	beamc_core::opt_verify::shape::switch_key
+Opt	not executed	default	beamc_core::opt_verify::shape::switch_kind_code
+Opt	not executed	default	beamc_core::opt_verify::shape::type_test_code
+Opt	not executed	default	beamc_core::opt_verify::shape::u32s
+Opt	not executed	default	beamc_core::opt_verify::shape::u8s
+Opt	not executed	default	beamc_core::opt_verify::shape::vals
+Opt	not executed	default	beamc_core::opt_verify::side_new
+Opt	not executed	default	beamc_core::opt_verify::size_ok
+Opt	not executed	default	beamc_core::opt_verify::sym_of
+Opt	not executed	default	beamc_core::opt_verify::syms_of
+Opt	not executed	default	beamc_core::opt_verify::types_prefix
+Opt	not executed	default	beamc_core::opt_verify::validate_same_cfg
+Opt	not executed	default	beamc_core::ssa_sym::ssa::all3
+Opt	not executed	none	<beamc_core::opt::util::BitSet>::is_subset
+Opt	not executed	none	<beamc_core::opt::util::BitSet>::union_with
+Opt	not executed	none	beamc_core::mach::block_summary
+Opt	not executed	none	beamc_core::mach::compute_nothrow_from_summaries
+Opt	not executed	none	beamc_core::mach::instr_nothrow_local
+Opt	not executed	none	beamc_core::mach::nothrow_summary
+Opt	not executed	none	beamc_core::opt::escape::claim_holds
+Opt	not executed	none	beamc_core::opt::escape::read_only_uses
+Opt	not executed	none	beamc_core::opt::regcheck::add_live
+Opt	not executed	none	beamc_core::opt::regcheck::allocatable
+Opt	not executed	none	beamc_core::opt::regcheck::block_is_postfix
+Opt	not executed	none	beamc_core::opt::regcheck::block_live_in
+Opt	not executed	none	beamc_core::opt::regcheck::check_assignment
+Opt	not executed	none	beamc_core::opt::regcheck::check_assignments
+Opt	not executed	none	beamc_core::opt::regcheck::check_block
+Opt	not executed	none	beamc_core::opt::regcheck::check_instr
+Opt	not executed	none	beamc_core::opt::regcheck::check_instrs
+Opt	not executed	none	beamc_core::opt::regcheck::check_interference
+Opt	not executed	none	beamc_core::opt::regcheck::check_params
+Opt	not executed	none	beamc_core::opt::regcheck::collides
+Opt	not executed	none	beamc_core::opt::regcheck::def_block
+Opt	not executed	none	beamc_core::opt::regcheck::in_set
+Opt	not executed	none	beamc_core::opt::regcheck::insert_all
+Opt	not executed	none	beamc_core::opt::regcheck::live_out
+Opt	not executed	none	beamc_core::opt::regcheck::liveness_is_postfix
+Opt	not executed	none	beamc_core::opt::regcheck::missing_location
+Opt	not executed	none	beamc_core::opt::regcheck::occupy_all
+Opt	not executed	none	beamc_core::opt::regcheck::value_in_fpr
+Opt	not executed	none	beamc_core::ssa::program::rebase_literals
+Opt	not executed	none	beamc_core::ssa::program::stitch_lifted_functions
+Opt/RegCheckExt	not executed	none	beamc_core::opt::regcheck::build_loc_tables
+Opt/RegCheckExt	not executed	none	beamc_core::opt::regcheck::check_assignment_mach
+Opt/RegCheckExt	not executed	none	beamc_core::opt::regcheck::check_assignments_mach
+Opt/RegCheckExt	not executed	none	beamc_core::opt::regcheck::loc_index
+Opt/Stages	not executed	none	beamc_core::opt::add_scalar_stats
+Opt/Stages	not executed	none	beamc_core::opt::add_verify_stats
+Opt/Stages	not executed	none	beamc_core::opt::opt_fail
+Opt/Stages	not executed	none	beamc_core::opt::soft_rt_ok_one
+Orch	guarded	certified	beamc_core::closure_rows::free_ok
+Orch	guarded	certified	beamc_core::closure_rows::imm_load
+Orch	guarded	certified	beamc_core::closure_rows::index_ok
+Orch	guarded	certified	beamc_core::closure_rows::make_fun_site
+Orch	guarded	certified	beamc_core::closure_rows::reg_copy
+Orch	guarded	certified	beamc_core::closure_rows::xentry_load
+Orch	orch-diff	certified	beamc_core::certified_no_on_load
+Orch	orch-diff	certified	beamc_core::certified_reflection_etf
+Orch	orch-diff	certified	beamc_core::certified_target
+Orch	orch-diff	certified	beamc_core::closure_rows::check_linked_indices
+Orch	orch-diff	certified	beamc_core::closure_rows::check_linked_keys_unique
+Orch	orch-diff	certified	beamc_core::closure_rows::check_local_funs
+Orch	orch-diff	certified	beamc_core::closure_rows::is_make_fun
+Orch	orch-diff	certified	beamc_core::closure_rows::make_fun_args
+Orch	orch-diff	certified	beamc_core::closure_rows::make_fun_counts
+Orch	orch-diff	certified	beamc_core::closure_rows::rd32
+Orch	orch-diff	certified	beamc_core::closure_rows::table_rows
+Orch	orch-diff	certified	beamc_core::closure_rows::table_start
+Orch	orch-diff	certified	beamc_core::compile_program_with
+Orch	orch-diff	certified	beamc_core::extends_strings
+Orch	orch-diff	certified	beamc_core::finish_checked
+Orch	orch-diff	certified	beamc_core::fun_keys
+Orch	orch-diff	certified	beamc_core::recheck_lowered
+Orch	orch-diff	certified	beamc_core::recheck_program
+Orch	orch-diff	certified	beamc_core::reflection_agrees
+Orch	orch-diff	certified	beamc_core::reflection_etf::allowed
+Orch	orch-diff	certified	beamc_core::reflection_etf::tag_step
+Orch	orch-diff	certified	beamc_core::reflection_etf::u16_at
+Orch	orch-diff	certified	beamc_core::reflection_etf::u32_at
+Orch	orch-diff	certified	beamc_core::reflection_etf::u8_at
+Orch	orch-diff	certified	beamc_core::same_exports
+Orch	orch-diff	certified	beamc_core::same_strings
+Verify	guarded	certified	beamc_core::encode::verify::a64::branch_target
+Verify	guarded	certified	beamc_core::encode::verify::a64::local_target
+Verify	guarded	certified	beamc_core::encode::verify::a64::sext
+Verify	guarded	certified	beamc_core::encode::verify::check_ret
+Verify	guarded	certified	beamc_core::encode::verify::check_x86_stub
+Verify	guarded	certified	beamc_core::encode::verify::claim_stub_relocs
+Verify	guarded	certified	beamc_core::encode::verify::cover_stub_code
+Verify	guarded	certified	beamc_core::encode::verify::covered_all
+Verify	guarded	certified	beamc_core::encode::verify::field_stub
+Verify	guarded	certified	beamc_core::encode::verify::group_uses_rsp
+Verify	guarded	certified	beamc_core::encode::verify::in_reloc_field
+Verify	guarded	certified	beamc_core::encode::verify::is_stub_symbol
+Verify	guarded	certified	beamc_core::encode::verify::merge_walk
+Verify	guarded	certified	beamc_core::encode::verify::op_uses_rsp
+Verify	guarded	certified	beamc_core::encode::verify::reloc_field
+Verify	guarded	certified	beamc_core::encode::verify::same_masked
+Verify	guarded	certified	beamc_core::encode::verify::stub_mark
+Verify	guarded	certified	beamc_core::encode::verify::stub_seen
+Verify	guarded	certified	beamc_core::encode::verify::stub_slot
+Verify	guarded	certified	beamc_core::encode::verify::x86_rule_sites
+Verify	guarded	certified	beamc_core::encode::verify::x86_symbol_class
+Verify	not executed	none	beamc_core::encode::aarch64::emit_jump_table
+Verify	not executed	none	beamc_core::encode::aarch64::emit_primitive_id
+Verify	not executed	none	beamc_core::encode::aarch64::emit_switch_table
+Verify	not executed	none	beamc_core::encode::aarch64::encode_wrapper
+Verify	not executed	none	beamc_core::encode::aarch64::encode_xentry
+Verify	not executed	none	beamc_core::encode::aarch64::encode_xret
+Verify	not executed	none	beamc_core::encode::aarch64::expected_entry
+Verify	not executed	none	beamc_core::encode::native::flow::dispatch_table
+Verify	not executed	none	beamc_core::encode::native::flow::enqueue_label
+Verify	not executed	none	beamc_core::encode::native::flow::enqueue_table
+Verify	not executed	none	beamc_core::encode::native::flow::flags_dead_after
+Verify	not executed	none	beamc_core::encode::native::flow::flags_effect
+Verify	not executed	none	beamc_core::encode::native::flow::is_scratch
+Verify	not executed	none	beamc_core::encode::native::flow::reg_dead_after
+Verify	not executed	none	beamc_core::encode::native::flow::reg_effect_a64
+Verify	not executed	none	beamc_core::encode::native::flow::reg_effect_x86
+Verify	not executed	none	beamc_core::encode::native::flow::reg_step
+Verify	not executed	none	beamc_core::encode::native::flow::search
+Verify	not executed	none	beamc_core::encode::native::flow::successors
+Verify	not executed	none	beamc_core::encode::native::flow::visit
+Verify	not executed	none	beamc_core::encode::native::flow::visited
+Verify	not executed	none	beamc_core::encode::payload_free_prim_opcode
+Verify	not executed	none	beamc_core::encode::verify::a64::a64_entry
+Verify	not executed	none	beamc_core::encode::verify::a64::a64_place
+Verify	not executed	none	beamc_core::encode::verify::a64::a64_rule
+Verify	not executed	none	beamc_core::encode::verify::a64::a64_step
+Verify	not executed	none	beamc_core::encode::verify::a64::check_entries
+Verify	not executed	none	beamc_core::encode::verify::a64::check_entry
+Verify	not executed	none	beamc_core::encode::verify::a64::check_field
+Verify	not executed	none	beamc_core::encode::verify::a64::check_ret
+Verify	not executed	none	beamc_core::encode::verify::a64::check_step
+Verify	not executed	none	beamc_core::encode::verify::a64::check_stub
+Verify	not executed	none	beamc_core::encode::verify::a64::check_word
+Verify	not executed	none	beamc_core::encode::verify::a64::check_xret
+Verify	not executed	none	beamc_core::encode::verify::a64::entry_word_ok
+Verify	not executed	none	beamc_core::encode::verify::a64::expect_step
+Verify	not executed	none	beamc_core::encode::verify::a64::expect_table
+Verify	not executed	none	beamc_core::encode::verify::a64::field_func
+Verify	not executed	none	beamc_core::encode::verify::a64::field_index
+Verify	not executed	none	beamc_core::encode::verify::a64::field_local
+Verify	not executed	none	beamc_core::encode::verify::a64::field_pos
+Verify	not executed	none	beamc_core::encode::verify::a64::field_prim
+Verify	not executed	none	beamc_core::encode::verify::a64::field_reloc
+Verify	not executed	none	beamc_core::encode::verify::a64::field_stub
+Verify	not executed	none	beamc_core::encode::verify::a64::field_table
+Verify	not executed	none	beamc_core::encode::verify::a64::fixup_func
+Verify	not executed	none	beamc_core::encode::verify::a64::follow
+Verify	not executed	none	beamc_core::encode::verify::a64::grow_call_reloc
+Verify	not executed	none	beamc_core::encode::verify::a64::imm_mask
+Verify	not executed	none	beamc_core::encode::verify::a64::invert_skip
+Verify	not executed	none	beamc_core::encode::verify::a64::is_stub_symbol
+Verify	not executed	none	beamc_core::encode::verify::a64::mark
+Verify	not executed	none	beamc_core::encode::verify::a64::pair_dead_ok
+Verify	not executed	none	beamc_core::encode::verify::a64::prepare
+Verify	not executed	none	beamc_core::encode::verify::a64::prepare_step
+Verify	not executed	none	beamc_core::encode::verify::a64::reloc_field
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_grow
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_grow_call
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_of
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_op
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_pair
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_prim
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_prim_site
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_rt
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_setup
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_sites
+Verify	not executed	none	beamc_core::encode::verify::a64::rule_table
+Verify	not executed	none	beamc_core::encode::verify::a64::stub_class
+Verify	not executed	none	beamc_core::encode::verify::a64::symbol_class
+Verify	not executed	none	beamc_core::encode::verify::a64::walk_function
+Verify	not executed	none	beamc_core::encode::verify::finish_walk
+Verify	not executed	none	beamc_core::encode::verify::verify_encoded
+Verify	not executed	none	beamc_core::encode::verify::verify_encoded_coverage
+Verify	not executed	none	beamc_core::encode::verify::verify_encoded_sites
+Verify	not executed	none	beamc_core::encode::verify::verify_prepared
