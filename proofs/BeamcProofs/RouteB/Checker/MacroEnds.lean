@@ -93,4 +93,32 @@ theorem endsAtRunning_of {R : WRun P mabi}
   obtain ⟨hr, hp⟩ := running x σs k hx hne
   exact absurd he (not_ends_running hr hp)
 
+/-- **Every related state that is no exit runs, with no pending exit**, when the stack relation and
+the unwinding relation say so (`unwW` does; the stack relation is `CalleeRun.StackK` with it). -/
+theorem related_running {R : WRun P mabi}
+    {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+    (stack : ∀ ks σs σt, Stack ks σs σt → σt.outcome = .running ∧ σt.proc.pendingExit = none)
+    (unw : ∀ L j σs σt, P.unw L j σs σt → σt.outcome = .running ∧ σt.proc.pendingExit = none) :
+    ∀ x σs k, RelI (wholeChecked P mabi R Stack) x σs k → x ≠ .exit →
+      (R.T.st k.1).outcome = .running ∧ (R.T.st k.1).proc.pendingExit = none := by
+  intro x σs k hx hne
+  cases x with
+  | exit => exact absurd rfl hne
+  | inPath c π i =>
+    have h : WInv P R Stack c π i σs k := hx.1
+    unfold WInv at h
+    split at h
+    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · exact unw _ _ _ _ h
+    · exact h.elim
+  | atCut c =>
+    have h : WContract P R Stack c σs k := hx
+    unfold WContract at h
+    split at h
+    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · exact unw _ _ _ _ h.2
+    · exact h.elim
+
 end BeamcProofs.RouteB.Checker.MacroEnds
