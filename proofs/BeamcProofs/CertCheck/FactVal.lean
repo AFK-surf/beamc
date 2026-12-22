@@ -22,6 +22,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.EvalStable (kidsW)
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.LiveStep
 open BeamcProofs.CertCheck.LiveWalk (RL kid_plain)
@@ -145,8 +146,8 @@ theorem branchFacts_tag {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
         cases b1
         · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact .inl (triv h)
         simp only [↓reduceIte] at h
-        obtain rfl : o1 = some abi.TAG_PRIMARY_MASK := BeamcProofs.RouteB.Cut.Wexpand.eq_some_true_u64 hb1 rfl
-        have hm := BeamcProofs.CertCheck.AddSound.imm_of_some ho1
+        have eo : o1 = some abi.TAG_PRIMARY_MASK := BeamcProofs.RouteB.Cut.Wexpand.eq_some_true_u64 hb1 rfl
+        have hm := BeamcProofs.CertCheck.AddSound.imm_of_some (eo ▸ ho1)
         have mv : abi.TAG_PRIMARY_MASK.val = 3 := by unfold abi.TAG_PRIMARY_MASK; rfl
         have sem : ∀ E ρ, PathVal (wArena ar) E ρ → LitTrue ρ c.val taken → (ρ w.val).toNat % 4 = k.val := by
           intro E ρ pv lt
