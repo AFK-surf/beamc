@@ -29,9 +29,9 @@ set_option maxHeartbeats 3000000 in
 /-- **The step that stops at a barrier** resolves the barrier's operands and changes nothing else. -/
 theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.Segment)
     (choices : Slice Std.U32) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
-    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {run' : Bool} {step op imm args}
+    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step op imm args}
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
-      ok (ControlFlow.cont (ar', st', cur', .Barrier step op imm args, run'))) :
+      ok (ControlFlow.cont (ar', st', cur', .Barrier step op imm args, false))) :
     Chain R lits (ar, st) (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -52,7 +52,7 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
       obtain ⟨i8, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨⟨p, ar1, st1⟩, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      change (if p = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+      change (if p = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
       split at h
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
       by_cases h81 : i8 = 1#u32
@@ -60,35 +60,34 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨e1, e2, -, eev, erun⟩ := e
-        cases eev
+        first | (cases erun; done) | (cases eev; done)
       · simp only [h81, ↓reduceIte] at h
         obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+        change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
         split at h
         · try simp only [h81, ↓reduceIte] at h
           have e := Result.ok_injective h
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, eev, erun⟩ := e
-          have s1 := (substS R hs).1
-          cases eev
+          first | (cases erun; done) | (cases eev; done)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
       split at h
       · have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, eev, erun⟩ := e
-        cases eev
+        first | (cases erun; done) | (cases eev; done)
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   case h_2 hk =>
     -- Stutter
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, eev, erun⟩ := e
-      cases eev
+      first | (cases erun; done) | (cases eev; done)
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   case h_3 op imm args hk =>
     -- Barrier
@@ -99,14 +98,13 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
       split at h
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
       obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, eev, erun⟩ := e
-        have s0 := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
         cases eev
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -124,7 +122,7 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
     exact BeamcProofs.CertCheck.Walk.chain_resolveAll R hr
   case h_4 k ro ke rm hk =>
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h <;>
       (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   case h_5 cond th el hk =>
@@ -137,7 +135,7 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
     obtain ⟨i8, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨cc, ar1, st1⟩, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if cc = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+    change (if cc = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     obtain ⟨⟨ar2, st2⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -148,12 +146,12 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, eev, erun⟩ := e
-      cases eev
+      first | (cases erun; done) | (cases eev; done)
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   case h_7 hk =>
     -- End
@@ -161,7 +159,7 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     obtain ⟨⟨o1, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', _, run')) at h
+    change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -170,7 +168,7 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨e1, e2, -, eev, erun⟩ := e
-    cases eev
+    first | (cases erun; done) | (cases eev; done)
 
 /-- The coherent valuation at the stop. -/
 theorem stop_coh {P : WEnv → Prop} (hP : FrameStable P) {R : Reads} {s : opt_verify.seg.Segment}
@@ -259,7 +257,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp S.envT link eps
     fin typed
-  obtain ⟨-, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
+  obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
   obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_sound S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
   exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh'⟩
 
