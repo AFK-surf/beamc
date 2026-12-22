@@ -536,8 +536,10 @@ fn contains(xs: &[u32], x: u32) -> bool {
 /// Facts a taken / not-taken branch establishes on this path for `region_of`: `c` is
 /// `SetCC(cc, p, q)` (`p == q` holds iff `cc == Eq` taken or `cc == Ne` not taken), with
 /// `p = And(w, Imm(3))`, `q = Imm(tag)`: `w`'s primary tag (`tags`); or `p = Load(w - 2)` (the
-/// header word) and `q = Imm(h)` a header (`h & 3 == 0`): the object at `w` has `1 + arity(h)`
-/// words (`sizes`).
+/// header word, read in the current epoch), `q = Imm(h)` a tuple header and `w` a boxed pointer
+/// (`tags`): the object at `w` has `1 + arity(h)` words (`sizes`). A size is recorded for tuples
+/// only: it then says what `w`'s value is, a tuple of `arity(h)` elements, which a collection
+/// keeps, not only what the heap held when the header was read.
 fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
     let (cc, p, q) = match ar.get(c) {
         Node::SetCC(cc, p, q) => (cc, p, q),
@@ -560,14 +562,19 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
                 st.tags.push((w, k));
             }
         }
-        Node::Load(a, _) => {
+        Node::Load(a, e) => {
             let (w, off) = base_off(ar, a);
-            if off == -2 && k & crate::abi::TAG_PRIMARY_MASK == 0 {
+            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED {
                 st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
             }
         }
         _ => {}
     }
+}
+
+/// Is `k` the header word of a tuple (`make_header(HDR_TUPLE, n)`)?
+fn is_tuple_header(k: u64) -> bool {
+    k & (crate::abi::TAG_PRIMARY_MASK | crate::abi::HDR_SUBTAG_MASK) == crate::abi::HDR_TUPLE | crate::abi::TAG_PRIMARY_HEADER
 }
 
 fn fact_of(xs: &[(u32, u64)], x: u32) -> u64 {
@@ -3378,6 +3385,23 @@ mod tests {
         let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+        // No size without the base's boxed tag, for another epoch's header, or for a header that is
+        // not a tuple's.
+        let mut st7 = MState::new();
+        branch_facts(&mut ar, &mut st7, eq, true);
+        assert!(st7.sizes.is_empty());
+        let mut st8 = MState::new();
+        st8.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st8.epoch = 1;
+        branch_facts(&mut ar, &mut st8, eq, true);
+        assert!(st8.sizes.is_empty());
+        let fl = ar.imm(crate::abi::make_header(crate::abi::HDR_FLOAT, 1));
+        let eqf = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, fl));
+        st8.epoch = 0;
+        branch_facts(&mut ar, &mut st8, eqf, true);
+        assert!(st8.sizes.is_empty());
+        branch_facts(&mut ar, &mut st8, eq, true);
+        assert_eq!(st8.sizes, alloc::vec![(t, 3)]);
     }
 
     /// A collection keeps the tag / term / size facts of root values and GC-stable words only: a fact
