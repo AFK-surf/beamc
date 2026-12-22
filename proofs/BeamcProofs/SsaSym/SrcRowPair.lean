@@ -226,7 +226,8 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inr (pair_barrier_next hp)
+    have h1 := pair_barrier_next hp
+    exact Or.inr h1
   · -- Effect
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -243,7 +244,8 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inr (pair_barrier_next hp)
+    have h1 := pair_barrier_next hp
+    exact Or.inr h1
   · -- Marker
     replace h := iteB_f (c := false) rfl h
     obtain ⟨-, rfl, -⟩ := ok_next h
@@ -308,7 +310,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases hkb : hk
     · exact absurd (iteB_f hkb h) bad_ne
     · exact Or.inl (iteB_t hkb h)
-  case Send x0 x1 x2 x3 => exact Or.inr ⟨x0, x2, h⟩
+  case Send => exact Or.inr ⟨_, _, h⟩
   all_goals exact Or.inl h
 
 /-- **A `Next` row keeps the pair counter or consumes one pair.** -/
