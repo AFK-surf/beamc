@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.SrcAdvance
+import BeamcProofs.SsaSym.SrcEdgePair
 import BeamcProofs.RouteB.Checker.SwitchSrc
 import BeamcProofs.RouteB.Checker.JustifiesOk
 
