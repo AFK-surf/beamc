@@ -408,7 +408,9 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     have hI' : Inv X eC pin (cm k0) (ma k0) (pw k0) W c (push π i (p.choice i)) i σs (T.st k.1) :=
       inv_congr hI (fun j hj => by unfold push; rw [if_neg (by omega)])
     have hm : T.astep B E k ev k' := hstep
-    refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI hhop sil evt, hA'⟩
+    refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
+      (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
+      sil evt, hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

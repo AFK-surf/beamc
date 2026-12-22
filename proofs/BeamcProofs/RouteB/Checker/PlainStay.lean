@@ -188,7 +188,7 @@ theorem kept_next (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
   rcases w with ⟨y', hi, hy', fa'⟩ | ⟨ar, st, cur, ev', ps', ar2, st2, cur2, hi, hte, fa2⟩
   · -- a silent step
     obtain ⟨Zn, _, _, -⟩ := id hb
-    obtain ⟨stp, hstp, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' Zn).prem hy'
+    obtain ⟨stp, hstp, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy' Zn).prem hy'
     rw [eA, eP] at view
     have hk := silent_kind hi hy' hstp
     obtain ⟨-, _, cl, d, -, -, hc, pos, -⟩ := id tpc
@@ -309,8 +309,8 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi row ks σs (R.T.st k.1))
-    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
+      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -325,11 +325,11 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
   obtain ⟨⟨run, np⟩, sk, ahead⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub sil bnd
     (fun he => (mac he).1) ahead np
-  have own' : ∀ s, CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
+  have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
     rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
     · rw [hk]
-      exact fun _ h => h
+      exact fun _ _ h => h
     · exact own he
   obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
     pre hop hp hx arm fun he => by

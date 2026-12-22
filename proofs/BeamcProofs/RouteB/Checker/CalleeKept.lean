@@ -63,13 +63,14 @@ theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = 
     {s t t' : MachEv.State World} (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t) (sep : Separated arch abi t)
     (lo : t.stackLo.toNat ≤ (t.m.regs arch.spReg).toNat)
-    (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t') : Kept arch abi prog s t' := by
+    (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
+    (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) : Kept arch abi prog s t' := by
   have g : CallGeo arch abi prog row s t := callGeo_of lay c chain sup h.frames at_ sep lo
   have up := spUp_call c at_
   have sft : KeptSoFar arch abi prog s t := (keptSoFar_frameView up).mp h.soFar
   have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
-  refine ⟨cb.frames.trans h.frames, ?_⟩
+  refine ⟨cb.frames.trans h.frames, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
   show KeptSoFar arch abi prog s (frameView (spUp arch s t') t')
   rw [spUp_congr cb.sp]
   exact (keptSoFar_frameView (up.imp_right fun x => by rw [cb.func]; exact x)).mpr
@@ -141,6 +142,7 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
     {s t t' : MachEv.State World} (noReg : ∀ i r, FLoc.reg r ∉ rowAt prog s i) (chain : ChainUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
+    (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo)
     (procs : WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.mailbox t'.proc.mailbox ∧
       WordsKeep (heapView arch prog t) (heapView arch prog t') (t.proc.dict.map Prod.fst) (t'.proc.dict.map Prod.fst) ∧
       WordsKeep (heapView arch prog t) (heapView arch prog t') (t.proc.dict.map Prod.snd) (t'.proc.dict.map Prod.snd) ∧
@@ -166,7 +168,7 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
     · simp [noW] at hw
     · exact e
     · rw [hc] at hc'; cases hc'
-  refine ⟨cb.frames.trans h.frames, ?_⟩
+  refine ⟨cb.frames.trans h.frames, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
   show KeptSoFar arch abi prog s (frameView (spUp arch s t') t')
   rw [spUp_congr cb.sp]
   refine (keptSoFar_frameView (up.imp_right fun x => by rw [cb.func]; exact x)).mpr
@@ -310,8 +312,9 @@ theorem kept_call_site (hc : row.collects = true) (noW : ∀ m, row.writtenSlots
     (lay : SaveLayout arch) (c : FrameCert arch prog)
     {s t t' : MachEv.State World} (hs : SiteOk arch abi prog s) (h : Kept arch abi prog s t)
     (at_ : AtCall arch prog s t) (ht : SiteOk arch abi prog t)
-    (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t') : Kept arch abi prog s t' :=
-  kept_call hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl
+    (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
+    (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) : Kept arch abi prog s t' :=
+  kept_call hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl lims
 
 /-- **Inward**: a callee's own call site, from its caller's and the position between them. -/
 theorem site_callee (lay : SaveLayout arch) (c : FrameCert arch prog) {s t t₁ : MachEv.State World}
@@ -363,7 +366,7 @@ theorem stackK_return {P : WProg World} {mabi : MachEv.Abi} (hr : CalleeRow row)
     (hpc : σt'.m.pc = k.call.m.pc + 1) :
     TgtBack P mabi row k σt' ∧ ResumeOk P mabi row k ∧
       StackK P mabi row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs' σt' :=
-  stackK_pop h hs (fun kp st => kept_exit_site hr c rk rs st kp csrBack e hf hpc)
-    (fun _ kp ss at_ st cb sl => kept_call_site hr.collects hr.noSlots lay c ss kp at_ st cb sl)
+  stackK_pop h hs (stack_step e) (fun kp st => kept_exit_site hr c rk rs st kp csrBack e hf hpc)
+    (fun _ kp ss at_ st cb sl lm => kept_call_site hr.collects hr.noSlots lay c ss kp at_ st cb sl lm)
 
 end BeamcProofs.RouteB.Checker.CalleeRun
