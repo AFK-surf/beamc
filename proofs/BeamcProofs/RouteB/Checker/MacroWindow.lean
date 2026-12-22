@@ -36,6 +36,7 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n) := by
   unfold mach_verify.segprod.resolver_call_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
   split at h
   · have e := Result.ok_injective h; simp at e
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -88,6 +89,7 @@ theorem tail_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
       mf.ops.val[pos.val + 4]? = some (.TailJmpInd p.ri.cret) := by
   unfold mach_verify.segprod.tail_mfa_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
   split at h
   · have e := Result.ok_injective h; simp at e
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
