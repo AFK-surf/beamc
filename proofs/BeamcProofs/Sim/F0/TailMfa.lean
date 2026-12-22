@@ -95,7 +95,7 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
     (builtin : code.exports m f vals.length = .builtin)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseInternalEvents trc = [] ∧
-      let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+      let result := runtime.bifCall t.process t.frame.point.modAtom m f vals
       FullSsa.step runtime code t =
         match result.1 with
         | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
@@ -105,8 +105,8 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
   intro result
   simp only [FullSsa.step, State.currentModule, row, exec, execTerm, reads, callExt,
     State.charge, hc, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin,
-    Runtime.callBif_bifStep]
-  cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
+    Runtime.callBif_bifStep, Runtime.bifCall_with_reds]
+  cases hb : runtime.bifCall t.process t.frame.point.modAtom m f vals with
   | mk outcome rest =>
     obtain ⟨w, bt⟩ := rest
     have hres : result = (outcome, w, bt) := hb
@@ -189,7 +189,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     (reads : (args.map (operand fc.entry)).mapM (Operand.read t.frame.regs) = some vals)
     (builtin : code.exports m f vals.length = .builtin) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
-    let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+    let result := runtime.bifCall t.process t.frame.point.modAtom m f vals
     let outcome := result.1
     (∃ trc, eraseInternalEvents trc = [] ∧
       FullSsa.step runtime code t =
@@ -357,13 +357,15 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
   have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
     (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
   have etr := runtime.bifStep_trace_of_outcome eo
+  have reads' := Runtime.bifCall_of_no_ctx (runtime := runtime) (process := t.process)
+    (argsRepr_no_ctx argsRepr) t.frame.point.modAtom m f
   have hout : mout = outcome := by
     show mout = result.1
     have h1 := congrArg Prod.fst hinv
-    exact h1.symm.trans eo
+    exact (h1.symm.trans eo).trans (congrArg Prod.fst reads').symm
   have htr : tr = result.2.2 := by
     have h2 := congrArg (fun r => r.2.2) hinv
-    exact h2.symm.trans etr
+    exact (h2.symm.trans etr).trans (congrArg (fun r => r.2.2) reads').symm
   subst hout
   refine ⟨htr, ?_⟩
   -- Common facts after the call.

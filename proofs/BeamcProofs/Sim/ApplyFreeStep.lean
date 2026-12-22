@@ -320,6 +320,13 @@ theorem bifStep_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
   simp only [hn] at htr
   exact htr _ (List.mem_singleton_self _)
 
+theorem bifCall_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
+    {process : Process World} {callerMod m f : Nat} {args : List FullVal}
+    (ha : ∀ a ∈ args, a.ApplyFree names)
+    (htr : TraceOk names (runtime.bifCall process callerMod m f args).2.2) :
+    (runtime.bifCall process callerMod m f args).1.ApplyFree names :=
+  bifStep_ok hbif (bifArgs_af runtime process m f ha) htr
+
 theorem mailbox_enqueue {mb : Mailbox} (h : mb.ApplyFree names) (prio : Bool) {v : FullVal}
     (hv : v.ApplyFree names) : (mb.enqueue prio v).ApplyFree names := by
   refine ⟨fun m hm => ?_, h.2⟩
@@ -474,12 +481,12 @@ theorem invokeResolved_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFre
   split
   · exact stepOk_of (enterCall_applyFree h _ ha mode)
   · simp only [Runtime.callBif_bifStep]
-    generalize hr : runtime.bifStep s.process.world s.currentModule m f args = r
+    generalize hr : runtime.bifCall s.process s.currentModule m f args = r
     obtain ⟨o, w, t⟩ := r
     dsimp only
     apply stepOk_prepend_of
     intro htr
-    have hb := bifStep_ok hbif ha (by rw [hr]; exact htr)
+    have hb := bifCall_ok hbif ha (by rw [hr]; exact htr)
     rw [hr] at hb
     have h' : State.ApplyFree names { s with process := { s.process with world := w } } := h
     cases o with
@@ -723,12 +730,12 @@ theorem prim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime 
   refine Prim.eval_applyFree runtime caller process op args hop ha hmb ?_
     (fun d m e w hd hm h => hsend _ _ d m e w hd hm h)
   intro m f args' hcall ha'
-  apply bifStep_ok hbif ha'
+  apply bifCall_ok hbif ha'
   rcases hcall with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   all_goals
     simp only [Prim.eval, Runtime.callBif_bifStep] at htr
     revert htr
-    generalize runtime.bifStep _ _ _ _ _ = r
+    generalize runtime.bifCall _ _ _ _ _ = r
     obtain ⟨o, w, t⟩ := r
     cases o <;> exact id
 

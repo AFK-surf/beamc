@@ -34,17 +34,18 @@ private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
     · simp [canCopyPrimitive, empty] at allowed
     · exact names
   have request :
-      BifRequest.at runtime.atoms after modAtom funAtom args =
-        BifRequest.at runtime.atoms before modAtom funAtom args := by
+      BifRequest.at runtime.atoms after modAtom funAtom (runtime.bifArgs process modAtom funAtom args) =
+        BifRequest.at runtime.atoms before modAtom funAtom
+          (runtime.bifArgs process modAtom funAtom args) := by
     apply BifRequest.at_congr
     intro sensitive
-    simp only [isCallerModSensitive, Bool.and_eq_true, beq_iff_eq] at sensitive
+    simp only [isCallerModSensitive, Runtime.bifArgs_length, Bool.and_eq_true, beq_iff_eq] at sensitive
     obtain ⟨⟨hm, hf⟩, arity⟩ := sensitive
     subst hm hf
     have erlangAt := names.1.get bounded.1
     have loadNifAt := names.2.get bounded.2
     simp [canCopyPrimitive, erlangAt, loadNifAt, arity] at allowed
-  simp only [Prim.eval, Runtime.callBif, Runtime.bifStep, request]
+  simp only [Prim.eval, Runtime.callBif, Runtime.bifCall, Runtime.bifStep, request]
 
 /-- The compile-time test uses linked names. The runtime must agree on the
 loader IDs for the test to justify changing the current module, and the call's atom ids must be

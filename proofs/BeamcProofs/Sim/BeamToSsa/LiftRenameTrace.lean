@@ -96,20 +96,6 @@ theorem PrimCompatible.call_bif {rename : Rename} {runtime : Runtime World}
   rw [calls]
   cases result <;> rfl
 
-private theorem bitstring_size_args_renamed (rename : Rename) (p : Process World) (args : List FullVal) :
-    bitstringSizeArgs (processWith rename worldMap p) (values rename args) =
-      values rename (bitstringSizeArgs p args) := by
-  cases args with
-  | nil => rfl
-  | cons first rest =>
-    cases rest with
-    | cons second rest => cases first <;> rfl
-    | nil =>
-      cases first <;> try rfl
-      case matchCtx address =>
-        simp only [values, value, bitstringSizeArgs, processWith]
-        cases p.heap[address]? <;> rfl
-
 theorem PrimCompatible.call_bitstring_size {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World)
     (caller m f : Nat) (args : List FullVal) :

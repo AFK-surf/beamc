@@ -42,6 +42,12 @@ private theorem size_args_budget (process : Process World) (budget : Nat) (args 
   unfold bitstringSizeArgs
   split <;> rfl
 
+private theorem bif_call_budget (runtime : Runtime World) (process : Process World)
+    (budget caller modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.bifCall { process with reds := budget } caller modAtom funAtom args =
+      runtime.bifCall process caller modAtom funAtom args :=
+  Runtime.bifCall_congr rfl rfl caller modAtom funAtom args
+
 private theorem consume_budget (process : Process World) (budget : Nat) (arg : FullVal)
     (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal) :
     consume { process with reds := budget } arg width read =
@@ -171,13 +177,13 @@ theorem primitive_budget (runtime : Runtime World) (caller : Nat) (process : Pro
   · repeat' (first | rfl | split)
   · repeat' (first | rfl | split)
   · rename_i modAtom funAtom
-    simp only [Runtime.callBif_bifStep]
-    generalize call : runtime.bifStep process.world caller modAtom funAtom args = response
+    simp only [Runtime.callBif_bifStep, bif_call_budget]
+    generalize call : runtime.bifCall process caller modAtom funAtom args = response
     obtain ⟨outcome, world, trace⟩ := response
     cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · rename_i modAtom funAtom
-    simp only [size_args_budget, Runtime.callBif_bifStep]
-    generalize call : runtime.bifStep process.world caller modAtom funAtom (bitstringSizeArgs process args) =
+    simp only [size_args_budget, Runtime.callBif_bifStep, bif_call_budget]
+    generalize call : runtime.bifCall process caller modAtom funAtom (bitstringSizeArgs process args) =
       response
     obtain ⟨outcome, world, trace⟩ := response
     cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
@@ -308,8 +314,8 @@ private theorem resolved_budget (runtime : Runtime World) (exports : Exports)
       enterCall_budget s budget ⟨modAtom, pc⟩ args mode
   case undefined => simp only [invokeResolved, answer, raise_budget]
   case builtin =>
-    simp only [invokeResolved, answer, Runtime.callBif_bifStep, withBudget, State.currentModule]
-    generalize r : runtime.bifStep s.process.world s.frame.point.modAtom modAtom fn args = response
+    simp only [invokeResolved, answer, Runtime.callBif_bifStep, withBudget, State.currentModule, bif_call_budget]
+    generalize r : runtime.bifCall s.process s.frame.point.modAtom modAtom fn args = response
     obtain ⟨outcome, world, trace⟩ := response
     cases outcome with
     | returned value =>
