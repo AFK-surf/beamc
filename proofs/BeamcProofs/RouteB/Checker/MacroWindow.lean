@@ -353,4 +353,51 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
   obtain ⟨τ', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
   exact ⟨τ', i + 4, h1, b_of_afterWindow (hF τ') h2, h3⟩
 
+/-- **What a walk boundary comes to** (`toCall`): over the ops the producer absorbs, the run comes to
+a producer call, to the end of its activation, to an unwinding jump, or goes on in propagation
+code. -/
+def ComesTo (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
+  ∃ i, k ≤ i ∧ (Produced P (st i) ∨ AtEnd P (st i) ∨ UnwindJump P (st i) ∨ InProp P st (i + 1))
+
+/-- **From a boundary to a later one**: past the call it comes to, or where that call's stub comes
+back (`back`), or where a resolver's call is done. -/
+theorem next_boundary {st : Nat → MachEv.State World}
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    {k : Nat} (h : ComesTo P st k) : ∃ k', k < k' ∧ B P st k' := by
+  obtain ⟨i, hk, hp | he | hu | hi⟩ := h
+  · by_cases hs : InStub P st (i + 1)
+    · obtain ⟨i0, sb, hlt, hat, no⟩ := hs
+      classical
+      have ex : ∃ j, i0 < j ∧ AtBack P (st j) sb := back i0 sb hat
+      have hj := Nat.find_spec ex
+      have hmin : ∀ m, m < Nat.find ex → ¬ (i0 < m ∧ AtBack P (st m) sb) :=
+        fun m hm => Nat.find_min ex hm
+      have hgt : i + 1 < Nat.find ex := by
+        by_contra hle
+        exact no _ hj.1 (by omega) hj.2
+      exact ⟨Nat.find ex, by omega, .inr (.inl ⟨i0, sb, hj.1, hat, hj.2,
+        fun m h1 h2 h3 => hmin m h2 ⟨h1, h3⟩⟩)⟩
+    · by_cases hw : InWindow P st (i + 1)
+      · obtain ⟨i0, h1, h2, hr⟩ := hw
+        exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, rfl, hr⟩))⟩
+      · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
+  · exact ⟨i + 1, by omega, b_of_end he⟩
+  · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl
+      ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩)))⟩
+  · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩
+
+/-- **MACRO-FACTS 1**: a run has a boundary after every position, given that from each boundary it
+comes to a call (`toCall`, the walk's position) and comes back from each stub (`back`, G7). -/
+theorem later_of {st : Nat → MachEv.State World} (h0 : B P st 0)
+    (toCall : ∀ k, B P st k → ComesTo P st k)
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) :
+    ∀ k, ∃ k', k < k' ∧ B P st k'
+  | 0 => next_boundary back (toCall 0 h0)
+  | k + 1 => by
+    obtain ⟨k', hk, hB⟩ := later_of h0 toCall back k
+    rcases Nat.lt_or_ge (k + 1) k' with h | h
+    · exact ⟨k', h, hB⟩
+    · obtain rfl : k' = k + 1 := by omega
+      exact next_boundary back (toCall _ hB)
+
 end BeamcProofs.RouteB.Checker.MacroWindow
