@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.CutInv0
+import BeamcProofs.CertCheck.ArenaFactsOk
 
 /-!
 # R10 witness for `inv0`, certificate half (`max(a, b)`, hand-written)
@@ -53,32 +54,37 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
 
-/-- Path `pi` of cut 0 from `run`'s arena, its verdict. -/
-def accR (pi : Std.Usize) : Result Std.U8 := do
+/-- Path `pi` of cut 0 from `run`'s arena: its verdict, and `arena_facts_ok` and no overflow of the arena it
+ends in. -/
+def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool) := do
   let (_, _, _, _, ar) ← pre
-  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
+  let (c, a, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
     Witness.abi 0#u64
-  ok c
+  let b ← certcheck_mach.arena_facts_ok a
+  ok (c, b, a.overflow)
 
-theorem accR0 : accR 0#usize = ok 0#u8 := by
+theorem accR0 : accR 0#usize = ok (0#u8, true, false) := by
   unfold accR pre
   certcheck_eval
 
-theorem accR1 : accR 1#usize = ok 0#u8 := by
+theorem accR1 : accR 1#usize = ok (0#u8, true, false) := by
   unfold accR pre
   certcheck_eval
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
-theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok 0#u8) :
+theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false)) :
     ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) := by
+      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) ∧ EndFacts a := by
   unfold accR at h
   obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨c, a, w⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hc : c = 0#u8 := Result.ok_injective h
-  subst hc
-  exact ⟨ar, a, w, by rw [hp, valid_eq]⟩
+  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, no⟩ := e
+  obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hb no
+  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega⟩
 
 variable {World : Type}
 
@@ -98,7 +104,7 @@ theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∃ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits ∧ y.2.2.2.2 = true := by
-  obtain ⟨a, w, h⟩ := hA
+  obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, -, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h

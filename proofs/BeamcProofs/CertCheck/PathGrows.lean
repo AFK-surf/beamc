@@ -1,9 +1,11 @@
+import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.StartGrows
 import BeamcProofs.CertCheck.WalkPrefix
 import BeamcProofs.CertCheck.BootRun
 import BeamcProofs.CertCheck.ApplyGcMem
 import BeamcProofs.RouteB.Checker.SrcFrame
 import BeamcProofs.RouteB.Checker.AllocFrame
+import BeamcProofs.SsaSym.SrcReject
 
 /-!
 # An accepted path only grows the arena (PATH-GROWS; LV)
@@ -256,5 +258,137 @@ theorem gt_src_walk {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {cert : Bea
   have j2 := @gt_block_params
   unfold certcheck_mach.path_check.src_walk
   kcrawl
+
+/-! ## The end of a run bounds what came before -/
+
+theorem gt_apply {α : Type} {ar : Arena} {m : Result α} {f : α → Arena} {x : α} (h : m = ok x)
+    (g : GT ar m f) : Fr ar (f x) := g x h
+
+/-- An arena that grew into a well formed one is well formed (`EndFacts`). -/
+theorem endFacts_down {a e : Arena} (g : Fr a e) (h : EndFacts e) : EndFacts a := by
+  obtain ⟨fa, bd⟩ := h
+  have hlen : (BeamcProofs.SsaSym.Ext.absArena e).length = e.nodes.val.length := by
+    simp [BeamcProofs.SsaSym.Ext.absArena]
+  have pre : a.nodes.val <+: e.nodes.val := by
+    refine BeamcProofs.SsaSym.Ext.ext_prefix (g.2 fa.2.2.1 ?_)
+    rw [hlen]
+    simp only [BeamcProofs.SsaSym.NONE]
+    omega
+  have hst : ∃ st : certcheck_mach.MState, certcheck_mach.MState.new = ok st := by
+    unfold certcheck_mach.MState.new
+    exact ⟨_, rfl⟩
+  obtain ⟨st, -⟩ := hst
+  exact ⟨BeamcProofs.CertCheck.Walk.facts_back' (a := (a, st)) (b := (e, st)) ⟨pre, g.1⟩ fa,
+    by have := pre.length_le; omega⟩
+
+/-! ## A whole path -/
+
+/-- Case on an `if` at the head of an `= ok` hypothesis without `split`. -/
+local macro "isplit " h:ident : tactic =>
+  `(tactic| (rw [ite_eq_iff] at $h:ident; rcases $h:ident with ⟨_, $h:ident⟩ | ⟨_, $h:ident⟩))
+
+/-- `peel_bind` whose continuation is exposed by `change`. -/
+local syntax "pb " ident (" as " rcasesPat)? (" with " ident)? : tactic
+
+macro_rules
+  | `(tactic| pb $h:ident as $p:rcasesPat with $e:ident) =>
+    `(tactic| (obtain ⟨$p, $e:ident, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident
+               try (first | change (ite _ _ _) = _ at $h:ident | change (Std.bind _ _) = _ at $h:ident)))
+  | `(tactic| pb $h:ident as $p:rcasesPat) =>
+    `(tactic| (obtain ⟨$p, _, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident
+               try (first | change (ite _ _ _) = _ at $h:ident | change (Std.bind _ _) = _ at $h:ident)))
+  | `(tactic| pb $h:ident with $e:ident) =>
+    `(tactic| (obtain ⟨_, $e:ident, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident
+               try (first | change (ite _ _ _) = _ at $h:ident | change (Std.bind _ _) = _ at $h:ident)))
+  | `(tactic| pb $h:ident) =>
+    `(tactic| (obtain ⟨_, _, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident
+               try (first | change (ite _ _ _) = _ at $h:ident | change (Std.bind _ _) = _ at $h:ident)))
+
+theorem fr_grows {a b : Arena} (g : BeamcProofs.CertCheck.AddSound.Grows a b) : Fr a b :=
+  Fr.of_grows ⟨g.1, g.2⟩
+
+set_option maxHeartbeats 3000000 in
+/-- **An accepted path only grows the arena** (PATH-GROWS), from the one it is given to the one it returns. -/
+theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
+    {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
+    {work : Std.U64} {a : Arena} {w : Std.U64}
+    (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =
+      ok (opt_verify.VALID, a, w)) : Fr ar a := by
+  have j0 := @gt_reg_get
+  have j1 := @gt_exit_ok
+  have j2 := @gt_csr_exit_ok
+  have j3 := @gt_raise_ok
+  have j4 := @gt_path_loop3
+  have j5 := @gt_path_loop5
+  unfold certcheck_mach.path_check.path at h
+  pb h as pc
+  pb h as px
+  pb h as k
+  pb h as seg
+  pb h as st0
+  pb h as vub
+  pb h as ⟨homes, ar1⟩ with hhomes
+  pb h as ⟨alive0, ar1a⟩ with hal0
+  pb h as ⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
+  isplit h
+  · ok_inj h; rename_i hne; simp [h.1] at hne
+  rename_i hcode
+  have hcode' := BeamcProofs.CertCheck.PathRank.bne_false hcode
+  subst hcode'
+  pb h as ⟨ar3, st2⟩ with hheap
+  pb h as v11
+  pb h as l
+  pb h as v12
+  pb h as al
+  pb h as v13
+  pb h as v14
+  pb h as v15
+  pb h as ci1
+  pb h as ⟨ar40, l1⟩ with hsf
+  pb h as ⟨o, ar4⟩ with hpr
+  rcases o with _ | br
+  · change ok _ = _ at h; ok_inj h; exact absurd h.1 BeamcProofs.SsaSym.Ext.nv_sync
+  pb h as tr
+  pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
+  isplit h
+  · ok_inj h; rename_i hne; simp [h.1] at hne
+  rename_i hcode1
+  have hcode1' := BeamcProofs.CertCheck.PathRank.bne_false hcode1
+  subst hcode1'
+  pb h as i5
+  isplit h
+  · ok_inj h; exact absurd h.1 BeamcProofs.SsaSym.Ext.nv_sync
+  pb h as v16
+  pb h as ⟨ar7, stH, hpv⟩ with hh1
+  pb h as ⟨stH2, hp0⟩
+  pb h as ⟨stH3, rm⟩
+  pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
+  -- the start
+  have g1 : Fr ar ar1 := fr_grows (BeamcProofs.CertCheck.BootRun.csr_home_nodes_grows hhomes)
+  have g2 : Fr ar1 ar1a := fr_grows (BeamcProofs.CertCheck.AliveStart.startAlive_named hal0).1
+  have g3 : Fr ar1a ar2 := fr_grows (BeamcProofs.CertCheck.StartGrows.pathLoop0_grows h1)
+  have g4 : Fr ar2 ar3 := by
+    refine gt_apply (f := fun x => x.1) hheap ?_
+    kcrawl
+  have g5 : Fr ar3 ar40 := fr_grows (BeamcProofs.CertCheck.StartGrows.startFacts_grows hsf)
+  have g6 : Fr ar40 ar4 := fr_grows (paired_results_grow hpr)
+  -- the target walk
+  have g7 : Fr ar4 ar5 := by
+    obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+    have g := walkRun_grow ⟨fun _ => 0, fun _ => 0, none, none, none⟩ gcG (barGrows gcG) hw
+      (.inr fun k hk => by cases hk)
+    exact Fr.of_grows ⟨g.1, g.2⟩
+  -- the source walk
+  have g8 : Fr ar5 ar7 := by
+    refine gt_apply (f := fun x => x.1) hh1 ?_
+    kcrawl
+  have g9 : Fr ar7 ar8 := gt_src_walk _ hsrc
+  -- the end checks
+  have g10 : Fr ar8 a := by
+    refine gt_apply (f := fun x => x.2.1) h ?_
+    clear * - j0 j1 j2 j3 j4 j5
+    kcrawl
+  exact ((((((((g1.trans g2).trans g3).trans g4).trans g5).trans g6).trans g7).trans g8).trans g9).trans g10
 
 end BeamcProofs.CertCheck.PathGrows

@@ -319,14 +319,15 @@ theorem checkMachListed_meta {f : BeamcCore.Opt.ssa.SsaFunction}
     exact ⟨bifs0, hbk⟩
   · rw [if_neg hc] at h; (ok_inj h; exact absurd h.1 (by unfold certcheck.CC_ENTRY opt_verify.VALID; decide))
 
-/-- `check_mach` accepting is `check_mach_listed` accepting (then `arena_facts_ok` and `tgt_cover`). -/
+/-- `check_mach` accepting is `check_mach_listed` accepting, then `arena_facts_ok` on its last arena (then
+`tgt_cover`). -/
 theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
     {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
     ∃ ar1, certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
-      ok (opt_verify.VALID, ar1) := by
+      ok (opt_verify.VALID, ar1) ∧ certcheck_mach.arena_facts_ok ar1 = ok true := by
   unfold certcheck_mach.path_check.check_mach at h
   obtain ⟨⟨code, ar1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if (code != opt_verify.VALID) = true then _ else _) = _ at h
@@ -337,7 +338,13 @@ theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     | simpa using hc
     | exact UScalar.eq_of_val_eq (by simpa using hc)
   subst hv
-  exact ⟨ar1, hl⟩
+  rw [if_neg hc] at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true => exact ⟨ar1, hl, hb⟩
+  | false =>
+    ok_inj h
+    exact absurd h.1 (by unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)
 
 /-! ## The data `check_function_cut` computed for one function -/
 
@@ -425,7 +432,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   obtain ⟨⟨i3, ar2⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
   have hi3 : i3 = opt_verify.VALID := Result.ok_injective h
   subst hi3
-  obtain ⟨ar3, hl⟩ := checkMachListed_of_checkMach hcm
+  obtain ⟨ar3, hl, -⟩ := checkMachListed_of_checkMach hcm
   obtain ⟨-, -, bv, hbv⟩ := checkMachListed_meta hl
   refine ⟨⟨lf, mf, cert, alloc.vec.Vec.deref out.segs, nparams, abi, bv⟩, ?_⟩
   exact {
@@ -639,9 +646,10 @@ theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcC
       PathOfCut (cutCtxOf E p t g d).cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted (cutCtxOf E p t g d) pi ci' ar0 w0 := by
-  obtain ⟨ar, vals, ar', hl⟩ := hd.listed
-  exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach (X := cutCtxOf E p t g d)
-    (vals := vals) hl hd.bifs rfl (segs_le_cutCtxOf hd E p t)
+  obtain ⟨ar, vals, ar', hcm⟩ := hd.checked
+  obtain ⟨ar1, hl, hfa⟩ := checkMachListed_of_checkMach hcm
+  exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
+    (X := cutCtxOf E p t g d) (vals := vals) hl hd.bifs hfa rfl (segs_le_cutCtxOf hd E p t)
 
 /-! ## PATHS-OF-EXISTS -/
 

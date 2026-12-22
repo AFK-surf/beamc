@@ -97,7 +97,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
       TgtEnd X pi ci ar0 w0 e ∧ EndPairs arE psE wE e fo := by
-  obtain ⟨a, w, h⟩ := hA
+  obtain ⟨a, w, h, -⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=

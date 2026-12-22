@@ -183,7 +183,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hm := BeamcProofs.CertCheck.CutShape.moves_false_of_src r hsrc
   have he : (X.cert.cut.paths.val[x]).f_blocks.val = [] := by
     simpa [movesOf] using hm
-  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc⟩ := acc _ _ hs po
+  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc, -⟩ := acc _ _ hs po
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2,
     st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hloop, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc

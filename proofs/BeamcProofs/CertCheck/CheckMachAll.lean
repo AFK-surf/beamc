@@ -1,5 +1,7 @@
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.TgtCover
+import BeamcProofs.CertCheck.PathGrows
+import BeamcProofs.CertCheck.ArenaFactsOk
 
 /-! # `CHECKMACH-ALL-PATHS` (LV, `cut_sound` rank): every listed path has an accepted run
 
@@ -7,6 +9,7 @@ import BeamcProofs.CertCheck.TgtCover
 `find_cut` gives for the path's tgt start block, and accepts only when each returns `VALID`.
 `path_code` returns `VALID` only when `path` does. A path of cut `ci` (`PathOfCut`, rule 4) is
 exactly one whose `find_cut` is `ci` (as a `U32`), so for `ci < 2 ^ 32` the accepted run is at `ci`.
+Each run only grows the arena (`PathGrows.path_fr`), so `arena_facts_ok` on the last one holds of each run's end.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -16,28 +19,37 @@ namespace BeamcProofs.CertCheck.CheckMachAll
 open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.CertCheck.TgtCover (PathOfCut)
+open BeamcProofs.CertCheck.CutWalk (GcGrows EndFacts)
+open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 
 variable {World : Type}
 
-/-- Path `q`'s acceptance, at every cut it is a path of (below `2 ^ 32`). -/
+/-- Path `q`'s acceptance, at every cut it is a path of (below `2 ^ 32`), in an arena that grew into `aE`. -/
 def PathAcc (f : BeamcCore.Opt.ssa.SsaFunction)
     (segs : Slice opt_verify.seg.Segment) (cert : BeamcCore.Opt.certfmt.Cert)
     (bifs : Slice (Std.U32 × Std.U32 × Std.Usize)) (abi : certcheck_mach.path_check.Abi)
-    (q : Std.Usize) : Prop :=
-  ∃ ar0 w0, ∀ ci : Std.Usize, certcheck_mach.path_check.path_of_cut cert.cut q ci = ok true →
+    (q : Std.Usize) (aE : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  ∃ ar0 w0 ar', Fr ar' aE ∧ ∀ ci : Std.Usize, certcheck_mach.path_check.path_of_cut cert.cut q ci = ok true →
     ci.val < 2 ^ 32 →
-    ∃ ar' w', certcheck_mach.path_check.path ar0 f segs cert q ci bifs abi w0 =
+    ∃ w', certcheck_mach.path_check.path ar0 f segs cert q ci bifs abi w0 =
       ok (opt_verify.VALID, ar', w')
 
-/-- **`path_code` accepting path `p`** gives `path` accepting it at its cut. -/
-theorem pathCode_acc {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem PathAcc.mono {f : BeamcCore.Opt.ssa.SsaFunction} {segs : Slice opt_verify.seg.Segment}
+    {cert : BeamcCore.Opt.certfmt.Cert} {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)}
+    {abi : certcheck_mach.path_check.Abi} {q : Std.Usize} {a b : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : PathAcc f segs cert bifs abi q a) (g : Fr a b) : PathAcc f segs cert bifs abi q b := by
+  obtain ⟨ar0, w0, ar', fr, H⟩ := h
+  exact ⟨ar0, w0, ar', fr.trans g, H⟩
+
+/-- **`path_code` accepting path `p`** gives `path` accepting it at its cut, and only grows the arena. -/
+theorem pathCode_acc (gcG : GcGrows) {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment}
     {cert : BeamcCore.Opt.certfmt.Cert} {p : Std.Usize} {budget : Std.U64}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {w2 : Std.U64}
     (h : certcheck_mach.path_check.path_code ar f segs cert p budget bifs abi work =
       ok (opt_verify.VALID, ar1, w2)) :
-    PathAcc f segs cert bifs abi p := by
+    PathAcc f segs cert bifs abi p ar1 ∧ Fr ar ar1 := by
   unfold certcheck_mach.path_check.path_code at h
   peel_bind h as pc with hpc
   split at h
@@ -63,7 +75,14 @@ theorem pathCode_acc {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
     · assumption
     · ok_inj h; exact h.1
   subst hcode
-  refine ⟨ar, work1, fun ci' hpoc hlt => ⟨ar2, work2, ?_⟩⟩
+  have ha : ar1 = ar2 := by
+    rw [if_pos rfl] at h
+    split at h
+    · ok_inj h; exact absurd h.1 (by unfold certcheck.CC_WORK opt_verify.VALID; decide)
+    · ok_inj h; exact h.1.symm
+  subst ha
+  refine ⟨⟨ar, work1, ar1, Fr.refl _, fun ci' hpoc hlt => ⟨work2, ?_⟩⟩,
+    BeamcProofs.CertCheck.PathGrows.path_fr gcG hp⟩
   -- `path_of_cut p ci'` read the same `find_cut`: `ci = ci'` as a `U32`
   unfold certcheck_mach.path_check.path_of_cut at hpoc
   rw [hpc] at hpoc
@@ -88,16 +107,16 @@ theorem pathCode_acc {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
 
 set_option maxHeartbeats 1000000 in
 /-- **`CHECKMACH-ALL-PATHS`**: an accepted `check_mach_listed` accepts every certificate path at its
-cut (`PathAcc`), with the BIF keys it computes. -/
-theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
+cut (`PathAcc`), with the BIF keys it computes, and its last arena, which did not overflow, bounds each run's. -/
+theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
     {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar'))
     (hb : certcheck_mach.path_check.bif_keys f abi = ok bv) :
-    ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
-      PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q := by
+    ar'.overflow = false ∧ ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
+      PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q ar' := by
   unfold certcheck_mach.path_check.check_mach_listed at h
   -- CUTS-U32 (main): more than `u32::MAX` cuts is refused
   peel_bind h as nU
@@ -165,15 +184,16 @@ theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
     · rw [if_pos hc] at h; (ok_inj h; exact absurd h.1 (by first | (unfold certcheck.CC_FORMAT opt_verify.VALID; decide) | (unfold certcheck.CC_ENTRY opt_verify.VALID; decide) | (unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)))
     rw [if_neg hc] at h
     ok_inj h
-    obtain ⟨rfl, -⟩ := h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨by simpa using hc, ?_⟩
     unfold certcheck_mach.path_check.check_mach_listed_loop3 at h3
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun x : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U8 × Std.U64 × Std.Usize =>
         x.2.1 = opt_verify.VALID → ∀ q : Std.Usize, q.val < x.2.2.2.val →
-          PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q)
+          PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q x.1)
       (fun r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U8 =>
         r.2 = opt_verify.VALID → ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
-          PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q)
+          PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q r.1)
       ?_ ?_ _ _ (fun _ q hq => absurd hq (by simp)) h3 rfl
     · rintro ⟨a1, c1, w1, p1⟩ y' inv step
       unfold certcheck_mach.path_check.check_mach_listed_loop3.body at step
@@ -190,11 +210,13 @@ theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
             have := UScalar.add_equiv p1 1#usize
             rw [hp2] at this; simp at this; omega
           simp only at hv hq
+          subst hv
+          obtain ⟨acc, fr⟩ := pathCode_acc gcG hpc
           rcases Nat.lt_or_ge q.val p1.val with hl | hl
-          · exact inv hcv q hl
+          · exact (inv hcv q hl).mono fr
           · have hq' : q = p1 := UScalar.eq_of_val_eq (by omega)
-            subst hq' hv
-            exact pathCode_acc hpc
+            subst hq'
+            exact acc
         · ok_inj step
       · ok_inj step
     · rintro ⟨a1, c1, w1, p1⟩ y inv step
@@ -218,22 +240,27 @@ theorem checkMach_allPaths {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- **`CHECKMACH-ALL-PATHS` for the cut hop** (`rank_of_pathsOf`'s `acc`): with `check_mach_listed`
 accepted on `X`'s data (its BIF keys `X.bifs`) and at most `2 ^ 32` segments (cut indices are
-`U32`), every path of a cut has an accepted `path` run at that cut. -/
-theorem acc_of_checkMach {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+`U32`), every path of a cut has an accepted `path` run at that cut. `arena_facts_ok` accepted the last arena,
+so each run's end is well formed (`EndFacts`). -/
+theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     {vals : Slice BeamcCore.Opt.witness.ValFact}
     (h : certcheck_mach.path_check.check_mach_listed ar X.f vals X.segs X.cert X.abi =
       ok (opt_verify.VALID, ar'))
     (hb : certcheck_mach.path_check.bif_keys X.f X.abi = ok bv)
+    (hfa : certcheck_mach.arena_facts_ok ar' = ok true)
     (hbifs : X.bifs = alloc.vec.Vec.deref bv) (hseg : X.segs.val.length ≤ 2 ^ 32) :
     ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ BeamcProofs.CertCheck.CutWalk.Accepted X pi ci' ar0 w0 := by
   intro x ci hci hpo
   obtain ⟨hp, p', ci', hpx, hcx, hpoc⟩ := hpo
-  obtain ⟨ar0, w0, H⟩ := checkMach_allPaths h hb p' (by rw [hpx]; exact hp)
-  obtain ⟨ar'', w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)
-  refine ⟨p', ci', ar0, w0, hpx, hcx, ar'', w'', ?_⟩
+  obtain ⟨no, all⟩ := checkMach_allPaths gcG h hb
+  obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hfa no
+  obtain ⟨ar0, w0, ar'', fr, H⟩ := all p' (by rw [hpx]; exact hp)
+  obtain ⟨w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)
+  refine ⟨p', ci', ar0, w0, hpx, hcx, ar'', w'', ?_,
+    BeamcProofs.CertCheck.PathGrows.endFacts_down fr ⟨fa, by omega⟩⟩
   rw [hbifs]; exact hrun
 
 end BeamcProofs.CertCheck.CheckMachAll
