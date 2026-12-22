@@ -1,0 +1,16 @@
+{split_binary,[{<<>>,<<97,98,5:4>>},{<<"a">>,<<98,5:4>>},{<<"ab">>,<<5:4>>},{error,badarg},{error,badarg},{error,badarg},{error,badarg},{<<>>,<<1:3>>},{error,badarg},{error,badarg},{error,badarg},{error,badarg},{error,badarg},{error,badarg},{<<>>,<<0,60,60,189,3:4>>},{<<0>>,<<60,60,189,3:4>>},{<<0,60>>,<<60,189,3:4>>},{<<0,60,60>>,<<189,3:4>>},{<<0,60,60,189>>,<<3:4>>},{error,badarg},{error,badarg}]}
+{split,[[<<"a">>,<<"ca">>,<<>>],[<<"abca">>],{error,badarg},[<<"a">>,<<"ca">>,<<>>],{error,badarg}]}
+{replace,[<<"aXcaX">>,<<"abXbcab">>,{error,badarg},{error,badarg},<<"abcaX">>,{error,badarg}]}
+{match,[{1,1},{4,1},{error,badarg},{error,badarg},{error,badarg},{error,badarg},{4,1}]}
+{matches,[[{1,1},{4,1}],{error,badarg}]}
+{is_function,[false,true,false,false,false,{error,badarg},{error,badarg},{error,badarg},true,false,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,false,{error,badarg},{error,badarg},{error,badarg}]}
+{is_function_guard,[no,yes,no,no,no,yes,no,no,no,no]}
+{is_record_3,[true,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,{error,badarg},{error,badarg},{error,badarg},false,false,false,false,{error,badarg},{error,badarg},{error,badarg}]}
+{is_record_2,[true,{error,badarg},false,{error,badarg},false,{error,badarg},false,{error,badarg}]}
+{list_to_binary,[<<>>,{error,badarg},{error,badarg},<<120,1,121>>,{error,badarg},{error,badarg},<<"x">>,<<"x">>,<<"x">>]}
+{keyfind,[{a,1},false,{error,badarg},{error,badarg},false,{error,badarg},true,false,{error,badarg},{error,badarg},false,{error,badarg},{value,{a,1}},false,{error,badarg},{error,badarg},false,{error,badarg}]}
+{adler32_combine,[0,4293918720,1,1,4294967295,1769486]}
+{referenced_byte_size,[0,0,1,3]}
+{erf,[1,true,true,true,true,true,true]}
+{display,[end,bnot,maybe,a_b,'a@b','A','','a b','\t\r\n\000\033','it\'s','a\\b',aé,é,'aĀ']}
+{display,["a	b","a\nb","a\"b","a\b",[97,11],[97,256],[97,127],[97,98|c],["ab"|c]]}

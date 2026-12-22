@@ -63,7 +63,7 @@ def BootOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : M
     (C : Checked (machSem arch abi prog tbl runtime code)) : Prop :=
   ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
     (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
-    Sim.F0.BootOk arch abi prog s0 fc process args →
+    Sim.F0.BootOk arch abi prog runtime s0 fc process args →
     SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
     ∃ x, RelI C x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
 
@@ -108,7 +108,7 @@ theorem machSim_cut_run {accepted : Prop} {cert : MachRel.Cert}
     (snd : CutSound accepted arch abi prog tbl runtime code cert) (acc : accepted)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
         (stepEdge (low runtime code)) (EndsUpTo (stepEnds (low runtime code))),
@@ -247,7 +247,7 @@ theorem machSim_cut_run_of {accepted : Prop} {cert : MachRel.Cert}
     (P : CutPremises accepted arch abi prog tbl runtime code cert C) (acc : accepted)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
         (stepEdge (low runtime code)) (EndsUpTo (stepEnds (low runtime code))),

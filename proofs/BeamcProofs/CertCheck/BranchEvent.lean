@@ -273,7 +273,7 @@ pins (`ValOf`, `VnLane`), in an environment of the walk (`CutEnvV`: the zone hol
 in `st.terms` is a `Term` value's leaf or a node pinned to a term's word), live at the state's nodes and at the
 literal's. The shape of P1's `StepPrem.branch`. -/
 def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (W : SegCalls) (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (pw : BeamcProofs.CertCheck.PendPin.Rets) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) (cc : Std.U32) (taken : Bool)
@@ -281,7 +281,8 @@ def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   ∀ cond ar1 st1, certcheck_mach.subst y.1 y.2.1 cond = ok (cc, ar1, st1) → ∀ Zn vn npin,
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
     ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin →
-    BeamcProofs.CertCheck.VnLane.VnLane vn → ∀ E ρ φ, Coh Zn (Reads.ofState σt.m) ar1 st1 E ρ φ →
+    BeamcProofs.CertCheck.VnLane.VnLane vn → ∀ E ρ φ,
+      Coh Zn (Reads.ofState (seen X W ci σt y).m) ar1 st1 E ρ φ →
       LitTrue ρ cc.val taken → RL E.live ar1 cc.val → CutEnvV X entryCsr pin ma Zn npin y psT E →
       BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ → E.valNode = vn → E.cmpMem = cm →
       E.memAt = ma → BeamcProofs.CertCheck.Extend.OpqFree E → Cov E.live ar1 st1 → LitsTrue ρ psT.lits →
@@ -291,8 +292,10 @@ def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
 /-- **What the machine's hop at a branch keeps** (`σt` before the `Jcc`, `σt'` after): it reads the same
 words, its heap view and zones stay, and it stands at the call of the arm's first step. -/
 structure BranchHop (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
-    (σt σt' : BeamcProofs.Sim.MachEv.State World) (y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
-  reads : Reads.ofState σt'.m = Reads.ofState σt.m
+    (σt σt' : BeamcProofs.Sim.MachEv.State World) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
+  -- a branch is no step of a tail resolver's call (`TailStep`), so the walk reads the machine itself
+  here : seen X W ci σt y = σt
+  reads : Reads.ofState (seen X W ci σt' y').m = Reads.ofState σt.m
   view : (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
     (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
   zones : ∀ Zn, BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
@@ -320,12 +323,16 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (cnd : ∀ stp cond th el, s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Branch cond th el →
       MachTree (wArena y.1) cond.val ∧ isFlagsLeaf ((wArena y.1)[cond.val]?) = false)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar2))
-    (facts : BranchFactsAt X entryCsr pin c (cm pi) (ma pi) (pw pi) pi ci ar0 w0 σs σt y psT cc taken st2)
-    (hop : BranchHop X W pin ci σt σt'
+    (facts : BranchFactsAt X entryCsr pin c W (cm pi) (ma pi) (pw pi) pi ci ar0 w0 σs σt y psT cc taken st2)
+    (hop : BranchHop X W pin ci σt σt' y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
   obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpc, vnl⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  have here := hop.here
+  rw [here] at hco
+  unfold BranchFactsAt at facts
+  rw [here] at facts
   have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ay, sy, cy, ey, run⟩ := y
   simp only at hrun

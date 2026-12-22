@@ -37928,11 +37928,11 @@ def ssa.program.append_nodes
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def ssa.program.CERTIFIED_OPCODES : Array Std.U16 21#usize :=
-  Array.make 21#usize [
+def ssa.program.CERTIFIED_OPCODES : Array Std.U16 22#usize :=
+  Array.make 22#usize [
     1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 12#u16, 13#u16, 16#u16, 18#u16,
-    19#u16, 61#u16, 64#u16, 75#u16, 78#u16, 153#u16, 162#u16, 169#u16, 171#u16,
-    172#u16, 178#u16
+    19#u16, 43#u16, 61#u16, 64#u16, 75#u16, 78#u16, 153#u16, 162#u16, 169#u16,
+    171#u16, 172#u16, 178#u16
     ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
@@ -37987,6 +37987,46 @@ def ssa.program.narrow_src (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.TypedReg _ _ _ => ok false
   | beam.BeamArg.Unsigned _ => ok false
   | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::narrow_cmp_src]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.narrow_cmp_src (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt v => ssa.program.small_fits v
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::nonzero_label]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.nonzero_label (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label l => ok (l != 0#u32)
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::ssa::program::narrow_src_x]:
@@ -38484,42 +38524,35 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                     else ok false
                   else ok false
                 else
-                  if ins.opcode = 4#u16
+                  if ins.opcode = 43#u16
                   then
                     let i := alloc.vec.Vec.len ins.args
-                    if i = 2#usize
+                    if i = 3#usize
                     then
                       let ba ←
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
                           ins.args 0#usize
-                      let b2 ← ssa.program.arity_below ba
+                      let b2 ← ssa.program.nonzero_label ba
                       if b2
                       then
                         let ba1 ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice
                             beam.BeamArg) ins.args 1#usize
-                        match ba1 with
-                        | beam.BeamArg.LiteralInt _ => ok false
-                        | beam.BeamArg.BigInt _ => ok false
-                        | beam.BeamArg.Atom _ => ok false
-                        | beam.BeamArg.XReg _ => ok false
-                        | beam.BeamArg.YReg _ => ok false
-                        | beam.BeamArg.FReg _ => ok false
-                        | beam.BeamArg.Label _ => ok true
-                        | beam.BeamArg.LiteralRef _ => ok false
-                        | beam.BeamArg.FloatBits _ => ok false
-                        | beam.BeamArg.List _ => ok false
-                        | beam.BeamArg.AllocList _ => ok false
-                        | beam.BeamArg.TypedReg _ _ _ => ok false
-                        | beam.BeamArg.Unsigned _ => ok false
-                        | beam.BeamArg.Nil => ok false
-                        | beam.BeamArg.Char _ => ok false
+                        let b3 ← ssa.program.narrow_cmp_src ba1
+                        if b3
+                        then
+                          let ba2 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              beam.BeamArg) ins.args 2#usize
+                          ssa.program.narrow_cmp_src ba2
+                        else ok false
                       else ok false
                     else ok false
                   else
-                    if ins.opcode = 6#u16
+                    if ins.opcode = 4#u16
                     then
                       let i := alloc.vec.Vec.len ins.args
                       if i = 2#usize
@@ -38554,60 +38587,54 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                         else ok false
                       else ok false
                     else
-                      if ins.opcode = 75#u16
+                      if ins.opcode = 6#u16
                       then
                         let i := alloc.vec.Vec.len ins.args
-                        if i = 1#usize
+                        if i = 2#usize
                         then
                           let ba ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice
                               beam.BeamArg) ins.args 0#usize
-                          ssa.program.arity_below ba
+                          let b2 ← ssa.program.arity_below ba
+                          if b2
+                          then
+                            let ba1 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                beam.BeamArg) ins.args 1#usize
+                            match ba1 with
+                            | beam.BeamArg.LiteralInt _ => ok false
+                            | beam.BeamArg.BigInt _ => ok false
+                            | beam.BeamArg.Atom _ => ok false
+                            | beam.BeamArg.XReg _ => ok false
+                            | beam.BeamArg.YReg _ => ok false
+                            | beam.BeamArg.FReg _ => ok false
+                            | beam.BeamArg.Label _ => ok true
+                            | beam.BeamArg.LiteralRef _ => ok false
+                            | beam.BeamArg.FloatBits _ => ok false
+                            | beam.BeamArg.List _ => ok false
+                            | beam.BeamArg.AllocList _ => ok false
+                            | beam.BeamArg.TypedReg _ _ _ => ok false
+                            | beam.BeamArg.Unsigned _ => ok false
+                            | beam.BeamArg.Nil => ok false
+                            | beam.BeamArg.Char _ => ok false
+                          else ok false
                         else ok false
                       else
-                        if ins.opcode = 178#u16
+                        if ins.opcode = 75#u16
                         then
                           let i := alloc.vec.Vec.len ins.args
-                          if i = 3#usize
+                          if i = 1#usize
                           then
                             let ba ←
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice
-                                beam.BeamArg) ins.args 1#usize
-                            let b2 ← ssa.program.arity_below ba
-                            if b2
-                            then
-                              let ba1 ←
-                                alloc.vec.Vec.index
-                                  (core.slice.index.SliceIndexUsizeSlice
-                                  beam.BeamArg) ins.args 2#usize
-                              let b3 ← ssa.program.narrow_src_x ba1
-                              if b3
-                              then
-                                let b4 ←
-                                  match ba1 with
-                                  | beam.BeamArg.LiteralInt _ => ok false
-                                  | beam.BeamArg.BigInt _ => ok false
-                                  | beam.BeamArg.Atom _ => ok false
-                                  | beam.BeamArg.XReg _ => ok false
-                                  | beam.BeamArg.YReg _ => ok false
-                                  | beam.BeamArg.FReg _ => ok false
-                                  | beam.BeamArg.Label _ => ok false
-                                  | beam.BeamArg.LiteralRef _ => ok true
-                                  | beam.BeamArg.FloatBits _ => ok false
-                                  | beam.BeamArg.List _ => ok false
-                                  | beam.BeamArg.AllocList _ => ok false
-                                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                                  | beam.BeamArg.Unsigned _ => ok false
-                                  | beam.BeamArg.Nil => ok false
-                                  | beam.BeamArg.Char _ => ok false
-                                ok (¬ b4)
-                              else ok false
-                            else ok false
+                                beam.BeamArg) ins.args 0#usize
+                            ssa.program.arity_below ba
                           else ok false
                         else
-                          if ins.opcode = 5#u16
+                          if ins.opcode = 178#u16
                           then
                             let i := alloc.vec.Vec.len ins.args
                             if i = 3#usize
@@ -38615,95 +38642,19 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                               let ba ←
                                 alloc.vec.Vec.index
                                   (core.slice.index.SliceIndexUsizeSlice
-                                  beam.BeamArg) ins.args 0#usize
+                                  beam.BeamArg) ins.args 1#usize
                               let b2 ← ssa.program.arity_below ba
                               if b2
                               then
                                 let ba1 ←
                                   alloc.vec.Vec.index
                                     (core.slice.index.SliceIndexUsizeSlice
-                                    beam.BeamArg) ins.args 1#usize
-                                let b3 ←
-                                  match ba1 with
-                                  | beam.BeamArg.LiteralInt _ => ok false
-                                  | beam.BeamArg.BigInt _ => ok false
-                                  | beam.BeamArg.Atom _ => ok false
-                                  | beam.BeamArg.XReg _ => ok false
-                                  | beam.BeamArg.YReg _ => ok false
-                                  | beam.BeamArg.FReg _ => ok false
-                                  | beam.BeamArg.Label _ => ok true
-                                  | beam.BeamArg.LiteralRef _ => ok false
-                                  | beam.BeamArg.FloatBits _ => ok false
-                                  | beam.BeamArg.List _ => ok false
-                                  | beam.BeamArg.AllocList _ => ok false
-                                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                                  | beam.BeamArg.Unsigned _ => ok false
-                                  | beam.BeamArg.Nil => ok false
-                                  | beam.BeamArg.Char _ => ok false
+                                    beam.BeamArg) ins.args 2#usize
+                                let b3 ← ssa.program.narrow_src_x ba1
                                 if b3
                                 then
-                                  let ba2 ←
-                                    alloc.vec.Vec.index
-                                      (core.slice.index.SliceIndexUsizeSlice
-                                      beam.BeamArg) ins.args 2#usize
-                                  match ba2 with
-                                  | beam.BeamArg.LiteralInt _ => ok false
-                                  | beam.BeamArg.BigInt _ => ok false
-                                  | beam.BeamArg.Atom _ => ok false
-                                  | beam.BeamArg.XReg _ => ok false
-                                  | beam.BeamArg.YReg _ => ok false
-                                  | beam.BeamArg.FReg _ => ok false
-                                  | beam.BeamArg.Label _ => ok false
-                                  | beam.BeamArg.LiteralRef _ => ok false
-                                  | beam.BeamArg.FloatBits _ => ok false
-                                  | beam.BeamArg.List _ => ok false
-                                  | beam.BeamArg.AllocList _ => ok false
-                                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                                  | beam.BeamArg.Unsigned _ => ok true
-                                  | beam.BeamArg.Nil => ok false
-                                  | beam.BeamArg.Char _ => ok false
-                                else ok false
-                              else ok false
-                            else ok false
-                          else
-                            if ins.opcode = 61#u16
-                            then
-                              let i := alloc.vec.Vec.len ins.args
-                              if i = 1#usize
-                              then
-                                let ba ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    beam.BeamArg) ins.args 0#usize
-                                match ba with
-                                | beam.BeamArg.LiteralInt _ => ok false
-                                | beam.BeamArg.BigInt _ => ok false
-                                | beam.BeamArg.Atom _ => ok false
-                                | beam.BeamArg.XReg _ => ok false
-                                | beam.BeamArg.YReg _ => ok false
-                                | beam.BeamArg.FReg _ => ok false
-                                | beam.BeamArg.Label _ => ok true
-                                | beam.BeamArg.LiteralRef _ => ok false
-                                | beam.BeamArg.FloatBits _ => ok false
-                                | beam.BeamArg.List _ => ok false
-                                | beam.BeamArg.AllocList _ => ok false
-                                | beam.BeamArg.TypedReg _ _ _ => ok false
-                                | beam.BeamArg.Unsigned _ => ok false
-                                | beam.BeamArg.Nil => ok false
-                                | beam.BeamArg.Char _ => ok false
-                              else ok false
-                            else
-                              if ins.opcode = 12#u16
-                              then
-                                let i := alloc.vec.Vec.len ins.args
-                                if i = 2#usize
-                                then
-                                  let ba ←
-                                    alloc.vec.Vec.index
-                                      (core.slice.index.SliceIndexUsizeSlice
-                                      beam.BeamArg) ins.args 0#usize
-                                  let b2 ←
-                                    match ba with
+                                  let b4 ←
+                                    match ba1 with
                                     | beam.BeamArg.LiteralInt _ => ok false
                                     | beam.BeamArg.BigInt _ => ok false
                                     | beam.BeamArg.Atom _ => ok false
@@ -38711,21 +38662,59 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                     | beam.BeamArg.YReg _ => ok false
                                     | beam.BeamArg.FReg _ => ok false
                                     | beam.BeamArg.Label _ => ok false
+                                    | beam.BeamArg.LiteralRef _ => ok true
+                                    | beam.BeamArg.FloatBits _ => ok false
+                                    | beam.BeamArg.List _ => ok false
+                                    | beam.BeamArg.AllocList _ => ok false
+                                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                                    | beam.BeamArg.Unsigned _ => ok false
+                                    | beam.BeamArg.Nil => ok false
+                                    | beam.BeamArg.Char _ => ok false
+                                  ok (¬ b4)
+                                else ok false
+                              else ok false
+                            else ok false
+                          else
+                            if ins.opcode = 5#u16
+                            then
+                              let i := alloc.vec.Vec.len ins.args
+                              if i = 3#usize
+                              then
+                                let ba ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 0#usize
+                                let b2 ← ssa.program.arity_below ba
+                                if b2
+                                then
+                                  let ba1 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 1#usize
+                                  let b3 ←
+                                    match ba1 with
+                                    | beam.BeamArg.LiteralInt _ => ok false
+                                    | beam.BeamArg.BigInt _ => ok false
+                                    | beam.BeamArg.Atom _ => ok false
+                                    | beam.BeamArg.XReg _ => ok false
+                                    | beam.BeamArg.YReg _ => ok false
+                                    | beam.BeamArg.FReg _ => ok false
+                                    | beam.BeamArg.Label _ => ok true
                                     | beam.BeamArg.LiteralRef _ => ok false
                                     | beam.BeamArg.FloatBits _ => ok false
                                     | beam.BeamArg.List _ => ok false
                                     | beam.BeamArg.AllocList _ => ok false
                                     | beam.BeamArg.TypedReg _ _ _ => ok false
-                                    | beam.BeamArg.Unsigned _ => ok true
+                                    | beam.BeamArg.Unsigned _ => ok false
                                     | beam.BeamArg.Nil => ok false
                                     | beam.BeamArg.Char _ => ok false
-                                  if b2
+                                  if b3
                                   then
-                                    let ba1 ←
+                                    let ba2 ←
                                       alloc.vec.Vec.index
                                         (core.slice.index.SliceIndexUsizeSlice
-                                        beam.BeamArg) ins.args 1#usize
-                                    match ba1 with
+                                        beam.BeamArg) ins.args 2#usize
+                                    match ba2 with
                                     | beam.BeamArg.LiteralInt _ => ok false
                                     | beam.BeamArg.BigInt _ => ok false
                                     | beam.BeamArg.Atom _ => ok false
@@ -38743,11 +38732,39 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                     | beam.BeamArg.Char _ => ok false
                                   else ok false
                                 else ok false
+                              else ok false
+                            else
+                              if ins.opcode = 61#u16
+                              then
+                                let i := alloc.vec.Vec.len ins.args
+                                if i = 1#usize
+                                then
+                                  let ba ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 0#usize
+                                  match ba with
+                                  | beam.BeamArg.LiteralInt _ => ok false
+                                  | beam.BeamArg.BigInt _ => ok false
+                                  | beam.BeamArg.Atom _ => ok false
+                                  | beam.BeamArg.XReg _ => ok false
+                                  | beam.BeamArg.YReg _ => ok false
+                                  | beam.BeamArg.FReg _ => ok false
+                                  | beam.BeamArg.Label _ => ok true
+                                  | beam.BeamArg.LiteralRef _ => ok false
+                                  | beam.BeamArg.FloatBits _ => ok false
+                                  | beam.BeamArg.List _ => ok false
+                                  | beam.BeamArg.AllocList _ => ok false
+                                  | beam.BeamArg.TypedReg _ _ _ => ok false
+                                  | beam.BeamArg.Unsigned _ => ok false
+                                  | beam.BeamArg.Nil => ok false
+                                  | beam.BeamArg.Char _ => ok false
+                                else ok false
                               else
-                                if ins.opcode = 13#u16
+                                if ins.opcode = 12#u16
                                 then
                                   let i := alloc.vec.Vec.len ins.args
-                                  if i = 3#usize
+                                  if i = 2#usize
                                   then
                                     let ba ←
                                       alloc.vec.Vec.index
@@ -38776,61 +38793,7 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                         alloc.vec.Vec.index
                                           (core.slice.index.SliceIndexUsizeSlice
                                           beam.BeamArg) ins.args 1#usize
-                                      let b3 ←
-                                        match ba1 with
-                                        | beam.BeamArg.LiteralInt _ => ok false
-                                        | beam.BeamArg.BigInt _ => ok false
-                                        | beam.BeamArg.Atom _ => ok false
-                                        | beam.BeamArg.XReg _ => ok false
-                                        | beam.BeamArg.YReg _ => ok false
-                                        | beam.BeamArg.FReg _ => ok false
-                                        | beam.BeamArg.Label _ => ok false
-                                        | beam.BeamArg.LiteralRef _ => ok false
-                                        | beam.BeamArg.FloatBits _ => ok false
-                                        | beam.BeamArg.List _ => ok false
-                                        | beam.BeamArg.AllocList _ => ok false
-                                        | beam.BeamArg.TypedReg _ _ _ =>
-                                          ok false
-                                        | beam.BeamArg.Unsigned _ => ok true
-                                        | beam.BeamArg.Nil => ok false
-                                        | beam.BeamArg.Char _ => ok false
-                                      if b3
-                                      then
-                                        let ba2 ←
-                                          alloc.vec.Vec.index
-                                            (core.slice.index.SliceIndexUsizeSlice
-                                            beam.BeamArg) ins.args 2#usize
-                                        match ba2 with
-                                        | beam.BeamArg.LiteralInt _ => ok false
-                                        | beam.BeamArg.BigInt _ => ok false
-                                        | beam.BeamArg.Atom _ => ok false
-                                        | beam.BeamArg.XReg _ => ok false
-                                        | beam.BeamArg.YReg _ => ok false
-                                        | beam.BeamArg.FReg _ => ok false
-                                        | beam.BeamArg.Label _ => ok false
-                                        | beam.BeamArg.LiteralRef _ => ok false
-                                        | beam.BeamArg.FloatBits _ => ok false
-                                        | beam.BeamArg.List _ => ok false
-                                        | beam.BeamArg.AllocList _ => ok false
-                                        | beam.BeamArg.TypedReg _ _ _ =>
-                                          ok false
-                                        | beam.BeamArg.Unsigned _ => ok true
-                                        | beam.BeamArg.Nil => ok false
-                                        | beam.BeamArg.Char _ => ok false
-                                      else ok false
-                                    else ok false
-                                  else ok false
-                                else
-                                  if ins.opcode = 18#u16
-                                  then
-                                    let i := alloc.vec.Vec.len ins.args
-                                    if i = 1#usize
-                                    then
-                                      let ba ←
-                                        alloc.vec.Vec.index
-                                          (core.slice.index.SliceIndexUsizeSlice
-                                          beam.BeamArg) ins.args 0#usize
-                                      match ba with
+                                      match ba1 with
                                       | beam.BeamArg.LiteralInt _ => ok false
                                       | beam.BeamArg.BigInt _ => ok false
                                       | beam.BeamArg.Atom _ => ok false
@@ -38847,19 +38810,134 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                       | beam.BeamArg.Nil => ok false
                                       | beam.BeamArg.Char _ => ok false
                                     else ok false
+                                  else ok false
+                                else
+                                  if ins.opcode = 13#u16
+                                  then
+                                    let i := alloc.vec.Vec.len ins.args
+                                    if i = 3#usize
+                                    then
+                                      let ba ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          beam.BeamArg) ins.args 0#usize
+                                      let b2 ←
+                                        match ba with
+                                        | beam.BeamArg.LiteralInt _ => ok false
+                                        | beam.BeamArg.BigInt _ => ok false
+                                        | beam.BeamArg.Atom _ => ok false
+                                        | beam.BeamArg.XReg _ => ok false
+                                        | beam.BeamArg.YReg _ => ok false
+                                        | beam.BeamArg.FReg _ => ok false
+                                        | beam.BeamArg.Label _ => ok false
+                                        | beam.BeamArg.LiteralRef _ => ok false
+                                        | beam.BeamArg.FloatBits _ => ok false
+                                        | beam.BeamArg.List _ => ok false
+                                        | beam.BeamArg.AllocList _ => ok false
+                                        | beam.BeamArg.TypedReg _ _ _ =>
+                                          ok false
+                                        | beam.BeamArg.Unsigned _ => ok true
+                                        | beam.BeamArg.Nil => ok false
+                                        | beam.BeamArg.Char _ => ok false
+                                      if b2
+                                      then
+                                        let ba1 ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexUsizeSlice
+                                            beam.BeamArg) ins.args 1#usize
+                                        let b3 ←
+                                          match ba1 with
+                                          | beam.BeamArg.LiteralInt _ =>
+                                            ok false
+                                          | beam.BeamArg.BigInt _ => ok false
+                                          | beam.BeamArg.Atom _ => ok false
+                                          | beam.BeamArg.XReg _ => ok false
+                                          | beam.BeamArg.YReg _ => ok false
+                                          | beam.BeamArg.FReg _ => ok false
+                                          | beam.BeamArg.Label _ => ok false
+                                          | beam.BeamArg.LiteralRef _ =>
+                                            ok false
+                                          | beam.BeamArg.FloatBits _ =>
+                                            ok false
+                                          | beam.BeamArg.List _ => ok false
+                                          | beam.BeamArg.AllocList _ =>
+                                            ok false
+                                          | beam.BeamArg.TypedReg _ _ _ =>
+                                            ok false
+                                          | beam.BeamArg.Unsigned _ => ok true
+                                          | beam.BeamArg.Nil => ok false
+                                          | beam.BeamArg.Char _ => ok false
+                                        if b3
+                                        then
+                                          let ba2 ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexUsizeSlice
+                                              beam.BeamArg) ins.args 2#usize
+                                          match ba2 with
+                                          | beam.BeamArg.LiteralInt _ =>
+                                            ok false
+                                          | beam.BeamArg.BigInt _ => ok false
+                                          | beam.BeamArg.Atom _ => ok false
+                                          | beam.BeamArg.XReg _ => ok false
+                                          | beam.BeamArg.YReg _ => ok false
+                                          | beam.BeamArg.FReg _ => ok false
+                                          | beam.BeamArg.Label _ => ok false
+                                          | beam.BeamArg.LiteralRef _ =>
+                                            ok false
+                                          | beam.BeamArg.FloatBits _ =>
+                                            ok false
+                                          | beam.BeamArg.List _ => ok false
+                                          | beam.BeamArg.AllocList _ =>
+                                            ok false
+                                          | beam.BeamArg.TypedReg _ _ _ =>
+                                            ok false
+                                          | beam.BeamArg.Unsigned _ => ok true
+                                          | beam.BeamArg.Nil => ok false
+                                          | beam.BeamArg.Char _ => ok false
+                                        else ok false
+                                      else ok false
+                                    else ok false
                                   else
-                                    if ins.opcode = 2#u16
+                                    if ins.opcode = 18#u16
                                     then
                                       let i := alloc.vec.Vec.len ins.args
-                                      if i = 3#usize
+                                      if i = 1#usize
                                       then
                                         let ba ←
                                           alloc.vec.Vec.index
                                             (core.slice.index.SliceIndexUsizeSlice
-                                            beam.BeamArg) ins.args 2#usize
-                                        ssa.program.arity_below ba
+                                            beam.BeamArg) ins.args 0#usize
+                                        match ba with
+                                        | beam.BeamArg.LiteralInt _ => ok false
+                                        | beam.BeamArg.BigInt _ => ok false
+                                        | beam.BeamArg.Atom _ => ok false
+                                        | beam.BeamArg.XReg _ => ok false
+                                        | beam.BeamArg.YReg _ => ok false
+                                        | beam.BeamArg.FReg _ => ok false
+                                        | beam.BeamArg.Label _ => ok false
+                                        | beam.BeamArg.LiteralRef _ => ok false
+                                        | beam.BeamArg.FloatBits _ => ok false
+                                        | beam.BeamArg.List _ => ok false
+                                        | beam.BeamArg.AllocList _ => ok false
+                                        | beam.BeamArg.TypedReg _ _ _ =>
+                                          ok false
+                                        | beam.BeamArg.Unsigned _ => ok true
+                                        | beam.BeamArg.Nil => ok false
+                                        | beam.BeamArg.Char _ => ok false
                                       else ok false
-                                    else ok true
+                                    else
+                                      if ins.opcode = 2#u16
+                                      then
+                                        let i := alloc.vec.Vec.len ins.args
+                                        if i = 3#usize
+                                        then
+                                          let ba ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexUsizeSlice
+                                              beam.BeamArg) ins.args 2#usize
+                                          ssa.program.arity_below ba
+                                        else ok false
+                                      else ok true
         else ok false
     else ok false
 
@@ -39088,6 +39166,33 @@ def ssa.program.bif_named_callee
     else ok true
   else ok true
 
+/-- [beamc_core::ssa::program::cmp_row_ok]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.cmp_row_ok
+  (val_types : Slice ssa.ValType) (dsts : Slice ssa.ValId) (no_fail : Bool) :
+  Result Bool
+  := do
+  if no_fail
+  then
+    let i := Slice.len dsts
+    if i = 1#usize
+    then
+      let vi ← Slice.index_usize dsts 0#usize
+      let d ← lift (UScalar.cast .Usize vi)
+      let i1 := Slice.len val_types
+      if d < i1
+      then
+        let vt ← Slice.index_usize val_types d
+        match vt with
+        | ssa.ValType.Term => ok false
+        | ssa.ValType.I64 => ok false
+        | ssa.ValType.F64 => ok false
+        | ssa.ValType.Bool => ok true
+        | ssa.ValType.RawHeapPtr => ok false
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::nif_query_row]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.nif_query_row
@@ -39258,12 +39363,346 @@ def ssa.program.refused_instr
     else ok true
   | ssa.SsaInstr.MakeFun _ _ _ => ok false
   | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-  | ssa.SsaInstr.Prim dsts op args fail1 =>
-    let s := alloc.vec.Vec.deref dsts
-    let s1 := alloc.vec.Vec.deref args
-    let b := core.option.Option.is_none fail1
-    let b1 ← ssa.program.nif_query_row val_types s op s1 b
-    ok (¬ b1)
+  | ssa.SsaInstr.Prim dsts po args fail1 =>
+    match po with
+    | ssa.PrimOp.TypeTest _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.IsFunctionArity =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.IsFunctionArity s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.TestArity _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.IsTaggedTuple _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.IsNativeRecord _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.IsRecordAccessible _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.Cmp _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.cmp_row_ok val_types s b
+      ok (¬ b1)
+    | ssa.PrimOp.HasMapFields =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.HasMapFields s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.TupleSetElement _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.UpdateRecord _ _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.MapGetElements =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.MapGetElements s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.MapPutAssoc =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.MapPutAssoc s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.MapPutExact =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.MapPutExact s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.PutRecord _ _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.GetRecordElements _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.GetRecordField _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.GetException =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.GetException s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.CatchValue =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.CatchValue s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BuildStacktrace =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BuildStacktrace s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RawRaise =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s ssa.PrimOp.RawRaise s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.ReRaise =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s ssa.PrimOp.ReRaise s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.Raise _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatFromTerm =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.FloatFromTerm s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatUnbox =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.FloatUnbox s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatBox =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s ssa.PrimOp.FloatBox s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatArith _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatArithUnchecked _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatCmp _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.FloatTrunc _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.IntBitOp _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.Bif _ _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.CheckTimeout =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.CheckTimeout s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvNext =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s ssa.PrimOp.RecvNext s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvTimeout =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.RecvTimeout s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvMarkerReserve =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.RecvMarkerReserve s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvMarkerBind =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.RecvMarkerBind s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvMarkerUse =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.RecvMarkerUse s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.RecvMarkerClear =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.RecvMarkerClear s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsStartMatch =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BsStartMatch s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsGetPosition =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BsGetPosition s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsSetPosition =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BsSetPosition s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsGetTail =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BsGetTail s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsTestTail _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsTestUnit _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsEnsureExactly _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsMatchString _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsEqual _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsGet _ _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsSkip _ _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsInitWritable =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ←
+        ssa.program.nif_query_row val_types s ssa.PrimOp.BsInitWritable s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.BsCreateBin _ _ =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      ok (¬ b1)
+    | ssa.PrimOp.NifStart =>
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      let b := core.option.Option.is_none fail1
+      let b1 ← ssa.program.nif_query_row val_types s ssa.PrimOp.NifStart s1 b
+      ok (¬ b1)
 
 /-- [beamc_core::ssa::program::ids_below]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/

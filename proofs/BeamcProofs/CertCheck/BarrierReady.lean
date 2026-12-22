@@ -196,7 +196,7 @@ abbrev Statics (X : CutCtx World) (Es : Env) : Prop :=
   SrcStatics X.linked X.runtime X.code X.names X.f X.base X.m X.entry X.link Es
 
 /-- A silent src run only grows the arena. -/
-theorem sil_fr {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt}
+theorem sil_fr {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt}
     (run : Sil f px b k st b' k' st') : BeamcProofs.RouteB.Checker.ArenaFrame.Fr st.1 st'.1 := by
   induction run with
   | refl => exact BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl _

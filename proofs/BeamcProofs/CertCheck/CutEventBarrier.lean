@@ -62,15 +62,15 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fz : Nat → Option (BitVec 64))
     -- the pins of the new valuation: the pending results' and any word the new state forces
     {npin' : Nat → Option (BitVec 64)}
-    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState σt'.m) Zn'
+    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
       (CutEnvV X entryCsr pin (ma pi) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
-    (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word ar psT npin)
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word ar ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
-      Forced Zn' (Reads.ofState σt'.m) (ar2, st2) x w)
+      Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val
       (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin'))
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))

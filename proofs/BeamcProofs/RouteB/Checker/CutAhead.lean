@@ -66,7 +66,7 @@ theorem guardAhead_of_boot {cert : MachRel.Cert}
     {g : MachEv.State World → Prop} (hg : RelGuardOb arch abi prog tbl runtime code C g)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (bootOk : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (bootOk : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     GuardAhead (MachEvStep arch abi prog tbl runtime) g s0 := by
   obtain ⟨x0, hx0⟩ := boot s0 f fc process args init hfc bootOk safe
@@ -134,7 +134,7 @@ theorem heapAhead_of_boot {cert : MachRel.Cert}
     (hw : HeapWriteOb arch abi prog tbl runtime code C hr)
     {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
     {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (bootOk : Sim.F0.BootOk arch abi prog s0 fc process args)
+    {args : List FullVal} (bootOk : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     GuardAhead (MachEvStep arch abi prog tbl runtime) (HeapRegOkAt abi prog hr) s0 :=
   guardAhead_of_boot ob boot (heapOb_of_write hw) init hfc bootOk safe

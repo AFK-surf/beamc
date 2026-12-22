@@ -90,7 +90,7 @@ theorem cut_abi_stack_x86 {names : Slice String} {fs : Std.U32} {np : Std.Usize}
 acceptance bounds by `|cArgs| + 16` (`cut_args_fit`). -/
 theorem args_fit_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram}
     {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
-    {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
+    {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low target mach certs sigs g) {p : BeamcCore.Opt.ssa.SsaProgram}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
     {args : List FullVal} (count : args.length = fc.entry.length) :
@@ -105,7 +105,7 @@ theorem args_fit_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram}
 every premise it names discharged from the acceptance or the boot state (file header). -/
 theorem bootContract_cutCtxOf
     {low : BeamcCore.Mach.lower_rt.LowProgram}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low .LinuxX86_64 mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
@@ -149,7 +149,7 @@ theorem bootContract_cutCtxOf
 (`bootContract_cutCtxOf`, on a walk trace `T` that is at `s0` at `k`). -/
 theorem bootAt_cutCtxOf
     {low : BeamcCore.Mach.lower_rt.LowProgram}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low .LinuxX86_64 mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
@@ -163,7 +163,7 @@ theorem bootAt_cutCtxOf
     (init : BeamcProofs.Sim.MachEv.Init E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog g s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog s0 fc
+    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog E.runtime s0 fc
       process args)
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs E.arch.heapReg).toNat)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)

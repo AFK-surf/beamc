@@ -72,7 +72,7 @@ theorem applyWrites_self (ρ : Nat → BitVec 64) :
 
 /-- **`CohAtE` at the entry cut.** -/
 theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
-    {ps : List U32} {al : List certfmt.MachLoc} {hr : U32}
+    {ps : List U32} {al : List BeamcCore.Opt.certfmt.MachLoc} {hr : U32}
     {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {lits : certcheck_word.Lits} {R : Reads} {E : WEnv} {ρ : Nat → BitVec 64}
     {φ : Nat → FlagState} {w : Nat → BitVec 64} {d : BitVec 64} {flv : Nat → FlagState}

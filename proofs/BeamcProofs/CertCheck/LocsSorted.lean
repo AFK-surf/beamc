@@ -24,8 +24,8 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pt rt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {blocks : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {vt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {segs : Slice opt_verify.seg.Segment}
-    {cs : alloc.vec.Vec certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
-    {inv : alloc.vec.Vec opt_verify.cut.CutInv} {n : Std.Usize}
+    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {n : Std.Usize}
     (hn : cs.val.length = n.val)
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar fi m0 f0 ar0 cc pt rt blocks vt segs cs
       cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
@@ -59,17 +59,17 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
           unfold certcheck.CC_FORMAT opt_verify.VALID; decide
         have nstr : certcheck.CC_STRUCTURE ≠ opt_verify.VALID := by
           unfold certcheck.CC_STRUCTURE opt_verify.VALID; decide
-        have tail : ∀ k : certfmt.ContractExt → Result Std.U8,
+        have tail : ∀ k : BeamcCore.Opt.certfmt.ContractExt → Result Std.U8,
             (do
               let ci ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                opt_verify.cut.CutInv) inv i
+                BeamcCore.Opt.opt_verify.cut.CutInv) inv i
               let b ← alloc.vec.Vec.is_empty ci.facts
               if b then
                 let s ← Slice.index_usize segs i
                 let b1 ← opt_verify.seg.check_segment ar s
                 if b1 then
                   let ce ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    certfmt.ContractExt) cs i
+                    BeamcCore.Opt.certfmt.ContractExt) cs i
                   let b2 ← certcheck_mach.path_check.locs_sorted ce
                   if b2 then k ce else ok certcheck.CC_FORMAT
                 else ok certcheck.CC_STRUCTURE
@@ -141,7 +141,7 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-- **Every contract of an accepted `check_mach_listed` has sorted locations.** -/
 theorem checkMach_locsSorted {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar')) :

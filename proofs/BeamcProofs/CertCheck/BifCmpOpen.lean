@@ -25,6 +25,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.TermCmpSubst
 open BeamcProofs.CertCheck.Extend (OpqFree NoNewVal)
 open BeamcProofs.CertCheck.CmpProphecyRun (SlotMono)
 open BeamcProofs.CertCheck.MemAtProphecy (memAtOf memAtOf_open Opening)
@@ -133,9 +134,14 @@ theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
-      StepEffect (wArena A) E R { Rs j with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
-    (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E → P E →
+      StepEffect (wArena A) E R (BeamcProofs.CertCheck.BifCmpWalk.callReads (alloc.vec.Vec.deref stp.writes).val R (Rs j))
+        (alloc.vec.Vec.deref stp.writes).val)
+    (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
+      ∀ r x, RegHolds S r x → ¬ BeamcProofs.CertCheck.BifCmpWalk.WritesReg (alloc.vec.Vec.deref stp.writes).val r →
+        (Rs j).reg r = R.reg r)
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes)) (cmp : CmpAt cm R st)
     (kept : ∀ a A0 S0 A S carry,
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
@@ -150,7 +156,7 @@ theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (
     (hprev : sts (j - 1) = st) (hcur : sts j = st') :
     CohAtP P Zn (Rs j) hv cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
   BeamcProofs.CertCheck.BifCmpWalk.cohAtP_bifcmp hP R (Rs j) s choices stp h hstp hk c fa sia nnv
-    nobad eff swf kept
+    nobad eff regs1 swf cmp kept
     (memOpen_bifcmp mono hj hpos hprev hcur
       (bifcmp_epoch_lt hP R s choices stp h hstp hk c fa nnv nobad)) siaW
 

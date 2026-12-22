@@ -146,7 +146,9 @@ RUST_INPUT_FILES: tuple[str, ...] = (
 CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "js/beamc-wasm/src/abi.ts",
     "proofs/BeamcProofs/Sim/MachEv.lean",
+    "proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean",
     "proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean",
+    "proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean",
     "proofs/BeamcProofs/Spec/F0Builtins.lean",
     "proofs/BeamcProofs/Top/F0/CompiledData.lean",
     "proofs/BeamcProofs/Top/F0/CompiledDataLit.lean",

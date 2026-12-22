@@ -20,7 +20,7 @@ young generation `[youngLo, heap reg)` and the live stack, plus `proc.bins`. `Fu
 **The runtime contract is a table** (`AbiTable`): one `AbiRow` per callee (`Callee`: an `RtSym`, a
 native thunk, or `grow`), each row one `R-RT-*` row of `proofs/README.md`. There is a single
 runtime-call edge, `rtCall`, whose premise is "this step satisfies its row" (`RowSat`) at a call
-site satisfying `CallSiteOk`; `exited` and `Halts` need `CallSiteOk` and the row's `mayExit` /
+site satisfying `CallSiteOk`; `Killed` and `Halts` need `CallSiteOk` and the row's `mayExit` /
 `mayExhaust`. `AbiTable.WellFormed` is a decidable per-row condition. The semantic effect of a row
 is named by a `RowSem` and interpreted once (`RowSem.holds`) against the same `Runtime W` FullSsa
 uses. The concrete table is `abiTable`; rows outside F0 are `unmodeled` (no behaviour) until their
@@ -830,10 +830,15 @@ def ReprKept (arch : Arch) (prog : Prog) (s s' : State W) : Prop :=
 
 /-! ## The ABI table -/
 
-/-- Where a row resumes: at the next op, or (hibernate) from a fresh stack at a function entry. -/
+/-- Where a row resumes: at the next op, (hibernate) from a fresh stack at a function entry, or
+(a blocking receive) either at the next op or, while the process stays blocked, back at its own
+call site to poll again (`poll`): the row's `holds` says which. A native process waiting for a
+message is a sequence of such edges, each matched by one re-poll of the resumed source
+(`Top/Resumable.lean`, the native hop). -/
 inductive Resume where
   | next
   | restart
+  | poll
 
 /-- **Where `ApplyMfa`'s `M:F/Arity` comes from**: the packed word in argument 1
 (`CallFunc ApplyMfaPacked`, a static `M:F/A` whose thunk unpacks it into atom terms and tail-jumps
@@ -897,7 +902,7 @@ inductive RowSem where
   /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
   row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
   or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
-  (the `exited` edge, `mayExit`). -/
+  (the `Killed` end, `mayExit`). -/
   | recvPeek
   /-- `CallFunc RecvNext` (`recv_next_impl`): advance past the peeked message; returns `0`. -/
   | recvNext
@@ -907,8 +912,15 @@ inductive RowSem where
   /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
   unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
   runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
-  (`BLOCK`, a suspended process) has no `s'` here: it is the `blocked` outcome. -/
+  (`BLOCK`, a suspended process) returns to the call site (`Resume.poll`) with the scheduler event:
+  the process polls again when the scheduler resumes it, as the resumed source re-steps its
+  suspended state. -/
   | recvWait
+  /-- `CallRt Send` (`send_impl`, `exports.rs:1916`): `scheduler::send` of argument 2 to argument
+  1 through the runtime's `send` (the source's door, `FullPrim` `.send`); returns the message word,
+  or `THE_NON_VALUE` with `badarg` pending. A message to the process itself arrives later, by a
+  fetch (`deliver_to_pid` pushes it on the inbound queue). -/
+  | send
   | unmodeled
 
 /-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
@@ -959,15 +971,16 @@ theorem AbiRow.not_touchesBuf {row : AbiRow} {abi : Abi} {m : MState}
   · rw [hb j] at hj; exact Bool.false_ne_true hj
   · omega
 
-/-- The table, the native-thunk ids, and signal arrival: `signals w msgs exit w'` says that,
+/-- The table, the native-thunk ids, and signal arrival: `signals runtime w pid msgs exit w'` says that,
 during a row that runs Rust, the messages `msgs` (decoded terms, each with its lane: `true` for an
-EEP-76 priority message, beamrt `MsgQueue`, `mailbox.rs:7-13`, `:126`) arrive and the exit `exit` may be
-set while the world moves from `w` to `w'`. The concrete table admits no arrival (a run of one
-process with no other senders); it becomes `Runtime.fetch` with `SIGNAL-FETCH-COMMUTE` (F2). -/
+EEP-76 priority message, beamrt `MsgQueue`, `mailbox.rs:7-13`, `:126`) arrive at process `pid` and
+the exit `exit` may be set while the world moves from `w` to `w'`. The concrete table's arrivals
+are the runtime's fetches (`Runtime.Fetches`, R-RT-FETCH): every arrival is a `Runtime.fetch`
+request on the world. -/
 structure AbiTable (W : Type) where
   row : Callee → AbiRow
   thunkOf : Nat → Option ThunkKind
-  signals : W → List (Bool × FullVal) → Option FullVal → W → Prop
+  signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop
 
 /-- What op `pc` of `f` calls, if it is a runtime call. -/
 def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Callee :=
@@ -1233,46 +1246,81 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
         s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
   | .recvPeek, s, tr, w₁, s' =>
-    -- Arrivals first (`fetch_signals`), each on its own lane (EEP-76 priority or ordinary, as
-    -- the runtime's signal says), then the peek over the grown queue.
-    ∃ lanes : List Bool, lanes.length = (s'.proc.mailbox.drop s.proc.mailbox.length).length ∧
-    let mbA := ((s'.proc.mailbox.drop s.proc.mailbox.length).zip lanes).foldl
-      (fun mb p => mb.enqueue p.2 p.1) s.proc.mbox
-    tr = [] ∧ w₁ = s.proc.world ∧
-    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox ∧
-    s'.proc.mbox = mbA.setPeeked mbA.peek ∧
-    s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
+    -- Arrivals first (`fetch_signals`: on the priority hint, and again when the scan finds
+    -- nothing; `Runtime.Fetches`), each kept message on its lane, then the peek over the grown
+    -- queue. Nothing to peek with an exit pending goes to `exit_helper` (the `Killed` end): no
+    -- successor here.
+    ∃ msgs exit ws, runtime.Fetches s.proc.pid s.proc.world msgs exit w₁ ∧
+      List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
+        msgs ∧
+      let mbA := s.proc.mbox.arrive ws (msgs.map (·.1))
+      let pend := s.proc.pendingExit.orElse fun _ => exit
+      tr = [] ∧ s'.proc.pendingExit = pend ∧ (mbA.peek = none → pend = none) ∧
+      s'.proc.mbox = mbA.setPeeked mbA.peek ∧
+      s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
   | .recvNext, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.advance ∧
-    s'.m.regs arch.retReg = 0
+    s'.proc.pendingExit = s.proc.pendingExit ∧ s'.m.regs arch.retReg = 0
   | .recvRemove, s, tr, w₁, s' =>
-    w₁ = s.proc.world ∧
-    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ s'.proc.mbox = mb ∧
+    w₁ = s.proc.world ∧ s'.proc.pendingExit = s.proc.pendingExit ∧
+    match s.proc.mbox.remove with
+    | some (w, mb) => ∃ v, s'.proc.mbox = mb ∧
       s'.m.regs arch.retReg = w ∧ FullRepr (heapView arch prog s) w v ∧
       tr = [.evRecv s.proc.pid v]
+    -- Nothing peeked (`recv_remove`'s `None`): `THE_NON_VALUE`, the mailbox as it was.
+    | none => s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = theNonValue ∧ tr = []
   | .recvWait, s, tr, w₁, s' =>
-    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
-    match FullMachine.timeoutValue runtime tv with
-    | none => False
-    | some duration =>
-      if s.proc.mbox.peek.isSome then
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
-      else if duration = some 0 then
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+    -- The timeout (argument 1, `timeout_ms`): `THE_NON_VALUE` (a `receive` without `after`) and
+    -- `infinity` wait for ever; a timeout the source accepts waits that long; any other term
+    -- (the source raises `timeout_value` before reaching the call) any duration; a word that is
+    -- no term at all for ever (`timeout_ms`'s `-1`).
+    ∃ duration : Option Nat,
+      (arch.arg s.m 1 = theNonValue ∧ duration = none ∨
+        (∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+          (FullMachine.timeoutValue runtime tv = some duration ∨ FullMachine.timeoutValue runtime tv = none)) ∨
+        (¬ ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv) ∧ duration = none) ∧
+    -- `recv_wait_body` starts with `fetch_signals` (`Runtime.Fetches`, each kept message on its
+    -- lane); an exit pending after it goes to `exit_helper` (the `Killed` end): no successor
+    -- here. A poll back at the call site (`.blocked`, or arrivals ignored) re-enters this row from
+    -- the fetch.
+    ∃ msgs exit wF ws, runtime.Fetches s.proc.pid s.proc.world msgs exit wF ∧
+      List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
+        msgs ∧
+      (s.proc.pendingExit.orElse fun _ => exit) = none ∧
+      s'.proc.pendingExit = s.proc.pendingExit ∧
+    let mbF := s.proc.mbox.arrive ws (msgs.map (·.1))
+    -- `ignore_msgs` (argument 2, a clauseless `receive after T`): messages, old or new, do not
+    -- end the wait (`recv_wait_body`, `scheduler.rs:4470`).
+    let listens := arch.arg s.m 2 = 0
+    if listens ∧ mbF.peek.isSome then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
+    else if duration = some 0 then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF.reset ∧
+        s'.m.regs arch.retReg = 1
+    else
+      ∃ outcome, runtime.wait wF s.proc.pid duration = (outcome, w₁) ∧
+      tr = [.evYield] ∧
+      match outcome with
+      | .timedOut => s'.m.pc = s.m.pc + 1 ∧ duration.isSome ∧ s'.proc.mbox = mbF.reset ∧
           s'.m.regs arch.retReg = 1
-      else
-        ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
-        tr = [.evYield] ∧
-        match outcome with
-        | .arrived messages =>
-          ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
-              ws messages ∧
-            s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
-              s.proc.mbox ∧
-            s'.m.regs arch.retReg = 0
-        | .timedOut => duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
-            s'.m.regs arch.retReg = 1
-        | .blocked => False
+      -- Woken or still blocked: back at the call site (`Resume.poll`) with the poll's arguments
+      -- and the mailbox after the fetch (the other registers, the reductions among them, as after
+      -- any call); the scheduler resumes the process there and the row polls again, from the fetch
+      -- (`Spec.waitTimeout`'s `.blocked [.evYield] next`, re-stepped by `resumeStep`). A wake
+      -- brings no message itself: `fetch` is the runtime's only door (`blocking_thunk!` re-runs
+      -- `recv_wait_body` from `fetch_signals`), so `.arrived`'s messages are not enqueued here.
+      | .arrived _ | .blocked => s'.m.pc = s.m.pc ∧ (∀ i, arch.arg s'.m i = arch.arg s.m i) ∧
+          s'.proc.mbox = mbF
+  | .send, s, tr, w₁, s' =>
+    ∃ dest msg outcome,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) dest ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) msg ∧
+      runtime.send s.proc.world s.proc.pid dest msg = (outcome, w₁) ∧
+      match outcome with
+      | .returned _ => tr = [.evSend s.proc.pid dest msg] ∧ s'.m.regs arch.retReg = arch.arg s.m 2
+      | .raised e => tr = [] ∧ s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1345,15 +1393,18 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   | .termCmp, s =>
     ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
-  -- The receive rows (F2): peek and next read no argument; remove needs a peeked message whose
-  -- word is a value; wait needs its timeout argument to be a value. Whether that value is a valid
-  -- timeout is `FullMachine.timeoutValue runtime`, and `pre` takes no runtime: a state whose
-  -- timeout the runtime rejects meets `pre` and has no successor (beamrt raises `timeout_value`).
+  -- The receive rows (F2): peek and next read no argument; remove needs a peeked message's word
+  -- to be a value (with nothing peeked it returns `THE_NON_VALUE`); wait reads any timeout word
+  -- (`THE_NON_VALUE`, a term, or no term at all, `timeout_ms`'s `-1`).
   | .recvPeek, _ => True
   | .recvNext, _ => True
   | .recvRemove, s =>
-    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ FullRepr (heapView arch prog s) w v
-  | .recvWait, s => ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv
+    ∀ w mb, s.proc.mbox.remove = some (w, mb) → ∃ v, FullRepr (heapView arch prog s) w v
+  | .recvWait, _ => True
+  -- `Send` (R-RT-SEND): both arguments are values (`send_impl` decodes them).
+  | .send, s =>
+    ∃ dest msg, FullRepr (heapView arch prog s) (arch.arg s.m 1) dest ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) msg
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1431,11 +1482,15 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   | recvPeek => trivial
   | recvNext => trivial
   | recvRemove =>
-    obtain ⟨-, w, mb, v, h1, -, -, h2, -⟩ := h
-    exact ⟨w, mb, v, h1, h2⟩
-  | recvWait =>
-    obtain ⟨tv, h1, -⟩ := h
-    exact ⟨tv, h1⟩
+    obtain ⟨-, -, hm⟩ := h
+    intro w mb hr
+    rw [hr] at hm
+    obtain ⟨v, -, -, hv, -⟩ := hm
+    exact ⟨v, hv⟩
+  | recvWait => trivial
+  | send =>
+    obtain ⟨dest, msg, -, h1, h2, -⟩ := h
+    exact ⟨dest, msg, h1, h2⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
@@ -1477,17 +1532,27 @@ def HeapAlignKept (arch : Arch) (s s' : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat % 8 = 0 → (s'.m.regs arch.heapReg).toNat % 8 = 0
 
 /-- **A step satisfies its row** (design §2). Signals may arrive in any row that runs Rust
-(`mayExhaust`), exactly as the table's `signals` relation allows: decoded messages appended to the
-mailbox, the world moved on, a pending exit set (the concrete table admits none; with
-`Runtime.fetch` it becomes `SIGNAL-FETCH-COMMUTE`, F2). -/
+(`mayExhaust`) and does not move the mailbox itself, exactly as the table's `signals` relation
+allows: decoded messages appended to the mailbox on their lanes, the world moved on, a pending
+exit set (the concrete table: the runtime's fetches, R-RT-FETCH). -/
 def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    (signals : W → List (Bool × FullVal) → Option FullVal → W → Prop) (row : AbiRow)
+    (signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop)
+    (row : AbiRow)
     (s : State W) (tr : Trace) (s' : State W) : Prop :=
   let k := s.m.pc + 1
   -- Where it resumes.
   (match row.resumes with
     | .next => s'.m.pc = k ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
         s'.m.regs arch.spReg = s.m.regs arch.spReg
+    -- At the next op, or back at the call site to poll again (`holds` decides which, and keeps
+    -- the poll's arguments); the stack as after a row that resumes at the next op.
+    | .poll => (s'.m.pc = k ∨ s'.m.pc = s.m.pc) ∧
+        s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
+        s'.m.regs arch.spReg = s.m.regs arch.spReg ∧
+        ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+          s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
+          (row.collects = true ∧
+            Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites)
     -- From a fresh stack (`R-RT-RESTART-SP`): the runtime re-enters through Rust frames
     -- (`apply_entry` → `call_xentry`) whose size rustc decides, so SP is not a fixed value; it
     -- guarantees exactly `Init`'s stack inequalities (`scheduler.rs:2572-2585`,
@@ -1539,23 +1604,49 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     -- `x_extra` buffer.
     ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
       (heapView arch prog s).Le (heapView arch prog s'))) ∧
-  -- The row's own effect, then signal arrival.
+  -- The row's own effect, then signal arrival. A row that moves the mailbox itself
+  -- (`ownsMailbox`: the receive rows) fetches inside its `holds`, so the arrivals here are the
+  -- other rows' only.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
-    (if row.mayExhaust then
-      ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
+    (if row.mayExhaust = true ∧ row.sem.ownsMailbox = false then
+      ∃ msgs exit, signals runtime w₁ s.proc.pid msgs exit s'.proc.world ∧
         ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length)
           (msgs.map (·.2)) ∧
         s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
-        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit) ∧
-        -- The mailbox's bookkeeping moves only by the arrivals, each enqueued on its own lane.
-        (row.sem.ownsMailbox = false → s'.proc.mbox.ctl =
-          (((s'.proc.mailbox.drop s.proc.mailbox.length).zip msgs).foldl
-            (fun mb p => mb.enqueue p.2.1 p.1) s.proc.mbox).ctl)
+        -- The mailbox's bookkeeping moves only by the kept arrivals, each on its lane.
+        s'.proc.mbox.ctl = (s.proc.mbox.arrive (s'.proc.mailbox.drop s.proc.mailbox.length)
+          (msgs.map (·.1))).ctl ∧
+        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit)
     else
-      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = s.proc.mailbox ∧
-        s'.proc.mbox.ctl = s.proc.mbox.ctl) ∧
-        s'.proc.pendingExit = s.proc.pendingExit) ∧
-    s'.proc.pid = s.proc.pid ∧
+      -- (A receive row states its own mailbox and pending exit in `holds`.)
+      s'.proc.world = w₁ ∧
+        (row.sem.ownsMailbox = false →
+          s'.proc.mailbox = s.proc.mailbox ∧ s'.proc.mbox.ctl = s.proc.mbox.ctl ∧
+            s'.proc.pendingExit = s.proc.pendingExit)) ∧
+    -- The pid is kept; a pending exit is set only by an exit fetched through `signals` (the
+    -- receive rows fetch in `holds`).
+    (s'.proc.pid = s.proc.pid ∧ ((s'.proc.pendingExit = s.proc.pendingExit ∨
+      ∃ w msgs e w', signals runtime w s.proc.pid msgs (some e) w' ∧
+        s'.proc.pendingExit = s.proc.pendingExit.orElse fun _ => some e) ∧
+      -- **The per-row exit clause** (THUNK-RETURN / ENV-END v4 P1-2; R-RT-FETCH; lifts
+      -- `NO-EXIT-SIGNAL`): a row other than `RecvPeek` that returns to compiled code returns with
+      -- no exit pending if none was pending at the call. An exit fetched during the call (or a
+      -- `max_heap_size` kill of a collection in it) ends the process inside the call, which is
+      -- then no successor (`MachEv.Killed`): `beamrt_yield` resumes through `prepare_slice`
+      -- (`scheduler.rs:2319-2343`: `fetch_signals`, a pending exit `finalize`d, system tasks, a
+      -- second check; its suspend-time collection is checked there too) or in place
+      -- (`:2400-2411`, only with nothing pending, inbound, wanted or queued); the call-site
+      -- collections check right after (`exports.rs:1554-1557` apply, `:907-910` `gc_alloc`,
+      -- `prim.rs:1701-1704`); the grow thunk's own `system_limit` exits at once
+      -- (`exports.rs:976-987`); the BIF bodies allocate in heap fragments (`heap.rs:1453`, no
+      -- collection) and `run_bif_xregs` returns without a pending check, so for `bifDirect` /
+      -- `applyMfa` it rests on the admission condition that no admitted builtin fetches signals
+      -- and then returns (RT-COLLECT-CONTRACT's THUNK-RETURN-EXIT text lists the ones that do);
+      -- `Raise` / `Send` / `RecvNext` / `RecvRemove` neither fetch nor collect; `RecvWait`'s
+      -- `holds` already has it. `RecvPeek`'s fast path does return with an exit pending
+      -- (`asm_ctx.rs:5519`, `SCOPE-LANDING-PENDING`); so would the receive-marker reserve
+      -- (`exports.rs:2007`), which has no row. Probed: machev-probe A1 (#2056).
+      (row.sem ≠ .recvPeek → s.proc.pendingExit = none → s'.proc.pendingExit = none))) ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
@@ -1579,7 +1670,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
 
 /-- **VIEW-PIN across a non-collecting row** (R-RT-NC-VIEW): the heap view only grows. -/
 theorem RowSat.viewLe_of_nc {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {row : AbiRow} {s : State W}
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop} {row : AbiRow} {s : State W}
     {tr : Trace} {s' : State W} (h : RowSat arch abi prog runtime signals row s tr s')
     (nc : row.collects = false) (hbuf : row.TouchesBuf abi s.m → XExtraSep abi prog s) :
     (heapView arch prog s).Le (heapView arch prog s') := by
@@ -1788,7 +1879,12 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
 | `CallRt ApplyMfa` | resolver | yes (`collect_at_call`) | no | yes (`exit_helper`) |
-| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) | -/
+| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
+| `CallRt Send` | rtSend | no | no | no (R-RT-OSBODY, send: no pending exit is read) |
+| `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
+| `CallFunc RecvNext` | rtRecv | no | no | no (R-RT-MAILBOX, `loop_rec_end`) |
+| `CallRt RecvRemove` | rtRecv | no | no | no (R-RT-MAILBOX, `remove_message`) |
+| `CallRt RecvWait` | rtRecv | yes | yes | yes (RT-RECVWAIT, blocking thunk, polls; `exit_helper`) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
@@ -1812,12 +1908,19 @@ def entryOf : Callee → Option RtEntry
   -- `sel_dyn_tail`); not admitted.
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
+  -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX / RT-RECVWAIT): not admitted.
+  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
+  | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
+  | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
+  | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩
+  | .rt .RecvWait => some ⟨.rt .RecvWait, .rtRecv, fpMailbox, true, [], true, true, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
+    .rt .RecvRemove, .rt .RecvWait].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, `ApplyMfa` →
@@ -1865,14 +1968,27 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     -- (`asm_ctx.rs:4580`) tests it.
     | .specSign => { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp with
         regsKept := [arch.heapReg, arch.redsReg] }
-    | .specValue | .specBool | .rtSend | .rtRecv => unmodeledRow
+    | .rtSend => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .send
+    -- `recv_next` / `recv_remove` neither allocate nor fetch: no exhaustion, no exit.
+    | .rtRecv =>
+      match e.key with
+      | .rt .RecvPeek => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .recvPeek
+      | .thunk .recvNext =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .recvNext with mayExhaust := false }
+      | .rt .RecvRemove =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .recvRemove with mayExhaust := false }
+      | .rt .RecvWait =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .recvWait with resumes := .poll }
+      | _ => unmodeledRow
+    | .specValue | .specBool => unmodeledRow
 
-/-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
+/-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). Signals are the
+runtime's fetches (`Runtime.Fetches`, R-RT-FETCH). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
   thunkOf := thunkOf
-  signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
+  signals runtime w pid msgs exit w' := runtime.Fetches pid w msgs exit w'
   row c := rowOf arch unpack exportOf (entryOf c)
 
 /-- `BifCmp`'s row does not collect (the `bifCmpNoCollect` premise of the F0 chain lemmas,
@@ -1891,8 +2007,7 @@ theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
   · simp [entryOf] at h; subst h; simp [rtEntries, entryOf]
 
 /-- Every admitted entry's footprint is within the certified one (a row in the model before it is
-admitted, the receive rows' `fpMailbox`, need not be; with today's eight rows the unconditional form
-still holds, the guard makes room for Front C's #1704 rows), and a `Spec` kind does not suspend
+admitted, the receive rows' `fpMailbox` and `Send`'s `fpWorld ||| fpMailbox`, need not be), and a `Spec` kind does not suspend
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧
@@ -1913,6 +2028,21 @@ theorem abiTable_noBuffer_except (arch : Arch) (thunkOf : Nat → Option ThunkKi
       ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
     first | exact ⟨rfl, rfl⟩ | exact absurd rfl hf | exact absurd rfl hm | exact absurd rfl ha
+
+/-- The BIF requests a program's rows admit (`F0Builtin` by the linked atom names): the
+admission set `FETCH-LOCAL` is stated over (R2b-a's column
+`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, pending K2's #1713). -/
+def Prog.f0Adm (prog : Prog) : Nat → Nat → Nat → Prop :=
+  fun m f a => F0Builtin (prog.atomName m) (prog.atomName f) a
+
+/-- The admission set by a linked atom table (the headline's: the loader's names). -/
+def linkF0Adm (names : List String) : Nat → Nat → Nat → Prop :=
+  fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
+
+theorem Prog.f0Adm_eq_link {prog : Prog} {names : List String}
+    (h : ∀ n, prog.atomName n = names.getD n "") : prog.f0Adm = linkF0Adm names := by
+  funext m f a; simp only [Prog.f0Adm, linkF0Adm, h]
+
 
 /-- `ApplyMfaPacked` writes no buffer word either (its liveX is the packed arity). -/
 theorem abiTable_applyMfaPacked_noBufWrite (arch : Arch) (thunkOf : Nat → Option ThunkKind)
@@ -1998,6 +2128,45 @@ theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State 
     (init : Init arch abi prog f s) : EntryInit arch abi prog f s := by
   obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
   exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
+
+/-- **A blocked poll satisfies the receive-wait row** (a timeout the source accepts): with no
+pending exit, no arrival fetched, no unexamined message (or messages ignored), a timeout other
+than `0` and a `Runtime.wait` that blocks,
+the row's poll edge exists, back at the call site with the scheduler event and the world moved on,
+the arguments and the mailbox as they were: the machine counterpart of `Spec.waitTimeout`'s
+`.blocked [.evYield] next`, which `resumeStep` re-steps. -/
+theorem recvWait_blocked (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    {s : State W} {tv : FullVal} {duration : Option Nat} {w₁ : W}
+    (timeout : FullRepr (heapView arch prog s) (arch.arg s.m 1) tv)
+    (decoded : FullMachine.timeoutValue runtime tv = some duration)
+    (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true)) (positive : duration ≠ some 0)
+    (noExit : s.proc.pendingExit = none)
+    (blocks : runtime.wait s.proc.world s.proc.pid duration = (.blocked, w₁)) :
+    RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
+      { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
+  refine ⟨duration, .inr (.inl ⟨tv, timeout, .inl decoded⟩), [], none, s.proc.world, [], .done _,
+    List.Forall₂.nil, by rw [noExit]; rfl, rfl, ?_⟩
+  simp only [MailboxW.arrive_nil, quiet, if_false, positive, ite_false]
+  first
+    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
+    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
+
+/-- **A `receive` without `after` blocks too** (argument 1 `THE_NON_VALUE`, `timeout_ms` `-1`):
+with no unexamined message and a `Runtime.wait` with no deadline that blocks, the poll edge exists. -/
+theorem recvWait_blocked_forever (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    {s : State W} {w₁ : W}
+    (noTimeout : arch.arg s.m 1 = theNonValue)
+    (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true))
+    (noExit : s.proc.pendingExit = none)
+    (blocks : runtime.wait s.proc.world s.proc.pid none = (.blocked, w₁)) :
+    RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
+      { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
+  refine ⟨none, .inl ⟨noTimeout, rfl⟩, [], none, s.proc.world, [], .done _,
+    List.Forall₂.nil, by rw [noExit]; rfl, rfl, ?_⟩
+  simp only [MailboxW.arrive_nil, quiet, if_false, ite_false, reduceCtorEq]
+  first
+    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
+    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
 
 end MachEv
 
@@ -2149,7 +2318,7 @@ variable {W : Type}
 /-- **A running state off the runtime calls takes a `MachEv` step** (lead ruling 12-12 09:29):
 at a running state whose op is no runtime call (`tbl.calleeAt prog s.func s.m.pc = none`; the
 runtime calls, `CallRt`, `GrowStack` and a `CallFunc` to a native thunk, step by their rows or
-end by `Ends.exited`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
+end by `Killed`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
 the first hop builds the native block of that edge. No edge off the runtime calls reads the
 runtime, so the fact is stated for every runtime (`MachEvStep.retarget`). -/
 def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
@@ -2228,25 +2397,25 @@ theorem MachEv.canStep_of_stopped {W : Type} {arch : MachEv.Arch} {abi : MachEv.
 
 /-- How a `MachEv` run ends.
 
-* `returned`: after a top-level return (R-RT-BOOT-RET). A pending exit takes precedence
-  (`scheduler.rs` `exit_reason_at_exit`); else the word is a term, or `THE_NON_VALUE` with a recorded class
+* `returned`: after a top-level return (R-RT-BOOT-RET) with no pending exit (a pending exit takes
+  precedence, `scheduler.rs` `exit_reason_at_exit`: that return is `MachEv.Killed`); the word is a term, or `THE_NON_VALUE` with a recorded class
   (the uncaught exception).
 * `nonValueNormal`: a returned `THE_NON_VALUE` whose class word is `0` (`EXC_NONE`) with no pending
   exit: the runtime's fallback exits the process with `normal` (`scheduler.rs`
   `exit_reason_at_exit`, its final `unwrap_or_else`). Compiled code is not expected to reach it
   (OPEN `MACHEV-NONVALUE-NORMAL`, V2 second hop); the constructor keeps `MachEv` as total as the
   runtime.
-* `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit. A
-  `GrowStack` whose stack reservation is exhausted is `MachEv.StackExit` (the process exits with
-  `system_limit`, the instance continues), a separate resource terminal with no source
-  counterpart (lead ruling 12-10 15:10). Exits caused by signals arriving during the call
-  come with the non-message signal design (Front C, after 12-11 00:00) as a further constructor.
+
+A process the runtime ends at a runtime call is not an `Ends`: a `GrowStack` whose stack
+reservation is exhausted is `MachEv.StackExit` (`system_limit`, lead ruling 12-10 15:10), and a
+pending exit at a call whose row `mayExit`, or at the top-level return, is `MachEv.Killed` (ENV-END
+v4 P1-3, `SCOPE-LANDING-PENDING`): both are ends the
+environment or a resource causes, with no source counterpart, so the conclusion lists them apart
+(`EventABI.envEndAt`) and `terminal` asks no source run to match them.
 
 Ordinary ops and `Trap` never end a run: a `fault` state has no edge and no end (stuck). -/
 inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) : MachEv.State W → Trace → Final → Prop where
-  | pendingAtReturn {s w r} : s.outcome = .returned w → s.proc.pendingExit = some r →
-      MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf r)] (.exited (MachEv.exitOf r))
   | returned {s w v} : s.outcome = .returned w → s.proc.pendingExit = none →
       FullRepr (MachEv.heapView arch prog s) w v →
       MachEv.Ends arch abi prog tbl s [.evReturn v] (.returned v)
@@ -2257,10 +2426,13 @@ inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog :
       MachEv.ctxWord abi s .excClass = 0 →
       MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf MachEv.normalReason)]
         (.exited (MachEv.exitOf MachEv.normalReason))
-  | exited {s c e} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
-      MachEv.CallSiteOk arch abi prog (tbl.row c) c s → (tbl.row c).mayExit = true →
-      (∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) →
-      MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
+
+/-- An end has no pending exit (a pending exit at the top-level return is `MachEv.Killed`). -/
+theorem MachEv.Ends.pending_none {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {s : MachEv.State W} {last : Trace}
+    {final : Final} (e : MachEv.Ends arch abi prog tbl s last final) :
+    s.proc.pendingExit = none := by
+  cases e <;> assumption
 
 /-- An instance-level fail-stop (OOM, panic): only at a runtime call whose row `mayExhaust`,
 under `CallSiteOk`. Not an `Ends`: it is the permitted non-progress of `BackendSim.progress`. -/
@@ -2285,5 +2457,27 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
       (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard + 16 +
         (frame.val + 15) / 16 * 16) ∧
     trace = [.evExit abi.growExit]
+
+/-- **The kill by a fetched exit signal** (ENV-END v4 P1-3, R-RT-FETCH): with an exit pending
+for the process (`pendingExit`, set only by a fetched exit OTP kills on), the runtime ends the
+process (`exit_helper`) and the instance continues, at either of
+* a runtime call whose row `mayExit`, under `CallSiteOk`. Row-agnostic: it also holds at a
+  `RecvPeek` that has a message to peek, where the row steps; harmless as a permitted stop, and
+  the per-row exit clause of THUNK-RETURN says where the runtime really ends;
+* the top-level return (`SCOPE-LANDING-PENDING`, route (a), lead 12-15 23:20): `scheduler.rs`
+  `exit_reason_at_exit` takes the pending exit over the returned value, so the process the source
+  returned from is killed. It was `Ends.pendingAtReturn`, whose `.exited` final the source could
+  not match.
+The trace's reason is the runtime's and nothing reads it (the conclusion's `killed` end carries no
+reason, ENV-END v4 P2-1). The exit comes from the environment, not the program, so this terminal
+has no `FullSsa` counterpart: it is the `killed` branch of `EventABI.envEndAt` at the top level,
+covered by `prefixes` only. Not an `Ends` (it was `Ends.exited` before ENV-END), not a `Halts`.
+Empty on every state with no pending exit (`killed_absent`). -/
+def MachEv.Killed {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
+  (s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
+    MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExit = true ∨
+   (∃ w, s.outcome = .returned w)) ∧
+    ∃ r, s.proc.pendingExit = some r ∧ trace = [.evExit (MachEv.exitOf r)]
 
 end BeamcProofs.Sim

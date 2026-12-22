@@ -1237,7 +1237,7 @@ fn assemble_program(
 /// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `get_hd` 162 from an x register into
 /// an x register (`LiftAdmit.specGetHd`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 22] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1257,6 +1257,24 @@ fn narrow_src(a: &BeamArg) -> bool {
     match a {
         BeamArg::XReg(_) | BeamArg::YReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// A comparison operand of the narrow fragment (`LiftF0Rows.F0CmpSrc`, `is_eq_exact`): an x or y
+/// register, an atom, `[]` or an integer that fits a small; not a module literal.
+fn narrow_cmp_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::YReg(_) | BeamArg::Atom(_) | BeamArg::Nil => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// A label other than 0 (a test's fail label that names a block, not the exception edge).
+fn nonzero_label(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(l) => *l != 0,
         _ => false,
     }
 }
@@ -1353,6 +1371,13 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 162 {
         // `get_hd Src Dst` from an x register into an x register (`LiftAdmit.getHdShape`).
         ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
+    } else if ins.opcode == 43 {
+        // `is_eq_exact Fail A B` (`LiftAdmit.eqExactShape`): a non-zero fail label and two
+        // comparison operands (`narrow_cmp_src`).
+        ins.args.len() == 3
+            && nonzero_label(&ins.args[0])
+            && narrow_cmp_src(&ins.args[1])
+            && narrow_cmp_src(&ins.args[2])
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
@@ -1523,6 +1548,17 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 true
             }
         }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Cmp(_),
+            fail,
+            ..
+        } => {
+            // A comparison (`is_eq_exact`): one `Bool` destination and no exception edge
+            // (`LiftHopF0Reference.CmpTyped`, the unboxed row `CoreToFullSsaF0Ext.CmpRow`; the
+            // lifter makes it with `new_val(Bool)`, `lift_guard`).
+            !cmp_row_ok(val_types, dsts, fail.is_none())
+        }
         SsaInstr::ConstLiteral { dst, lit } => {
             // A module literal's constant (`move {literal, i}`): a `Term` value of a pool node
             // (`LiftHopF0Reference.LiteralsLinked`).
@@ -1543,9 +1579,10 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
-        // A primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`), which no
-        // admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT;
-        // `LiftHopF0Reference.refFunctionNif_of_rows` reads this).
+        // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
+        // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
+        // With the comparison arm above, every kept `Prim` row is a query row or a comparison row
+        // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
             op,
@@ -1570,6 +1607,16 @@ fn nif_query_row(
     } else {
         let d = dsts[0].0 as usize;
         d < val_types.len() && matches!(val_types[d], ValType::Bool)
+    }
+}
+
+/// A comparison row's destinations: exactly one, typed `Bool`, and no exception edge.
+fn cmp_row_ok(val_types: &[ValType], dsts: &[ValId], no_fail: bool) -> bool {
+    if no_fail && dsts.len() == 1 {
+        let d = dsts[0].0 as usize;
+        d < val_types.len() && matches!(val_types[d], ValType::Bool)
+    } else {
+        false
     }
 }
 
@@ -2631,6 +2678,7 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
+/// - every comparison (`Prim Cmp`) writes one `Bool` value and has no exception edge (`cmp_row_ok`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
 ///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no

@@ -203,7 +203,7 @@ theorem src_walk_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
 
 /-- `src_walk` with src blocks: its blocks as a trace of `walkBody` from the first one. -/
 theorem src_walk_trace {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64} {fo : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
     (nb : ∀ e, fo ≠ .Bad e) (hne : pc.f_blocks.val ≠ []) :
@@ -247,8 +247,8 @@ theorem src_walk_trace {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   exact ⟨bi1, g1, chain, last⟩
 
 /-- Every block of the src walk is no failure with `VALID`. -/
-theorem block_nv {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
-    {pc : opt_verify.cut.PathCert} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem block_nv {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P} {bi : Std.Usize} {w w' : Std.U64}
     {o : certcheck_mach.path_check.SrcOut} {more : Bool}
     (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar', ps', w')) :
@@ -332,7 +332,7 @@ theorem nv_bad {c : Std.U8} (h : c ≠ opt_verify.VALID) :
 
 /-- **`src_walk` never fails with `VALID`**, so an accepted path's src walk does not fail. -/
 theorem src_walk_nv {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64} {fo : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w')) :
     fo ≠ .Bad opt_verify.VALID := by
@@ -384,8 +384,8 @@ theorem src_walk_nv {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
 
 /-- An empty path's src walk consumes nothing. -/
 theorem src_walk_empty_ps {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt}
-    {pc : opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
     {fo : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
     (he : pc.f_blocks.val = []) : ps' = ps := by

@@ -33,6 +33,7 @@ open MachEv MachRel
 open beamc_core
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- `ENC c` (`table.rs`, `Form::Const`): the word of a constant row's value. -/
 def ImmFor (fn : ssa.SsaFunction) : ssa.SsaInstr → BitVec 64 → Prop
@@ -68,13 +69,13 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 /-- **The common step.** A source step to the next row of the same frame, with registers that
 the next row's locations still represent, keeps `MachRel` with the same Mach state, when the next
 row's instance starts at the same op. -/
-theorem machRel_advance (rel : MachRel arch abi prog cert bootSp s t)
+theorem machRel_advance (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) {regs' : RegFile}
     (opAt : fc.opAt (t.frame.point.pc + 1) = fc.opAt t.frame.point.pc)
     (vals : ValsRel fc regs' (fc.loc (t.frame.point.pc + 1)) (vlocWord arch s)
       (heapView arch prog s))
     (typed : SsaSym.RegsTyped fc.fn fc.entry regs') :
-    MachRel arch abi prog cert bootSp s (t.advance.withRegs regs') := by
+    MachRel arch abi prog cert runtime bootSp s (t.advance.withRegs regs') := by
   obtain ⟨fc', hfc', hmod, hop, henv, -, -⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
   subst fc'
@@ -144,14 +145,14 @@ theorem step_discard (runtime : Runtime W) (code : Program) (t : FullMachine.Sta
 /-- **`line`.** No code: the source steps over the row without events and `MachRel` holds with
 the same Mach state. -/
 theorem silent_line (runtime : Runtime W) (code : Program)
-    (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (hfc : cert.funcs s.func = some fc)
     {n : Std.U32} {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {link : Opt.Extracted.CoreToFullSsa.Link}
     {resume : Option Edge} {blk : Block}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? = some blk)
     (lowered : instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk)
     (ok : SilentRowOk fc t.frame.point.pc (.Line n)) :
     FullSsa.step runtime code t = .next [] (t.advance.withRegs t.frame.regs) ∧
-      MachRel arch abi prog cert bootSp s (t.advance.withRegs t.frame.regs) := by
+      MachRel arch abi prog cert runtime bootSp s (t.advance.withRegs t.frame.regs) := by
   have shape : blk = .prim ⟨.discard, [.constant .nil], [], none⟩ :=
     (Option.some.inj ((instrExt_of_prim (names := names) (resume := resume) rfl rfl rfl).symm.trans
       lowered)).symm
@@ -207,7 +208,7 @@ theorem const_cases {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {f : ssa.SsaFun
 source writes the constant without events, and `MachRel` holds with the same Mach state, the
 destination being `ENC c` or not located. -/
 theorem silent_const (runtime : Runtime W) (code : Program)
-    (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (hfc : cert.funcs s.func = some fc)
     {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
     (typedRow : SsaSym.RowTyped sigs fc.fn ins)
@@ -218,7 +219,7 @@ theorem silent_const (runtime : Runtime W) (code : Program)
     (ok : SilentRowOk fc t.frame.point.pc ins) :
     ∃ v, FullSsa.step runtime code t =
         .next [] (t.advance.withRegs (t.frame.regs.write (slot fc.entry d) v)) ∧
-      MachRel arch abi prog cert bootSp s
+      MachRel arch abi prog cert runtime bootSp s
         (t.advance.withRegs (t.frame.regs.write (slot fc.entry d) v)) := by
   obtain ⟨v, shape, typedV, immRepr⟩ := const_cases kind typedRow lowered
   subst shape

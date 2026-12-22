@@ -852,7 +852,7 @@ pub(crate) static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WO
     crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
 // A release increment follows publication of each module's export table. A cached miss
 // is valid only as long as no later publication can have satisfied it.
-static NIF_GEN: AtomicU64 = AtomicU64::new(0);
+pub(crate) static NIF_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 fn module_bit(module: u32) -> (usize, u64) {
@@ -1376,6 +1376,18 @@ pub unsafe extern "C" fn beamrt_nif_call(
     };
     LAST_RESULT.with(|slot| *slot.borrow_mut() = Some(r.env));
     out
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    if change {
+        r.statics.insert("rt_calls_control".into(), 0);
+    }
+    let mut all: Vec<String> = r.modules.keys().chain(r.statics.keys()).cloned().collect();
+    all.sort();
+    format!("{all:?} {}", r.linked.len())
 }
 
 #[cfg(test)]

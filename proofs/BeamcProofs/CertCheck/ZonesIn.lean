@@ -4,7 +4,7 @@ import BeamcProofs.Sim.OffKeep
 /-!
 # The walk's zones are the machine's (`ZonesIn`)
 
-The cut walk's invariant carries its zones `Zn` existentially (`CohAtF Zn …`), so a region fact
+The cut walk's invariant carries its zones `Zn` existentially (`CohAtP P Zn …`), so a region fact
 (`RegionFacts`) says a range lies in `Zn` and nothing about the machine's addresses. `ZonesIn abi s
 Zn` ties them: the stack and `ctx` zones are the machine's (`stackZ s`, `ctxZ abi s`), and the
 allocation zone lies in the young generation from some opening heap top `top` up to

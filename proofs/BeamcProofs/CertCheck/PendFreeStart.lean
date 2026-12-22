@@ -26,7 +26,7 @@ variable {World : Type}
 /-- **`ResVal` at the path start**: every paired result is a `Val` leaf of the start arena
 (`ResVal.resVal_run`'s `h0`). -/
 theorem resVal_start {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {ps : certcheck_mach.path_check.P} (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))

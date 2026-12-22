@@ -106,7 +106,7 @@ theorem pair_results_loop_disj {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
 set_option maxHeartbeats 2000000 in
 /-- **`pair_results`' results are new** against the results `U` of the entries before. -/
 theorem pair_results_disj {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {pc : opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     {U : List Std.U32}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) (hU : NInv ar seen.val U) :
     NInv r.2.1 r.2.2.val U ∧
@@ -158,7 +158,7 @@ theorem eq_of_flatMap_nodup {α β : Type} {f : α → List β} :
 set_option maxHeartbeats 3000000 in
 /-- **No node is a paired result of two entries** (no overflow at the end). -/
 theorem paired_results_disj {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar'))
     (ho : ar'.overflow = false) :

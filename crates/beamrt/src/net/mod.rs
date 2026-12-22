@@ -9,7 +9,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 mod inet_ifreq;
 mod inet_iodata;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod inet_sendfile;
+pub(crate) mod inet_sendfile;
 pub(crate) mod prim_inet;
 pub(crate) mod prim_net;
 pub(crate) mod prim_socket;

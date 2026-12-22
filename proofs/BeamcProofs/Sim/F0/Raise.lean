@@ -38,6 +38,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- The source step of a lowered `Raise` at the top level: the uncaught exit. -/
 theorem step_raise (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
@@ -96,11 +97,11 @@ to the `Raise` call, where `CallSiteOk` holds; after every step the `Raise` row 
 a returned `THE_NON_VALUE` with no pending exit, the class word of `cls` and a reason word
 representing `x`, and ends with `⟨cls, x, st⟩` for every trace `st` the recorded trace words
 denote. -/
-theorem raise_top (runtime : Runtime W) (code : Program)
+theorem raise_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {cls : ExcClass} {reasonId : ssa.ValId}
@@ -111,7 +112,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     {x : FullVal} (defined : (operand fc.entry reasonId).read t.frame.regs = some x) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
     FullSsa.step runtime code t = .done [.evExit ⟨cls, x, .nil⟩] (.exited ⟨cls, x, .nil⟩) ∧
-    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
+    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧ sc.proc.pendingExit = s.proc.pendingExit ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.rt .Raise) ∧
       CallSiteOk arch abi prog (tbl.row (.rt .Raise)) (.rt .Raise) sc ∧
       ChainHereF arch prog tbl sc ∧
@@ -153,12 +154,12 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Raise)) (.rt .Raise) sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
       (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
-  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
+  refine ⟨sc, run1, rfl, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=
-    osBody_quiet (fun _ _ _ _ h => h) rfl (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
+    osBody_quiet rfl (by intro h; cases h) (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise) sc tr sr
-      from sat)
+      from sat) rel.noExit
   obtain ⟨htr, -, hret', hexc⟩ := holds
   -- The arguments.
   have arg1 : arch.arg sc.m 1 = w := by
@@ -340,7 +341,6 @@ theorem ends_uncaught_unique {tbl : AbiTable W} (noClassZero : abi.excClassOf 0 
     (e : MachEv.Ends arch abi prog tbl se output final) :
     ∃ exc, output = [.evExit exc] ∧ final = .exited exc ∧ exc.cls = cls ∧ exc.reason = x := by
   cases e with
-  | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
   | returned hw _ hr =>
     rw [out] at hw
     cases hw
@@ -349,7 +349,6 @@ theorem ends_uncaught_unique {tbl : AbiTable W} (noClassZero : abi.excClassOf 0 
     obtain ⟨hc, hr, -⟩ := exc
     refine ⟨_, rfl, rfl, Option.some.inj (hc.symm.trans hcls), functional _ _ _ _ hr repr⟩
   | nonValueNormal _ _ h0 => rw [h0, noClassZero] at hcls; cases hcls
-  | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 /-- **The `normal` fallback end is unique**: a returned `THE_NON_VALUE` with no pending exit and
 class word `0` ends only with `exit(normal)` (`MachEv.Ends.nonValueNormal`). -/
@@ -359,13 +358,11 @@ theorem ends_nonValueNormal_unique {tbl : AbiTable W} (notNonValue : FullReprNot
     {output : Trace} {final : Final} (e : MachEv.Ends arch abi prog tbl se output final) :
     output = [.evExit (exitOf normalReason)] ∧ final = .exited (exitOf normalReason) := by
   cases e with
-  | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
   | returned hw _ hr =>
     rw [out] at hw
     cases hw
     exact (notNonValue _ _ hr).elim
   | uncaught _ _ hc _ => exact (hc h0).elim
   | nonValueNormal => exact ⟨rfl, rfl⟩
-  | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 end BeamcProofs.Sim.F0

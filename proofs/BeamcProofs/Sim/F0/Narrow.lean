@@ -115,7 +115,8 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -127,7 +128,7 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
   f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
-    (frameEnterTotal_of real chk.fits) init hfc boot safe
+    (frameEnterTotal_of real chk.fits) init hfc boot one safe
 
 /-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
 related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
@@ -146,7 +147,8 @@ theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -166,7 +168,7 @@ theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
   f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
-    traces (frameEnterTotal_of real chk.fits) init hfc boot safe
+    traces (frameEnterTotal_of real chk.fits) init hfc boot one safe
 
 /-- **No x-entry ahead** (`machSim_no_xentry`, V5): along every `MachEv` path from a state the hop
 relates, no reachable running state is at a `CallInd`, and a `TailJmpInd` there holds

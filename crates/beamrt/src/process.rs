@@ -658,6 +658,9 @@ pub enum AliasMode {
     /// `reply_demonitor`: also when the first message arrives through the alias (which
     /// also removes the monitor).
     ReplyDemonitor,
+    /// `alias([reply])`, an alias without a monitor: also when the first message arrives
+    /// through it.
+    Reply,
 }
 
 /// Saved trap state of a preemptible long-running BIF.
@@ -762,6 +765,11 @@ pub struct Process {
     pub monitors: MonitorList,
     pub trap_exit: bool,
     pub(crate) async_dist: bool,
+    /// `process_flag(sensitive, true)`: `process_info` hides what the process holds.
+    pub(crate) sensitive: bool,
+    /// The monitors this process set on pids already gone: their `'DOWN'` signals reach it once
+    /// it is scheduled out, yields or monitors another local process (`scheduler::send_late_downs`).
+    pub(crate) late_downs: Vec<(u64, bool)>,
     /// `process_flag(error_handler, Module)`: the module undefined calls go to.
     pub(crate) error_handler: Eterm,
     /// Final exit reason (owned off-heap so it survives heap release).
@@ -976,6 +984,8 @@ impl Process {
             monitors: MonitorList::default(),
             trap_exit: false,
             async_dist: false,
+            sensitive: false,
+            late_downs: Vec::new(),
             error_handler: crate::atom!("error_handler"),
             exit_reason: None,
             pending_exit: PendingExit::None,
@@ -1451,7 +1461,7 @@ impl Proc {
     }
     /// `alias([priority])` / `alias()`.
     pub fn alias(&mut self, priority: bool) -> Eterm {
-        crate::scheduler::alias(self.process(), priority)
+        crate::scheduler::alias(self.process(), priority, false)
     }
     /// Exits the calling process with `reason` (unwinds the Rust body).
     #[cfg(not(target_arch = "wasm32"))]

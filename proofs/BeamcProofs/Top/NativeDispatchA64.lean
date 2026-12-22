@@ -140,7 +140,6 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
     {sym : Callee → String} {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
     (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRetA64 mabi dep prog s' ∧ (s'.m.regs 31).toNat % 16 = 0)
     (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
@@ -173,7 +172,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨w, hb, ext, bl31, hr, noSite⟩ := F.rtCallAt _ _ _ _ hop
       rw [← rel.match_.1] at hb ext hr noSite
       exact rtSite_planA64 quiet pcOf hthunk running pending rel top facts allStart hcc csok hb ext
-        bl31 hr noSite noExit (D.next _ _ _ hop (by unfold DepthKeeping; simp))
+        bl31 hr noSite (D.next _ _ _ hop (by unfold DepthKeeping; simp))
         (restartBlockA64 F.funcEntry restart D.entry allStart ms _)
     · exact growPlan t ms fr running pending hw rel top facts guard hop
     · obtain ⟨x, world⟩ := t
@@ -182,7 +181,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨w, hb, ext, bl31, hr, noSite⟩ := F.thunkCallAt _ _ _ _ _ hop hk
       rw [← rel.match_.1] at hb ext hr noSite
       exact rtSite_planA64 quiet pcOf hthunk running pending rel top facts allStart hcc csok hb ext
-        bl31 hr noSite noExit (D.next _ _ _ hop (by unfold DepthKeeping; simp))
+        bl31 hr noSite (D.next _ _ _ hop (by unfold DepthKeeping; simp))
         (restartBlockA64 F.funcEntry restart D.entry allStart ms _)
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2.1 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →

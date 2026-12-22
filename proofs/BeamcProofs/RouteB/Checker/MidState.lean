@@ -48,30 +48,51 @@ theorem invBody_goto {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     (ht : TgtPc X W pin ci (movePc σt k) y) :
     InvBody X entryCsr pin c cm ma pw W σs (movePc σt k) pi ci ar0 w0 y psT := by
   obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, hfr, hsrc, -⟩ := hb
-  exact ⟨Zn, vn, npin, hco, hzi.congr rfl rfl rfl rfl rfl, hpc, hpp, hfr, hsrc, ht⟩
+  have rd : BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci (movePc σt k) y).m =
+      BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt y).m := by
+    unfold seen
+    split <;> rfl
+  exact ⟨Zn, vn, npin, (by rw [rd]; exact hco), hzi.congr rfl rfl rfl rfl rfl, hpc, hpp, hfr, hsrc, ht⟩
+
+/-- In a tail resolver's exit (`TailAt`) the machine is at its `FrameExit` or its `TailJmpInd`. -/
+theorem tailAt_op {σt : MachEv.State World} {c : Call W.mf W.sigs W.atoms} {d : Std.I64}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} (hf : X.prog.funcs[σt.func]? = some W.mf.ops.val)
+    (h : TailAt W c σt d y) :
+    (∃ n, X.prog.opAt σt.func σt.m.pc = some (.FrameExit n)) ∨
+      ∃ r, X.prog.opAt σt.func σt.m.pc = some (.TailJmpInd r) := by
+  obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := h
+  · exact .inl ⟨n, by simp [MachEv.Prog.opAt, hf, hp, h3]⟩
+  · exact .inr ⟨_, by simp [MachEv.Prog.opAt, hf, hp, h4]⟩
 
 /-- **Where the machine is before the current call's op is done**: at that op, or at an absorbed
-call `ca` whose `Goto`, keeping the stack offset, keeps `TgtPc`. -/
+call `ca` whose `Goto`, keeping the stack offset, keeps `TgtPc`, or in a tail resolver's exit (`TailAt`). -/
 theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y) :
     (∃ c, W.C ci y.2.2.1.step.val = some c ∧ c.pos.val = σt.m.pc) ∨
-      ∃ (ca : Call W.mf W.sigs W.atoms) (q : Std.Usize), ca.pos.val = σt.m.pc ∧
+      (∃ (ca : Call W.mf W.sigs W.atoms) (q : Std.Usize), ca.pos.val = σt.m.pc ∧
         ca.r = .Ok (.Goto q) ∧ LP W.mf ca.pB.label_pos ∧
-        (ca.sp' = ca.sp → TgtPc X W pin ci (movePc σt q.val) y) := by
+        (ca.sp' = ca.sp → TgtPc X W pin ci (movePc σt q.val) y)) ∨
+      ∃ c d, W.C ci y.2.2.1.step.val = some c ∧ TailAt W c σt d y := by
   obtain ⟨hfn, hs, c, d, hf, hI, hc, ha, hctx, hsp, hen, hun⟩ := h
+  by_cases tl : TailAt W c σt d y
+  · exact .inr (.inr ⟨c, d, hc, tl⟩)
+  replace ha := ha.resolve_right tl
+  replace hun := (or_assoc.mpr hun).resolve_right tl
   generalize hx : (σt.m.pc, d) = x at ha
   cases ha with
   | refl =>
     left
     exact ⟨c, hc, (congrArg Prod.fst hx).symm⟩
   | goto ca hca hr np lp rest =>
-    right
+    right; left
     subst hx
     have hpos : ca.pos.val = σt.m.pc := congrArg Prod.fst hca
     have hd : ca.sp = d := congrArg Prod.snd hca
     refine ⟨ca, _, hpos, hr, lp, fun hsp' => ?_⟩
     rw [hsp', hd] at rest
-    exact ⟨hfn, hs, c, d, hf, hI, hc, rest, hctx, hsp, hen, hun⟩
+    refine ⟨hfn, hs, c, d, hf, hI, hc, .inl rest, hctx, hsp, hen, ?_⟩
+    rcases hun with h | h
+    exacts [.inl h, .inr (.inl h)]
 
 /-- **A `Label` / `Jmp` before the current call keeps `InvBody`**, for the same walk state: the step
 is absorbed (`notCall`: the machine is not yet at the current call's op). -/
@@ -91,8 +112,13 @@ theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin
   obtain ⟨-, -, -, -, -, -, -, -, -, htp⟩ := id hb
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     rw [htp.1]; exact htp.2.choose_spec.choose_spec.choose_spec.1
-  rcases tgtPc_head htp with ⟨c, hc, hp⟩ | ⟨ca, q, hp, hr, lp, next⟩
+  rcases tgtPc_head htp with ⟨c, hc, hp⟩ | ⟨ca, q, hp, hr, lp, next⟩ | ⟨c, d, -, tl⟩
   · exact absurd hp (notCall c hc)
+  rotate_left
+  · -- in a tail resolver's exit the machine is at its `FrameExit` / `TailJmpInd`
+    exfalso
+    rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩ <;>
+      rcases tailAt_op hfn tl with ⟨n, h⟩ | ⟨r, h⟩ <;> rw [h] at hl <;> cases hl
   · have hop := call_opAt ca hfn hp.symm
     rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩
     · have hcl : ca.op = .Label l := Option.some.inj (hop.symm.trans hl)

@@ -53,22 +53,22 @@ theorem arOK_down {a e : BeamcCore.Opt.ssa_sym.sym.Arena} (g : Fr a e) (h : ArOK
   · rw [g.1 ha] at nov; cases nov
 
 /-- A src row only grows the arena. -/
-def RowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : Prop :=
+def RowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) : Prop :=
   ∀ ar ps b k takes w r ar' ps' w', certcheck_mach.path_check.src_row ar f px ps b k takes w =
     ok (r, ar', ps', w') → Fr ar ar'
 
 /-- A src terminator only grows the arena. -/
-def TermFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : Prop :=
+def TermFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) : Prop :=
   ∀ ar ps b arm w o ar' ps' w', certcheck_mach.path_check.src_term ar f px ps b arm w =
     ok (o, ar', ps', w') → Fr ar ar'
 
-theorem rowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : RowFr f px :=
+theorem rowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) : RowFr f px :=
   fun _ _ _ _ _ _ _ _ _ _ h => BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ h
 
-theorem termFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : TermFr f px :=
+theorem termFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) : TermFr f px :=
   fun _ _ _ _ _ _ _ _ _ h => BeamcProofs.RouteB.Checker.SrcFrame.gt_src_term _ h
 
-variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
 
 theorem rows_fr (gR : RowFr f px) {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y) : Fr x.1 y.1 := by
@@ -184,7 +184,7 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
 /-! ## Blocks -/
 
 /-- A block goes on to the next one only along an edge, and not from a self tail call. -/
-theorem src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_verify.cut.PathCert}
+theorem src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps ps' : certcheck_mach.path_check.P} {bi : Std.Usize} {w w' : Std.U64}
     {o : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, true), ar', ps', w')) :
@@ -208,7 +208,7 @@ theorem src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_veri
   exact key _ h rfl
 
 /-- The terminator a block goes on from: not a self tail call. -/
-theorem src_block_term {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_verify.cut.PathCert}
+theorem src_block_term {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps ps' : certcheck_mach.path_check.P} {bi : Std.Usize} {w w' : Std.U64}
     {o : certcheck_mach.path_check.SrcOut} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps1 : certcheck_mach.path_check.P} {w1 : Std.U64} {b : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -333,7 +333,7 @@ theorem bind_params_pair {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : 
 abbrev WSt := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
   certcheck_mach.path_check.SrcOut × Std.Usize × Bool
 
-variable {pc : opt_verify.cut.PathCert}
+variable {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
 /-- A block that did not fail only grows the arena. -/
 theorem block_fr (gR : RowFr f px) (gT : TermFr f px) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -374,8 +374,8 @@ theorem walk_fr (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
 
 /-- **Row state `z` is reached in the walk's current block** `b` (`sb`, taken arm's failure row
 `fr`), from the block's start in walk state `x`. -/
-structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
-    (pc : opt_verify.cut.PathCert) (x : WSt) (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
+structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+    (pc : BeamcCore.Opt.opt_verify.cut.PathCert) (x : WSt) (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
     (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop where
   going : x.2.2.2.2.2 = true
   blk : (pc.f_blocks.val[x.2.2.2.2.1.val]?.map (·.val)) = some b
@@ -388,7 +388,7 @@ structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
 
 /-- **The next pairing**: the row after `z` consumes a pair, or `z` is at a `TailCallBif` whose
 barrier does. -/
-def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop :=
   (∃ z' : BState, ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧
       z'.2.2.2.2 = none ∧ z'.2.1.next_pair.val = z.2.1.next_pair.val + 1) ∨

@@ -92,9 +92,9 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
         (npin : Nat → Option (BitVec 64)),
         BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
             ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ (ma 0#usize) Zn npin y psT)
-          Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
+          Zn (BeamcProofs.SsaSym.W.Reads.ofState (seen (XmaxW runtime arch prog tbl) W 0#usize σt y).m)
           (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm 0#usize) (ma 0#usize) vn npin
-          psT.lits (y.1, y.2.1) ∧
+          psT.lits (XmaxW runtime arch prog tbl).syms (y.1, y.2.1) ∧
         ∃ arS0 psS0 wS0, SrcStart (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 arS0 psS0 wS0 ∧
           ∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
             (Es : BeamcProofs.SsaSym.Env),
@@ -123,6 +123,11 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
     obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
     simp [startP, alloc.vec.Vec.new] at hpos
+  have y0 : y.2.2.1.step.val = 0 := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := ht
+    obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
+    first | rfl | simp
+  rw [seen_zero y0] at hc
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩
 
 end BeamcProofs.CertCheck.Inv0Max

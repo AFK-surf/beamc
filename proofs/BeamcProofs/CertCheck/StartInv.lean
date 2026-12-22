@@ -62,7 +62,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
 
 /-- `src_walk` starts at the start cut's src block, or refuses (`CC_FORMAT`; R3 #1707). -/
 theorem src_walk_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps : certcheck_mach.path_check.P} {w : Std.U64}
     {fo : certcheck_mach.path_check.SrcOut} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps' : certcheck_mach.path_check.P} {w' : Std.U64}

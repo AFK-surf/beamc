@@ -242,7 +242,7 @@ theorem tail_bif_notApply {World : Type} {runtime : Runtime World} {abi : certch
     (agree : runtime.atomNames = abi.names.val)
     {f : BeamcCore.Opt.ssa.SsaFunction} {bv : alloc.vec.Vec Key}
     (hbk : certcheck_mach.path_check.bif_keys f abi = ok bv)
-    {px : certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P} (keys : ps.bifs.val = bv.val)
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P} (keys : ps.bifs.val = bv.val)
     {b : Std.Usize} {arm : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w w' : Std.U64}
     {ts : ssa_sym.ssa.TermSym} {blk : BeamcCore.Opt.ssa.SsaBlock} {ma fa : Std.U32}
     {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}

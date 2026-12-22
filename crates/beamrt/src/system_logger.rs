@@ -6,7 +6,7 @@ use crate::{Eterm, heap, map, scheduler};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Zero represents the default registered name, independent of atom numbering.
-static TARGET: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TARGET: AtomicU64 = AtomicU64::new(0);
 
 fn target(value: u64) -> Eterm {
     if value == 0 {

@@ -52,9 +52,9 @@ const SEQ_TIMESTAMP: u8 = 1 << 3;
 const SEQ_STRICT_MONOTONIC: u8 = 1 << 4;
 const SEQ_MONOTONIC: u8 = 1 << 5;
 
-static SEQ_TRACER: AtomicU64 = AtomicU64::new(Eterm::FALSE.0);
-static SEQ_GENERATION: AtomicU64 = AtomicU64::new(0);
-static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static SEQ_TRACER: AtomicU64 = AtomicU64::new(Eterm::FALSE.0);
+pub(crate) static SEQ_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct SeqTrace {
     generation: u64,
@@ -113,6 +113,24 @@ fn seq_flag(key: Eterm) -> Option<u8> {
 
 fn copy_label(p: &mut Process, token: &SeqToken) -> Eterm {
     heap::copy_term(token.label(), p)
+}
+
+/// `process_info(P, sequential_trace_token)`: `{Flags, Label, Serial, From, LastCount}`, or `[]`.
+pub(crate) fn seq_token_term<A: heap::TermAlloc + ?Sized>(p: &Process, out: &mut A) -> Eterm {
+    let generation = SEQ_GENERATION.load(Ordering::Acquire);
+    let state = p.seq_trace.as_ref().filter(|state| state.generation == generation);
+    let Some((state, token)) = state.and_then(|s| s.token.as_ref().map(|token| (s, token))) else {
+        return Eterm::NIL;
+    };
+    let label = heap::copy_term(token.label(), out);
+    let fields = [
+        Eterm::small(i64::from(token.flags)),
+        label,
+        Eterm::small(token.serial),
+        p.pid(),
+        Eterm::small(state.last_count),
+    ];
+    heap::make_tuple(out, &fields)
 }
 
 pub(crate) fn seq_trace(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -1029,4 +1047,14 @@ pub(crate) fn system_monitor(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     super::closed_world_bifs::notsup(p, args)
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut all = sessions();
+    if change {
+        all.insert(-1, Weak::new());
+    }
+    format!("{:?}", all.keys().collect::<Vec<_>>())
 }

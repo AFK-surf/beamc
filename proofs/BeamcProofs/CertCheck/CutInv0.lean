@@ -38,7 +38,7 @@ open BeamcProofs.SsaSym (EnvTyped Env)
 variable {World : Type}
 
 /-- **The walk preamble is a function of its inputs.** -/
-theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)}
     {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w w1 w1' : Std.U64} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -223,7 +223,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
       (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
         ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
-  refine ⟨Zn, _, npin, hcoS, hzi.zin,
+  refine ⟨Zn, _, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoS), hzi.zin,
     ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl)⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,

@@ -78,7 +78,7 @@ theorem step_code_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n0 : Std.Usize} 
 
 /-- **One continuing iteration of `path_loop1`** (the path's target walk): a `next_event` call,
 then `tgt_event` on its event; the loop stops running at an end. -/
-theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
+theorem loop2_cont {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
     {code : Std.U8} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {e : Option opt_verify.seg.SegEnd} {running : Bool}
@@ -232,10 +232,10 @@ theorem WalkRun.iters {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 
 /-- **An accepted path's target walk** (`path_loop1` from `path`'s start, ending `VALID`): a
 `WalkRun` from the start to the walk's `End` event. -/
-theorem path_loop1_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
+theorem path_loop1_walk {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w' : Std.U64} {pc' : opt_verify.cut.PathCert}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w' : Std.U64} {pc' : BeamcCore.Opt.opt_verify.cut.PathCert}
     {st' : certcheck_mach.MState} {ps' : certcheck_mach.path_check.P}
     {cur' : certcheck_mach.Cursor} {tend : Option opt_verify.seg.SegEnd}
     (h : certcheck_mach.path_check.path_loop1 ar w pc seg st opt_verify.VALID ps cur none true =

@@ -60,11 +60,12 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj))
-    (litRun : LitSeesOfRun st model.link.dataAddr literals) :
+    (litRun : LitSeesOfRun st model.link.dataAddr literals)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
-  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
+  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode cutSwitch_certifiedMode
   have params256 : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ 256 := fun g fn hg => by
     obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
@@ -156,14 +157,15 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
     (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
+    (regLt_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv params256 hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv) rfl
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by
     have ag := agrees
     obtain ⟨⟨pad, hpad⟩, -⟩ := ag
     intro s hs
-    refine (codeQuietX86_of marks.quiet) s ?_
+    refine (codeQuietX86_of marks.quiet marks.envEndScope
+      (Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt))) s ?_
     rw [hpad, List.length_append, etext]; omega
   have hLea := LeaSymInstX86.leaSym_instX86 (dataAddr := model.link.dataAddr) (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) (abi := model.abi) (runtime := model.runtime)
@@ -187,9 +189,9 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
-      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite params256 csrRows (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms loads bifTable interned litSees) litSees
+      cs certified_certifiedMode cutSwitch_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
+    noSite params256 csrRows (fun e => e.limitLo) arr
+    (ahead_instX86 cs hv agrees hatoms loads bifTable interned litSees arr) litSees
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
@@ -214,11 +216,15 @@ theorem stmt_nativeMachEv_x86 :
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
     LitSeesOfRun st model.link.dataAddr literals →
+    -- SIGNAL-FETCH-COMMUTE, message half (named premise): the admitted BIFs commute with early
+    -- fetches (`FETCH-LOCAL`, per admitted row). Messages and exits may arrive; a fetched exit
+    -- ends the process inside the call (the per-row exit clause; `NO-EXIT-SIGNAL` lifted, #1947).
+    model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names) →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
-    loads bifTable interned thunks litRun
-  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks litRun
+    loads bifTable interned thunks litRun arr
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks litRun arr
 
 /-- **`Stmt.nativeMachEv`** (x86-64). -/
 theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86

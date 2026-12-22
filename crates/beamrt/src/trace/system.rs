@@ -14,13 +14,13 @@ const MESSAGE_QUEUE: u8 = 2;
 const PORT: u8 = 4;
 const REGISTERED: u8 = 8;
 
-static ACTIVE: AtomicU8 = AtomicU8::new(0);
-static LONG_GC: AtomicU64 = AtomicU64::new(0);
-static LARGE_HEAP: AtomicU64 = AtomicU64::new(0);
-static LONG_SCHEDULE: AtomicU64 = AtomicU64::new(0);
-static MQ_LOW: AtomicU64 = AtomicU64::new(0);
-static MQ_HIGH: AtomicU64 = AtomicU64::new(0);
-static MQ_GEN: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ACTIVE: AtomicU8 = AtomicU8::new(0);
+pub(crate) static LONG_GC: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LARGE_HEAP: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LONG_SCHEDULE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static MQ_LOW: AtomicU64 = AtomicU64::new(0);
+pub(crate) static MQ_HIGH: AtomicU64 = AtomicU64::new(0);
+pub(crate) static MQ_GEN: AtomicU64 = AtomicU64::new(0);
 static MONITOR: Mutex<Registration> = Mutex::new(Registration {
     current: None,
     generation: 0,
@@ -426,4 +426,14 @@ pub(crate) fn port_backpressure(pid: Eterm, port: Eterm) {
     if let Some(monitor) = monitor(pid).filter(|monitor| monitor.options.busy_port) {
         monitor.notify(pid, atom!("busy_port"), |_| port);
     }
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut m = MONITOR.lock().unwrap_or_else(|e| e.into_inner());
+    if change {
+        m.generation += 2;
+    }
+    format!("{} {:?}", m.generation, m.current.as_ref().map(|c| c.pid))
 }

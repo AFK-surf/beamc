@@ -190,7 +190,7 @@ def EdgeTerm (t : BeamcCore.Opt.ssa.SsaTerm) : Prop :=
 
 /-- **A run of the src walk that pairs no barrier**, from row `k` of block `b` to row `k'` of block
 `b'` (a row index past the last row is the terminator). -/
-inductive Sil (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) :
+inductive Sil (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) :
     Nat → Nat → SSt → Nat → Nat → SSt → Prop
   | refl (b k : Nat) (st : SSt) : Sil f px b k st b k st
   | row {b' k' : Nat} {st' : SSt} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -216,7 +216,7 @@ inductive Sil (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) :
       (fin : ArOK ar1) (rest : Sil f px t.val 0 (ar1, q, w1) b' k' st') :
       Sil f px bu.val blk.instrs.val.length (ar, ps, w) b' k' st'
 
-theorem Sil.trans {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem Sil.trans {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b k b1 k1 b2 k2 : Nat} {st st1 st2 : SSt} (h : Sil f px b k st b1 k1 st1)
     (h' : Sil f px b1 k1 st1 b2 k2 st2) : Sil f px b k st b2 k2 st2 := by
   induction h with
@@ -257,7 +257,7 @@ def LitsEq (p q : certcheck_mach.path_check.P) : Prop :=
 
 /-- The edge of a `Jump` / `Branch` keeps the literals (its decision and the join rows of
 BRANCH-JOIN read them). -/
-theorem goto_lits {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b : Std.Usize}
+theorem goto_lits {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
     {arm : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
     {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
     (hb : f.blocks.val[b.val]? = some blk)
@@ -283,7 +283,7 @@ barrier key, or a terminator that is no `TailCallBif`). -/
 theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
-    {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by
@@ -364,7 +364,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
 theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
-    {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by

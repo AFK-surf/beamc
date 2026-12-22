@@ -32,6 +32,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- A word outside a byte range that does not wrap keeps its value when only the range changes. -/
 theorem read64_outside_range {m m' : Memory} {lo : BitVec 64} {len : Nat}
@@ -136,7 +137,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
 
 /-- The `x_extra` fields of `MoveEnv` after the frame is entered: the `x_extra` pointer word lies
 outside the stack, so the entry's stack writes keep it (`PreCheck.xplace`). -/
-theorem moveEnvX_of_pre {s0 u : MachEv.State W} (pre : PreCheck arch abi prog s0 u) {m' : MState}
+theorem moveEnvX_of_pre {s0 u : MachEv.State W} (pre : PreCheck arch abi prog runtime s0 u) {m' : MState}
     {ent : Bool} (lo' : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat)
     (hi : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat)
     (mem' : ∀ a : BitVec 64, a.toNat + 8 ≤ 2 ^ 64 →
@@ -162,7 +163,7 @@ theorem moveEnvX_of_pre {s0 u : MachEv.State W} (pre : PreCheck arch abi prog s0
 /-- The entry's arguments survive the frame step: the argument registers are not SP, and the
 x registers (`ctx` words, the `x_extra` buffer below `stackLo`) lie outside the new frame. -/
 theorem argWord_after (archOk : ArchOk arch) {s0 u : MachEv.State W}
-    (pre : PreCheck arch abi prog s0 u) {m' : MState} {ent : Bool}
+    (pre : PreCheck arch abi prog runtime s0 u) {m' : MState} {ent : Bool}
     (lo' : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat)
     (hi : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat)
     (regs' : ∀ r, r ≠ arch.spReg → m'.regs r = u.m.regs r)
@@ -220,7 +221,7 @@ what the frame step leaves: SP lowered by the frame (or not), the other register
 outside the new frame and the heap view kept, and the return address where `MachRel` looks. -/
 theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (pre : PreFrame arch abi prog s0 u)
+    (pre : PreFrame arch abi prog runtime s0 u)
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
     (hops : prog.funcs[u.func]? = some ops) (movesOk : MovesOk arch abi prog u.func moves)
     (locs : ∀ (j : Nat) id l, fc.entry[j]? = some id → fc.loc fc.base id = some l → j < arch.cArgs.length + abi.xMax ∧
@@ -229,9 +230,9 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     (argsRepr : ∀ (j : Nat) id v, fc.entry[j]? = some id → args[j]? = some v →
       ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (argWord arch abi s0 j) v)
     (typed0 : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?))
-    (world0 : s0.proc.world = process.world)
-    (mail0 : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
-      (process.mailbox.messages.map (·.value)))
+    (ahead0 : ∃ pending, runtime.Fetches s0.proc.pid process.world pending none s0.proc.world ∧
+      ArgsRepr (heapView arch prog s0) s0.proc.mailbox
+        (process.mailbox.messages.map (·.value) ++ pending.map (·.2)))
     {m' : MState} {ent : Bool}
     (spf : (m'.regs arch.spReg).toNat + prog.frameSize u.func = (u.m.regs arch.spReg).toNat)
     (spEq : m'.regs arch.spReg =
@@ -251,7 +252,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         (raLoc arch prog { u with m := m2, entered := ent } (s0.m.regs arch.spReg) 0) =
         prog.entryRet) :
     ∃ sb, Run arch abi prog tbl runtime { u with m := m', entered := ent } [] sb ∧
-      MachRel arch abi prog cert (s0.m.regs arch.spReg) sb
+      MachRel arch abi prog cert runtime (s0.m.regs arch.spReg) sb
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) := by
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
@@ -348,11 +349,18 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         simp only [XExtraPlaced, ctxKept .xExtra (fun _ h => by cases h), hlKept] at h ⊢
         exact h
       plain := ⟨rfl, rfl⟩
-      world := by show u.proc.world = _; rw [pre.world]; exact world0
-      mailbox := by
-        show ArgsRepr _ u.proc.mailbox _
-        rw [pre.mailbox]
-        exact mail0.imp (fun _ _ h => reprB _ _ h)
+      ahead := by
+        obtain ⟨pending0, hf0, mail0⟩ := ahead0
+        obtain ⟨pending, hf, htake, hdrop⟩ := pre.arrived
+        refine ⟨pending0 ++ pending, ?_, ?_⟩
+        · show runtime.Fetches u.proc.pid _ (pending0 ++ pending) none u.proc.world
+          rw [pre.pid]; exact Runtime.Fetches.trans hf0 hf
+        · show ArgsRepr _ u.proc.mailbox _
+          rw [List.map_append, ← List.append_assoc,
+            ← List.take_append_drop s0.proc.mailbox.length u.proc.mailbox]
+          refine List.rel_append ?_ ?_
+          · rw [htake]; exact mail0.imp (fun _ _ h => reprB _ _ h)
+          · rw [viewB]; exact hdrop
       noExit := pre.pending }
   -- The values of the first row: the arguments.
   intro id x l read hl
@@ -391,19 +399,19 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
 initial source state, with the boot SP as the entry SP. -/
 theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (pre : PreFrame arch abi prog s0 u)
+    (fits : prog.FrameFits arch) (pre : PreFrame arch abi prog runtime s0 u)
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
     (ok : EntryBodyOk arch abi prog u.func fc ops moves u.m.pc)
     (process : Process W) (args : List FullVal) (count : args.length = fc.entry.length)
     (argsRepr : ∀ (j : Nat) id v, fc.entry[j]? = some id → args[j]? = some v →
       ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (argWord arch abi s0 j) v)
     (typed0 : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?))
-    (world0 : s0.proc.world = process.world)
-    (mail0 : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
-      (process.mailbox.messages.map (·.value)))
+    (ahead0 : ∃ pending, runtime.Fetches s0.proc.pid process.world pending none s0.proc.world ∧
+      ArgsRepr (heapView arch prog s0) s0.proc.mailbox
+        (process.mailbox.messages.map (·.value) ++ pending.map (·.2)))
     {m' : MState} {ent : Bool} (enter : EnterStep arch prog ops u m' ent) :
     ∃ sb, Run arch abi prog tbl runtime { u with m := m', entered := ent } [] sb ∧
-      MachRel arch abi prog cert (s0.m.regs arch.spReg) sb
+      MachRel arch abi prog cert runtime (s0.m.regs arch.spReg) sb
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) := by
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have spLt := (u.m.regs arch.spReg).isLt
@@ -419,7 +427,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
     rcases ok.frame with ⟨-, hkb, laid⟩ | ⟨hf', -⟩
     swap; · exact absurd hf hf'
     refine entry_after archOk abiOk hv pok pre hfc ok.funcs ok.movesOk ok.locs process args count
-      argsRepr typed0 world0 mail0 (m' := u.m) (ent := u.entered) (by rw [hf]; rfl)
+      argsRepr typed0 ahead0 (m' := u.m) (ent := u.entered) (by rw [hf]; rfl)
       (by rw [pre.notEntered]; rfl) (fun _ _ => rfl) (fun _ _ _ => rfl) rfl (.inr hf) rfl laid hkb ?_
     intro m2 keep2 untouched2
     have env1 : MoveEnv arch abi prog ({ u with m := u.m, entered := u.entered } : MachEv.State W)
@@ -477,7 +485,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
       · exact .inr (by rw [spNat]; omega)
     have bigFits := (fits u.func).resolve_left hf
     refine entry_after archOk abiOk hv pok pre hfc ok.funcs ok.movesOk ok.locs process args count
-      argsRepr typed0 world0 mail0 (m' := m') (ent := true) (by rw [spNat]; omega)
+      argsRepr typed0 ahead0 (m' := m') (ent := true) (by rw [spNat]; omega)
       (by rw [if_pos rfl, psp]; rfl) pregs mem' (by rw [penv]) (.inl rfl)
       (by
         obtain ⟨s1, s2, -⟩ := pre.sep

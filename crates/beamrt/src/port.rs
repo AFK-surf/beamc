@@ -111,6 +111,11 @@ struct PortMonitors {
 }
 
 impl PortMonitors {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_empty(&self) -> bool {
+        self.single.is_none() && self.overflow.as_ref().is_none_or(|map| map.is_empty())
+    }
+
     #[inline]
     fn insert(&mut self, reference: u64, pid: Eterm) {
         if let Some(map) = &mut self.overflow {
@@ -1261,14 +1266,16 @@ mod host_queue {
             let Some(op) = st.host_queue.ops.pop_front() else { return true };
             let owner = st.owner;
             match &op.kind {
-                // A `!` from a process the port is no longer connected to: ignored, as OTP's
-                // badsig.
+                // A `!` naming a process the port is no longer connected to.
                 HostOpKind::Command { connected: Some(c), .. }
                 | HostOpKind::Close { connected: c }
                 | HostOpKind::Connect { connected: c, .. }
                     if *c != owner =>
                 {
+                    drop(st);
+                    super::bad_signal(port);
                     finish(op, OP_DONE);
+                    st = port.st.lock().unwrap_or_else(|e| e.into_inner());
                 }
                 HostOpKind::Command { bytes, .. } => {
                     drop(st);
@@ -1531,7 +1538,7 @@ pub use crate::sys::fd::write_fd_all;
 
 /// `{fd, In, _}` reader threads still able to deliver input.
 #[cfg(not(target_arch = "wasm32"))]
-static FD_READERS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FD_READERS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fd_reader(pt: &Arc<Port>, fd: i32) {
@@ -1587,22 +1594,30 @@ fn flush_partial_input(pt: &Port, st: &mut PortState) {
 
 /// True while some port can still deliver a message to a process on its own (a spawned
 /// program's output and exit, an `{fd, In, _}` reader): with none, processes
-/// blocked in `receive` without a timer can never be woken by I/O.
+/// blocked in `receive` without a timer can never be woken by I/O. A port left open by a connected
+/// process that unlinked it and ended has nobody to tell, unless another process is linked to it or
+/// monitors it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn may_deliver() -> bool {
     if FD_READERS.load(Ordering::SeqCst) != 0 || crate::net::prim_inet::sendfile_may_deliver() {
         return true;
     }
-    table().ports.iter().any(|s| {
+    let mut connected = Vec::new();
+    let heard = table().ports.iter().any(|s| {
         s.0.read()
             .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|pt| pt.inet.is_none())
             .any(|pt| {
                 let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-                !st.closed && st.stdout.is_some()
+                if st.closed || st.stdout.is_none() {
+                    return false;
+                }
+                connected.push(st.owner);
+                !st.links.is_empty() || !st.monitors.is_empty()
             })
-    })
+    });
+    heard || connected.into_iter().any(scheduler::is_alive)
 }
 
 /// A reactor host port can receive an event even while its owner is idle.
@@ -1937,11 +1952,13 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     if let Some(wait) = host_queue::wait_own_ops(p, &pt) {
         return Err(wait);
     }
-    {
+    // A caller that traps exits and is linked gets `{'EXIT', Port, normal}`, as the others linked do.
+    if !p.trap_exit {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         st.links.retain(|l| *l != p.pid());
+        drop(st);
+        p.remove_link(port);
     }
-    p.remove_link(port);
     p.ports.retain(|x| *x != pt.id);
     close_with(&pt, Eterm::NORMAL, Closer::PortClose, false);
     Ok(())
@@ -1994,14 +2011,11 @@ pub fn port_message(
     nosuspend: bool,
 ) -> Result<bool, crate::binary::BadArg> {
     let Some(pt) = get(port) else { return Ok(true) };
-    if !msg.is_tuple() || msg.tuple_elems().len() != 2 {
-        return Err(crate::binary::BadArg);
+    let owner = pt.st.lock().unwrap_or_else(|e| e.into_inner()).owner;
+    if !msg.is_tuple() || msg.tuple_elems().len() != 2 || msg.tuple_elems()[0] != owner {
+        return Ok(bad_signal(&pt));
     }
     let (connected, cmd) = (msg.tuple_elems()[0], msg.tuple_elems()[1]);
-    let owner = pt.st.lock().unwrap_or_else(|e| e.into_inner()).owner;
-    if connected != owner {
-        return Ok(true); // not the connected process: ignored like OTP's badsig
-    }
     // Only a reactor host port suspends a `!` sender or answers `nosuspend`; the other ports
     // keep taking `!` commands without the process.
     #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
@@ -2021,8 +2035,8 @@ pub fn port_message(
     if cmd.is_tuple() && cmd.tuple_elems().len() == 2 {
         let (k, v) = (cmd.tuple_elems()[0], cmd.tuple_elems()[1]);
         if k == a("command") {
-            return enqueue_command(&pt, sender, from, v, nosuspend, Some(connected))
-                .map_err(|_| crate::binary::BadArg);
+            return Ok(enqueue_command(&pt, sender, from, v, nosuspend, Some(connected))
+                .unwrap_or_else(|_| bad_signal(&pt)));
         }
         if k == a("connect") && v.is_local_pid() {
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -2040,7 +2054,22 @@ pub fn port_message(
             return Ok(true);
         }
     }
-    Err(crate::binary::BadArg)
+    Ok(bad_signal(&pt))
+}
+
+/// A message to a port that is no request, or names a process it is not connected to: the port
+/// stays open and the connected process, linked or not and whoever sent the message, gets an exit
+/// signal `badsig` (ERTS `badsig_received`). The send itself succeeds.
+/// A port that has closed takes any message and does nothing with it.
+fn bad_signal(pt: &Port) -> bool {
+    let connected = {
+        let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+        (!st.closed).then_some(st.owner)
+    };
+    if let Some(connected) = connected {
+        scheduler::send_exit(Eterm::from_port(pt.id), connected, crate::atom!("badsig"), false);
+    }
+    true
 }
 
 /// `{Pid, close}`: the port closes and its owner gets `{Port, closed}`.
@@ -2084,12 +2113,14 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
     link_exited_now(&pt, pid, reason);
 }
 
+/// OTP 29.1.2: the end of a linked process closes the port, but a `normal` one only when it is the
+/// connected process. The end of a process that is not linked, the connected one included, does not.
 fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
     let should_close = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         let linked = st.links.contains(&pid);
         st.links.retain(|l| *l != pid);
-        st.owner == pid || (linked && reason != Eterm::NORMAL)
+        linked && (st.owner == pid || reason != Eterm::NORMAL)
     };
     if should_close {
         close(pt, reason);
@@ -2141,10 +2172,8 @@ pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
 }
 
 fn exit_signal_now(pt: &Arc<Port>, from: Eterm, reason: Eterm) {
-    if reason != Eterm::NORMAL {
-        let _ = from;
-        close(pt, reason);
-    }
+    let _ = from;
+    close(pt, reason);
 }
 
 /// Closes a port: pipes closed, child left to finish and be reaped, links notified.
@@ -2535,6 +2564,48 @@ pub fn debug_frame(packet: u8, data: &[u8]) -> Vec<u8> {
 /// Delivers an owned term (keeps `OwnedTerm` in the public API surface for port users).
 pub fn deliver(dest: Eterm, msg: OwnedTerm) {
     scheduler::deliver_owned(dest, msg);
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let PortTable {
+        ports, next,
+        direct_data_immed: _, // a copy of `PortState::data`
+        wake_w: _, zombies: _, // ways to the I/O thread; children to be reaped
+    } = table();
+    let mut open: Vec<String> = Vec::new();
+    for shard in ports.iter() {
+        for port in shard.0.read().unwrap_or_else(|e| e.into_inner()).values() {
+            let Port { id, name, bytes_in, bytes_out, data_immed, opts: _, inet, st, fd_write: _ } = &**port;
+            let mut st = st.lock().unwrap_or_else(|e| e.into_inner());
+            if change {
+                static TURN: AtomicU64 = AtomicU64::new(0);
+                match TURN.fetch_add(1, Ordering::SeqCst) % 6 {
+                    0 => st.out.push_back(1),
+                    1 => st.inbuf.push(1),
+                    2 => st.data = Some(OwnedTerm::immediate(Eterm::OK)),
+                    3 => st.monitors.insert(1, Eterm::OK),
+                    4 => st.links.push(Eterm::OK),
+                    _ => drop(next.fetch_add(1, Ordering::SeqCst)),
+                }
+            }
+            let PortState {
+                owner, links, monitors, data, stdin, stdout, child, out, inbuf, got_eof, closed, close_after_flush,
+                fd_out, ram_file, resolver,
+            } = &*st;
+            let PortMonitors { single, overflow } = monitors;
+            let present = [stdin.is_some(), stdout.is_some(), child.is_some(), ram_file.is_some(), resolver.is_some(), inet.is_some()];
+            open.push(format!(
+                "{id} {name} {bytes_in:?} {bytes_out:?} {data_immed:?} {owner:?} {links:?} {single:?} {:?} {:?} {out:?} \
+                 {inbuf:?} {got_eof} {closed} {close_after_flush} {fd_out:?} {present:?}",
+                overflow.as_ref().map(|all| all.len()),
+                data.as_ref().map(|data| crate::rt_calls::show(data.term)),
+            ));
+        }
+    }
+    open.sort();
+    format!("{next:?} {open:?}")
 }
 
 #[cfg(test)]

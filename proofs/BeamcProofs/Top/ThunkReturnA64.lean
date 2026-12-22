@@ -46,13 +46,19 @@ def A64RtRestartAt (mabi : Abi) (prog : Prog) (s' : State W) (x : A64St) : Prop 
 
 /-- A return to compiled code from the thunk of `c` entered at `ms1` (AArch64): a `RowSat`
 successor `s'` of `ms1` under `c`'s row represents it, at its op (a row resuming at the next op) or
-at the restarted function's x-entry (`A64RtRestartAt`). -/
+at the restarted function's x-entry (`A64RtRestartAt`). **The per-row exit clause** (ENV-END v4
+P1-2, lifts the AArch64 half of `NO-EXIT-SIGNAL`, as `X86RtReturn`; `U-RT-ROW-EXIT`): it returns
+with no exit pending if none was pending at the call: an exit fetched during the call ends the
+process inside it (`RowSat`'s clause). The certified callees are `Yield`, `Raise` and
+`ApplyMfaPacked` (CERT-RT-RELOCS); `RecvPeek`, whose fast path returns with an exit pending, is not
+one. -/
 def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState A64St W) : Prop :=
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = s'.proc.world ∧
+    (ms1.proc.pendingExit = none → s'.proc.pendingExit = none) ∧
     match (tbl.row c).resumes with
-    | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
+    | .next | .poll => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
     | .restart => A64RtRestartAt mabi prog s' v.cpu
 
 /-- **`THUNK-RETURN-A64`**: the runtime at the entry of every `CallRt` thunk (`sym c`, the symbol
@@ -72,6 +78,9 @@ def ThunkReturnA64 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A6
         ∃ last, MachEv.Ends Arch.a64 mabi prog tbl ms1 last final ∧
           eraseInternalEvents last = eraseInternalEvents out) ∧
       ((∃ out v, EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
-        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
+        (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t ∨
+        -- the per-row exit clause: the runtime may end the process inside the call (an exit
+        -- fetched there, `EnvEndScope`'s `killed`): no edge, no end
+        ∃ e, abi.envEndAt t ms1.proc.world e)
 
 end BeamcProofs.Top

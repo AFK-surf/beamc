@@ -556,6 +556,86 @@ fn e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// BIFs without side effects at the edges of their arguments, and the text of `erlang:display/1`.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_bif_arguments_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_bif_arguments",
+        &[e2e_fixture("e2e_bif_arguments.beam")],
+        "e2e_bif_arguments",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_bif_arguments.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// Which exit signals a port sends (`e2e_port_signals.erl`): a normal end to linked processes that
+/// trap exits only, `badsig` to the connected process for a message that is no request of its.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_port_signals_are_otps() {
+    let exe = build_exe("e2e_port_signals", &[e2e_fixture("e2e_port_signals.beam")], "e2e_port_signals", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_port_signals.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// ETS at the edges of its arguments: which specs `ets:select_replace/2` takes, options, default
+/// objects, absent keys, a heir with and without data. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_ets_arguments_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_ets_arguments",
+        &[e2e_fixture("e2e_ets_arguments.beam")],
+        "e2e_ets_arguments",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_ets_arguments.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// Process BIFs: signal order after `exit(Pid, kill)`, monitors, aliases, timers and refused
+/// options. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_process_bifs_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_process_bifs",
+        &[e2e_fixture("e2e_process_bifs.beam")],
+        "e2e_process_bifs",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_process_bifs.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// `process_info` items, sensitive processes, clock monitors, and the place of the `'DOWN'` of a
+/// process already gone. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_process_info_items_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_process_info_items",
+        &[e2e_fixture("e2e_process_info_items.beam")],
+        "e2e_process_info_items",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_process_info_items.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// `erts_debug:copy_shared(Term, true)` puts the keys of a literal map in order: lookups and
+/// comparisons take every flat map on the heap to be ordered. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_copy_shared_orders_the_keys_of_literal_maps() {
+    let exe = build_exe(
+        "e2e_copy_shared_literals",
+        &[e2e_fixture("e2e_copy_shared_literals.beam")],
+        "e2e_copy_shared_literals",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_copy_shared_literals.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
     let exe = build_exe(

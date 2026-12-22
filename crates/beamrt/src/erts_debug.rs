@@ -70,6 +70,9 @@ pub(crate) fn size<const SHARED: bool>(p: &mut Process, args: &[Eterm]) -> BifRe
 }
 
 fn copy_object(p: &mut Process, term: Eterm) -> Eterm {
+    if let Some(map) = crate::map::order_literal(p, term) {
+        return map;
+    }
     let words = object_words(term);
     let dest = p.alloc_words(words);
     // The allocator never collects during a BIF. Every destination is a fresh
@@ -239,12 +242,12 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(make_list(p, &info))
 }
 
-static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
+pub(crate) static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
 const DEFAULT_UNICODE_LOOP_LIMIT: i64 = 40_000;
-static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
+pub(crate) static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
 /// ERTS `re` loop limit (`CONTEXT_REDS * LOOP_FACTOR`).
 const DEFAULT_RE_LOOP_LIMIT: i64 = 40_000;
-static RE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_RE_LOOP_LIMIT);
+pub(crate) static RE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_RE_LOOP_LIMIT);
 
 fn atom_name(term: Eterm) -> &'static str {
     if term.is_atom() {
@@ -677,14 +680,14 @@ mod tests {
             p.pid().0,
         )
         .expect("ordered_set table");
-        let ord_tid = Eterm(crate::ets::tab_id_term(&ord));
+        let ord_tid = crate::ets::tab_id_term(&ord, &mut p);
         let set_tab = crate::ets::new_table(
             atom("set_force_split_test").0,
             crate::ets::TableOpts::default(),
             p.pid().0,
         )
         .expect("set table");
-        let set_tid = Eterm(crate::ets::tab_id_term(&set_tab));
+        let set_tid = crate::ets::tab_id_term(&set_tab, &mut p);
         let ok_true = heap::make_tuple(&mut p, &[ord_tid, Eterm::TRUE]);
         let ok_false = heap::make_tuple(&mut p, &[ord_tid, Eterm::FALSE]);
         let bad_set = heap::make_tuple(&mut p, &[set_tid, Eterm::TRUE]);

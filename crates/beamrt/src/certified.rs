@@ -28,7 +28,7 @@
 use crate::term::Eterm;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
+pub(crate) static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Marks this instance as a certified image. Called once, at startup, before the BIF index
 /// is built (a built index is rebuilt gated).

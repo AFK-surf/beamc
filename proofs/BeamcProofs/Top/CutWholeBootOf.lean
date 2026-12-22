@@ -29,7 +29,7 @@ variable {World : Type}
 
 /-- **`BootX` at `X_g = cutCtxOf … g`** (x86-64): every function's boot from its acceptance. -/
 theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {d : Nat → CutFnData}
     (P : WProg World) (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)

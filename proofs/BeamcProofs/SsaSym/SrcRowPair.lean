@@ -41,7 +41,7 @@ def Cursors (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
 
 /-- A paired barrier advances `next_bar` too, and keeps the log. -/
 theorem pair_barrier_next_bar {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
     ps1.next_bar.val = ps.next_bar.val + 1 ∧ Log ps1 = Log ps := by
@@ -88,7 +88,7 @@ theorem loop_keeps_field {β : Type}
     (fun x y hx hs => by have := hb x _ hs; simp only at this; rw [this, hx]) st p rfl h
 
 theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args false w = ok (.Next, ar', ps', w')) :
     Cursors ps ps' := by
@@ -197,7 +197,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd h bad_ne
 
 theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args true w = ok (.Next, ar', ps', w')) :
     False := by
@@ -231,7 +231,7 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
   · exact absurd h bad_ne
 
 theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {dst msg : ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args false w = ok (.Next, ar', ps', w')) :
     Cursors ps ps' := by
@@ -314,7 +314,7 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd h bad_ne
 
 theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {dst msg : ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args true w = ok (.Next, ar', ps', w')) :
     False := by
@@ -349,7 +349,7 @@ theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
 
 /-- **A `Next` row ran one of the two row tails**, from the row's walk state. -/
 theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
     {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k takes w = ok (.Next, ar', ps', w')) :
     ∃ ins args ar1, BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w = ok (.Next, ar', ps', w') ∨
@@ -376,7 +376,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- **A `Next` row keeps the pair counter or consumes one pair.** -/
 theorem src_row_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
     {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w')) :
     Cursors ps ps' := by
@@ -386,7 +386,7 @@ theorem src_row_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- **The taken failure row leaves the block.** -/
 theorem src_row_taken_ne_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
     {w w' : U64} :
     BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w ≠ ok (.Next, ar', ps', w') := by
   intro h

@@ -97,6 +97,7 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     ∀ g, RootsInFrame i.arch i.prog g := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have vals := inst.vals
   have atoms := atomsEq_of_compileSpec cs cert
   have table' : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link
@@ -105,7 +106,7 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table' litSees
+  have pc := progChecked_of_compileSpec cs cert linear vals built table' litSees
   rw [← inst.arch] at pc
   intro g
   by_cases hg : g < i.prog.funcs.length
@@ -168,7 +169,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf →
     ∀ (s0 : MachEv.State W) f fc (process : Process W) args,
       Init i.arch i.abi i.prog f s0 → cert.funcs s0.func = some fc →
-      BootOk i.arch i.abi i.prog s0 fc process args →
+      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.ArrivalsOk i.prog.f0Adm →
       SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ hop : RankedSimulationRel
           (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
@@ -184,7 +185,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
           ¬ MidStop i.arch i.abi i.prog (i.tbl W) m →
           ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime lowered))
             s n trace s' ∧ FullSsa.step runtime lowered s' = .stuck := by
-  intro cert chk s0 f fc process args init hfc boot safe
+  intro cert chk s0 f fc process args init hfc boot one safe
   have agree := rowsAgree_of_progOfImage pio
   have noRow : objRows i.arch obj i.prog.entryRet.toNat = none := by rw [entryRet]; exact entryNoRow
   have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
@@ -197,7 +198,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
   simp only at harch habi
   subst harch habi
   exact machSim_narrow_live_glc (archOk_of (.inl rfl)) AbiWitness.abiOk_real xne chk
-    xn0 linked applyFree exportsFree traces agree noRow noCmp inFrame safepointOf init hfc boot safe
+    xn0 linked applyFree exportsFree traces agree noRow noCmp inFrame safepointOf init hfc boot one safe
 
 
 /-- **`MachSimAtBoot` with K2's first-hop guard** (x86-64): `compose_x86_first`'s `mach` for an
@@ -221,9 +222,9 @@ theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
       runtime lowered := by
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table litSees
   refine machSimAtBoot_of_live wiring ?_
-  intro s0 f init fc hfc process args boot safe
+  intro s0 f init fc hfc process args boot one safe
   exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ applyFree exportsFree (certified_noCmp run inst)
     (inFrame_of_run run inst built table litSees) (safepointOf_machStackRoots inst) cert chk
-    s0 f fc process args init hfc boot safe
+    s0 f fc process args init hfc boot one safe
 
 end BeamcProofs.Top.General

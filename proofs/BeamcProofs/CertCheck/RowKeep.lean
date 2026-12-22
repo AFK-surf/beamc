@@ -20,7 +20,8 @@ variable {W : Type}
 /-- **A non-collecting row that resumes at the next op keeps** the CSRs, `ctx`, SP and its
 `regsKept`. -/
 theorem rowSat_keeps {arch : Arch} {abi : Abi} {prog : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId → List (Bool × BeamcProofs.Spec.FullVal) →
+      Option BeamcProofs.Spec.FullVal → W → Prop}
     {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace}
     (h : RowSat arch abi prog runtime signals row s tr s') (hres : row.resumes = .next)
     (hc : row.collects = false) (r : Nat)

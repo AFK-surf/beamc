@@ -1522,7 +1522,7 @@ fn literal_lea_mutants_are_rejected() {
                 let r = check_func_cert(&prog, i, t, &m, &c).map_err(|e| e.why);
                 if crate::mach_verify::cert::is_x86_64(t) {
                     // Literal 0 is admitted (a pointer literal of covered kinds) or reason 69.
-                    let admitted = crate::mach_verify::cert::lit_admitted(&prog.literals, 0) == 0;
+                    let admitted = crate::mach_verify::cert::lit_admitted(&prog.literals, &prog.atom_table, 0) == 0;
                     assert_eq!(r == Err(69), !admitted, "fn {i} on {t:?}: {r:?}");
                 } else {
                     assert_eq!(r, Err(69), "fn {i} on {t:?}");

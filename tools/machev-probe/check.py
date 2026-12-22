@@ -355,6 +355,37 @@ def pid_check(e, stats, add_fail):
     if a != b:
         add_fail("C27 RowSat pid", "Process id %#x at the entry, %#x at the return" % (a, b))
 
+def stack_check(e, stats, add_fail):
+    """C33 (RowSat's `s'.stackTop = s.stackTop` and `s'.stackLo = s.stackLo`, U-RT-CALLS): the
+    bounds of the process's stack, Process.stack_hi and Process.stack_lo + 8 * CTX_X_EXTRA_COUNT
+    (the model's stackTop and stackLo, as xprobe.py reads them at the first entry), are the same at
+    the return of every probed call that returns as at its entry. The process's SP lies between them
+    at both ends: they are the bounds of the stack the call runs on, not some other two words. It is
+    the SP register, except where the probe stops in a helper's Rust body, which runs on the
+    scheduler's stack: there it is the SP the thunk saved (`ctx.saved_sp`). Which of the two is
+    decided by the place (the helper was called from a runtime thunk, `thunk_ra`, or returns into
+    one, `site`), never by the value. Undecided without the layout or when a word is not read."""
+    a, b = (e.get("pre") or {}), (e.get("post") or {})
+    sa, sb = a.get("stk") or [None], b.get("stk") or [None]
+    if None in sa or None in sb:
+        stats[(e["callee"], "c33-undecided")] += 1
+        return
+    stats[(e["callee"], "c33")] += 1
+    ra, rb = a.get("rt") or {}, b.get("rt") or {}
+    if None not in (ra.get("context_switches"), rb.get("context_switches")) and rb["context_switches"] > ra["context_switches"]:
+        stats[(e["callee"], "c33-switched")] += 1
+    for i, name in ((0, "stackLo"), (1, "stackTop")):
+        if sa[i] != sb[i]:
+            add_fail("C33 GATE RowSat %s" % name, "Process.%s %#x at the entry, %#x at the return" % (
+                ("stack_lo", "stack_hi")[i], sa[i], sb[i]))
+    body = e.get("site", "").startswith("beamrt_")
+    for when, (lo, hi, saved), s in (("entry", sa, a), ("return", sb, b)):
+        off = body or "thunk_ra" in s
+        stats[(e["callee"], "c33-saved-sp")] += off
+        sp = saved if off else s["regs"]["rsp"]
+        if not lo + 8 * 240 <= sp < hi:
+            add_fail("C33 GATE SP in the stack", "%s %#x at the %s outside [%#x, %#x)" % ("ctx.saved_sp" if off else "SP", sp, when, lo + 8 * 240, hi))
+
 def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
@@ -655,6 +686,8 @@ def c32_missing(stats):
     if not all(stats[("c32", "arg-%s-1" % k)] for k in ("flatmap", "hamtmap")):
         out.append("no admitted row took a flat map, or none took a HAMT map")
     out += ["%s had a map" % w for w, k in (("no CallRt Raise reason", "of-CallRt Raise"), ("no CallRt BifCmp operand", "of-CallRt BifCmp")) if not stats[("c32", k)]]
+    if not stats[("c32", "no-return")]:
+        out.append("no call that did not return had a map")
     if stats[("c32", "undecided-1")]:
         out.append("%d terms at admitted rows not read in full" % stats[("c32", "undecided-1")])
     if stats[("c32", "arity-unknown")]:
@@ -919,6 +952,202 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
         # neither a builtin (every index above) nor an export: only error:undef is the runtime's answer
         fail("C26 applyMfaPacked exportOf none", "%s has no export row and is no builtin, returned %s, reason %#x (not 0 with error:undef)"
              % (mfa, rs or hex(rax), reason))
+
+MQ_NIL, NON_VALUE = 0xFFFFFFFF, 0x13
+C34_FIRST = {}  # case -> the first event that shows it
+
+def mq_abs(q):
+    """A recorded `MsgQueue` as `MailboxW` sees it, or why it is not well formed: per lane the
+    messages in order, `unseen` the number of them from the lane's cursor on (the messages
+    `MailboxW.peek` still considers; markers are no messages), `peeked` the lane and node of the
+    peeked message."""
+    out = {"unseen": {}, "peeked": None, "markers": {}}
+    for lane, cur in (("prio", q["cur_prio"]), ("ord", q["cur_ord"])):
+        idx = [n[0] for n in q[lane]]
+        if cur != MQ_NIL and cur not in idx:
+            return "the %s cursor %d is no node of its lane" % (lane, cur)
+        at = idx.index(cur) if cur != MQ_NIL else len(idx)
+        out[lane] = [n for n in q[lane] if n[1] != NON_VALUE]
+        # each receive marker with the number of messages before it (`ReceiveMarker.after`)
+        out["markers"][lane] = [(n[0], sum(1 for m in q[lane][:i] if m[1] != NON_VALUE))
+                                for i, n in enumerate(q[lane]) if n[1] == NON_VALUE]
+        out["unseen"][lane] = sum(1 for n in q[lane][at:] if n[1] != NON_VALUE)
+        if q["peeked"] == {"prio": 2, "ord": 1}[lane]:
+            if at == len(idx) or q[lane][at][1] == NON_VALUE:
+                return "the peeked %s node is no message" % lane
+            if q["peeked_next"] != (idx + [MQ_NIL])[at + 1]:
+                return "peeked_next %d is not the peeked node's successor" % q["peeked_next"]
+            out["peeked"] = (lane, cur)
+    if q["peeked"] not in (0, 1, 2):
+        return "peeked lane %d" % q["peeked"]
+    if q["prio_len"] != len(out["prio"]) or q["len"] != len(out["prio"]) + len(out["ord"]):
+        return "lengths %d, %d for %d priority and %d ordinary messages" % (q["len"], q["prio_len"], len(out["prio"]), len(out["ord"]))
+    return out
+
+def mq_next(a):
+    """`MailboxW.peek`: the first unseen message, the priority lane first, as (lane, node); or None."""
+    for lane in ("prio", "ord"):
+        if a["unseen"][lane]:
+            return lane, a[lane][-a["unseen"][lane]]
+    return None
+
+def recv_check(e, stats, fail, infinity=None):
+    """C34 (`RowSem.recvPeek`, `recvNext`, `recvRemove`, `recvWait`; U-RT-CALLS): the message queue
+    before a receive call, moved by the operation, is the queue after it, and the call returns what
+    the operation says. A message is its node and its term (a collection during a wait may move the
+    word: the term is compared then). Messages may arrive in `RecvPeek` and `RecvWait`: they are the
+    nodes after the old ones in each lane, unseen, and move nothing else. No call moves a receive
+    marker among the messages, nor the pending exit but as said below.
+
+      RecvPeek    arrivals, then the first unseen message, the priority lane first: it is peeked and
+                  returned; none: nothing peeked, THE_NON_VALUE;
+      RecvNext    the peeked message is seen, nothing peeked; returns 0;
+      RecvRemove  the peeked message leaves the queue and is returned; every message unseen (nothing
+                  peeked: THE_NON_VALUE, the queue as it was);
+      RecvWait    (timeout, ignore) arrivals; 0: ignore = 0 and a message is unseen, the queue
+                  otherwise as it was; 1: the timeout is finite and ignore or no message is unseen,
+                  every message unseen, nothing peeked.
+
+    This is what beamrt does, and `RowSem` as #1947 restates it with #2160's `enqueue`. In one case
+    both differ from OTP and the source semantics, which time out: timeout 0 with an unseen message.
+    beamrt and the row are to change there, and this rule with them. The rows on main have no step
+    for the cases counted under `c34-row:`."""
+    c = e["callee"]
+    qa, qb = e["pre"].get("mq"), e["post"].get("mq")
+    if qa is None or qb is None:
+        stats[(c, "c34-undecided")] += 1
+        return
+    # PendingExit's tag byte (`NO_PENDING_EXIT` = 0)
+    xa, xb = e["pre"].get("pe"), e["post"].get("pe")
+    if not xa or not xb:
+        stats[(c, "c34-undecided")] += 1
+        return
+    xa, xb = xa[:2] != "00", xb[:2] != "00"
+    a, b = mq_abs(qa), mq_abs(qb)
+    if isinstance(a, str) or isinstance(b, str):
+        fail("C34 GATE queue well formed", "%s: %s" % (("at the entry", a) if isinstance(a, str) else ("at the return", b)))
+        return
+    stats[(c, "c34")] += 1
+    ret = e["post"]["regs"]["rax"]
+
+    stats[(c, "c34-with-markers")] += any(a["markers"].values())
+
+    def note(case):
+        stats[(c, "c34-row:" + case)] += 1
+        C34_FIRST.setdefault(case, e["id"])
+
+    def same(x, y):
+        # the same message: its node, and its word or (moved by a collection) its term
+        if x[0] != y[0]:
+            return False
+        if x[1] != y[1] and c == "rt.RecvWait" and x[2] is not None and x[2] == y[2]:
+            stats[(c, "c34-moved" + ("-weak" if "~" in x[2] else ""))] += 1
+            return True
+        return x[1] == y[1]
+
+    want = {"prio": list(a["prio"]), "ord": list(a["ord"]), "unseen": dict(a["unseen"]), "peeked": a["peeked"],
+            "markers": dict(a["markers"])}
+    arrived = {"prio": 0, "ord": 0}
+    if c in ("rt.RecvPeek", "rt.RecvWait"):
+        for lane in arrived:
+            new = b[lane][len(a[lane]):]
+            arrived[lane] = len(new)
+            want[lane] += new
+            want["unseen"][lane] += len(new)
+        stats[(c, "c34-arrived-prio")] += arrived["prio"]
+        stats[(c, "c34-arrived-ord")] += arrived["ord"]
+    new = sum(arrived.values())
+    first = mq_next(want)
+
+    def reset():
+        want["unseen"] = {lane: len(want[lane]) for lane in arrived}
+        want["peeked"] = None
+
+    if arrived["prio"] and ret != 1 and a["unseen"]["prio"] < len(a["prio"]):
+        note("a priority message arrives, an older one is seen")
+    if c == "rt.RecvPeek":
+        want["peeked"] = first and (first[0], first[1][0])
+        wret = first[1][1] if first else NON_VALUE
+        stats[(c, "c34-peek-" + (first[0] if first else "none"))] += 1
+    elif c == "rt.RecvNext":
+        wret = 0
+        if a["peeked"]:
+            want["unseen"][a["peeked"][0]] -= 1
+            want["peeked"] = None
+        else:
+            stats[(c, "c34-next-nothing-peeked")] += 1
+    elif c == "rt.RecvRemove":
+        if a["peeked"]:
+            lane, node = a["peeked"]
+            wret = next(m[1] for m in a[lane] if m[0] == node)
+            stats[(c, "c34-remove-" + ("middle" if a[lane][0][0] != node else "first"))] += 1
+            i = [m[0] for m in want[lane]].index(node)
+            want["markers"][lane] = [(k, n - (n > i)) for k, n in want["markers"][lane]]
+            want[lane] = [m for m in want[lane] if m[0] != node]
+            reset()
+        else:
+            wret = NON_VALUE
+            stats[(c, "c34-remove-nothing-peeked")] += 1
+    else:
+        timeout, ignore = e["pre"]["regs"]["rsi"], e["pre"]["regs"]["rdx"]
+        finite = timeout & 0xF == 0xF and timeout >> 63 == 0
+        if infinity is None and timeout & 0x3F == 0x0B:
+            # an atom, and the run gives no atom table (`--atoms`) to name it
+            stats[(c, "c34-undecided")] += 1
+            stats[(c, "c34")] -= 1
+            return
+        if not finite and timeout != NON_VALUE and timeout != infinity:
+            fail("C34 GATE RecvWait timeout", "timeout word %#x is no timeout" % timeout)
+        if ignore not in (0, 1):
+            fail("C34 GATE RecvWait ignore", "ignore argument %#x" % ignore)
+        wret = ret
+        blocked = any(p[2] == RW_BLOCK for p in (e["post"].get("rw") or {}).get("polls") or [])
+        stats[(c, "c34-wait-%s" % (("returned-%d" % ret) if ret in (0, 1) else "other"))] += 1
+        if ret == 0:
+            if ignore or not first:
+                fail("C34 GATE RecvWait returned 0", "ignore %d, no unseen message: %s" % (ignore, not first))
+        elif ret == 1:
+            if not finite or (first and not ignore):
+                fail("C34 GATE RecvWait timed out", "finite %s, ignore %d, an unseen message: %s" % (finite, ignore, bool(first)))
+            reset()
+        else:
+            fail("C34 GATE RecvWait result", "returned %#x" % ret)
+        if timeout == NON_VALUE:
+            note("no `after`, the timeout word is no term")
+        if finite and timeout >> 4 == 0 and ret == 0:
+            note("timeout 0, a message arrives before the wait")
+        if ignore and mq_next(a):
+            note("no clauses, a message is queued")
+        if ret == 1 and new:
+            note("timed out, messages arrived in the wait")
+        if ret == 0 and not blocked and not mq_next(a):
+            note("a message is there at once, no yield")
+    for lane in arrived:
+        if len(want[lane]) != len(b[lane]) or not all(same(x, y) for x, y in zip(want[lane], b[lane])):
+            fail("C34 GATE %s queue" % c[3:], "%s lane %s, expected %s" % (lane, [m[:2] for m in b[lane]], [m[:2] for m in want[lane]]))
+        if b["markers"][lane] != want["markers"][lane]:
+            fail("C34 GATE %s markers" % c[3:], "%s lane markers %s, expected %s" % (lane, b["markers"][lane], want["markers"][lane]))
+        if b["unseen"][lane] != want["unseen"][lane]:
+            fail("C34 GATE %s cursor" % c[3:], "%d unseen %s messages, expected %d" % (b["unseen"][lane], lane, want["unseen"][lane]))
+    if b["peeked"] != want["peeked"]:
+        fail("C34 GATE %s peeked" % c[3:], "peeked %s, expected %s" % (b["peeked"], want["peeked"]))
+    # the pending exit: `RecvNext` and `RecvRemove` keep it, `RecvWait` returns with none; a fetch in
+    # `RecvPeek` may set it, and then the call returns only with a message
+    if (c == "rt.RecvWait" and (xa or xb)) or (c != "rt.RecvPeek" and xa != xb) or \
+            (c == "rt.RecvPeek" and ((xa and not xb) or (xb and not first))):
+        fail("C34 GATE %s pending exit" % c[3:], "pending exit %s at the entry, %s at the return" % (xa, xb))
+    if ret != wret:
+        fail("C34 GATE %s result" % c[3:], "returned %#x, expected %#x" % (ret, wret))
+
+# the cases sfrecv.erl reaches whatever the timing (`--recv-rows`); the two races are only counted
+C34_NEED = [("rt.RecvPeek", "c34-peek-prio"), ("rt.RecvPeek", "c34-peek-ord"), ("rt.RecvPeek", "c34-peek-none"),
+            ("rt.RecvPeek", "c34-with-markers"), ("rt.RecvRemove", "c34-with-markers"),
+            ("rt.RecvNext", "c34"), ("rt.RecvRemove", "c34-remove-first"), ("rt.RecvRemove", "c34-remove-middle"),
+            ("rt.RecvWait", "c34-wait-returned-0"), ("rt.RecvWait", "c34-wait-returned-1"),
+            (None, "c34-row:a priority message arrives, an older one is seen"),  # in the peek or the wait
+            ("rt.RecvWait", "c34-row:no `after`, the timeout word is no term"),
+            ("rt.RecvWait", "c34-row:no clauses, a message is queued"),
+            ("rt.RecvWait", "c34-row:timed out, messages arrived in the wait")]
 
 RW_BLOCK = (1 << 64) - 2
 
@@ -1245,6 +1474,14 @@ def c24_check(callee, pre, post, stats, fail):
         fail("C24 heap-align", "%#x -> %#x" % (pre, post))
 
 
+# The clauses a `probe:` verdict of hv_probe.py cites, and B1: a failure of one is red in report mode too
+# (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
+# allows and the probe does not follow (C5: an x register of a collecting row), never red.
+GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C26 C29 C33 C34 C35 F1".split())
+
+def is_gate(cl):
+    return "GATE" in cl or (cl.split()[0] in GATED and "v2" not in cl)
+
 def main():
     rows = json.load(open(sys.argv[1]))
     # The same 65535-limb C15 operands recur across calls. Cache only large conversions,
@@ -1444,6 +1681,28 @@ def main():
         if kinds & {"flatmap", "hamtmap", "map?"} and not d["truncated"]:
             stats[("c32", "of-" + mfa)] += mfa.startswith("CallRt ")
             c32_sides.append("%d\t%s\t%s\t%d" % (e["id"], side, mfa, adm))
+    def c32_args(e, row, a, fail):
+        """C32 on what a call was given, whether or not it returned: the arguments its arity names (the
+        probe also decodes registers past it), a Raise's reason, a BifCmp's operands."""
+        pre, mfa, adm = e["pre"], None, False
+        if row["sem"] in ("bifDirect", "applyMfa"):
+            mfa, n = mfa_of(e, row, a)
+            n = c32_arity(row["sem"], mfa, n)
+            adm = mfa in admitted or isinstance(arg_row_match(argrows, mfa, pre.get("argw"), atoms), int)
+            if n is None:
+                stats[("c32", "arity-unknown")] += 1
+            args = (pre.get("args") or [])[:n or 0]
+            if len(args) < (n or 0):
+                c32_side(e, "args", mfa, adm, None, fail)
+            for j, d in enumerate(args):
+                c32_side(e, "arg%d" % j, mfa, adm, d, fail)
+        elif row["sem"] == "raise":
+            c32_side(e, "reason", "CallRt Raise", True, pre.get("reason"), fail)
+        elif row["sem"] == "termCmp":
+            # not an admitted row, but the one that reads the structure of its map operands
+            for side in ("a", "b"):
+                c32_side(e, side, "CallRt BifCmp", False, (pre.get("bifcmp") or {}).get("d" + side), fail)
+        return mfa, adm
     def rt_note(e, row, a, b, ca, cb, r0, r1):
         mfa, n = mfa_of(e, row, a)
         if row["sem"] == "bifDirect":
@@ -1507,6 +1766,7 @@ def main():
                 c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats,
                           lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), e["callee"])
             pid_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            stack_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             # rt.ApplyMfa roots x_extra[0..Arity-16) (liveX = Arity, `rowOf`), like applyMfaPacked; an
             # erlang:apply/2,3 it unwraps writes the target's arguments (C22's apply_unwrap)
             fi22 = e["pre"].get("fun_in") or {}
@@ -1527,6 +1787,9 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e)
+            if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
+                recv_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
+                           (atoms.index("infinity") << 6) | 0x0B if atoms and "infinity" in atoms else None)
             if e["callee"] == "rt.RecvWait":
                 recv_wait_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), arch)
             continue
@@ -1534,6 +1797,9 @@ def main():
         stats[(e["callee"], "events")] += 1
         if e["post"] is None:
             noret[e["callee"]] += 1
+            n32 = len(c32_sides)
+            c32_args(e, row, e["pre"]["regs"], lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e["site"], msg)))
+            stats[("c32", "no-return")] += len(c32_sides) - n32
             continue
         a, b = e["pre"]["regs"], e["post"]["regs"]
         ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
@@ -1546,6 +1812,7 @@ def main():
         if c30e is not None:
             c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats, fail, e["callee"])
         pid_check(e, stats, fail)
+        stack_check(e, stats, fail)
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
@@ -1686,24 +1953,8 @@ def main():
         if argrows and row["sem"] in ("bifDirect", "applyMfa"):
             arow = arg_row_match(argrows, mfa_of(e, row, a)[0], e["pre"].get("argw"), atoms)
         dec = e["post"].get("decoded")
-        # C32 (U-RT-MAP): the arguments the call has (the probe also decodes registers past the
-        # arity) and, below, the word that is its result
-        if row["sem"] in ("bifDirect", "applyMfa"):
-            c32_mfa, c32_n = mfa_of(e, row, a)
-            c32_n = c32_arity(row["sem"], c32_mfa, c32_n)
-            c32_adm = c32_mfa in admitted or isinstance(arow, int)
-            if c32_n is None:
-                stats[("c32", "arity-unknown")] += 1
-            if c32_n is not None and len(e["pre"].get("args") or []) < c32_n:
-                c32_side(e, "args", c32_mfa, c32_adm, None, fail)
-            for j, d in enumerate((e["pre"].get("args") or [])[:c32_n or 0]):
-                c32_side(e, "arg%d" % j, c32_mfa, c32_adm, d, fail)
-        elif row["sem"] == "raise":
-            c32_side(e, "reason", "CallRt Raise", True, e["pre"].get("reason"), fail)
-        elif row["sem"] == "termCmp":
-            # not an admitted row, but the one that reads the structure of its map operands
-            for side in ("a", "b"):
-                c32_side(e, side, "CallRt BifCmp", False, (e["pre"].get("bifcmp") or {}).get("d" + side), fail)
+        # C32 (U-RT-MAP): the arguments and, below, the word that is the result
+        c32_mfa, c32_adm = c32_args(e, row, a, fail)
         if dec is not None and fr is not None:
             if row["sem"] == "bifDirect":
                 which = "excReason" if b[ret] == tnv else "rax"
@@ -2020,6 +2271,27 @@ def main():
     if ("--entity-rows" in sys.argv and (not g31("c31-bins") or g31("c31-undecided"))) or \
             ("--static-bins" in sys.argv and (not g31("c31-static") or g31("c31-undecided"))):
         print("C31 not observed: probe error (binaries %d, static %d, undecided returns %d)" % (g31("c31-bins"), g31("c31-static"), g31("c31-undecided")))
+    # C33 (RowSat's stackTop / stackLo): sfrows must check a stack growth and a call its process was
+    # switched out in (the two that could move a stack), with no return undecided, else a probe error
+    grown = stats[("grow", "c33")]
+    print("- C33 RowSat stackTop / stackLo kept: returns checked %d (undecided %d), of them stack growths %d, calls the process was switched out in %d; SP read from ctx.saved_sp %d times (in a helper's body); failures %d" % (
+        g31("c33"), g31("c33-undecided"), grown, g31("c33-switched"), g31("c33-saved-sp"), sum(len(v) for k, v in fails.items() if k[1].startswith("C33"))))
+    if "--entity-rows" in sys.argv and (not grown or not g31("c33-switched") or g31("c33-undecided")):
+        print("C33 not observed: probe error (stack growths %d, calls switched out in %d, undecided returns %d)" % (grown, g31("c33-switched"), g31("c33-undecided")))
+    # C34 (the receive rows): sfrecv (`--recv-rows`) must reach every case of C34_NEED, none undecided
+    print("- C34 receive rows (queue moved as MailboxW's operation, result): %s; undecided %d, failures %d" % (
+        ", ".join("%s %d" % (r[3:], stats[(r, "c34")]) for r in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait")),
+        g31("c34-undecided"), sum(len(v) for k, v in fails.items() if k[1].startswith("C34"))))
+    c34d = sorted((c[3:], k[4:], v) for (c, k), v in stats.items() if k.startswith("c34-") and not k.startswith("c34-row:") and k != "c34-undecided")
+    if c34d:
+        print("- C34 cases: %s" % ", ".join("%s %s %d" % x for x in c34d))
+    for (c, k), v in sorted(stats.items()):
+        if k.startswith("c34-row:"):
+            print("- C34 no step in the rows before #1947 / #2160: %s: %s: %d (first: event %s)" % (c[3:], k[8:], v, C34_FIRST.get(k[8:])))
+    if "--recv-rows" in sys.argv:
+        c34m = [(c or "any call", k) for c, k in C34_NEED if not (stats[(c, k)] if c else g31(k))]
+        if c34m or g31("c34-undecided"):
+            print("C34 not observed: probe error (undecided %d, not reached: %s)" % (g31("c34-undecided"), "; ".join("%s %s" % k for k in c34m) or "none"))
     # C29 (U-RT-BIFCMP): every BifCmp call decided against compareTerm / exactEq where the model
     # defines it; the run must decide each answer (lt, eq, gt; equal, not equal) on both paths of
     # the thunk, or C29 is a probe error (run.sh), never an empty green
@@ -2057,8 +2329,8 @@ def main():
         with open(sys.argv[sys.argv.index("--map-sides") + 1], "w") as o:
             o.write("".join(l + "\n" for l in c32_sides))
         c32 = lambda what, k, adm: stats[("c32", "%s-%s-%d" % (what, k, adm))]
-        print("- C32 terms with a map to judge: CallRt Raise reasons %d, CallRt BifCmp operands %d" %
-              (stats[("c32", "of-CallRt Raise")], stats[("c32", "of-CallRt BifCmp")]))
+        print("- C32 terms with a map to judge: CallRt Raise reasons %d, CallRt BifCmp operands %d, of calls that did not return %d" %
+              (stats[("c32", "of-CallRt Raise")], stats[("c32", "of-CallRt BifCmp")], stats[("c32", "no-return")]))
         n_und = {adm: stats[("c32", "undecided-%d" % adm)] for adm in (True, False)}
         print("- C32 terms not read in full (undecided): at admitted rows %d, at others %d (%s)" % (n_und[True], n_und[False], "; ".join(c32_und) or "-"))
         print("- C32 maps at runtime calls (well-formedness: mapwf.py): arguments of admitted rows flat %d, hamt %d; of others flat %d, hamt %d; results of admitted rows flat %d, hamt %d; of others flat %d, hamt %d; calls of unknown arity %d" %
@@ -2257,9 +2529,9 @@ def main():
     print("- C11 admitted builtins (ADMITTED): %d; signal functions probed: %s" %
           (len(admitted), ", ".join(sigfuns) if sigfuns else "none (signals unmeasured)"))
     hard = sum(len(v) for k, v in fails.items() if "v2" not in k[1])
-    gate = sum(len(v) for k, v in fails.items() if "GATE" in k[1])
+    gate = sum(len(v) for k, v in fails.items() if is_gate(k[1]))
     if gate:
-        # 4: a clause that holds for every admitted builtin failed: red in report mode too
+        # 4: a gate clause failed: red in report mode too
         sys.exit(4)
     # 3: some clause failed (report mode turns only this into a warning); any other non-zero
     # exit is the checker itself failing.

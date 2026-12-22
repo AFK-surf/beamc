@@ -89,6 +89,19 @@ theorem certifiedMode_orch : certifiedMode = BeamcCore.Orch.build_mode.CERTIFIED
     BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
   rfl
 
+/-- `mode & build_mode::CUT_SWITCH != 0`, the test `compile_program_with` makes in a certified build
+to choose Route B's acceptance check (`certcheck_mach::check_program_cut`) instead of the strict
+linear checker (CUT-SWITCH, a feature switch until the top theorems move to it). -/
+def cutSwitch (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CUT_SWITCH) != 0#u64
+
+/-- The certified build mode the top theorems speak about has CUT-SWITCH off: its selection is
+accepted by the strict linear checker. -/
+theorem cutSwitch_certifiedMode : cutSwitch certifiedMode = false := by
+  unfold cutSwitch certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD
+    BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
+    BeamcCore.Orch.build_mode.CUT_SWITCH
+  first | decide | rfl
+
 theorem certified_certifiedMode : certified certifiedMode = true := by
   unfold certified certifiedMode BeamcCore.Lift.build_mode.CERTIFIED_BUILD
     BeamcCore.Lift.build_mode.CERTIFIED BeamcCore.Lift.build_mode.OPT_VERIFY
@@ -130,11 +143,20 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   `mach_verify` slice's extracted definition (`Orch/FunsExternal.lean`); the Bridge reads this field
   (`Sim/F0/CertBridgeSpec.lean`, `compileSpec_fits`). It joins a certified build's success to the
   selection obligations. -/
-  strictChecked : certified mode = true → ∃ mc,
+  strictChecked : certified mode = true → cutSwitch mode = false → ∃ mc,
     BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external st.low extra =
       ok mc ∧
     BeamcCore.Orch.mach_verify.linear.check_program_strict st.low target st.mach
       (alloc.vec.Vec.deref mc) = ok (.Ok ())
+  /-- CUT-SWITCH: a certified build with the switch on accepted the selected program by Route B
+  (`certcheck_mach::check_program_cut`: for every function, the segments E2 makes **in process**
+  from the selected code (`mach_verify::segprod::produce`, never from the witness: the E2-ROOM
+  wiring gate) and `check_mach` on the witness's untrusted certificate, `VALID`). The theorem
+  quantifies over the witness, as for regalloc. -/
+  cutChecked : certified mode = true → cutSwitch mode = true → ∃ fi code,
+    BeamcCore.Orch.certcheck_mach.path_check.check_program_cut st.low target st.mach
+      (alloc.vec.Vec.deref witness.cut_certs) = ok (fi, code) ∧
+      (code != BeamcCore.Orch.opt_verify.VALID) = false
   /-- The selected program's atom table is the lifted program's, name by name (the orchestration
   checks it, fail closed, before `finish_checked`). -/
   atoms : st.mach.atom_table.val = st.core.atom_table.val
@@ -661,9 +683,12 @@ of what some source execution from `start` emits; a native exit
 or return is reached by a source run with the same result and the same events; the native
 machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
 runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
-or a stack exhaustion at a grow call, `EventABI.stackExitAt`, where the runtime ends this process
-with `system_limit` and the instance runs on; both are covered by `prefixes` only: the source has
-no such end, and the theorem says nothing after it); and an infinite native execution
+or an end of this process caused by the environment or a resource, `EventABI.envEndAt` (ENV-END):
+a stack exhaustion at a grow call (`system_limit`) or an exit signal the runtime fetched for this
+process, at a runtime call that may exit; the instance runs on. Both are covered by `prefixes`
+only: the source has no such end, and the theorem says nothing after it. A kill does not change
+`prefixes`: every observable event the native code emitted up to the kill appears, in order, in
+a prefix of a source run's trace); and an infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
 while the source would emit more or terminate.
@@ -683,7 +708,7 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
       eraseInternalEvents events = eraseInternalEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
     (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu ∨ abi.stackExitAt reached.cpu
+        abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e
   diverges : ∀ states events, NativeInfiniteRun edge native states events →
     DivergeMatch step start events
 

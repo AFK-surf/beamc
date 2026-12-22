@@ -930,7 +930,7 @@ crate::gc_thunk!(
 /// `frame <= LEAF_MAX_FRAME_NO_GROW` can omit prologue `GrowStack` checks without ever
 /// reaching `STACK_LOW_WATER` or the guard page.
 #[cfg(not(target_arch = "wasm32"))]
-const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
+pub(crate) const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
 #[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     STACK_GUARD
@@ -1912,7 +1912,7 @@ crate::blocking_thunk!(
 );
 
 type FunKey = (usize, u32, u32);
-static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
+pub(crate) static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
 
 const FUN_CACHE_SIZE: usize = 512;
 thread_local! {
@@ -2597,6 +2597,14 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
                     .ok_or_else(Exc::badarg)?,
             )
         }
+        Some("async_dist") => opts.async_dist = bif::bool_arg(value)?,
+        // Checked as in OTP (0: any scheduler), then dropped: beamrt binds no process to one.
+        Some("scheduler") => {
+            let n = bif::as_usize(value)?;
+            if n > scheduler::runtime().schedulers.len() {
+                return Err(Exc::badarg());
+            }
+        }
         _ => return Ok(false),
     }
     Ok(true)
@@ -2607,7 +2615,9 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     options[0].proper_list_len().ok_or_else(Exc::badarg)?;
     let mut opts = SpawnOpts::default();
     for option in options[0].list_iter() {
-        spawn_option(&mut opts, option)?;
+        if !spawn_option(&mut opts, option)? {
+            return Err(Exc::badarg());
+        }
     }
     if let Some(max_heap_raw) = opts.max_heap_raw {
         let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
@@ -2843,6 +2853,7 @@ impl Boot {
     /// has no `erl_init` and runs the same steps of it for the modules it links (see
     /// [`ERL_INIT_ON_LOADS`]), then its compiler-linked on-load functions, then its entry.
     pub(crate) fn advance(&mut self, p: &mut Process, mut result: u64) -> BootAction {
+        FIRST_PROCESS.store(p.id, std::sync::atomic::Ordering::Relaxed);
         if let Some(module) = self.on_load_module.take() {
             if !on_load_succeeded(p, result) {
                 return on_load_failed(p, module, result);
@@ -3004,6 +3015,17 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         }
     }
 }
+
+/// The process that runs the program's entry. OTP runs a program's entry (`erl -s`, `-run`) in
+/// `init`'s boot process, which traps exits; this one does not (a linked process that fails ends the
+/// program), but as there it is told that a port ended (`scheduler::handle_exit`): CLBG's `regexredux`
+/// reads its input port until `{'EXIT', Port, normal}`.
+pub(crate) fn is_first_process(p: &Process) -> bool {
+    p.id == FIRST_PROCESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The id of the process [`Boot`] runs in.
+pub(crate) static FIRST_PROCESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 /// Program entry called by the `main` that `beamc-driver` links into every standalone
 /// executable: registers the compiled program (atoms first, so program atom ids are

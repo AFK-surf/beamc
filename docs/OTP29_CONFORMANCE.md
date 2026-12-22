@@ -219,13 +219,29 @@ beamc follows this since APPLY-OTP-DIVERGENCE (`crates/beamrt/src/exports.rs` `r
   - **`error_info`'s `cause` key** appears only for `re`. OTP also gives one for, for example, `ets` (`cause => id` for a table that does not exist).
   - **Builtins standing in for Erlang functions** when the program does not link their module, for example `erlang:spawn/1..4`, `binary:replace/3,4` and `lists:reverse/1`, also get the BIF frame with `error_info`. In OTP, some of these raise without `error_info`; `lists:reverse(foo)` is a `function_clause` there. `test-beamc-bif-errors.py` links all of erts, kernel and stdlib, so it does not exercise this case.
 
+## ETS and BIFs without side effects at the edges of their arguments
+
+Checked against OTP 29.1.2 by calling each function with every combination of a set of edge-case arguments (#2152: 342,829 calls of `erlang`, `binary`, `maps`, `lists`, `unicode` and `math` BIFs; #2156, #2157: 5,704 ETS calls on the four table types). Tests: `e2e_bif_arguments_answer_as_otp`, `e2e_ets_arguments_answer_as_otp`.
+
+**Known differences:**
+
+| | OTP 29.1.2 | beamc |
+|---|---|---|
+| `ets:new(T, [compressed])` | objects are stored compressed | stored as they are; `ets:info(T, compressed)` is `true` |
+| traversal of a `set`, `bag` or `duplicate_bag` (`first`, `next`, `tab2list`, `select`, ...) | ERTS's hash order | another order; ETS leaves it open |
+| `ets:info(T, memory)` | ERTS's allocation | beamrt's own |
+| `ets:info/1,2` of a reference that never was a table | `badarg`; `undefined` for a deleted table | `undefined` for both |
+| `binary:compile_pattern/1` of one pattern | `{bm, Reference}` | `{bm, Pattern}`; the type is opaque |
+| `binary:referenced_byte_size/1` of a binary that was appended to | the size of the allocation | the bytes in use |
+| `erlang:posixtime_to_universaltime(-(1 bsl 59) - 1)`, a date about 18 billion years back | `{{-18267312070,10,25},{17,1,51}}` | the 26th, as the Gregorian rules give |
+
 ## Map iteration order
 
 **Known difference.** OTP leaves the order of a map's elements unspecified (`maps:to_list/1`: "in any order"), and beamrt's order differs from OTP 29.1.2's:
 
 - **Maps of more than 32 keys.** OTP hashes keys with `erts_map_hash` (32 bits, salted) into a 16-way HAMT that rehashes after 8 levels (`erts/emulator/beam/erl_map.h`). beamrt hashes with `term::hash_term` (64 bits) into a 32-way HAMT (`map.rs`). Different hashes and branching give different orders.
 - **Maps of up to 32 keys with atom keys.** OTP sorts atom keys by their index in the atom table (`erts_cmp_flatmap_keys`, `erts/emulator/beam/erl_utils.h`); beamrt sorts them in term order. `maps:keys(#{b => 1, a => 2, c => 3})` is `[c,b,a]` on OTP and `[a,b,c]` on beamc. Small maps with other keys have the same order on both.
-- **Literal maps of more than 32 keys** (status: open, owner RC; not scheduled: same class as the runtime HAMT order divergence above; revisit after b1). beamc emits every literal map as a flat map in its serialized order (`crates/beamc-core/src/encode/mod.rs`, `LitNode::Map`), and the OTP compiler serializes a map literal in term order; OTP loads one of more than 32 keys as a hashmap and iterates it in hash order. `maps:keys/1` of the literal `#{k1 => 1, ..., k40 => 40}` is `[k25,k10,k5,k24,...]` on OTP 29.1.2 and `[k1,k10,k11,...]` on beamc. Measured 12-18 (lead ruling read 12-18 05:11 UTC): a module whose `main/0` calls `erlang:display({map_size(M), maps:keys(M)})` and `erlang:display(M)` for the literals of 32, 33 and 40 keys `k1 => 1, ...`, built with beamc on main `ea6c0f648` (production build: the `hello88` OTP boot closure minus `hello` plus this module, `--emit exe --entry init:boot/1 --keep-boot start.boot -s <module> main -s init stop`, the command of `scripts/headline/b3.py`) and run with `erl -noshell -s <module> main -s init stop`. 32 keys: the same output in this case (both sorted). 33 and 40 keys: different from 33 on, OTP in hash order (`[k25,k10,k24,k23,k30,...]`), beamc sorted (`[k1,k10,k11,...]`). A static scan of the literals of the 88 `hello88` modules (`beam_disasm`, maps nested in other terms included) finds no map of more than 32 keys, so `hello88` does not meet this and it does not block b1.
+- **Literal maps of more than 32 keys** (status: open, owner RC; not scheduled: same class as the runtime HAMT order divergence above; revisit after b1). beamc emits every literal map as a flat map in its serialized order (`crates/beamc-core/src/encode/mod.rs`, `LitNode::Map`), and the OTP compiler serializes a map literal in term order; OTP loads one of more than 32 keys as a hashmap and iterates it in hash order. `maps:keys/1` of the literal `#{k1 => 1, ..., k40 => 40}` is `[k25,k10,k5,k24,...]` on OTP 29.1.2 and `[k1,k10,k11,...]` on beamc. Measured 12-18 (lead ruling read 12-18 05:11 UTC): a module whose `main/0` calls `erlang:display({map_size(M), maps:keys(M)})` and `erlang:display(M)` for the literals of 32, 33 and 40 keys `k1 => 1, ...`, built with beamc on main `ea6c0f648` (production build: the `hello88` OTP boot closure minus `hello` plus this module, `--emit exe --entry init:boot/1 --keep-boot start.boot -s <module> main -s init stop`, the command of `scripts/headline/b3.py`) and run with `erl -noshell -s <module> main -s init stop`. 32 keys: the same output in this case (both sorted). 33 and 40 keys: different from 33 on, OTP in hash order (`[k25,k10,k24,k23,k30,...]`), beamc sorted (`[k1,k10,k11,...]`). A static scan of the literals of the 88 `hello88` modules (`beam_disasm`, maps nested in other terms included) finds no map of more than 32 keys, so `hello88` does not meet this and it does not block b1. The certified build refuses a literal map of more than 32 keys (`mach_verify/cert.rs`, reason 81): such a literal also iterates in another order than the equal map beamrt builds at run time (a HAMT), while its value (`=:=`, compare, hash, lookup, merge) agrees (`beamrt` test `literal_flat_map_value_matches_runtime_map`). Literal maps of up to 32 keys are admitted when their keys are stored in beamrt's flat-map order (small integers by value, then atoms by name; reason 89 refuses any other order or key type, except in a map of at most one key). The OTP compiler serializes them in term order, the same order on these keys (census 12-21 of all 1321 OTP 29.1.2 modules: 1344 literal maps of up to 32 keys with small-integer or atom keys, none out of order; 3 with other keys, all in `edlin_key:key_map/0`, refused; one of 69 keys, in `edlin_key:normal_map/0`, refused).
 
 Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` and the e2e fixtures sort keys and pairs. Two kinds of output are not covered by that:
 
@@ -475,6 +491,15 @@ stack check cannot wrap (`asm_ctx::MIN_STACK_LO`). If the system maps a stack lo
 even after a second attempt that asks for an address at the bound, the instance ends as on
 memory exhaustion, with the line
 `beamrt: fatal: a process stack was mapped at <address>, below the lowest address compiled code supports (<bound>)`.
+
+## Exit signals of ports
+
+A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`).
+
+**Known differences:**
+
+- **The program's first process** gets `{'EXIT', Port, normal}` without trapping exits, unless it closed the port itself with `port_close/1`. OTP runs a program's entry (`erl -s`, `-run`) in a process that traps exits; beamrt's first process does not, so that the failure of a linked process ends the program. Programs that read an input port to its end, such as CLBG's `regexredux`, wait for the message.
+- **A command with data that is no iodata** is dropped with `badsig`; OTP also logs `Bad value on output port`.
 
 ## Busy ports on the Wasm reactor
 

@@ -32,6 +32,7 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## The source side -/
 
@@ -197,7 +198,7 @@ theorem state_m_ne {s : MachEv.State W} {m : MState} (h : m.pc ≠ s.m.pc) :
 words the moves give; an empty instance does not move, a nonempty one starts with a step. -/
 theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (rel : MachRel arch abi prog cert bootSp s t) {ops moves : List mach.MachOp} {kt : Nat}
+    (rel : MachRel arch abi prog cert runtime bootSp s t) {ops moves : List mach.MachOp} {kt : Nat}
     (hops : prog.funcs[s.func]? = some ops)
     (laid : ∀ i (h : i < moves.length), ops[s.m.pc + i]? = some moves[i])
     (movesOk : MovesOk arch abi prog s.func moves)
@@ -298,7 +299,7 @@ whose parameters hold the arguments; the Mach state runs the template without ev
 target's boundary, and `MachRel` holds there. -/
 theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {params args : List ssa.ValId} {tpc : Nat}
     {empty : Bool} (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc empty)
@@ -315,7 +316,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       ∃ s', (empty = true → s' = s) ∧
         (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
           Det arch abi prog tbl runtime s [] s₁ ∧ Run arch abi prog tbl runtime s₁ [] s') ∧
-        MachRel arch abi prog cert bootSp s' t' := by
+        MachRel arch abi prog cert runtime bootSp s' t' := by
   obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, hE, hN, locs⟩ := ok.ops
   obtain ⟨fc', hfc', -, hop, -, vals, typed⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)

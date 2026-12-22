@@ -12,10 +12,21 @@ when it exits (imgread.py); every address is the link map's plus the load bias. 
            image's symbol table gives the name;
   extern   (TCB-LINK) the code at the address of each symbol the object does not define is the
            function libbeamrt.a defines under that name: its bytes where no relocation of the
-           archive's covers them, and in each PC-relative field that names a symbol, that symbol's
-           address. The functions named there are checked the same way (most thunks differ only in the
-           function they call); the ones named by those in turn are not. `alike` counts the called names whose
-           definition another called name's function would pass for as well;
+           archive's covers them, and in each PC-relative field the address the archive's relocation
+           asks for: of the global symbol it names, of a place in a section (taken from a name the
+           section has), or of the global offset table's word for a name, which holds the name's
+           address. Where the linker went round the table the field holds the name's address and the
+           instruction is the one that takes it so (`round_the_table`).
+           The functions a field names directly by a global symbol are checked the same way (most
+           thunks differ only in the function they call); of the ones those name, and of all that is
+           reached through a section or the table, the address is checked, not the content. Nor is
+           the content of a variable (`is_variable`): the process changes it, and what it holds is
+           META-RT's, not this probe's. Its kind and size are, but for one reached through the
+           table; `function_variables` counts those checked so and the log lists them.
+           `function_fields_unchecked` counts the other fields, mostly functions of the host's libc
+           and constants without a name; also thread-local ones, places in a section the linker
+           splits, and names the image has not exactly once. `alike` counts the called names
+           whose definition another called name's function would pass for as well;
   table    (TCB-LINK, "tables by address") `.rodata` and `.data.rel.ro` (the program descriptor
            beamrt registers the tables from, and the compiled tables) hold the object's bytes, and
            every relocated word the address of the symbol it names;
@@ -185,11 +196,24 @@ def input_sections(path, obj_name):
     return out
 
 
-def archive_functions(path, names, unsized):
-    """name -> (bytes, covered offsets, [(offset, type, symbol, addend)], fields not checked) of the
-    functions `names` as the archive defines them; the third lists the PC-relative fields that name a
-    global symbol, the fourth counts the others (through the GOT, TLS, local symbols).
-    `unsized` collects the names without a size, whose bytes are taken up to the next symbol"""
+def is_variable(sec, typ, size):
+    """Whether a symbol of type `typ` and size `size` in the section `sec` is a variable the process may
+    write: a sized object in a writable section that is neither code, thread-local nor constant once
+    relocated (.data.rel.ro is writable in the file only)"""
+    write, execute, tls = 1, 4, 0x400
+    return (typ == 1 and size > 0 and sec[2] & (write | execute | tls) == write
+            and not (sec[0] + ".").startswith(".data.rel.ro."))
+
+
+def archive_functions(path, names, unsized, variables=None):
+    """name -> (bytes, covered offsets, [(offset, type, symbol, addend)], [(offset, through, names)], the
+    number of fields) of the functions `names` as the archive defines them. The third lists the
+    PC-relative fields that name a global symbol. The fourth lists the others that say where they lead:
+    one of `names`, [(symbol, addend, its size if it is a variable's)], each giving the same address;
+    `through` the global offset table or not. TLS fields and constants without a name are in neither.
+    `unsized` collects the names without a size, whose bytes are taken up to the next symbol;
+    `variables`, when given, the variables (`is_variable`) among the names with their sizes, which are
+    left out of the result"""
     data, out, at = open(path, "rb").read(), {}, 8
     if data[:8] != b"!<arch>\n":
         fail(f"{path}: not an archive")
@@ -201,14 +225,23 @@ def archive_functions(path, names, unsized):
             continue
         elf = Elf(path, body)
         syms = elf.symbols()
-        for n, value, shndx, sz, bind, _ in syms:
+        inside_of = {}  # section -> its named symbols
+        for s in syms:
+            if s[0] and s[5] in (0, 1, 2):
+                inside_of.setdefault(s[2], []).append(s)
+        for n, value, shndx, sz, bind, kind in syms:
             if n not in names or bind == 0 or not 0 < shndx < 0xFF00:
                 continue
             sec = elf.sections[shndx]
+            if n in out or variables and n in variables:
+                fail(f"{path} defines {n} twice")
+            if variables is not None and is_variable(sec, kind, sz):
+                variables[n] = sz
+                continue
             if not sz:  # an assembly label without a size: up to the next symbol of its section
                 unsized.append(n)
                 sz = min([v for _, v, x, *_ in syms if x == shndx and v > value] + [sec[5]]) - value
-            hidden, refs, tls, inside = set(), [], set(), 0
+            hidden, refs, more, tls, inside = set(), [], [], set(), 0
             for off, typ, sym, add in elf.relocs(shndx):
                 span = ARCHIVE_SPAN.get(typ) if elf.machine == EM_X86_64 else (0, 4)
                 if value - 16 <= off < value + sz + 16:
@@ -220,19 +253,64 @@ def archive_functions(path, names, unsized):
                         tls.update(range(off + span[0] - value, off + span[1] - value))
                     if typ in (2, 4) and elf.machine == EM_X86_64 and syms[sym][4] and value <= off < value + sz:
                         refs.append((off - value, typ, syms[sym][0], add))
-            if n in out:
-                fail(f"{path} defines {n} twice")
-            refs = [r for r in refs if r[0] not in tls]
-            out[n] = (elf.content(sec)[value:value + sz], {h for h in hidden if 0 <= h < sz}, refs, inside - len(refs))
+                    elif elf.machine == EM_X86_64 and value <= off < value + sz:
+                        to, at_, x, _, bound, _ = syms[sym]
+                        if typ in (9, 41, 42) and to and bound:
+                            more.append((off - value, True, [(to, add, 0)]))
+                        elif typ in (2, 4) and 0 < x < 0xFF00 and not elf.sections[x][2] & 0x10:  # SHF_MERGE: the linker splits it
+                            more.append((off - value, False, [(s[0], at_ + add - s[1], s[3] if is_variable(elf.sections[x], s[5], s[3]) else 0)
+                                                              for s in inside_of.get(x, [])]))
+            refs, more = ([r for r in rs if r[0] not in tls] for rs in (refs, more))
+            out[n] = (elf.content(sec)[value:value + sz], {h for h in hidden if 0 <= h < sz}, refs, more, inside)
     return out
 
 
-def fits(body, image, place, address):
+def same_prefix(code, image, off):
+    """Whether the instruction with two bytes before its field at `off` has in `image` the REX prefix it has
+    in `code` (any other byte there is the previous instruction's, maybe of a field)"""
+    return off < 3 or code[off - 3] >> 4 != 4 or image[off - 3] == code[off - 3]
+
+
+def round_the_table(code, image, off, field):
+    """Whether the instruction of `code` that reads the global offset table through the field at `off` is
+    in `image` the one a linker makes of it (x86-64 psABI, B.2) to take the address itself; `field(at)`:
+    the field at `at` leads there"""
+    op, now = code[off - 2:off], image[off - 2:off]
+    if not same_prefix(code, image, off):
+        return False
+    if op == b"\xff\x15":  # call *f(%rip) -> addr32 call f
+        return now == b"\x67\xe8" and field(off)
+    if op == b"\xff\x25":  # jmp *f(%rip) -> jmp f; nop
+        return now[:1] == b"\xe9" and field(off - 1) and image[off + 3:off + 4] == b"\x90"
+    # mov f(%rip), r -> lea f(%rip), r, with the same prefix and register
+    return op[:1] == b"\x8b" and now == b"\x8d" + op[1:] and field(off)
+
+
+def fits(body, image, place, address, held=lambda at: None):
     """Whether the bytes `image` at address `place` start with the function `body` of
-    `archive_functions`; `address(name)` is where the image has a symbol"""
-    code, hidden, refs, _ = body
+    `archive_functions`; `address(name)` is where the image has a symbol, `held(at)` the address in the
+    word of the global offset table at `at`. Of `body`'s fourth part, the names `address` knows count"""
+    code, hidden, refs, more, _ = body
+
+    def leads(off, typ, n, add):
+        return image[off:off + 4] == field_value(EM_X86_64, typ, address(n) + add, place + off)
+
+    def table(off, n, add):
+        if held(place + off + struct.unpack("<i", image[off:off + 4])[0] - add) == address(n):
+            return image[off - 2:off] == code[off - 2:off] and same_prefix(code, image, off)
+        return round_the_table(code, image, off, lambda at: leads(at, 2, n, add))
     return (len(image) >= len(code) and all(a == b or i in hidden for i, (a, b) in enumerate(zip(code, image)))
-            and all(image[off:off + 4] == field_value(EM_X86_64, typ, address(n) + add, place + off) for off, typ, n, add in refs))
+            and all(leads(*r) for r in refs)
+            and all(table(off, n, add) if through else leads(off, 2, n, add) for off, through, [(n, add, _)] in more))
+
+
+def unlike_variables(image, variables):
+    """The names of `variables` (name -> size) that are not, in the linked `image`, one variable of that size"""
+    found = {}
+    for n, _, x, size, _, kind in image.symbols():
+        if n in variables and x:
+            found.setdefault(n, []).append(x < len(image.sections) and is_variable(image.sections[x], kind, size) and size == variables[n])
+    return sorted(n for n in variables if found.get(n) != [True])
 
 
 def map_faults(maps, lo, hi, exe):
@@ -267,8 +345,8 @@ def main():
     obj = Elf(a.obj)
     placed = input_sections(a.map, a.map_obj)
     symfile = a.symfile or a.exe
-    linked = {}
-    for n, v, x, *_ in Elf(symfile).symbols():
+    linked, image = {}, Elf(symfile)
+    for n, v, x, *_ in image.symbols():
         if x:
             linked.setdefault(n, set()).add(v)
 
@@ -308,9 +386,19 @@ def main():
     lost = [n for n in called if n not in bodies]
     # the functions those name in turn; one the archive does not define (libc) is counted
     inner = {n for b in bodies.values() for _, _, n, _ in b[2]} - set(called)
-    bodies.update(archive_functions(a.runtime, inner, unsized))
+    variables = {}
+    bodies.update(archive_functions(a.runtime, inner, unsized, variables))
+    inner -= set(variables)
+    # of the names a field may be checked by, one the image has once; a field with none is counted
+    for n, (code, hidden, refs, more, fields_in) in bodies.items():
+        known = [(off, through, next(([c] for c in named if len(linked.get(c[0], ())) == 1), None)) for off, through, named in more]
+        bodies[n] = (code, hidden, refs, [k for k in known if k[2]], fields_in)
+        variables.update((k[2][0][0], k[2][0][2]) for k in bodies[n][3] if k[2][0][2])
+    other = unlike_variables(image, variables)
+    if other:
+        fail(f"variables of the archive the image does not have as such: {other[:5]}")
     checked = called + sorted(n for n in inner if n in bodies)
-    blank = [n for n in checked if len(bodies[n][1]) == len(bodies[n][0]) and not bodies[n][2]]
+    blank = [n for n in checked if len(bodies[n][1]) == len(bodies[n][0]) and not bodies[n][2] + bodies[n][3]]
     if blank:
         fail(f"no byte and no reference to compare in {blank[:10]}")
     if lost or not called:
@@ -323,19 +411,37 @@ def main():
         fail(f"the layout has no place for the registered names ({layout.get('atoms_error')})")
     static = image_symbol(next((n for n in linked if n == layout["atoms_table_sym"] or "6beamrt4atom5TABLE" in n), "beamrt::atom::TABLE"))
 
-    ranges = [[secs[n][1], len(secs[n][0])] for n in secs] + [[image_symbol(n), len(bodies[n][0])] for n in checked]
+    # the words of the global offset table those functions read: address -> who reads it (the fields are
+    # the executable's, a field the process has otherwise is not the address of one of them)
+    exe, slots = Elf(a.exe), {}
+    for n in checked:
+        for off, through, [(to, add, _)] in bodies[n][3]:
+            at = image_symbol(n) + off
+            word = next((s for s in exe.sections if s[2] & 4 and s[3] <= at < s[3] + s[5]), None)
+            if through and word:
+                at += struct.unpack_from("<i", exe.data, word[4] + at - word[3])[0] - add
+                if any(s[0].startswith(".got") and s[3] <= at <= s[3] + s[5] - 8 for s in exe.sections):
+                    slots.setdefault(at, set()).add(n)
+    ranges = ([[secs[n][1], len(secs[n][0])] for n in secs] + [[image_symbol(n), len(bodies[n][0])] for n in checked]
+              + [[at, 8] for at in sorted(slots)])
     # the negative control: a code byte outside every field, a field of a call to the runtime, a byte of
     # an external function, a table byte, a relocated word of the descriptor's section, a name's length
     ro, ro_at, _, ro_masks = secs[".rodata"]
     rel, rel_at, rel_relocs, _ = secs[".data.rel.ro"]
     flip = next(i for i in range(len(text) // 2, len(text)) if i not in masks)
     site = next(r[0] for r in relocs if syms[r[2]][2] == 0)
-    ext = max(range(len(called)), key=lambda i: len(bodies[called[i]][0]) - len(bodies[called[i]][1]))
+    readers = set().union(*slots.values())
+    ext = max((i for i in range(len(called)) if called[i] not in readers), key=lambda i: len(bodies[called[i]][0]) - len(bodies[called[i]][1]))
     ext_at = next(i for i in range(len(bodies[called[ext]][0])) if i not in bodies[called[ext]][1])
     # the call inside a thunk: another function that has such a field
     thunk = next((i for i in range(len(called)) if i != ext and bodies[called[i]][2]), None)
     if thunk is None:
         fail("no external function but one names a symbol: the call inside a thunk is not measured")
+    # a field that leads into a section, of a third function, and a word of the global offset table
+    placed_in = next((i for i, n in enumerate(checked) if i not in (ext, thunk) and n not in readers and any(not r[1] for r in bodies[n][3])), None)
+    if placed_in is None or not slots:
+        fail(f"no field leads into a section ({placed_in}) or none through the global offset table ({len(slots)} words): not measured")
+    slot = min(slots)
     ro_flip = next(i for i in range(len(ro) // 2, len(ro)) if i not in ro_masks)
     word = rel_relocs[len(rel_relocs) // 2][0]
     with tempfile.TemporaryDirectory(prefix="linkimage-") as tmp:
@@ -343,12 +449,13 @@ def main():
         atoms = atom_names(f"{tmp}/table")
         if not atoms:
             fail("the object's beamc_atom_table does not decode")
-        control = {"code": [flip], "target": [site], "extern": [called[i] for i in sorted((ext, thunk))],
+        control = {"code": [flip], "target": [site], "extern": [n for i, n in enumerate(checked) if i in (ext, thunk, placed_in) or n in slots[slot]],
                    "table": [f".rodata+{ro_flip:#x}", f".data.rel.ro+{word:#x}"], "atom": [len(atoms) // 2]}
         json.dump({"main": image_symbol("main"), "ranges": ranges,
                    "atoms": [static + layout["atoms_program_ptr"], static + layout["atoms_program_len"]],
                    "tamper": [[base + flip, 1], [base + site, 1], [ranges[3 + ext][0] + ext_at, 1],
                               [ranges[3 + thunk][0] + bodies[called[thunk]][2][0][0], 1],
+                              [ranges[3 + placed_in][0] + next(r[0] for r in bodies[checked[placed_in]][3] if not r[1]), 1], [slot, 1],
                               [ro_at + ro_flip, 1], [rel_at + word, 8]],
                    "atom": len(atoms) // 2}, open(f"{tmp}/plan.json", "w"))
         env = {**os.environ, "IMGREAD_PLAN": f"{tmp}/plan.json", "IMGREAD_OUT": tmp}
@@ -363,16 +470,17 @@ def main():
                     json.load(open(f"{tmp}/{t}-atoms.json"))) for t in ("entry", "tamper", "exit")}
     bias = meta["bias"]
 
-    def extern_fits(m, n, im):
+    def extern_fits(m, n, im, images):
         """Whether the bytes `im` at the symbol `n` are the function the archive calls `m`"""
-        return fits(bodies[m], im, image_symbol(n), image_symbol)
+        words = {at: struct.unpack("<Q", w)[0] - bias for at, w in zip(sorted(slots), images[3 + len(checked):])}
+        return fits(bodies[m], im, image_symbol(n), image_symbol, words.get)
 
     def judge(images, names):
         """clause -> what fails it"""
         got = dict(zip(secs, images))
         out = {"code": differ(text, got[".text"], masks),
                "target": misresolved(obj.machine, got[".text"], relocs, base + bias, lambda i: value_of(i) + bias),
-               "extern": [n for n, im in zip(checked, images[3:]) if not extern_fits(n, n, im)], "table": []}
+               "extern": [n for n, im in zip(checked, images[3:]) if not extern_fits(n, n, im, images)], "table": []}
         for name in (".rodata", ".data.rel.ro"):
             own, at, rels, mask = secs[name]
             bad = differ(own, got[name], mask) + misresolved(obj.machine, got[name], rels, at + bias, lambda i: value_of(i) + bias)
@@ -389,25 +497,28 @@ def main():
     for t in ("entry", "exit"):
         bad += [f"{t}: code: {m}" for m in map_faults(meta[t + "_maps"], base + bias, base + bias + len(text), a.exe)]
     # a gate too: names whose bytes do not single them out: another called name's function fits at the same place
-    alike = [n for n, im in zip(called, read["entry"][0][3:]) if any(m != n and extern_fits(m, n, im) for m in called)]
+    alike = [n for n, im in zip(called, read["entry"][0][3:]) if any(m != n and extern_fits(m, n, im, read["entry"][0]) for m in called)]
     bad += [f"entry: extern: another called name's function would pass for {n}" for n in alike]
     count = {"text": len(text), "code_compared": len(text) - sum(1 for m in masks.values() if m == 0xFF),
              "targets": len(relocs), "targets_extern": sum(1 for r in relocs if syms[r[2]][2] == 0), "externs": len(called),
              "functions": len(checked), "function_bytes": sum(len(bodies[n][0]) - len(bodies[n][1]) for n in checked),
-             "function_refs": sum(len(bodies[n][2]) for n in checked), "function_fields_unchecked": sum(bodies[n][3] for n in checked), "outside_archive": len(inner) - (len(checked) - len(called)), "alike": len(alike),
+             "function_refs": sum(len(bodies[n][2]) + len(bodies[n][3]) for n in checked), "function_slots": len(slots), "function_variables": len(variables),
+             "function_fields_unchecked": sum(bodies[n][4] - len(bodies[n][2]) - len(bodies[n][3]) for n in checked), "outside_archive": len(inner) - (len(checked) - len(called)), "alike": len(alike),
              "table_bytes": len(ro) + len(rel), "table_words": len(secs[".rodata"][2]) + len(rel_relocs), "atoms": len(atoms)}
     print("#LINKIMAGE " + " ".join(f"{k}={v}" for k, v in count.items()) + f" bias={bias:#x}")
     for t in ("entry", "exit"):
         print(f"#LINKIMAGE {t}: " + " ".join(f"{k}={len(v)}" for k, v in verdict[t].items()) + " (what fails each clause)")
     if not bad:
         print("#LINKIMAGE control: each clause reported its own change and nothing else")
+    if variables:
+        print("  extern: variables checked by address, not by content: " + " ".join(f"{n}={s}" for n, s in sorted(variables.items())))
     if unsized:
         print(f"  extern: no size in the archive, compared up to the next symbol: "
               + " ".join(f"{n}={len(bodies[n][0])}" for n in sorted(unsized)[:40]))
     for b in bad[:50]:
         print("  " + b)
     if a.out:
-        json.dump({"count": count, "externs": called, "functions": checked, "outside_archive": sorted(n for n in inner if n not in checked), "data_externs": [n for n in externs if n not in called], "alike": alike, "unsized": sorted(unsized),
+        json.dump({"count": count, "externs": called, "functions": checked, "outside_archive": sorted(n for n in inner if n not in checked), "variables": sorted(variables), "data_externs": [n for n in externs if n not in called], "alike": alike, "unsized": sorted(unsized),
                    "bias": bias, "failures": bad[:200]}, open(a.out, "w"), indent=1)
     sys.exit(3 if bad else 0)
 

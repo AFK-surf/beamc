@@ -25,8 +25,9 @@ use std::sync::Mutex;
 
 pub enum ExitKind {
     Link,
-    /// The exit of a linked port that a process closed (`erlang:port_close/1`): unlike a
-    /// port ending by itself, its `normal` reason is ignored by a process not trapping exits.
+    /// The exit of a linked port that a process closed (`erlang:port_close/1`): unlike that of a
+    /// port ending by itself, the program's first process is not told of it unless it traps exits
+    /// (`exports::is_first_process`).
     PortClosed,
     Direct { kill_self_on_normal: bool },
     Alias { id: u64, priority: bool },
@@ -529,6 +530,12 @@ impl SignalQueue {
         }
         // Release lock and increment count in one `SeqCst` store (Dekker wakeup ordering).
         self.state.store(cur + SIGNAL_COUNT_ONE, Ordering::SeqCst);
+    }
+
+    /// Signals waiting to be taken.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn pending(&self) -> usize {
+        self.state.load(Ordering::SeqCst) >> 1
     }
 
     #[inline]
@@ -1110,6 +1117,21 @@ impl MsgQueue {
         let (mut prio, mut ord) = (self.cur_prio, self.cur_ord);
         (self.prio_len != 0 && Self::first_msg(&self.nodes, &mut prio).is_some())
             || Self::first_msg(&self.nodes, &mut ord).is_some()
+    }
+
+    /// Where the next `receive` looks (`rt_calls`), in messages, as nodes are the queue's own affair: how
+    /// many of each lane (priority, ordinary) are before the cursors and before each marker, and the lane
+    /// of the peeked message.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn scan_position(&self) -> String {
+        let before = |head: u32, stop: u32| {
+            let next = |at: &u32| self.nodes.get(*at as usize).map(|node| node.next);
+            let nodes = std::iter::successors(Some(head), next).take_while(|&at| at != stop && at != NIL);
+            nodes.filter(|&at| !self.nodes[at as usize].term.is_non_value()).count()
+        };
+        let place = |prio, ord| (before(PRIO_HEAD, prio), before(ORD_HEAD, ord));
+        let markers: Vec<_> = self.markers.iter().map(|m| (m.id, m.ref_id, place(m.prio, m.ord))).collect();
+        format!("{:?} {} {markers:?} {}", place(self.cur_prio, self.cur_ord), self.peeked as u32, self.next_marker)
     }
 
     // ---- receive markers (OTP 28/29 recv_marker_*) ----

@@ -71,6 +71,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
       | some id => exact .source (.makeFun _ _ _)
     | _ => exact .source (.makeFun _ _ _)
   | typeTest t srcs pc => exact .source (.typeTest _ _ _)
+  | requireExact srcs pc => exact .source (.requireExact _ _)
   | callFun fn args =>
     simp only [LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
       LiftIndirect.foldInstruction]
@@ -109,6 +110,7 @@ theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
   | exec p srcs dsts fail => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | makeFun r srcs dsts => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | typeTest t srcs pc => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
+  | requireExact srcs pc => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | callExtTail m f args => exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
   | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
   | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))

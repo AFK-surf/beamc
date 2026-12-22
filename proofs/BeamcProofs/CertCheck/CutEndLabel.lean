@@ -861,7 +861,7 @@ theorem armRun_func {s : opt_verify.seg.Segment} {st : Nat} {a1 : List Std.U32}
 /-- **The end cut of a path's trace** (`find_cut` of the tgt end label, as the checker computes it):
 the trace's last step is an `End` step whose segment end is an edge to `gb`, and `find_cut` of
 `gb` is `ec`. -/
-def EndCutIs (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment) (tr : List (Nat × Nat))
+def EndCutIs (cut : BeamcCore.Opt.opt_verify.cut.CutCert) (s : opt_verify.seg.Segment) (tr : List (Nat × Nat))
     (ec : Nat) : Prop :=
   ∃ (stU gb ecU : Std.U32) (args : alloc.vec.Vec Std.U32),
     tr.getLast? = some (stU.val, 0) ∧
@@ -869,7 +869,7 @@ def EndCutIs (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment) (tr : L
     opt_verify.cut.find_cut (alloc.vec.Vec.deref cut.cuts) gb = ok ecU ∧
     ec = (UScalar.cast .Usize ecU).val
 
-theorem endCutIs_unique {cut : opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
+theorem endCutIs_unique {cut : BeamcCore.Opt.opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
     {tr : List (Nat × Nat)} {a b : Nat} (ha : EndCutIs cut s tr a) (hb : EndCutIs cut s tr b) :
     a = b := by
   obtain ⟨st1, gb1, e1, ar1, hl1, he1, hf1, rfl⟩ := ha
@@ -887,11 +887,11 @@ theorem endCutIs_unique {cut : opt_verify.cut.CutCert} {s : opt_verify.seg.Segme
 
 open Classical in
 /-- The end cut of trace `tr` (`0` when it has none: a path ending in an exit, not at a cut). -/
-noncomputable def endCutOfTrace (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+noncomputable def endCutOfTrace (cut : BeamcCore.Opt.opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
     (tr : List (Nat × Nat)) : Nat :=
   if h : ∃ ec, EndCutIs cut s tr ec then h.choose else 0
 
-theorem endCutOfTrace_eq {cut : opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
+theorem endCutOfTrace_eq {cut : BeamcCore.Opt.opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
     {tr : List (Nat × Nat)} {ec : Nat} (h : EndCutIs cut s tr ec) : endCutOfTrace cut s tr = ec := by
   unfold endCutOfTrace
   rw [dif_pos ⟨ec, h⟩]

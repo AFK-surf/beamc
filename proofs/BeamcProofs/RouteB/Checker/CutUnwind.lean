@@ -456,7 +456,6 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       obtain ⟨pre, hpre⟩ := hsrc
       obtain ⟨e', hexc', hc₁, hc₂⟩ := hexc
       cases hE with
-      | pendingAtReturn _ hp => simp [hpend] at hp
       | returned hw _ hr' =>
         simp only at hw
         cases hw
@@ -470,6 +469,5 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
         · simp [Event.strip, hst]
         · simp [Final.strip, hst]
       | nonValueNormal _ _ h0 => exact (hcls h0).elim
-      | exited hr' => simp at hr'
 
 end BeamcProofs.RouteB.Checker.CutUnwind

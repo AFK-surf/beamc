@@ -27,6 +27,7 @@ open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.ApplyWrites
 open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.SegStep
+open BeamcProofs.CertCheck.TermCmpSubst
 open BeamcProofs.Sim (cmpCond)
 
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
@@ -699,7 +700,9 @@ theorem cohAtP_write {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      MachTree (wArena ar) ws.val[k].val.val)
+      MachTree (wArena ar) ws.val[k].val.val ∨
+        (∃ r, ws.val[k].loc = .Reg r) ∧ TermCmpNode (wArena ar) ws.val[k].val.val)
+    (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
       isFlagsLeaf (wArena ar)[ws.val[k].val.val]? = false)
     (mta : ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
@@ -711,7 +714,8 @@ theorem cohAtP_write {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', hma, hvw, ρold, hl, hkp, fv, flv, rfl, rfl⟩ :=
-    segStep R R' hc ba bm rb h (eff E ρ φ hc hp) mtv nfv mta nfr wf fu opq no sm nnv
+    segStep R R' hc ba bm rb h (eff E ρ φ hc hp) mtv (fun h => ⟨ci, by rw [ecm]; exact cmp h⟩) nfv mta nfr
+      wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, _, _, φ',
     hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
@@ -727,7 +731,9 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      MachTree (wArena ar) ws.val[k].val.val)
+      MachTree (wArena ar) ws.val[k].val.val ∨
+        (∃ r, ws.val[k].loc = .Reg r) ∧ TermCmpNode (wArena ar) ws.val[k].val.val)
+    (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st)
     (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
       isFlagsLeaf (wArena ar)[ws.val[k].val.val]? = false)
     (mta : ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
@@ -736,7 +742,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) mtv nfv mta nfr).toCohAt
+  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) E ρ φ hc) mtv cmp nfv mta nfr).toCohAt
 
 set_option maxHeartbeats 2000000 in
 /-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
@@ -986,9 +992,13 @@ theorem facts_back' {a b : Arena × MState} (g : Grow a b) (h : Facts b.1) : Fac
   · rfl
   · have := g.2 ho; rw [no] at this; cases this
 
-/-- The segment-side well-formedness `segStep` reads of a step's writes (`check_segment`). -/
+/-- The segment-side well-formedness `segStep` reads of a step's writes (`check_segment`): a
+written value is a machine tree, or a register's term comparison (`term_cmp_write_ok`,
+BIFCMP-TERMCMP-WRITE). Weaker than the Rust check, which admits a comparison only in a `Float` or
+`B_BIFCMP` step without a failure condition: that is a fact of the step, not of its writes. -/
 def SegWF (A : WArena) (ws : Slice SegWrite) : Prop :=
-  (∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → MachTree A ws.val[k].val.val) ∧
+  (∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → MachTree A ws.val[k].val.val ∨
+    (∃ r, ws.val[k].loc = .Reg r) ∧ TermCmpNode A ws.val[k].val.val) ∧
   (∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
     isFlagsLeaf A[ws.val[k].val.val]? = false) ∧
   (∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
@@ -996,35 +1006,51 @@ def SegWF (A : WArena) (ws : Slice SegWrite) : Prop :=
   (∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
     ∀ kk, A[ws.val[k].val.val]? ≠ some (.Fresh kk))
 
-/-- `SegWF` holds in a longer arena (its nodes are machine trees, so in the arena). -/
+/-- `SegWF` holds in a longer arena (its nodes are in the arena). -/
 theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : SegWF A ws) :
     SegWF A' ws := by
   obtain ⟨h1, h2, h3, h4⟩ := h
   have lt : ∀ {x : Nat}, MachTree A x → A'[x]? = A[x]? := fun mt => by
     obtain ⟨w, hw, -⟩ := BeamcProofs.CertCheck.Rebuild.machTree_inv mt
     rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, hw]
-  refine ⟨fun k hk hn => MachTree.mono pre (h1 k hk hn), fun k hk hn hl => ?_,
+  have lt1 : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
+      A'[ws.val[k].val.val]? = A[ws.val[k].val.val]? := fun k hk hn => by
+    rcases h1 k hk hn with mt | ⟨-, c, a, b, x, hc, -⟩
+    · exact lt mt
+    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hc, hc]
+  refine ⟨fun k hk hn => (h1 k hk hn).imp (MachTree.mono pre) (And.imp_right (TermCmpNode.mono pre)),
+    fun k hk hn hl => ?_,
     fun k hk a wd hl => ⟨MachTree.mono pre (h3 k hk a wd hl).1, ?_⟩, fun k hk hl hn kk => ?_⟩
-  · rw [lt (h1 k hk hn)]; exact h2 k hk hn hl
+  · rw [lt1 k hk hn]; exact h2 k hk hn hl
   · rw [lt (h3 k hk a wd hl).1]; exact (h3 k hk a wd hl).2
-  · rw [lt (h1 k hk hn)]; exact h4 k hk hl hn kk
+  · rw [lt1 k hk hn]; exact h4 k hk hl hn kk
+
+/-- A comparison written in a longer arena is one in the shorter arena. -/
+theorem SegWF.cmpWrites_back {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A')
+    (h : SegWF A ws) (c : CmpWrites A' ws.val) : CmpWrites A ws.val := by
+  obtain ⟨k, hk, hn, tc⟩ := c
+  rcases h.1 k hk hn with mt | ⟨-, tc'⟩
+  · exact absurd (MachTree.mono pre mt) tc.not_tree
+  · exact ⟨k, hk, hn, tc'⟩
 
 /-- A write step's `apply_writes`, accepted, from a `CohAtP P` state. -/
 theorem cohAtP_write' {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → StepEffect (wArena ar) E R R' ws.val)
-    (swf : SegWF (wArena ar) ws) : CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → P E → StepEffect (wArena ar) E R R' ws.val)
+    (swf : SegWF (wArena ar) ws) (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st) :
+    CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
-  exact cohAtP_write hP R R' h c fa nnv sia eff m1 m2 m3 m4
+  exact cohAtP_write hP R R' h c fa nnv sia eff m1 cmp m2 m3 m4
 
 /-- A write step's `apply_writes`, accepted, from a `CohAt` state. -/
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
-    (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) swf).toCohAt
+    (swf : SegWF (wArena ar) ws) (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st) :
+    CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
+  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) E ρ φ hc) swf cmp).toCohAt
 
 set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk keeps `CohAtP P`** (`cohAt_step` at `True`) (LV's `Obligations.step`). The step at the
@@ -1044,6 +1070,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
+    (cmp : CmpWrites (wArena ar) (alloc.vec.Vec.deref stp.writes).val → CmpAt cm R st)
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
@@ -1119,6 +1146,8 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
           have c1 := (chain_subst R hs).2.2 fa1 nv.1 hP c
           exact cohAtP_write' hP R R' hw c1 fa nv.2 sia (fun E ρ φ hc hp => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc hp)
             (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
+            (fun hw => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) (substS R hs).1.1
+              (cmp (swf.cmpWrites_back (wArena_prefix (substS R hs).1.1.1.1) hw)))
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -1127,7 +1156,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
+        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -1138,7 +1167,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -1197,7 +1226,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -1232,6 +1261,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
       ∀ E ρ φ, Coh Zn R A S E ρ φ →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
+    (cmp : CmpWrites (wArena ar) (alloc.vec.Vec.deref stp.writes).val → CmpAt cm R st)
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
@@ -1249,7 +1279,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAt Zn' R' hv' cm ma vn pin' lits (ar', st') :=
   (cohAtP_step frameStable_true R R' s choices stp h hstp c.toP fa sia nnv nobad
-    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf keep failR
+    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) A S h E ρ φ hc) swf cmp keep failR
     branch (fun k ro ke rm hk => (gc k ro ke rm hk).toP)
     (fun imm args ro hk => (bifcmp imm args ro hk).toP) zn vle pins bmt).toCohAt
 

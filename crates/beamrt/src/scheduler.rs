@@ -414,7 +414,7 @@ const STEAL_GRACE_NS: u64 = 10_000;
 const SOLO_YIELD_CONTINUE_CAP: u8 = 8;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
-static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
+pub(crate) static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
 const _: () = assert!(REG_SHARDS.is_power_of_two());
@@ -768,10 +768,21 @@ const NO_TIMER: usize = usize::MAX;
 #[cfg(not(target_arch = "wasm32"))]
 const IDLE_HEAP_DELAY_MS: u64 = 500;
 
+#[derive(Clone, Copy)]
 struct TimerRef {
     deadline: u64,
+    dest: Eterm,
     scheduler: usize,
     node: usize,
+}
+
+impl TimerRef {
+    /// Milliseconds left, `None` when its destination has ended: OTP ends a process's timers
+    /// with it.
+    fn remaining(&self, now: u64) -> Option<u64> {
+        let ended = self.dest.is_local_pid() && !is_alive(self.dest);
+        (!ended).then(|| self.deadline.saturating_sub(now))
+    }
 }
 
 enum TimerKind {
@@ -1727,6 +1738,7 @@ impl Scheduler {
                 tref,
                 TimerRef {
                     deadline,
+                    dest,
                     scheduler: self.id,
                     node,
                 },
@@ -2418,6 +2430,8 @@ impl Scheduler {
             let system_monitor = crate::trace::system::schedule_in(p);
             p.set_fast_mfa_cache(mfa_cache);
             unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            crate::rt_calls::happened(p.id, || crate::rt_calls::Event::SwitchedOut(p.yield_reason));
             p.set_fast_mfa_cache(core::ptr::null_mut());
             if let Some(slice) = system_monitor {
                 slice.complete(p);
@@ -2475,6 +2489,7 @@ impl Scheduler {
             || !p.suspended_by.is_empty()
             || !p.system_tasks.is_empty()
             || !cell.sh.inbound.is_empty()
+            || !p.late_downs.is_empty()
         {
             return false;
         }
@@ -2523,6 +2538,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
     account_reductions(p, budget);
+    send_late_downs(p);
     match p.yield_reason {
         Y_EXIT => {
             let r = exit_reason_at_exit(p);
@@ -2974,6 +2990,7 @@ pub struct SpawnOpts {
     pub trap_exit: bool,
     pub name: Option<Eterm>,
     pub fullsweep_after: Option<u32>,
+    pub async_dist: bool,
     pub message_queue_data: crate::mailbox::MessageQueueData,
     pub system: bool,
     pub initial_call: Option<(Eterm, Eterm, u32)>,
@@ -2995,6 +3012,7 @@ impl Default for SpawnOpts {
             trap_exit: false,
             name: None,
             fullsweep_after: None,
+            async_dist: false,
             message_queue_data: crate::mailbox::MessageQueueData::default(),
             system: false,
             initial_call: None,
@@ -3087,6 +3105,7 @@ fn make_process_on(
         p.wasm.reserve = opts.stack_reserve;
     }
     p.trap_exit = opts.trap_exit;
+    p.async_dist = opts.async_dist;
     p.mbox.set_data(opts.message_queue_data);
     if let Some(call) = opts.initial_call {
         p.initial_call = call;
@@ -3414,7 +3433,16 @@ pub fn send_with(
                 .map_err(|_| BadDest);
         }
     }
-    send_untraced(from, dest, msg, priority, connect)
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let pid = from.as_ref().map(|p| p.id);
+    let sent = send_untraced(from, dest, msg, priority, connect);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let sent = sent.inspect(|_| {
+        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(msg));
+        pid.map(|pid| crate::rt_calls::happened(pid, event)).unwrap_or(())
+    });
+    #[allow(clippy::let_and_return)] // tests record it in between
+    sent
 }
 
 /// The `send` trace event of a send that will not fail with `badarg`.
@@ -3503,8 +3531,12 @@ fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm, connect: bool) -> Result<
     if EXT_SEND.get().is_some_and(|f| f(dest, msg)) {
         return Ok(Sent::Yes);
     }
+    // No other node can be reached: the message is dropped, as OTP's undistributed node does.
     #[cfg(target_arch = "wasm32")]
-    let _ = (sender, connect);
+    if dest.is_pid() || dest.is_ref() || dest.is_tuple() && dest.tuple_elems()[1].is_atom() {
+        let _ = sender;
+        return Ok(if connect { Sent::Yes } else { Sent::NoConnect });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     match crate::dist::control::send_remote(sender, dest, msg, connect) {
         Some(true) => return Ok(Sent::Yes),
@@ -3789,7 +3821,12 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
             push_signal(&c, signal, priority);
         }
     } else if to.is_local_port() {
-        crate::port::exit_signal(to, from, reason);
+        // A linked process that ends is not a process that sends `exit(Port, Reason)`.
+        if matches!(kind, ExitKind::Link) {
+            crate::port::owner_exited(to, from, reason);
+        } else {
+            crate::port::exit_signal(to, from, reason);
+        }
     } else if to.is_pid() {
         // A process of another node: a link exit or an `exit/2` signal over the connection.
         #[cfg(not(target_arch = "wasm32"))]
@@ -3907,7 +3944,7 @@ fn down_msg(
 /// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
 /// keeps the common tag-less case lock-free.
 static MON_TAGS: Mutex<Option<crate::pad::FastIdMap<u64, OwnedTerm>>> = Mutex::new(None);
-static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn install_monitor_tag(ref_id: u64, tag: Eterm) {
     let previous = MON_TAGS
@@ -4019,25 +4056,26 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::AliasMsg { alias, msg } => {
             if p.aliases.iter().any(|a| a.0 == alias) {
                 p.enqueue_msg(msg, false);
-                // `reply_demonitor`: the first reply through the alias ends alias and monitor.
-                if p.monitor_aliases
-                    .contains(&(alias, AliasMode::ReplyDemonitor))
-                {
-                    demonitor_id(p, alias);
-                }
+                alias_replied(p, alias);
             }
         }
         Signal::PrioMsg { alias, msg } => {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
                 p.enqueue_msg(msg, alias_priority);
-                if p.monitor_aliases
-                    .contains(&(alias, AliasMode::ReplyDemonitor))
-                {
-                    demonitor_id(p, alias);
-                }
+                alias_replied(p, alias);
             }
         }
         Signal::Exit { from, reason, kind } => handle_exit(p, from, reason, kind),
+        // Signals after the one that ends the process find it gone: `noproc`, not its exit reason.
+        // Its exit answers them, once its name and its other links are gone too.
+        signal @ (Signal::Link { .. } | Signal::Monitor { .. }) if p.pending_exit.is_some() => {
+            p.shared().inbound.push(signal);
+        }
+        Signal::Remote(signal)
+            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Link { .. }) =>
+        {
+            p.shared().inbound.push(Signal::Remote(signal));
+        }
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -4148,6 +4186,21 @@ fn handle_signal(p: &mut Process, s: Signal) {
     }
 }
 
+/// A message came through `alias`: the first one ends a `reply_demonitor` alias, with its monitor,
+/// and a `reply` alias.
+fn alias_replied(p: &mut Process, alias: u64) {
+    let mode = p.monitor_aliases.iter().find(|m| m.0 == alias).map(|m| m.1);
+    match mode {
+        Some(AliasMode::ReplyDemonitor) => {
+            demonitor_id(p, alias);
+        }
+        Some(AliasMode::Reply) => {
+            remove_alias(p, alias);
+        }
+        _ => {}
+    }
+}
+
 /// Applies an exit signal from `from` (a link exit for [`ExitKind::Link`]).
 fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) {
     let port_closed = matches!(kind, ExitKind::PortClosed);
@@ -4177,7 +4230,11 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
     if !linked && r == Eterm::KILL {
         kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
     } else if p.trap_exit
-        || (linked && !port_closed && from.is_port() && r == Eterm::NORMAL)
+        || (linked
+            && !port_closed
+            && from.is_port()
+            && r == Eterm::NORMAL
+            && crate::exports::is_first_process(p))
     {
         p.enqueue_msg(exit_msg(from, r), priority);
     } else if r != Eterm::NORMAL || kill_self_on_normal {
@@ -4293,11 +4350,13 @@ fn monitored_local_name(target: Eterm) -> Option<Eterm> {
     }
 }
 
+/// A `{Name, Node}` of another node is one only while this node is distributed, as in OTP.
 pub(crate) fn is_process_monitor_target(target: Eterm) -> bool {
     target.is_pid()
         || monitored_local_name(target).is_some()
         || (target.is_tuple()
-            && matches!(target.tuple_elems(), [name, node] if name.is_atom() && node.is_atom()))
+            && matches!(target.tuple_elems(), [name, node] if name.is_atom() && node.is_atom())
+            && crate::term::local_node() != crate::atom!("nonode@nohost"))
 }
 
 /// Whether a monitor's resolved target is on another node: a pid of another node, or the
@@ -4336,6 +4395,10 @@ pub fn monitor_tagged(
     let resolved = registered_name.map_or(target, |name| {
         whereis(name).filter(|id| id.is_local_pid()).unwrap_or(name)
     });
+    // OTP's next monitor of a local process brings the `'DOWN'`s waiting for the switch forward.
+    if resolved.is_local_pid() && resolved != p.pid() {
+        send_late_downs(p);
+    }
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: resolved,
@@ -4367,12 +4430,41 @@ pub fn monitor_tagged(
                 .is_some();
         (!alive).then_some(crate::atom!("noproc"))
     };
+    // The `'DOWN'` is a signal as any other: until the process takes it, the monitor is there for
+    // `demonitor/2` to remove, and so is its alias.
     if let Some(reason) = failure {
-        p.monitors.pop();
-        let m = down_msg(rid, p.id, resolved, registered_name, reason);
-        p.enqueue_msg(m, priority);
+        if resolved.is_local_pid() && registered_name.is_none() {
+            p.late_downs.push((rid, priority));
+        } else {
+            send_monitor_down(p.pid(), rid, reason, priority);
+        }
     }
     mref
+}
+
+/// Sends `p` the `noproc` `'DOWN'`s of its monitors on pids that were already gone. As in OTP
+/// 29.1.2 they come once it is scheduled out, yields or monitors another local process: what the
+/// process sent itself before that is ahead of them, and `receive ... after 0` does not see them.
+pub(crate) fn send_late_downs(p: &mut Process) {
+    for (ref_id, priority) in std::mem::take(&mut p.late_downs) {
+        send_monitor_down(p.pid(), ref_id, crate::atom!("noproc"), priority);
+    }
+}
+
+/// `monitor(time_offset, clock_service)`: this runtime never changes its time offset, so the
+/// monitor only waits to be removed.
+pub(crate) fn monitor_time_offset(p: &mut Process, tag: Option<Eterm>, priority: bool) -> Eterm {
+    let rid = new_ref_id();
+    if let Some(tag) = tag {
+        install_monitor_tag(rid, tag);
+    }
+    p.monitors.push(MonEntry::Out {
+        ref_id: rid,
+        target: crate::atom!("clock_service"),
+        registered_name: None,
+        priority,
+    });
+    heap::make_ref(p, rid, p.id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4399,7 +4491,8 @@ pub(crate) fn demonitor_checked(p: &mut Process, mref: Eterm) -> DemonitorOutcom
 }
 
 /// Is monitor `rid` (created by this process) still active?
-pub fn has_monitor(p: &Process, rid: u64) -> bool {
+#[cfg(test)]
+fn has_monitor(p: &Process, rid: u64) -> bool {
     p.monitors
         .iter()
         .any(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
@@ -4421,7 +4514,7 @@ pub(crate) fn forget_monitor_tag(ref_id: u64) {
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
     // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
     if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
-        if p.monitor_aliases[i].1 != AliasMode::ExplicitUnalias {
+        if !matches!(p.monitor_aliases[i].1, AliasMode::ExplicitUnalias | AliasMode::Reply) {
             p.monitor_aliases.swap_remove(i);
             p.aliases.retain(|a| a.0 != rid);
         }
@@ -4457,10 +4550,13 @@ fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
     DemonitorOutcome::NotFound
 }
 
-/// `alias()` / `alias([priority])`.
-pub fn alias(p: &mut Process, priority: bool) -> Eterm {
+/// `alias/0,1`: `reply` for one that ends with the first message through it.
+pub fn alias(p: &mut Process, priority: bool, reply: bool) -> Eterm {
     let rid = new_ref_id();
     p.aliases.push((rid, priority));
+    if reply {
+        p.monitor_aliases.push((rid, AliasMode::Reply));
+    }
     heap::make_ref(p, rid, p.id)
 }
 
@@ -4468,9 +4564,13 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
     if !r.is_local_ref() {
         return false;
     }
+    remove_alias(p, r.word(0))
+}
+
+fn remove_alias(p: &mut Process, id: u64) -> bool {
     let before = p.aliases.len();
-    p.aliases.retain(|a| a.0 != r.word(0));
-    p.monitor_aliases.retain(|a| a.0 != r.word(0));
+    p.aliases.retain(|a| a.0 != id);
+    p.monitor_aliases.retain(|a| a.0 != id);
     before != p.aliases.len()
 }
 
@@ -4527,6 +4627,8 @@ pub fn recv_remove(p: &mut Process) -> Eterm {
     match p.mbox.remove() {
         Some(m) => {
             let t = m.term;
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Received(crate::rt_calls::show(t)));
             p.attach_frag(m.frag);
             crate::trace::system::message_queue_changed(p);
             t
@@ -4636,20 +4738,18 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
-    let remaining = timer.deadline.saturating_sub(rt.now_ms());
     rt.schedulers[timer.scheduler].remove_send_timer(timer.node, tref);
-    Some(remaining)
+    timer.remaining(rt.now_ms())
 }
 
 pub fn read_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
-    let d = rt
+    let timer = *rt
         .timer_refs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&tref)?
-        .deadline;
-    Some(d.saturating_sub(rt.now_ms()))
+        .get(&tref)?;
+    timer.remaining(rt.now_ms())
 }
 
 // ------------------------------------------------------------------------------------------
@@ -4750,6 +4850,8 @@ fn exit_reason_at_exit(p: &mut Process) -> OwnedTerm {
 
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Ended);
     let me = p.pid();
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
     // with it, and a fault injected for it and not taken.
@@ -4846,7 +4948,9 @@ impl ExitState {
             match crate::ets::exit_table(me.0) {
                 Some(crate::ets::ExitTable::Delete(table)) => self.table = Some(table),
                 Some(crate::ets::ExitTable::Transfer(heir, msg)) => {
-                    send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(msg.term(), f));
+                    if let Some(msg) = msg {
+                        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(msg.term(), f));
+                    }
                 }
                 None => self.ets_done = true,
             }
@@ -5916,6 +6020,7 @@ mod tests {
         let result = spawn_and_wait(
             move |proc| {
                 let p = proc.process();
+                p.trap_exit = true;
                 p.mbox
                     .push(OwnedTerm::immediate(Eterm::small(42)), false);
                 assert!(p.add_link(port, Some(false)));
@@ -5941,6 +6046,60 @@ mod tests {
                     )
                     .expect("the linked port exit is reachable after the ordinary message");
                 assert_eq!(exit.tuple_elems()[2], Eterm::NORMAL);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
+
+    /// The `'DOWN'` of a pid already gone is not there for `receive ... after 0` (`fetch_signals`)
+    /// until the process has been scheduled out; that of a name nobody has is there at once.
+    #[test]
+    fn down_of_a_pid_already_gone_waits_for_the_switch_out() {
+        let result = spawn_and_wait(
+            |proc| {
+                let gone = Eterm::from_pid(u64::MAX >> 10);
+                let mref = monitor(proc.process(), gone).word(0);
+                fetch_signals(proc.process());
+                assert!(has_monitor(proc.process(), mref) && proc.process().mbox.is_empty());
+                proc.yield_now();
+                fetch_signals(proc.process());
+                assert!(!has_monitor(proc.process(), mref));
+                assert_eq!(proc.process().mbox.len(), 1);
+                let mref = monitor(proc.process(), crate::atom!("a_name_nobody_has")).word(0);
+                fetch_signals(proc.process());
+                assert!(!has_monitor(proc.process(), mref));
+                assert_eq!(proc.process().mbox.len(), 2);
+
+                // What brings a waiting `'DOWN'` forward, and what does not (OTP 29.1.2).
+                let other = proc.spawn(|c| {
+                    let _ = c.receive(|_| true, Some(std::time::Duration::from_secs(30)));
+                });
+                let me = proc.pid();
+                let released_by = |proc: &mut Proc, call: &dyn Fn(&mut Process)| {
+                    let mref = monitor(proc.process(), gone).word(0);
+                    call(proc.process());
+                    fetch_signals(proc.process());
+                    let released = !has_monitor(proc.process(), mref);
+                    demonitor_id(proc.process(), mref);
+                    released
+                };
+                let bif = |p: &mut Process, name: &str, args: &[Eterm]| {
+                    let idx = crate::bif::lookup(crate::atom!("erlang"), crate::atom::atom(name), args.len());
+                    crate::bif::call(p, idx.expect("a builtin"), args).expect("the call succeeds");
+                };
+                let process = crate::atom!("process");
+                assert!(released_by(proc, &|p| bif(p, "yield", &[])));
+                assert!(released_by(proc, &|p| bif(p, "monitor", &[process, other])));
+                assert!(released_by(proc, &|p| bif(p, "monitor", &[process, gone])));
+                assert!(!released_by(proc, &|_| {}));
+                assert!(!released_by(proc, &|p| bif(p, "monitor", &[process, me])));
+                assert!(!released_by(proc, &|p| bif(p, "monitor", &[process, crate::atom!("a_name_nobody_has")])));
+                assert!(!released_by(proc, &|p| {
+                    bif(p, "monitor", &[crate::atom!("time_offset"), crate::atom!("clock_service")]);
+                }));
+                assert!(!released_by(proc, &|p| bif(p, "send", &[other, Eterm::OK])));
+                assert!(!released_by(proc, &|p| bif(p, "link", &[other])));
             },
             SpawnOpts::default(),
         );
@@ -7160,6 +7319,7 @@ mod tests {
         literal_sweep: bool,
         links: Vec<u64>,
         monitors: Vec<(u64, bool)>,
+        late_downs: usize,
         pending_exit: bool,
     }
 
@@ -7187,6 +7347,7 @@ mod tests {
             literal_sweep: p.literal_sweep_requested,
             links,
             monitors,
+            late_downs: p.late_downs.len(),
             pending_exit: p.pending_exit.is_some(),
         }
     }
@@ -7203,8 +7364,9 @@ mod tests {
     /// The fetch-local differential of one builtin, on a fresh process holding a signal of every
     /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
     /// was (nothing fetched: the queue, mailbox, group leader, flags, suspensions, system tasks,
-    /// links, monitors and pending exit unchanged), `fetch_signals` then changes it (each signal took effect), and a second
-    /// call answers the same.
+    /// links, monitors and pending exit unchanged), `fetch_signals` then changes it, and a second
+    /// call answers the same. Each signal takes effect, but for the remote link when an earlier
+    /// signal kills the process (no `trap_exit`): that one waits for the exit.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
         let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
@@ -7227,7 +7389,9 @@ mod tests {
         }
         fetch_signals(p);
         let drained_state = fetch_local_state(p);
-        assert_eq!(drained_state.inbound, 0);
+        // The remote link comes after the exit signal: a process it kills leaves the link queued,
+        // for its exit to answer `noproc`.
+        assert_eq!(drained_state.inbound, usize::from(!trap_exit));
         assert!(drained_state.mailbox > 0);
         assert_eq!(drained_state.group_leader, Some(990_102));
         assert_eq!(drained_state.save_calls, Some(4));
@@ -7477,21 +7641,22 @@ mod tests {
             schedulers: 2,
             ..Config::default()
         });
-        let dead_pid = Eterm::from_pid(u64::MAX >> 10);
+        // A name nobody has: a timer to an ended process already reads as gone.
+        let nobody = crate::atom!("start_timer_10k_nobody");
         let mut all_trefs = Vec::with_capacity(10_000);
 
         // 5,000 cancelled timers scheduled via send_after_with_id (exact path of start_timer).
         for _ in 0..5_000 {
             let tref = new_ref_id();
             all_trefs.push(tref);
-            send_after_with_id(tref, 60_000, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+            send_after_with_id(tref, 60_000, nobody, OwnedTerm::copy_of(Eterm::OK));
             assert!(cancel_timer(tref).is_some());
         }
         // 5,000 immediately firing timers (0 ms) scheduled via send_after_with_id.
         for _ in 0..5_000 {
             let tref = new_ref_id();
             all_trefs.push(tref);
-            send_after_with_id(tref, 0, dead_pid, OwnedTerm::copy_of(Eterm::OK));
+            send_after_with_id(tref, 0, nobody, OwnedTerm::copy_of(Eterm::OK));
         }
         // Wait up to 2s for all 0 ms timers to fire and clear our 10,000 `timer_refs` entries.
         let start = Instant::now();
@@ -7834,5 +7999,88 @@ mod tests {
             .next_timer_deadline
             .store(NO_TIMER_DEADLINE, Ordering::Relaxed);
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+    }
+}
+
+/// What others can see of the runtime's tables (`rt_calls`), by name: `me`'s own half is left out.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(me: u64) -> Vec<(&'static str, String)> {
+    let Runtime {
+        names, registry, timer_refs, next_pid, live_processes, spawned, schedulers,
+        // Set at the start; work in progress of other threads, which these tests do not have; the choice of
+        // a scheduler and the backing off of idle ones.
+        config: _, start: _, dirty_cpu: _, dirty_io: _, sleepers: _, spinners: _, oversub: _, urgent_total: _,
+        rr: _,
+    } = runtime();
+    let mut controlled = Vec::new();
+    for scheduler in schedulers {
+        let Scheduler {
+            timers: _, // `timer_wheel_len`
+            controls, controls_pending,
+            // Who is to run is in the state of each process; the rest is about sleeping and waking.
+            id: _, rq: _, len: _, urgent: _, sleeping: _, netpoller: _, spin_handoff: _, running: _,
+            last_push_ns: _, spin_backoff_until_ns: _, spin_loop_entries: _, wake_sent_ns: _, wake_deferred: _,
+            thread: _, next_timer_deadline: _,
+            // statistics/1 alone tells.
+            context_switches: _, steals: _, wall_time: _,
+        } = scheduler;
+        controlled.push((controls.lock().unwrap().len(), controls_pending.load(Ordering::SeqCst)));
+    }
+    let mut processes = Vec::new();
+    for shard in registry.iter() {
+        for (id, cell) in shard.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|(id, _)| **id != me) {
+            // SAFETY: there is one scheduler and it runs the caller.
+            let p = unsafe { cell.proc_mut() };
+            processes.push(format!(
+                "{id} {} {:?} {:?}",
+                cell.sh.state.load(Ordering::SeqCst),
+                crate::rt_calls::shared_half(&cell.sh),
+                crate::rt_calls::own_half(p)
+            ));
+        }
+    }
+    processes.sort();
+    let mut named: Vec<_> = names.lock().unwrap().iter().map(|(name, who)| (*name, who.0)).collect();
+    named.sort();
+    let mut timers: Vec<_> = timer_refs.lock().unwrap().iter().map(|(id, t)| (*id, t.deadline, t.dest.0)).collect();
+    timers.sort();
+    let tags = MON_TAGS.lock().unwrap().as_ref().map_or(0, |tags| tags.len());
+    vec![
+        ("processes", format!("{processes:?}")),
+        ("spawned", format!("{spawned:?} {next_pid:?} {live_processes:?}")),
+        ("scheduler_controls", format!("{controlled:?}")),
+        ("names", format!("{named:?}")),
+        ("timers", format!("{timers:?}")),
+        ("timer_wheel", timer_wheel_len().to_string()),
+        ("monitor_tags", tags.to_string()),
+        ("exit_waiters", EXIT_WAITERS.lock().unwrap().len().to_string()),
+    ]
+}
+
+/// Whether `pid` is suspended in a `receive`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn waits(pid: Eterm) -> bool {
+    lookup(pid.pid_id()).is_some_and(|c| c.sh.state.load(Ordering::SeqCst) == ST_WAITING)
+}
+
+/// Changes the table `item` of [`world`] and no other.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn change_world(item: &str, other: Eterm) {
+    let rt = runtime();
+    match item {
+        "processes" => push_signal(&lookup(other.pid_id()).unwrap(), Signal::RequestComplete, false),
+        "spawned" => drop(rt.spawned.fetch_add(1, Ordering::SeqCst)),
+        "scheduler_controls" => rt.schedulers[0].controls_pending.store(true, Ordering::SeqCst),
+        "names" => drop(rt.names.lock().unwrap().insert(u32::MAX, other)),
+        "timers" => {
+            let timer = TimerRef { deadline: 0, dest: other, scheduler: 0, node: NO_TIMER };
+            rt.timer_refs.lock().unwrap().insert(u64::MAX, timer);
+        }
+        "timer_wheel" => drop(rt.schedulers[0].add_recv_timer(rt.now_ms() + 600_000, other.pid_id(), u64::MAX)),
+        "monitor_tags" => {
+            MON_TAGS.lock().unwrap().get_or_insert_with(Default::default).insert(u64::MAX, OwnedTerm::immediate(Eterm::NIL));
+        }
+        "exit_waiters" => drop(EXIT_WAITERS.lock().unwrap().insert(u64::MAX, std::sync::mpsc::channel().0)),
+        _ => panic!("no table {item}"),
     }
 }

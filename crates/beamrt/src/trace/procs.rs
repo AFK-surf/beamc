@@ -79,7 +79,7 @@ pub(crate) fn new_processes() -> &'static TraceState {
     &NEW
 }
 
-static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp(fragment: &mut HeapFrag, flags: u32) -> Option<Eterm> {
     if flags & TIMESTAMP != 0 {

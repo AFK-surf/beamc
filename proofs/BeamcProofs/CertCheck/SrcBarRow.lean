@@ -48,7 +48,7 @@ theorem vidx_get {α : Type} (v : alloc.vec.Vec α) (i : Std.Usize) (h : i.val <
   rw [e, List.getElem?_eq_getElem h]
 
 /-- **A consumed pair**: its barrier, the results handed over, and the environment kept. -/
-theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :

@@ -45,7 +45,7 @@ theorem TermLeaves.mono {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.
 
 /-- One contract location keeps `TermLeaves`. -/
 theorem start_loc_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : certcheck_mach.MState} {alive : Slice U32}
+    {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : certcheck_mach.MState} {alive : Slice U32}
     {work work' : U64} {code : U8} (srt : Sorted st.regs.val) (hs : TermLeaves f ar st)
     (h : certcheck_mach.path_check.start_loc ar f e st alive work = ok (code, ar', st', work')) :
     TermLeaves f ar' st' := by
@@ -134,7 +134,7 @@ theorem start_loc_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
     exact memCase hln h
 
 /-- The start-contract loop keeps `TermLeaves`. -/
-theorem path_loop0_terms {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt}
+theorem path_loop0_terms {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {work st0 alive0 code i3 res} (h0 : Named ar0 st0)
     (t0 : TermLeaves f ar0 st0)
     (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 alive0 code i3 = ok res) :
@@ -174,7 +174,7 @@ theorem path_loop0_terms {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.Contra
       subst e; exact inv
 
 /-- The preamble's terms. -/
-theorem terms_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem terms_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {work work1 : U64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {env : alloc.vec.Vec U32} {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}

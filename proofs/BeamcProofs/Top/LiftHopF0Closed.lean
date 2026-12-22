@@ -189,6 +189,7 @@ theorem liftHop_f0_closed
     NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
+  have cmpTyped : CmpTyped core := NarrowFacts.cmpTyped_of_narrow narrow
   have inputs : LiftF0Sites.F0Inputs :=
     { placed := f0Placed
       inside := placementInsideF0
@@ -227,7 +228,7 @@ theorem liftHop_f0_closed
       (referenceF0 core real f0Functions (directTailsLinked_of_real real narrow)
         (directCallsLinked_of_real real narrow)
         (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
-        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.queryRows_of_narrow narrow))
+        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.primRows_of_narrow narrow) cmpTyped)
   subst projected
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed

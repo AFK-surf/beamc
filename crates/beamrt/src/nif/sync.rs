@@ -33,7 +33,7 @@ pub type ErlNifTid = *mut c_void;
 
 // ----- thread-specific data -------------------------------------------------
 
-static NEXT_KEY: AtomicI32 = AtomicI32::new(1);
+pub(crate) static NEXT_KEY: AtomicI32 = AtomicI32::new(1);
 thread_local! {
     static TSD: RefCell<HashMap<c_int, usize>> = RefCell::new(HashMap::new());
 }

@@ -19,8 +19,15 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 variable {W : Type}
 
 theorem codeQuietX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W}
-    (Q : CodeQuiet x86View abi code.length) : CodeQuietX86 code abi :=
-  fun s hs => Q s hs
+    {runtime : Runtime W} {reloc : Nat → String → Prop}
+    (Q : CodeQuiet x86View abi code.length) (E : EnvEndScope x86View abi runtime reloc)
+    (hlen : code.length ≤ 2 ^ 64) : CodeQuietX86 code abi := fun s hs => by
+  obtain ⟨a, b, c, d, e, f⟩ := Q s hs
+  refine ⟨a, b, c, d, e, f, fun w x h => ?_⟩
+  obtain ⟨off, hpc, -⟩ := E s w x h
+  have : s.pc = 2 ^ 64 + off := hpc
+  have : s.pc < code.length := hs
+  omega
 
 theorem returnLandingX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W} {mabi : Abi}
     {prog : Prog} {literals : Mem} {ret : Nat}

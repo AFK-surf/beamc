@@ -1160,6 +1160,19 @@ theorem update_native_shape (runtime : Runtime World) (keys : List Nat)
     · cases x <;> simp only [Prim.eval, evalIndependent] at h <;> (try split_ifs at h) <;> (try split at h) <;>
         (try cases h) <;> rfl
 
+/-- `putRecordExt`'s primitives produce no Boolean, so their results have one representation. -/
+theorem put_record_rep {names : CoreToFullSsa.ExtCtx} {ref : ssa.RecordRef} {create : Bool}
+    {keys : List Nat} {sop : Prim} (ext : CoreToFullSsa.putRecordExt names ref create keys = some sop)
+    (f : ssa.SsaFunction) (dsts : List ssa.ValId) : CoreToFullSsa.resultRep f dsts sop = sop := by
+  cases sop
+  case isFloat =>
+    exfalso
+    cases create <;> cases ref <;> simp [CoreToFullSsa.putRecordExt, Option.bind_eq_some_iff] at ext
+  case bsEnsureAtLeast =>
+    exfalso
+    cases create <;> cases ref <;> simp [CoreToFullSsa.putRecordExt, Option.bind_eq_some_iff] at ext
+  all_goals rfl
+
 /-- The `PutRecord` row lowers to the primitive `putRecordExt` names (only in an extended program):
 with no edge the ordinary primitive row, with an edge to a handler landing the caught row. -/
 theorem lower_put_record_of {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {f : ssa.SsaFunction}
@@ -1184,7 +1197,8 @@ theorem lower_put_record_of {program : LiftSsaExt.Program} {core : ssa.SsaProgra
     refine ⟨fun hf => ?_, fun edge handler hf caught => ?_⟩
     · subst hf
       simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, LiftSsaExt.prim,
-        CoreToFullSsa.Internal.continuation, primitiveBlock, ext] at lowered
+        CoreToFullSsa.Internal.continuation, primitiveBlock, ext, put_record_rep ext,
+        -CoreToFullSsa.resultRep] at lowered
       subst lowered
       exact .reference _ _ _ _
     · subst hf
@@ -1194,7 +1208,7 @@ theorem lower_put_record_of {program : LiftSsaExt.Program} {core : ssa.SsaProgra
           hc, ext] at lowered
       | some a =>
         simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, LiftSsaExt.prim,
-          hc, ext] at lowered
+          hc, ext, put_record_rep ext, -CoreToFullSsa.resultRep] at lowered
         subst lowered
         simp [primitiveBlock, caught]
 
@@ -1216,7 +1230,8 @@ theorem lower_put_record_label {program : LiftSsaExt.Program} {core : ssa.SsaPro
     simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
   | extended tables code =>
     simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
-      LiftSsaExt.prim, primitiveBlock, LiftSsaExt.rawFailure, LiftSsaExt.callEdge, next, plain, ext] at lowered
+      LiftSsaExt.prim, primitiveBlock, LiftSsaExt.rawFailure, LiftSsaExt.callEdge, next, plain, ext,
+      put_record_rep ext, -CoreToFullSsa.resultRep] at lowered
     exact lowered.symm
 
 theorem loop57_edges {self : FnLift} {e e' : BeamcCore.Lift.ssa.lift.Eff} {l : Slice beam.BeamArg}

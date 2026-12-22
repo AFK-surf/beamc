@@ -276,10 +276,17 @@ builds no `.legacy` fun), no admitted builtin returns one (`erlang:make_fun/3`, 
 and every other builtin that decodes external terms are outside `ADMITTED`, R-RT-BIF-GATE; the
 admitted ones are R-RT-BIF-APPLYFREE, #2022), and every step keeps it (`step_ok`, step 3). When the runtime
 also delivers by `fetch` (#1947: fetched messages and a foreign exit signal's reason), this premise
-covers those values too (Fable P2-2 on #2035). -/
-def ArrivalsApplyFree (runtime : Runtime World) : Prop :=
-  ∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
+covers those values too (Fable P2-2 on #2035): the messages a `fetch` delivers, the reason of a
+foreign exit it delivers, and the reason of an exit that has reached the process unfetched
+(`Runtime.pendingExit`, ENV-END). The source semantics reads only `wait`; the other three are the
+machine side's deliveries (`MachRel.ahead`, `RowSat`'s signal clause), stated so that the oracle
+fact is the same on both sides. -/
+structure ArrivalsApplyFree (runtime : Runtime World) : Prop where
+  wait : ∀ world pid dur msgs w, runtime.wait world pid dur = (.arrived msgs, w) →
     ∀ m ∈ msgs, m.2.ApplyFree names
+  fetched : ∀ world pid, ∀ m ∈ (runtime.fetch world pid).1.messages, m.2.ApplyFree names
+  exitReason : ∀ world pid e, (runtime.fetch world pid).1.exit = some e → e.ApplyFree names
+  pending : ∀ world e, runtime.pendingExit world = some e → e.ApplyFree names
 
 theorem stepOk_of {x : TracedStep (State World)} (h : StepApplyFree names x) : StepOk names x :=
   fun _ => h
@@ -602,7 +609,7 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFre
       split
       · rename_i msgs heq
         refine step_prepend (jump_applyFree ?_ runtime resume) _
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr _ _ _ msgs _ (Prod.ext heq rfl))⟩
+        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2 (harr.wait _ _ _ msgs _ (Prod.ext heq rfl))⟩
       · split
         · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩
         · exact h

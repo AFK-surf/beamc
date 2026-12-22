@@ -1,3 +1,4 @@
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 import BeamcProofs.Sim.BeamToSsa.LiftCfgSim
 import BeamcProofs.Opt.Extracted.LiftControl
@@ -7,6 +8,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftGuard
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 private def comparisonOpcode : ssa.CmpOp → U16
   | .Lt => 39#u16
@@ -383,18 +385,26 @@ theorem type_guard_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List 
     {link : CoreToFullSsa.Link} {names : CoreToFullSsa.ExtCtx} {guard : TypeGuard}
     {condition subject : ssa.ValId} {instruction : ssa.SsaInstr}
     (emitted : ssa.lift.result_primitive condition guard.operation (singletonArgument subject)
-      none = ok instruction) :
+      none = ok instruction)
+    (condType : f.val_types.val[condition.val]? = some .Bool) :
     LiftSsaExt.instr names f base entry instruction link =
       some (.primitive guard.primitive [CoreToFullSsa.operand entry subject]
         [CoreToFullSsa.slot entry condition] none) := by
   obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec emitted
+  -- The condition is `Bool`-typed, so `boxResult` keeps the test raw.
+  have raw : CoreToFullSsa.boxedFor f dsts.val = false := by
+    rw [outputs]
+    simp only [CoreToFullSsa.boxedFor]
+    rw [condType]
   cases guard
   all_goals
-    change some (LiftSsaExt.Block.primitive _
+    change some (primitiveBlock f base (LiftSsaExt.boxResult f dsts.val _)
       ((singletonArgument subject).val.map (CoreToFullSsa.operand entry))
-      (dsts.val.map (CoreToFullSsa.slot entry)) none) = _
-    rw [singletonArgument_values, outputs]
-    rfl
+      (dsts.val.map (CoreToFullSsa.slot entry)) none none) = _
+    rw [LiftSsaExt.boxResult_raw raw, singletonArgument_values, outputs]
+    · rfl
+    · intro _ h
+      cases h
 
 
 structure SourceGuard where
@@ -1094,7 +1104,8 @@ theorem linked_type_guard_site {p : ssa.SsaProgram} {external : Exports}
     (last : index + 1 = original.instrs.val.length)
     (emitted : ssa.lift.result_primitive condition guard.operation (singletonArgument subject)
       none = ok instruction)
-    (branch : original.term = .Branch condition yes yesArgs no noArgs) :
+    (branch : original.term = .Branch condition yes yesArgs no noArgs)
+    (condType : f.val_types.val[condition.val]? = some .Bool) :
     ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
       (code f.mod_atom.val)[pc]? = some (.primitive guard.primitive
         [CoreToFullSsa.operand entry subject] [CoreToFullSsa.slot entry condition] none) ∧
@@ -1105,7 +1116,7 @@ theorem linked_type_guard_site {p : ssa.SsaProgram} {external : Exports}
     rfl
   obtain ⟨pc, _, entry, _, yesEdge, noEdge, _, _, lowered, _, _, atGuard, atBranch⟩ :=
     linked_guard_site installed projected fits compacted row reached read last noEdge branch
-  rw [type_guard_instruction emitted] at lowered
+  rw [type_guard_instruction emitted condType] at lowered
   exact ⟨pc, entry, yesEdge, noEdge, Option.some.inj lowered ▸ atGuard, atBranch⟩
 
 /-- A source type test uses the operand read by the real lift. The target
@@ -1128,6 +1139,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
     (emitted : ssa.lift.result_primitive condition guard.guard.operation (singletonArgument subject)
       none = ok instruction)
     (branch : original.term = .Branch condition yes yesArgs no noArgs)
+    (condType : f.val_types.val[condition.val]? = some .Bool)
     (source target : State World) {value : FullVal}
     (sourceRead : guard.subject.read source.frame.regs = some value)
     (defined : guard.guard.defined value = true)
@@ -1148,7 +1160,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
           (((target.atPc pc).withRegs (values.foldl (fun regs (dst, value) => regs.write dst value)
             (target.frame.regs.write slot (.bool passes)))).atPc (if passes then yesEdge else noEdge).target) := by
   obtain ⟨pc, entry, yesEdge, noEdge, atGuard, atBranch⟩ :=
-    linked_type_guard_site installed projected fits compacted row reached read last emitted branch
+    linked_type_guard_site installed projected fits compacted row reached read last emitted branch condType
   refine ⟨pc, entry, yesEdge, noEdge, ?_⟩
   dsimp only
   intro related targetForward edgeArguments
@@ -1182,7 +1194,8 @@ theorem linked_comparison_site {p : ssa.SsaProgram} {external : Exports}
     (read : original.instrs.val[index]? = some instruction)
     (last : index + 1 = original.instrs.val.length)
     (emitted : ssa.lift.comparison_instr condition kind lhs rhs = ok instruction)
-    (branch : original.term = .Branch condition yes yesArgs no noArgs) :
+    (branch : original.term = .Branch condition yes yesArgs no noArgs)
+    (condType : f.val_types.val[condition.val]? = some .Bool) :
     ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
       (code f.mod_atom.val)[pc]? = some (.primitive (.comparison p.atom_table.val kind)
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs]
@@ -1194,7 +1207,7 @@ theorem linked_comparison_site {p : ssa.SsaProgram} {external : Exports}
     rfl
   obtain ⟨pc, _, entry, _, yesEdge, noEdge, _, _, lowered, _, _, atGuard, atBranch⟩ :=
     linked_guard_site installed projected fits compacted row reached read last noEdge branch
-  rw [LiftSsaExt.comparison_instruction emitted] at lowered
+  rw [LiftSsaExt.comparison_instruction emitted condType] at lowered
   exact ⟨pc, entry, yesEdge, noEdge, Option.some.inj lowered ▸ atGuard, atBranch⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftGuard

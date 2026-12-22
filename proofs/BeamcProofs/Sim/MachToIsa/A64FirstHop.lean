@@ -37,7 +37,13 @@ def CodeQuietA64 (code : List Std.U8) (abi : EventABI A64St W) : Prop :=
     abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
     (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧
     (∀ exception, ¬ abi.exitAt s exception) ∧ (∀ value, ¬ abi.returnAt s value) ∧
-    ¬ abi.failStopAt s
+    ¬ abi.failStopAt s ∧ ∀ world e, ¬ abi.envEndAt s world e
+
+/-- Where a native run of the first hop may stop with no edge and no end (AArch64, as `x86Halt`):
+an instance fail-stop (`failStopAt`) or an end of the process the environment causes (`envEndAt`,
+ENV-END: a kill by a fetched exit inside a runtime call, THUNK-RETURN's per-row exit clause). -/
+def a64Halt (abi : EventABI A64St W) (u : EventState A64St W) : Prop :=
+  abi.failStopAt u.cpu ∨ ∃ e, abi.envEndAt u.cpu u.world e
 
 def OffInMemA64 (prog : Prog) (s : State W) : Prop :=
   ∀ a x, ((s.proc.off a).orElse fun _ => prog.literals a) = some x →
@@ -246,7 +252,7 @@ def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
 
 abbrev A64Exit (ms : State W) (u : EventState A64St W) : Prop :=
   BlockExit (A64Edge code relocs abi runtime reds costs) (EventFinal abi)
-    (fun u => abi.failStopAt u.cpu)
+    (a64Halt abi)
     (MachEvStep Arch.a64 mabi prog tbl runtime)
     (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
     (fun _ ms => ms.outcome = .fault) (A64Block code relocs costs mabi prog ret dep start) ms [] u
@@ -406,7 +412,7 @@ def a64Cover (inv : State W → Prop)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, CodeAt code p [encode.aarch64.BRK0.bv] → costs p = none) :
     BlockCover (A64Edge code relocs abi runtime reds costs) (EventFinal abi)
-      (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.a64 mabi prog tbl runtime)
+      (a64Halt abi) (MachEvStep Arch.a64 mabi prog tbl runtime)
       (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (fun _ ms => ms.outcome = .fault) (Guard Arch.a64 mabi prog tbl) where
   Block t ms owed := A64Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms

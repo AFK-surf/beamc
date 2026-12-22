@@ -114,14 +114,15 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
   writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
   one after it with the same value meanings, zones and node pins (a silent step drops none, P1's
-  `cohAtP_*` step lemmas; the pending results' and a tail BIF's result's are read, `LeftWord`). -/
+  `cohAtP_*` step lemmas; the pending results' and a tail BIF's result's are read, `LeftWord`). Both valuations read the machine as the walk does
+  (`seen`: at a tail resolver's `Float` / `End Return`, the result in the return register). -/
   coh : ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), BeamcProofs.CertCheck.Walk.FrameStable P →
     (∀ E, P E → BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
     y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-    BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-    ∃ npin', BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState σt'.m)
+    ∃ npin', BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState (seen X W ci σt' y').m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits (y'.1, y'.2.1) ∧
       BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn ∧ ∀ x, npin' x = npin x
   /-- A silent step keeps the process's `ctx` address (`ZonesIn.machEvStep_ghost`: no silent step is a
@@ -272,7 +273,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have he : y'.2.1.epoch = y.2.1.epoch := UScalar.eq_of_val_eq hep
   have hco2 : BeamcProofs.CertCheck.Walk.CohAtP
       (CutEnvV X entryCsr pin (ma pi) Zn npin' y' psT) Zn
-      (Reads.ofState σt'.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi) (ma pi) vn npin'
+      (Reads.ofState (seen X W ci σt' y').m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi) (ma pi) vn npin'
       psT.lits (y'.1, y'.2.1) := hco'.imp fun E h => by
     refine ⟨h.1, ?_⟩
     rw [he]

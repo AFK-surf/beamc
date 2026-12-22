@@ -15,9 +15,6 @@ replaced by any constant is coherent too, and `eff` gives the one machine regist
 * `coh_literal`, `eff_literal_false`: the same at an ordinary write step (`StepPrem.eff`), for a
   register loaded with a `Literal` node the state does not name yet.
 
-* `swf_opaque_false`: `cohAtP_bifcmp`'s other premise `swf` fails at the same step, whatever the
-  environment; not repaired yet (RULES.md, BIFCMP-TERMCMP-WRITE).
-
 Hence `eff` is asked only of environments the walk's predicate `P` holds of (`cohAtP_write`,
 `cohAtP_step`, `cohAtP_bifcmp`, `StepPrem`), and must be discharged at `Walk.WalkEnv`, which fixes
 the run's constants (`Walk.Syms`). These lemmas show why the `P := True` forms (`cohAt_write`,

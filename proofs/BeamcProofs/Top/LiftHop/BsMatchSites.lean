@@ -201,6 +201,7 @@ theorem ensure_exactly_body {program : LiftSsaExt.Program} {core : ssa.SsaProgra
     {body : LiftSsaExt.Block}
     (made : ssa.lift.result_primitive cond (.BsEnsureExactly width) (LiftLiteral.oneValue context) none =
       ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool)
     (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink (funIndex := funIndex) core) =
       some body) :
     LiftSsaExt.PrimitiveBlock (.bsTestTail width.val) [CoreToFullSsa.operand entry context]
@@ -212,7 +213,8 @@ theorem ensure_exactly_body {program : LiftSsaExt.Program} {core : ssa.SsaProgra
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
     simp [LiftSsaExt.instr, LiftSsaExt.callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim,
-      LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, outputs, continuation_none, oneValue_val] at lowered
+      LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, outputs, continuation_none, oneValue_val,
+      CoreToFullSsa.boxedFor, condType] at lowered
     subst lowered
     exact .extended _ _ _ _
 
@@ -357,7 +359,7 @@ theorem MatchPiecePlacement.ensure_exactly_step {World : Type} {runtime : Runtim
     have same := congrArg (fun p : Process World => p.heap) processes
     exact same
   exact piece.test_command_step projected unique fits stopAt within commandRun testRun
-    (fun _ _ _ made _ lowered => ensure_exactly_body made lowered) sourceAt
+    (fun _ _ _ made condType lowered => ensure_exactly_body made condType lowered) sourceAt
     (fun v notMalformed => by
       obtain ⟨a, ctx, rfl, live⟩ := LiftBsMatch.bsEnsure_live_of runtime _ notMalformed
       have liveT : t.process.heap[a]? = some ctx := by rw [← heaps]; exact live

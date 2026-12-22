@@ -62,7 +62,7 @@ CSR home nodes, the start-contract loop (`path_loop0`, one `start_loc` per contr
 heap register read, the symbolic start state `(ar, st)`, the src walk's environment `env` (all
 `NONE`) and readable set `rd`, and the start literals `lits`. `bifs` is `path`'s argument
 (`check_mach_listed`'s BIF keys). -/
-def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : certcheck_mach.path_check.Abi)
+def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.Cert) (abi : certcheck_mach.path_check.Abi)
     (bifs : Slice (Std.U32 × Std.U32 × Std.Usize))
     (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (work1 : Std.U64)
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -104,7 +104,7 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
       l0 = Result.ok (ar, lits)
 
 /-- The preamble's src environment is `resize … NONE`. -/
-theorem StartRun.env_eq {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem StartRun.env_eq {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)}
     {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : Std.U64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
@@ -142,7 +142,7 @@ structure CutCtx (World : Type) where
   entry : List BeamcCore.Opt.ssa.ValId
   link : Link
   f : BeamcCore.Opt.ssa.SsaFunction
-  cert : certfmt.Cert
+  cert : BeamcCore.Opt.certfmt.Cert
   abi : certcheck_mach.path_check.Abi
   /-- The checked segments (one per cut) and the BIF keys `check_mach_listed` passes to `path`. -/
   segs : Slice opt_verify.seg.Segment
@@ -156,7 +156,7 @@ structure CutCtx (World : Type) where
   thunks are the certified ones, `EncodeVerifyRelocs.certified_rt_symbol_true`). -/
   tbl : BeamcProofs.Sim.MachEv.AbiTable World
   /-- The machine's ABI (`MachEv.Abi`): the `ctx` field offsets the walk's zones are read at
-  (`ZonesIn`). The run is over this ABI. -/
+  (`ZonesIn`) and a resolver's result (`seen`). The run is over this ABI. -/
   mabi : BeamcProofs.Sim.MachEv.Abi
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's

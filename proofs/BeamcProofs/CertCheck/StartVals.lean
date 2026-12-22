@@ -49,7 +49,7 @@ def StartReads (X : CutCtx World) (c : Nat) : Prop :=
 
 /-- An old node a start contract value names is no paired result. -/
 theorem startRead_notPend {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {ps : certcheck_mach.path_check.P} (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
@@ -67,7 +67,7 @@ theorem startRead_notPend {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- A pending result at the start is the leaf of a value the start contract does not name. -/
 theorem pend_leaf {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {ps : certcheck_mach.path_check.P} (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
@@ -188,7 +188,7 @@ def RetsTyped (f : BeamcCore.Opt.ssa.SsaFunction) (pw : Rets) : Prop :=
 
 section
 variable {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-  {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt} {rd : Slice Bool}
+  {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt} {rd : Slice Bool}
   {br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {ps : certcheck_mach.path_check.P}
   {pw : Rets} {Es : Env}
 

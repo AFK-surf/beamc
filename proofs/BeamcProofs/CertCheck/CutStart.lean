@@ -58,7 +58,7 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
 
 /-- **The walk's initial alive table** (WORD-ALIVE, #1818): `path` computes the start contract's
 leaves (`start_alive`, after `csr_home_nodes`) and the walk starts with them as epoch 0's entry. -/
-def AliveRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert)
+def AliveRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.Cert)
     (abi : certcheck_mach.path_check.Abi) (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)) : Prop :=
   ∃ (hk : c < cert.contracts.val.length) (homes : alloc.vec.Vec (Std.U32 × Std.U32))
@@ -69,7 +69,7 @@ def AliveRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert)
     alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec Std.U32)) (0#u32, alive0) = ok al
 
 /-- `AliveRun` is a function of its inputs. -/
-theorem AliveRun.det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem AliveRun.det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {al al' : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h1 : AliveRun f cert abi c ar0 al) (h2 : AliveRun f cert abi c ar0 al') : al' = al := by
@@ -85,7 +85,7 @@ theorem AliveRun.det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
   exact (Result.ok_injective e3').symm
 
 /-- The initial table is of epoch 0. -/
-theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} (h : AliveRun f cert abi c ar0 al) {e : Nat} :
     ∀ x ∈ al.val, x.1.val ≤ e := by
@@ -97,7 +97,7 @@ theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Ce
   simp
 
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
     (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =

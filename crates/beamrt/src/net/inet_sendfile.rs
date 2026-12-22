@@ -2,7 +2,7 @@ use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-static ACTIVE_JOBS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static ACTIVE_JOBS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn may_deliver() -> bool {
     ACTIVE_JOBS.load(Ordering::SeqCst) != 0

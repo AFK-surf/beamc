@@ -94,17 +94,17 @@ theorem entryAbi_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Pr
   argRegs := by
     intro j r h
     rcases j with _ | _ | j
-    · change some (certfmt.MachLoc.Reg 0#u32) = some (certfmt.MachLoc.Reg r) at h
-      simp only [Option.some.injEq, certfmt.MachLoc.Reg.injEq] at h
+    · change some (BeamcCore.Opt.certfmt.MachLoc.Reg 0#u32) = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) at h
+      simp only [Option.some.injEq, BeamcCore.Opt.certfmt.MachLoc.Reg.injEq] at h
       subst h; rfl
-    · change some (certfmt.MachLoc.Reg 1#u32) = some (certfmt.MachLoc.Reg r) at h
-      simp only [Option.some.injEq, certfmt.MachLoc.Reg.injEq] at h
+    · change some (BeamcCore.Opt.certfmt.MachLoc.Reg 1#u32) = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) at h
+      simp only [Option.some.injEq, BeamcCore.Opt.certfmt.MachLoc.Reg.injEq] at h
       subst h; rfl
-    · change ([certfmt.MachLoc.Reg 0#u32, certfmt.MachLoc.Reg 1#u32] : List _)[j + 2]? = _ at h
+    · change ([BeamcCore.Opt.certfmt.MachLoc.Reg 0#u32, BeamcCore.Opt.certfmt.MachLoc.Reg 1#u32] : List _)[j + 2]? = _ at h
       simp at h
   inRegs := by
     intro l hl
-    change l ∈ [certfmt.MachLoc.Reg 0#u32, certfmt.MachLoc.Reg 1#u32] at hl
+    change l ∈ [BeamcCore.Opt.certfmt.MachLoc.Reg 0#u32, BeamcCore.Opt.certfmt.MachLoc.Reg 1#u32] at hl
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
     rcases hl with rfl | rfl
     · exact ⟨_, rfl⟩
@@ -133,7 +133,7 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog 0 s0)
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
-      BeamcProofs.Sim.F0.AbiWitness.abiReal prog s0 fcMax process [.i64 a, .i64 b])
+      BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs BeamcProofs.Sim.MachEv.Arch.a64.heapReg).toNat)
     {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
     {E : Nat → Nat} {W : SegCalls}

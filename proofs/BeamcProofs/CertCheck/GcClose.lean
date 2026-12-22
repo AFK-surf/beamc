@@ -225,8 +225,8 @@ theorem gt_block_params {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
 
 /-- A src walk without blocks only grows the arena. -/
 theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt}
-    {pc : opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
     {fo : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
     (he : pc.f_blocks.val = []) : BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar ar' := by

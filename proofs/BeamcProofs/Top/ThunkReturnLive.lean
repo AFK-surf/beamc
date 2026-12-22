@@ -522,10 +522,24 @@ noncomputable def abiLive : EventABI X86St Unit where
   otherEvent _ _ _ _ _ := False
   failStopAt s := (∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off sym) ∧
     liveCall s = none ∧ ¬ AtYield s
+  -- ENV-END `killed` (NO-EXIT-SIGNAL's joint witness, lead 12-18 14:20): the kill is marked at
+  -- the yield thunk's entry, where the killing exit the runtime has delivered is fetched
+  envEndAt s _ e := e = .killed ∧ AtYield s
 
-/-- The runtime: `runtimeF0`'s, a BIF returning `[{ok, <<"x">>}]`, or raising `error:badarg` on `0`. -/
+/-- The runtime: `runtimeF0`'s, a BIF returning `[{ok, <<"x">>}]`, or raising `error:badarg` on
+`0`; and a killing exit signal (`NO-EXIT-SIGNAL`'s joint witness): every fetch delivers it
+(`Runtime.fetch`), so it has reached the process in every world (`Runtime.pendingExit`, Fable
+12-18 P1-A: delivered by a fetch the call makes; `runtimeLive_reached_by_fetch`). -/
 def runtimeLive : Runtime Unit :=
-  { runtimeF0 with invokeBif := fun w req => (gmiOut (req.args.headD .nil), w) }
+  { runtimeF0 with
+    invokeBif := fun w req => (gmiOut (req.args.headD .nil), w)
+    fetch := fun w _ => ({ exit := some .nil }, w)
+    pendingExit := fun _ => some .nil }
+
+/-- The oracle's "reached" is the fetch's delivery: in every world a fetch the call makes
+delivers exactly the exit the oracle reads (the link `NO-EXIT-SIGNAL`'s joint witness states). -/
+theorem runtimeLive_reached_by_fetch (w : Unit) (pid : EntityId) :
+    runtimeLive.pendingExit w = (runtimeLive.fetch w pid).1.exit := rfl
 
 noncomputable def modelLive : NativeModel X86St Unit :=
   ⟨abiLive, runtimeLive, linkF0, exportBootF0.boot⟩
@@ -953,7 +967,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
   have pcRet : (yieldRet t).pc = opAddrOf prog s'.func s'.m.pc := by
     change (t.mem.read64 (t.r 4)).toNat = (prog.retAddr ms1.func (ms1.m.pc + 1)).toNat
     rw [hmem, hr4, Memory.read64_write64_same]
-  refine ⟨[.evYield], s', ?_, rfl, Subsingleton.elim _ _, pcRet, regsRel⟩
+  refine ⟨[.evYield], s', ?_, rfl, Subsingleton.elim _ _, fun h => h, pcRet, regsRel⟩
   -- `RowSat` under `CallRt Yield`'s row
   refine ⟨⟨rfl, rfl, rfl, rfl, sp'⟩, running, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     reg' 15 (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
@@ -987,15 +1001,16 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
-    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
-      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
-        rw [List.drop_length]; exact List.Forall₂.nil
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [if_pos ⟨rfl, rfl⟩]
+      refine ⟨[], none, Spec.Runtime.Fetches.done _, ?_, le_refl _, ?_, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _
+        rw [List.drop_length, List.map_nil]; exact List.Forall₂.nil
+      · change ms1.proc.mbox.ctl =
+          (ms1.proc.mbox.arrive (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _).ctl
+        rw [List.drop_length]; rfl
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
-      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
-          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
-        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
       refine ⟨?_, ?_, ?_, ?_⟩
@@ -1106,7 +1121,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         eraseInternalEvents last = eraseInternalEvents out) ∧
     ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v) ∨
-      (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t) := by
+      (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t ∨
+        ∃ e, abiLive.envEndAt t ms1.proc.world e) := by
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   have noSite : objF0.redsSites t.pc = none := by
@@ -1128,7 +1144,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     by_cases hy : AtYield t
     · exact .inl ⟨_, _, .gc (words := 0) (t := yieldRet t) ⟨hy, rfl, rfl⟩⟩
     by_cases hl : liveCall t = none
-    · exact .inr (.inr ⟨⟨off, _, hpc, hrel⟩, hl, hy⟩)
+    · exact .inr (.inr (.inl ⟨⟨off, _, hpc, hrel⟩, hl, hy⟩))
     · obtain ⟨call, hcall⟩ := Option.ne_none_iff_exists'.mp hl
       obtain ⟨live, rfl⟩ := live_spec hcall
       obtain ⟨hm, hf⟩ := gmi_names live.2.1
@@ -1390,7 +1406,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     change (t.mem.read64 (t.r 4)).toNat = (prog.retAddr ms1.func (ms1.m.pc + 1)).toNat
     rw [hmem, hr4, Memory.read64_write64_same]
   refine ⟨[(BifRequest.at runtimeLive.atoms 0 (mfaMod (t.r 6)) (mfaFun (t.r 6)) [v0]).event
-    (gmiOut v0)], s', ?_, rfl, Subsingleton.elim _ _, pcRet, regsRel⟩
+    (gmiOut v0)], s', ?_, rfl, Subsingleton.elim _ _, fun h => h, pcRet, regsRel⟩
   have frameRule : ∀ f, CtxReal abiReal f →
       osBodyWrites [.excClass, .excReason, .excTrace] xWritesX0 f = false →
       ctxWord abiReal s' f = ctxWord abiReal ms1 f ∨
@@ -1454,7 +1470,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       simp only [Option.map_some, Option.some.injEq] at this
       exact this.symm
     have hgmi := live.2.1
-    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, ?_⟩, ?_, rfl, ?_, ?_, ?_,
+    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, ?_⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_,
       ?_, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
@@ -1518,14 +1534,15 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
             simp only [writtenFields, ctxFold]
             rw [Memory.read64_write64_same]
             exact fullRepr_atom (by decide)
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
-      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
-        rw [List.drop_length]; exact List.Forall₂.nil
+    · rw [if_pos ⟨rfl, rfl⟩]
+      refine ⟨[], none, Spec.Runtime.Fetches.done _, ?_, le_refl _, ?_, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _
+        rw [List.drop_length, List.map_nil]; exact List.Forall₂.nil
+      · change ms1.proc.mbox.ctl =
+          (ms1.proc.mbox.arrive (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _).ctl
+        rw [List.drop_length]; rfl
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
-      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
-          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
-        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
       refine ⟨?_, ?_, ?_, ?_⟩
@@ -1954,6 +1971,54 @@ theorem runtimeLive_agrees : RuntimeAtomsAgree objF0.atoms runtimeLive where
   novalue := Or.inr ⟨by decide, by decide⟩
   names := rfl
 
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- `CallRt Yield`'s thunk is `beamrt_yield_thunk`. -/
+theorem yield_callee_sym : x86CalleeSym (.rt .Yield) = yieldSym := by
+  have hrt : abi_names.native_thunk.NativeThunk.from_rt .Yield = ok .Yield := by
+    unfold abi_names.native_thunk.NativeThunk.from_rt; rfl
+  obtain ⟨g, hg⟩ : ∃ g, abi_names.native_thunk.NativeThunk.func_id .Yield = ok g := by
+    unfold abi_names.native_thunk.NativeThunk.func_id
+    rw [thunk_first_func_id]
+    simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+      rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+      Result.ofOption, lift, IScalar.hcast_val_eq]
+  have hid := rtIdOf_eq hrt hg
+  change symOfId (rtIdOf .Yield) = yieldSym
+  rw [hid]
+  suffices hS : abi_names.native_thunk.thunk_symbol g = ok (some yieldSym) by
+    have hex : ∃ S, abi_names.native_thunk.thunk_symbol g = ok (some S) := ⟨_, hS⟩
+    unfold symOfId
+    rw [dif_pos hex]
+    exact Option.some.inj (Result.ok_injective (hex.choose_spec.symm.trans hS))
+  unfold abi_names.native_thunk.NativeThunk.func_id at hg
+  rw [thunk_first_func_id] at hg
+  simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+    rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+    Result.ofOption, lift, IScalar.hcast_val_eq] at hg
+  subst hg
+  unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
+  rw [thunk_first_func_id]
+  simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+    UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+    alloc.string.String.Insts.CoreConvertFromShared0Str.from, yieldSym, strText_toStr]
+
+/-- `beamrt_yield_thunk` may end the process (its row `mayExit`). -/
+theorem yield_mayExitSym : OpFactsX86Cert.mayExitSym yieldSym :=
+  ⟨.rt .Yield, rfl, yield_callee_sym⟩
+
+/-- **Q5** on `modelLive`: the kill is marked only at a relocated call to the yield thunk, whose
+row may exit, in a world where a killing exit has reached the process. -/
+theorem envEndScope_live : EnvEndScope x86View abiLive runtimeLive (RelocAtX86 objF0.relocs) := by
+  rintro s w e ⟨rfl, off, hpc, hrel⟩
+  exact ⟨off, hpc, yieldSym, hrel, yield_mayExitSym, rfl⟩
+
+/-- `FETCH-LOCAL` on `runtimeLive`: the world is `Unit`, so a drain changes nothing a BIF reads. -/
+theorem fetchLocal_live {admitted : Nat → Nat → Nat → Prop} :
+    runtimeLive.FetchLocal admitted := by
+  intro pid w w' msgs callerMod modAtom funAtom args _ _
+  rw [Subsingleton.elim w' w]
+
 /-- **The joint `LoadsImage` witness (x86-64)**: one model, `modelLive`, satisfies every field of
 the headline's loader premise on objF0 at once (coherent, interned, booting, marks, loads,
 bifTable, thunkReturn), and in it the runtime really runs: `apply_mfa_packed`'s
@@ -1966,12 +2031,30 @@ theorem loadsImage_live :
       fun _ _ _ _ _ h _ => h.elim⟩
     interned := runtimeLive_agrees
     booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
-    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, fun _ h => False.elim h⟩
+    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, envEndScope_live⟩
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
+    arrivals := ⟨fetchLocal_live, fun w pid _ h => (runtimeLive_reached_by_fetch w pid).symm.trans h⟩
     linkData := NativeModel.LinkData.of_eq fun _ => rfl
     litLoaded := fun _ h => by cases h }
+
+/-- **`NO-EXIT-SIGNAL`'s joint witness (x86-64; lead 12-18 14:20).** In `modelLive` every field
+of the loader premise holds at once (`loadsImage_live`), a killing exit signal reaches the process
+(`NO-EXIT-SIGNAL` fails, and every fetch delivers it, `runtimeLive_reached_by_fetch`), and at
+`yieldState`, the entry of a certified call's thunk (`beamrt_yield_thunk`, row `mayExit`), the
+model marks the kill and does not fail-stop: the conclusion's `progress` ends that run by its
+`envEndAt` branch. Not shown: that a native path from the boot reaches `yieldState` (the state is
+chosen, as in `loadsImage_live_nondegenerate`), and that the yield then has no edge (the model keeps
+its resume edge; `progress` may stop at the kill either way). -/
+theorem loadsImage_live_killed :
+    General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
+      ¬ runtimeLive.NoExitSignal ∧ (runtimeLive.fetch () ⟨0, 0, 0, 0⟩).1.exit = some .nil ∧
+      abiLive.envEndAt yieldState () .killed ∧ ¬ abiLive.failStopAt yieldState := by
+  refine ⟨loadsImage_live, fun no => ?_, rfl, ⟨rfl, yieldState_at⟩,
+    (live_yields (dataAddr := fun _ => none)).2.2⟩
+  have := no.2 ()
+  simp [runtimeLive] at this
 
 /-- **The row domain is not degenerate on the witness** (`THUNK-RETURN-ROWPRE`, Fable P2 of #1873):
 every `MachEv` call state that enters `liveState` (the `ApplyMfaPacked` call of `module_info/0`,

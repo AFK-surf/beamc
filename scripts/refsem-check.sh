@@ -13,7 +13,8 @@
 #           erlang:apply/3): inlinebif.sh --beamrt, the 16 inline BIFs against inlineBifOutcome
 #           (it closed U-INLINE-BIF-OUTCOME), and every request the module part's BIF oracle answered
 #           (corpus/bif_answers.txt, plus the answers a module run in REFSEM_OUT added) against the
-#           oracle's answer (U-ORACLE-BEAMRT); and the three-way resolution check of a dynamic call
+#           oracle's answer; the recorded OTP answers of the world oracles' cases (oracle-world.sh,
+#           U-ORACLE-BEAMRT; beamrt is compared with them by `cargo test`, oracle_world_tests.rs); and the three-way resolution check of a dynamic call
 #           M:F/A (scripts/bif-resolution.py on beamc-bench's bif-resolution-dump: the compiler's
 #           tables, beamrt's registry and OTP 29.1.2, R-RT-BIFTABLE). Needs OTP 29.1.2, cargo and the
 #           Lean build of BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome.
@@ -151,6 +152,9 @@ bif_part() {
   python3 scripts/specfuzz/bifrt_compare.py "$out/oracle.reqs" "$out/oracle.expect" "$out/oracle.tsv" > "$out/bif-oracle.txt" || rc=$?
   grep '^#' "$out/bif-oracle.txt"
   [ "$rc" -eq 0 ] || { echo "refsem bif: beamrt disagrees with the BIF oracle"; grep -v '^#' "$out/bif-oracle.txt" | awk -F'\t' 'NF == 1' | head -20; return $rc; }
+  within scripts/specfuzz/oracle-world.sh "$otp_root" > "$out/bif-oracle-world.txt" 2>&1 || rc=$?
+  grep '^#' "$out/bif-oracle-world.txt"
+  [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "oracle-world.sh")"; tail -20 "$out/bif-oracle-world.txt"; return 1; }
   target/release/bif-resolution-dump > "$out/bif-resolution-dump.tsv" || { echo "refsem bif: bif-resolution-dump failed"; return 1; }
   within python3 scripts/bif-resolution.py "$out/bif-resolution-dump.tsv" "$otp_root" -o "$out/bif-resolution.tsv" > "$out/bif-resolution.txt" 2>&1 || rc=$?
   grep '^#' "$out/bif-resolution.txt"

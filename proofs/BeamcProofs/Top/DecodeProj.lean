@@ -1849,7 +1849,7 @@ local macro "proj_start" : tactic => `(tactic| (
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
       LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specNifStart,
-      LiftAdmit.specGetHd] at op shape
+      LiftAdmit.specGetHd, LiftAdmit.specEqExact] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -2206,6 +2206,56 @@ theorem proj_getHd : ProjRefOk LiftAdmit.specGetHd := by
   rw [hlink, hm, hlit]
   simp [source, register, ra, rb]
 
+open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions in
+theorem proj_eqExact : ProjRefOk LiftAdmit.specEqExact := by
+  proj_start
+  obtain ⟨l, a, b, args, nz, srcA, srcB⟩ := shape
+  have op43 : ins.opcode.val = 43 := op
+  have inRange : ArgInRange d (alloc.vec.Vec.deref dv) (.Label l) := rng (.Label l) (by simp [args])
+  have defined : LabelDefined d l.val := by
+    rcases inRange with zero | ⟨lt, set⟩
+    · exact absurd zero nz
+    · apply check_labels_defined hl
+      have e : (alloc.vec.Vec.deref dv).val = dv.val := BeamcProofs.Ssa.deref_val dv
+      have got : (alloc.vec.Vec.deref dv).val[l.val]? = some true := by
+        rw [List.getElem?_eq_getElem lt]
+        exact congrArg some set
+      rwa [e] at got
+  have arityAll : ∀ i ∈ d.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 i.opcode) =
+      ok (some oi) ∧ i.args.val.length = oi.arity.val := fun i im => by
+    obtain ⟨oi, hoi, len, _⟩ := check_instr_operands_facts (ops i im)
+    exact ⟨oi, hoi, len⟩
+  obtain ⟨index, tgt, inside⟩ := labelDefined_target arityAll defined
+  have off : index < ctx.offsets.size := by
+    rw [hoff]
+    simp [hmDef, instructionOffsets, List.length_scanl, stripReflection]
+    omega
+  have tgtM : target ctx.module l.val = some index := by rw [hm]; exact tgt
+  have resolved : ctx.pc l.val = some ctx.offsets[index] := by
+    simp [Context.pc, tgtM, off]
+  have srcSome : ∀ x, LiftF0Rows.F0CmpSrc x → x ∈ ins.args.val → (ctx.src x).isSome := by
+    intro x hx mem
+    have xRng := rng x mem
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases x
+    all_goals first
+      | (exfalso; exact hx)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := xRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := xRng
+      simp [source, register, hr]
+    · have hr : _ < 1024 := xRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (srcSome a srcA (by simp [args]))
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (srcSome b srcB (by simp [args]))
+  simp [lowerInstruction, op43, args, lowerSingle, Context.failTarget, nz, resolved, hx, hy]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec (projOk_of_ref proj_label) (projOk_of_ref proj_funcInfo)
@@ -2215,7 +2265,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_callFun) (projOk_of_ref proj_makeFun) (projOk_of_ref proj_callFun2)
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
-    (projOk_of_ref proj_getHd)
+    (projOk_of_ref proj_getHd) (projOk_of_ref proj_eqExact)
 
 /-- Every admitted instruction of a decoded module lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)

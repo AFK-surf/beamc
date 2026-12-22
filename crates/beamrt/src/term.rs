@@ -686,6 +686,14 @@ pub fn boxed_view<'a>(t: Eterm) -> BoxedView<'a> {
     }
 }
 
+impl Eterm {
+    /// The unique id of a reference of the runtime's own layout `[id, owner]`.
+    #[inline]
+    pub fn local_ref_id(self) -> Option<u64> {
+        (self.is_boxed() && self.header() == header(abi::HDR_REF, 2)).then(|| self.word(0))
+    }
+}
+
 /// Extracts the `u32` words (1..=5) of a canonical local `HDR_REF` term.
 ///
 /// Supports both the 2-word runtime layout `[unique_id, owner_pid]` and the 4-word

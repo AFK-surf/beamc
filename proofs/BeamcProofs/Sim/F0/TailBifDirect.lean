@@ -70,12 +70,12 @@ The Mach state runs the moves to the `CallBifDirect` call, where `CallSiteOk` ho
 step the row allows, the call emits the builtin's trace (the source's, on the same request and
 world) and the run continues to an end with the source's result. The conclusion is
 `tail_mfa_top`'s with the callee `.thunk .bifDirect`. -/
-theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
+theorem tail_bif_direct_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (modAgree : prog.modAtom s.func = fc.modAtom)
@@ -97,7 +97,7 @@ theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
         match outcome with
         | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
         | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
-    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
+    ∃ sc, Run arch abi prog tbl runtime s [] sc ∧ sc.proc.pendingExit = s.proc.pendingExit ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .bifDirect) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .bifDirect)) (.thunk .bifDirect) sc ∧
       ChainHereF arch prog tbl sc ∧
@@ -177,13 +177,13 @@ theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
   have pre : (tbl.row (.thunk .bifDirect)).sem.pre arch abi prog sc := by
     show RowSem.pre arch abi prog .bifDirect sc
     exact ⟨m, f, args.length, vals, by rw [arg1]; exact hkey, hcargs, argsRep⟩
-  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
+  refine ⟨sc, run1, rfl, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (Nat.zero_le _)
+    osBody_collect rfl (by simp) (Nat.zero_le _)
       (show RowSat arch abi prog runtime tbl.signals
         (osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect) sc tr sr
-        from sat)
+        from sat) rel.noExit
   obtain ⟨mA, fA, nA, mvals, mout, hk', -, -, argsRepr, hinv, hres⟩ := holds
   rw [arg1, hkey] at hk'
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
@@ -219,10 +219,20 @@ theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
   have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
     show prog.modAtom s.func = t.frame.point.modAtom
     rw [modAgree, hmod]
-  have sameWorld : sc.proc.world = t.process.world := rel.world
-  rw [sameCaller, sameWorld] at hinv
-  have hout : mout = outcome := by show mout = result.1; rw [show result = _ from hinv]
-  have htr : tr = result.2.2 := by rw [show result = _ from hinv]
+  rw [sameCaller] at hinv
+  -- The machine calls the BIF on its world, a few fetches ahead of the source's: an admitted BIF
+  -- answers the same (`FETCH-LOCAL`).
+  obtain ⟨pending, hfp, -⟩ := rel.ahead
+  have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
+    (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
+  have etr := runtime.bifStep_trace_of_outcome eo
+  have hout : mout = outcome := by
+    show mout = result.1
+    have h1 := congrArg Prod.fst hinv
+    exact h1.symm.trans eo
+  have htr : tr = result.2.2 := by
+    have h2 := congrArg (fun r => r.2.2) hinv
+    exact h2.symm.trans etr
   subst hout
   refine ⟨htr, ?_⟩
   -- After the call: the frame exit and `Ret`.
@@ -313,12 +323,12 @@ theorem tail_bif_direct_top (runtime : Runtime W) (code : Program)
 /-- **A top-level F0 builtin tail call**, through either template (`tail_mfa` or
 `tail_bif_direct`): the runtime call is at some callee `c` whose row may exhaust, with
 `tail_mfa_top`'s conclusion at `c`. -/
-theorem tail_bif_any_top (runtime : Runtime W) (code : Program)
+theorem tail_bif_any_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (modAgree : prog.modAtom s.func = fc.modAtom)
@@ -344,6 +354,7 @@ theorem tail_bif_any_top (runtime : Runtime W) (code : Program)
         | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
         | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
     ∃ c, (tbl.row c).mayExhaust = true ∧ ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
+      sc.proc.pendingExit = s.proc.pendingExit ∧
       tbl.calleeAt prog sc.func sc.m.pc = some c ∧
       CallSiteOk arch abi prog (tbl.row c) c sc ∧
       ChainHereF arch prog tbl sc ∧
@@ -355,10 +366,10 @@ theorem tail_bif_any_top (runtime : Runtime W) (code : Program)
           | .raised e => MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e) := by
   intro tbl result outcome
   rcases ok with ok | ok
-  · obtain ⟨src, sc, h⟩ := tail_mfa_top runtime code archOk abiOk hv pok functional fits rel parity
+  · obtain ⟨src, sc, h⟩ := tail_mfa_top runtime one code archOk abiOk hv pok functional fits rel parity
       hfc top modAgree xretNe ok f0 applyFree exportsFree row reads builtin
     exact ⟨src, _, rfl, sc, h⟩
-  · obtain ⟨src, sc, h⟩ := tail_bif_direct_top runtime code archOk abiOk hv pok functional fits
+  · obtain ⟨src, sc, h⟩ := tail_bif_direct_top runtime one code archOk abiOk hv pok functional fits
       rel parity hfc top modAgree ok f0 applyFree row reads builtin
     exact ⟨src, _, rfl, sc, h⟩
 

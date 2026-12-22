@@ -79,8 +79,8 @@ theorem gt_syms {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck
     {vs : Slice BeamcCore.Opt.ssa.ValId} :
     GT ar (certcheck_mach.path_check.syms ar f ps vs) (fun x => x.2) := gt_syms_loop
 
-theorem gt_just {ar : Arena} {ps : certcheck_mach.path_check.P} {px : certfmt.PathExt}
-    {d : certfmt.Decision} {cond : Std.U32} {holds : Bool} {work : Std.U64} :
+theorem gt_just {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {d : BeamcCore.Opt.certfmt.Decision} {cond : Std.U32} {holds : Bool} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.justifies ar ps px d cond holds work) (fun x => x.2.1) :=
   (gtw_justifies (fun s f c => gtw_derive_decision ar ps px s f c cond holds work)).gt
 
@@ -98,7 +98,7 @@ theorem gt_bar_args_ok {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   unfold certcheck_mach.path_check.bar_args_ok_loop.body
   kcrawl
 
-theorem gt_pair_barrier {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_pair_barrier {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.pair_barrier ar f px ps key work) (fun x => x.2.1) := by
@@ -117,7 +117,7 @@ theorem gt_join_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certc
   kcrawl
 
 set_option maxHeartbeats 2000000 in
-theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr}
     {args : alloc.vec.Vec Std.U32} {takes : Bool} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.srcTail ar f px ps ins args takes work) (fun x => x.2.1) := by
@@ -128,7 +128,7 @@ theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfm
   kcrawl
 
 set_option maxHeartbeats 2000000 in
-theorem gt_srcTailSend {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_srcTailSend {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr} {dst msg : BeamcCore.Opt.ssa.ValId}
     {args : alloc.vec.Vec Std.U32} {takes : Bool} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.srcTailSend ar f px ps ins dst msg args takes work)
@@ -141,7 +141,7 @@ theorem gt_srcTailSend {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : ce
   kcrawl
 
 /-- **A src row only grows the arena.** -/
-theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {b k : Std.Usize} {takes : Bool} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.src_row ar f px ps b k takes work) (fun x => x.2.1) := by
   intro x h
@@ -200,8 +200,8 @@ theorem gt_join_cond {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : cert
   unfold certcheck_mach.path_check.join_cond
   kcrawl
 
-theorem gt_branch_join_step {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
-    {ps : certcheck_mach.path_check.P} {d : certfmt.Decision} {b : Std.Usize}
+theorem gt_branch_join_step {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps : certcheck_mach.path_check.P} {d : BeamcCore.Opt.certfmt.Decision} {b : Std.Usize}
     {edges : Slice (BeamcCore.Opt.ssa.BlockId × alloc.vec.Vec Std.U32)} {arm : Std.U32} {done1 : Bool}
     {work : Std.U64} :
     GT ar (certcheck_mach.path_check.branch_join_step ar f px ps d b edges arm done1 work)
@@ -216,7 +216,7 @@ theorem gt_switch_key {ar : Arena} {key : BeamcCore.Opt.ssa.SwitchKey} :
   unfold certcheck_mach.path_check.switch_key_node
   cases key <;> exact gt_intern
 
-theorem gt_src_switch_loop {ar : Arena} {px : certfmt.PathExt} {ps : certcheck_mach.path_check.P}
+theorem gt_src_switch_loop {ar : Arena} {px : BeamcCore.Opt.certfmt.PathExt} {ps : certcheck_mach.path_check.P}
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {work : Std.U64} {a : Std.Usize} {v2 : Std.U32}
     {last j : Std.Usize} {ok1 : Bool} :
     GT ar (certcheck_mach.path_check.src_switch_loop ar.nodes ar.table ar.fresh ar.overflow px ps cases
@@ -237,7 +237,7 @@ theorem gt_src_switch_loop {ar : Arena} {px : certfmt.PathExt} {ps : certcheck_m
   kcrawl
 
 set_option maxHeartbeats 2000000 in
-theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {val : BeamcCore.Opt.ssa.ValId}
     {kind : BeamcCore.Opt.ssa.SwitchKind} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
     {dflt : BeamcCore.Opt.ssa.BlockId} {dargs : Slice BeamcCore.Opt.ssa.ValId} {arm : Std.U32}
@@ -252,7 +252,7 @@ theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : cer
 
 set_option maxHeartbeats 3000000 in
 /-- **A src terminator only grows the arena.** -/
-theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {b : Std.Usize} {arm : Std.U32} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.src_term ar f px ps b arm work) (fun x => x.2.1) := by
   have j0 := @gt_syms_loop

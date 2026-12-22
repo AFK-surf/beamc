@@ -18,7 +18,7 @@ open BeamcCore.CertCheck
 
 /-- One iteration of the row loop that leaves nothing over is a `Next` row, not the taken failure
 row, and keeps `next_pair` or consumes one pair. -/
-theorem blk_next {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b : Std.Usize}
+theorem blk_next {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
     {fr : Std.U32} {n : Std.Usize} {x y : BState} (h : ContStep (blkBody f px b fr n) x y)
     (hl : y.2.2.2.2 = none) :
     ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = x.2.2.2.1.val) ∧
@@ -36,7 +36,7 @@ theorem blk_next {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b :
     exact ⟨fun e => (by simpa using htk.mpr e), hp⟩
 
 /-- An iteration followed by more of the row loop left nothing over. -/
-theorem left_none_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem left_none_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {y s' : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) y s')
     (hl : s'.2.2.2.2 = none) : y.2.2.2.2 = none := by
@@ -46,7 +46,7 @@ theorem left_none_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.Pat
     exact (blk_cont h2).2.1
 
 /-- **The pair counter only grows along the row loop.** -/
-theorem chain_pair_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem chain_pair_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
     (hl : s'.2.2.2.2 = none) : s.2.1.next_pair.val ≤ s'.2.1.next_pair.val := by
@@ -59,7 +59,7 @@ theorem chain_pair_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
 
 /-- **The rows between two states of the row loop with the same pair counter** are a `RowsNext` run
 (`rowsNext_of_chain`, its two side conditions read off the walk). -/
-theorem rowsNext_of_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem rowsNext_of_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
     (hl : s'.2.2.2.2 = none) (hp : s'.2.1.next_pair = s.2.1.next_pair) :

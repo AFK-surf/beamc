@@ -2,7 +2,7 @@ name: MachEv row check
 
 # Report mode: a failed clause is a warning annotation (run.sh / xrun.sh / gcrun.sh exit 0, or 3
 # under MACHEV_PROBE_STRICT, which the steps below take as green) and does not block merges; a gate
-# failure (run.sh 4: an admitted builtin fails C11, C15 red) stays red. The probe not running at all
+# failure (run.sh 4: a clause hv_probe.py cites, check.py GATED; C15 red) stays red. The probe not running at all
 # (gdb not installed, a breakpoint not found, no event recorded, nothing decided) turns the run red
 # too (lead 12-17 17:53): the job has no continue-on-error.
 on:
@@ -20,6 +20,8 @@ on:
       - 'proofs/BeamcProofs/Sim/MachEv.lean'
       - 'proofs/BeamcProofs/Top/General.lean'
       - 'proofs/scoreboard/*.jsonl'
+      - 'scripts/image-diff.py'
+      - 'scripts/rust_debug.py'
   push:
     branches: [main]
     paths:
@@ -34,6 +36,8 @@ on:
       - 'proofs/BeamcProofs/Sim/MachEv.lean'
       - 'proofs/BeamcProofs/Top/General.lean'
       - 'proofs/scoreboard/*.jsonl'
+      - 'scripts/image-diff.py'
+      - 'scripts/rust_debug.py'
   workflow_dispatch:
     inputs:
       c18_drop_root:
@@ -146,6 +150,10 @@ jobs:
       - name: Trusted-assertion verdicts (hv_probe --check)
         if: steps.reuse.outputs.skip != 'true'
         run: python3 tools/machev-probe/hv_probe.py --check > /dev/null || { python3 tools/machev-probe/hv_probe.py --check | tail -3; echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"; exit 1; }
+      # Text only, no Lean: the comparison itself is scripts/image-check.sh, which needs Lean.
+      - name: Image reading comparison, self-test (image-diff)
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
+        run: python3 scripts/image-diff.py --self-test
       - name: gdb (background)
         if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         shell: bash
@@ -282,8 +290,8 @@ jobs:
           MACHEV_PROBE_C18_DROP_ROOT: ${{ inputs.c18_drop_root && '1' || '' }}
         run: |
           rc=0; bash tools/machev-probe/run.sh --no-build || rc=$?
-          # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (an admitted
-          # builtin fails C11, C15 red) is a gate failure run.sh annotates and stays red, as in
+          # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (a clause
+          # of check.py GATED, C15 red) is a gate failure run.sh annotates and stays red, as in
           # report mode before (README C11, R-RT-ROW-DATA); any other non-zero status is the
           # probe not running
           case "$rc" in

@@ -91,6 +91,7 @@ theorem frames_step {s : State W} {tr : Trace} {s' : State W}
     obtain ⟨hres, -⟩ := h
     split at hres
     · exact .inl hres.2.2.1
+    · exact .inl hres.2.2.1
     · exact .inr (.inr (.inr ⟨hres.2.1, hres.1, _, hc, ‹_›⟩))
   | callFunc => exact .inr (.inl ⟨_, rfl⟩)
   | callInd => exact .inr (.inl ⟨_, rfl⟩)
@@ -112,6 +113,7 @@ theorem callSite_of_push {s : State W} {tr : Trace} {s' : State W} {fr : MachFra
     unfold RowSat at hrow
     obtain ⟨hres, -⟩ := hrow
     split at hres
+    · rw [hres.2.2.1] at len; omega
     · rw [hres.2.2.1] at len; omega
     · rw [hres.2.1] at len; simp at len
   | ret _ _ hfr =>
@@ -715,6 +717,10 @@ theorem ret_facts {t : State W} {tr : Trace} {t' : State W} {fr : MachFrame} {re
       rw [hf, hfr] at h3
       have := congrArg List.length h3
       simp at this
+    · have h3 := hres.2.2.1
+      rw [hf, hfr] at h3
+      have := congrArg List.length h3
+      simp at this
     · exact npc hres.1
   | _ =>
     exfalso
@@ -762,8 +768,8 @@ def CalleeInv (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
   t.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ :: s.frames ∧
   SoFar arch abi prog s (frameView (Up s t) t) ∧ WalkAt s t
 
-/-- **The frame geometry at the return edge** (open; owner V1b with C1: the architecture's register
-roles and the certificate's root rows): the registers the caller's roots, its CSRs, `ctx` and the
+/-- **The frame geometry at the return edge** (proved on both architectures: `CalleeFrame.exit_geo`; from the
+architecture's register roles and `FrameCert.regs`): the registers the caller's roots, its CSRs, `ctx` and the
 heap top live in survive a return edge. (The callee's frame is down there: `FrameExit` restored its
 saved CSRs, so what it kept is read in the registers.) That the caller called from inside its frame
 is the caller's `Pre`. -/
@@ -884,9 +890,9 @@ theorem exit_callBack {row : AbiRow} {s t t' : State W}
       rw [rk r (.inl hr), ← sf.csr r hr hnr]
       simp [homeCsr, frameLoc, youngerFrames, hue, State.read, hum]
 
-/-- **The frame geometry at an inner call site** `t` of the callee called at `s` (open; owner: the
-certificate's frame layout, V1b with C1/C2 and `mach_verify`'s `FrameFits`, through the callee's walk
-LV `CutWalk`): the callee called from inside its frame, or has none (`FrameUp`); the caller's live stack is in the callee's;
+/-- **The frame geometry at an inner call site** `t` of the callee called at `s` (proved on both
+architectures: `CalleeFrame.callGeo_of`; from `FrameCert`, the activation chain and the callee's
+position `AtCall`, which its walk gives): the callee called from inside its frame, or has none (`FrameUp`); the caller's live stack is in the callee's;
 the callee's own roots and its save slots lie outside the caller's stack; the callee keeps a CSR
 root only once it saved it; its save slots lie in its live stack; the save slot of a CSR that is no
 root of the caller is no root at the inner call. -/

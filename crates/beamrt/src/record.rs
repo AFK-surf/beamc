@@ -243,6 +243,15 @@ pub fn cmp_definitions(a: Eterm, b: Eterm, cmp_atoms: fn(Eterm, Eterm) -> Orderi
     Ordering::Equal
 }
 
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    if change {
+        set_declarations(Vec::new());
+    }
+    format!("{:?}", DECLS.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(|d| d.rows.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

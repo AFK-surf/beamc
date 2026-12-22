@@ -270,7 +270,7 @@ barrier (cursors `+1`, every other field of the walk state unchanged, the arena 
 barrier's argument words represent the src operands with the literals and alive nodes of the barrier's
 epoch. -/
 theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {px : certfmt.PathExt}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : certcheck_mach.path_check.P}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {work work' : Std.U64} {res : alloc.vec.Vec Std.U32}

@@ -251,3 +251,14 @@ pub unsafe extern "C" fn enif_select_x(
         custom,
     )
 }
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    static CONTROL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    use std::sync::atomic::Ordering::SeqCst;
+    CONTROL.fetch_add(usize::from(change), SeqCst);
+    let mut fds: Vec<_> = events().lock().unwrap_or_else(|e| e.into_inner()).keys().copied().collect();
+    fds.sort();
+    format!("{fds:?} {}", CONTROL.load(SeqCst))
+}

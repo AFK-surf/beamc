@@ -38,7 +38,12 @@ SYMS = {
     # B1 (RT-BLOCKING-THUNK): CallRt RecvWait (`beamrt_recv_wait_thunk` -> the blocking_thunk!
     # `beamrt_recv_wait`, which re-runs `recv_wait_impl` after each BLOCK, the process switched out)
     "beamrt_recv_wait_thunk": "rt.RecvWait",
+    # C34 (U-RT-CALLS, `RowSem.recvPeek` / `recvNext` / `recvRemove`)
+    "beamrt_recv_peek_thunk": "rt.RecvPeek",
+    "beamrt_recv_next_thunk": "rt.RecvNext",
+    "beamrt_recv_remove_thunk": "rt.RecvRemove",
 }
+RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 # C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, certcheck_mach.rs), rows
 # rows.json does not carry: C28 / C20 / C22 / C24 only (nc_rows.py, one list with check.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -103,6 +108,10 @@ def snap():
             out["pid"] = rd64(r["r15"] + LAYOUT["id"])
             # F1 (R-RT-FETCH-LOCAL): fetch_signals calls on this process so far (C12Fetch counts)
             out["fetches"] = c12_fetches.get(out["pid"], 0)
+    # C33 (RowSat's stackTop / stackLo): the process's stack reservation at every entry and return,
+    # and the SP its thunk saved
+    if LAYOUT is not None and "stack_hi" in LAYOUT:
+        out["stk"] = [rd64(r["r15"] + LAYOUT["stack_lo"]), rd64(r["r15"] + LAYOUT["stack_hi"]), rd64(r["r15"] + CTXOFF["savedSp"])]
     return out
 
 def where(pc):
@@ -904,6 +913,35 @@ def mbox_frag_tails(ctx):
             idx = struct.unpack("<I", nb)[0]
     return out
 
+def mq_state(ctx):
+    """C34: the process's `MsgQueue` (mailbox.rs): each lane's nodes from its head in link order, as
+    [node index, word, term fingerprint] (a receive marker holds THE_NON_VALUE, no fingerprint), the
+    two cursors, the peeked lane and its successor, and the two lengths. None when unread."""
+    if LAYOUT is None or "mbox_cur_ord" not in LAYOUT:
+        return None
+    nodes, nn = rd64(ctx + LAYOUT["mbox_nodes_ptr"]), rd64(ctx + LAYOUT["mbox_nodes_len"])
+    sz, nxo = LAYOUT["scan_node_bytes"], LAYOUT["scan_node_next"]
+    if nodes is None or nn is None or not 2 <= nn <= C28_MAX:
+        return None
+    b = rd(nodes, nn * sz)
+    if b is None:
+        return None
+    out = {"len": rd64(ctx + LAYOUT["mbox_len"]), "prio_len": rd64(ctx + LAYOUT["mbox_prio_len"])}
+    for head, lane in ((0, "prio"), (1, "ord")):
+        idx, out[lane] = struct.unpack_from("<I", b, head * sz + nxo)[0], []
+        while idx != 0xFFFFFFFF:
+            if idx >= nn or len(out[lane]) > nn:
+                return None
+            w = struct.unpack_from("<Q", b, idx * sz)[0]
+            out[lane].append([idx, w, None if w == THE_NON_VALUE else fingerprint(w)])
+            idx = struct.unpack_from("<I", b, idx * sz + nxo)[0]
+    for k in ("cur_prio", "cur_ord", "peeked", "peeked_next"):
+        v = rd(ctx + LAYOUT["mbox_" + k], 4)
+        if v is None:
+            return None
+        out[k] = struct.unpack("<I", v)[0]
+    return out
+
 def nc_view(ctx, hp):
     """The heap view's ranges and binaries at this stop, each with its SHA-1; None when any part
     of it could not be read (C28 undecided)."""
@@ -1338,6 +1376,8 @@ class Ret(gdb.Breakpoint):
                 if ob is not None:
                     # OffInMem for the old block: its first and last words are readable
                     s["regions"]["old_readable"] = ob[1] <= ob[0] or (rd64(ob[0]) is not None and rd64(ob[1] - 8) is not None)
+                if sym in RECV_ROWS:
+                    s["mq"] = mq_state(s["regs"]["r15"])
                 if sym == "rt.RecvWait" and pre.get("rw0") is not None:
                     ctx = s["regs"]["r15"]; i0 = pre["rw0"]
                     s["rw"] = {"polls": rw_polls.get(ctx, [])[i0:]}
@@ -1420,7 +1460,7 @@ class Entry(gdb.Breakpoint):
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
         # rt.ApplyMfa is entered by a tail jump too (ApplyMfaPacked, an export ApplyFun): at its first
         # instruction [rsp] is the compiled call site's return address either way.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] == "rt.ApplyMfa" else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] == "rt.ApplyMfa" or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -1463,6 +1503,8 @@ class Entry(gdb.Breakpoint):
                 return False
             # beamrt_bif_*(ctx, a, b): the operands are C arguments 1, 2
             s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
+        if self.callee in RECV_ROWS:
+            s["mq"] = mq_state(s["regs"]["r15"])
         if self.callee == "rt.RecvWait":
             s["rw0"] = rw_mark(s["regs"]["r15"])
             s["rt"] = rtstate(s["regs"]["r15"])

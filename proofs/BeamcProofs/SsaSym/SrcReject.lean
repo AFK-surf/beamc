@@ -75,14 +75,14 @@ macro "nv_crawl" : tactic => `(tactic| (
     | dsimp only)))
 
 theorem srcTail_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w) (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail
   nv_crawl
 
 theorem srcTailSend_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {dst msg : ssa.ValId}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {dst msg : ssa.ValId}
     {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args takes w)
       (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
@@ -91,7 +91,7 @@ theorem srcTailSend_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- **A src row does not fail with `VALID`.** -/
 theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
     {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.RowOut} (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k takes w = ok (o, ar', ps', w')) :
     o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
@@ -125,7 +125,7 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   all_goals exact srcTail_nv _ h
 
 theorem src_switch_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
     {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
     {dargs : Slice ssa.ValId} {arm : U32} {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w)
@@ -143,7 +143,7 @@ theorem res_self_tail {β : Type} {f : ssa.SsaFunction} {ts : BeamcCore.CertChec
 
 set_option maxHeartbeats 2000000 in
 theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w : U64} :
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w)
       (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term
@@ -160,7 +160,7 @@ theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- **A src terminator does not fail with `VALID`.** -/
 theorem src_term_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32}
     {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w')) :
     o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := src_term_res _ h
 

@@ -36,7 +36,7 @@ variable {World : Type}
 
 /-! ## The src walk's side -/
 
-variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert}
+variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
 /-- **A row state of the accepted src walk** has an arena the walk's last one extends. -/
 theorem row_fr {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)

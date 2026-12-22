@@ -97,7 +97,8 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (bifTable : OtpBifTableN model.link model.link.names)
     (interned : model.InternedAtomsAgree)
     (litSees : LitSees st
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) :
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
@@ -111,11 +112,12 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         model.runtime s0 := by
   intro call process s0 lowered point built entered safe boot
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
     (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
     (by funext k; unfold directBifKey; rw [atomsOf_layout hv agrees hatoms rfl])
-  have mirror := strictMirror_of_compileSpec cs cert inst
-  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
+  have mirror := strictMirror_of_compileSpec cs cert linear inst
+  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert linear
   -- the BIF table over the lowered program's atoms
   have names := atomsOf_layout hv agrees hatoms loads
   have atoms := atomsEq_of_compileSpec cs cert
@@ -130,19 +132,20 @@ theorem ahead_instX86 {World : Type} {obj : Image}
   have applyFree := f0ApplyFree_of_names inst ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans names)
   have exportsFree := exportsApplyFree_of_compileSpec cs cert built
     ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans lowNames.symm)
-  have chk := progChecked_of_compileSpec cs cert inst built table litSees
+  have chk := progChecked_of_compileSpec cs cert linear inst built table litSees
   have terms := certOf_entryParamsTerm mirror (lowOf st)
-    (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
+    (entryTerm_of_compileSpec cs cert linear (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
   obtain ⟨g, hg, init⟩ := boot.init
   have hlt := machFuncOfExport_lt hg
   have entryLink : ∃ fc, (certOf mirror (lowOf st)).funcs s0.func = some fc ∧
       point = ⟨fc.modAtom, fc.base⟩ ∧ call.args.length = fc.entry.length := by
     rw [init.1]
     exact ⟨_, certOf_at mirror (lowOf st) hlt,
-      entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert)
+      entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert linear)
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
+    (by rw [BeamcProofs.Sim.MachEv.Prog.f0Adm_eq_link (names := model.link.names) (fun n => by rw [names]; rfl)]; exact arr)
     safe init entryLink boot.argsRepr boot.world boot.mailbox
 
 end BeamcProofs.Top.General

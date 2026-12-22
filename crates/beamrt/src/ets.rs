@@ -205,8 +205,9 @@ pub struct TableOpts {
     pub read_concurrency: bool,
     pub write_concurrency: WriteConcurrency,
     pub decentralized_counters: bool,
-    /// `{heir, Pid, Data}`.
-    pub heir: Option<(Term, Term)>,
+    pub compressed: bool,
+    /// `{heir, Pid, Data}`, or `{heir, Pid}`: the heir gets the table without a message.
+    pub heir: Option<(Term, Option<Term>)>,
 }
 
 impl Default for TableOpts {
@@ -219,6 +220,7 @@ impl Default for TableOpts {
             read_concurrency: false,
             write_concurrency: WriteConcurrency::Off,
             decentralized_counters: false,
+            compressed: false,
             heir: None,
         }
     }
@@ -228,6 +230,7 @@ impl TableOpts {
     /// Parses the `ets:new/2` option list.
     pub fn parse(opts: Term) -> Result<Self, EtsError> {
         let mut o = TableOpts::default();
+        let mut decentralized = None;
         for opt in heap::list_to_vec(opts).ok_or(EtsError::Badarg)? {
             if let Some(a) = heap::atom_text(opt) {
                 match a {
@@ -239,7 +242,7 @@ impl TableOpts {
                     "protected" => o.access = Access::Protected,
                     "private" => o.access = Access::Private,
                     "named_table" => o.named_table = true,
-                    "compressed" => {}
+                    "compressed" => o.compressed = true,
                     _ => return Err(EtsError::Badarg),
                 }
                 continue;
@@ -283,19 +286,28 @@ impl TableOpts {
                                 return Err(EtsError::Badarg);
                             }
                         }
-                        Some("decentralized_counters") => o.decentralized_counters = flag(*v)?,
+                        Some("decentralized_counters") => decentralized = Some(flag(*v)?),
                         Some("heir") if heap::atom_text(*v) == Some("none") => o.heir = None,
+                        Some("heir") if heap::is_pid(*v) => o.heir = Some((*v, None)),
                         _ => return Err(EtsError::Badarg),
                     }
                 }
                 Some([k, pid, data])
                     if heap::atom_text(*k) == Some("heir") && heap::is_pid(*pid) =>
                 {
-                    o.heir = Some((*pid, *data))
+                    o.heir = Some((*pid, Some(*data)))
                 }
                 _ => return Err(EtsError::Badarg),
             }
         }
+        if o.access == Access::Private {
+            // One process alone uses it: ERTS drops both options.
+            o.read_concurrency = false;
+            o.write_concurrency = WriteConcurrency::Off;
+        }
+        o.decentralized_counters = o.write_concurrency.is_enabled()
+            && decentralized
+                .unwrap_or(o.ty == TableType::OrderedSet || o.write_concurrency == WriteConcurrency::Auto);
         Ok(o)
     }
 }
@@ -386,7 +398,7 @@ pub struct Table {
     /// Mutable access mode (`ets:setopts/2` `{protection, ...}`).
     access: AtomicU8,
     owner: AtomicU64,
-    heir: Mutex<Option<(OwnedTerm, OwnedTerm)>>,
+    heir: Mutex<Option<(OwnedTerm, Option<OwnedTerm>)>>,
     store: Store,
     size: Size,
     deleted: std::sync::atomic::AtomicBool,
@@ -439,7 +451,7 @@ fn registry() -> &'static RwLock<Registry> {
     })
 }
 
-static SUPER_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static SUPER_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn super_users() -> &'static RwLock<HashSet<Term>> {
     static S: OnceLock<RwLock<HashSet<Term>>> = OnceLock::new();
@@ -468,7 +480,6 @@ fn is_super_user(pid: Term) -> bool {
         .contains(&pid)
 }
 
-static NEXT_TID: AtomicU64 = AtomicU64::new(1);
 /// `ets:new/2`. `owner` is the creating process.
 pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
     if !heap::is_atom(name) {
@@ -493,11 +504,11 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     };
     let heir = opts
         .heir
-        .map(|(p, d)| (OwnedTerm::new(p), OwnedTerm::new(d)));
+        .map(|(p, d)| (OwnedTerm::new(p), d.map(OwnedTerm::new)));
     let access = AtomicU8::new(opts.access.as_u8());
     let size = Size::new(opts.write_concurrency.is_enabled());
     let tab = Arc::new(Table {
-        tid: NEXT_TID.fetch_add(1, AO::Relaxed),
+        tid: crate::scheduler::new_ref_id(),
         name: AtomicU64::new(name),
         opts,
         access,
@@ -534,7 +545,7 @@ thread_local! {
     /// touching the table's shared reference count. A deleted table's objects are freed by
     /// [`drop_table`] itself, so a cached entry only keeps the empty table alive until the
     /// next miss on this thread prunes it.
-    static RECENT_TABLES: core::cell::RefCell<Vec<(Term, TableRef)>> =
+    static RECENT_TABLES: core::cell::RefCell<Vec<(TableKey, TableRef)>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
@@ -558,20 +569,32 @@ impl core::ops::Deref for TableRef {
     }
 }
 
-/// Resolves a table by name atom or `tid()` (encoded as the small integer returned by [`Table::tid`]).
+/// What a table is looked up by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableKey {
+    Name(Term),
+    /// The unique id of the reference that identifies it.
+    Id(u64),
+}
+
+/// Resolves a table by its name (an atom) or its identifier (a reference, see [`tab_id_term`]).
 pub fn whereis(tab: Term) -> Option<Arc<Table>> {
     whereis_ref(tab).map(|t| t.to_arc())
 }
 
 /// [`whereis`] for the duration of a BIF, without shared reference-count traffic on a cache hit.
 pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
-    let by_name = heap::is_atom(tab);
-    let valid = |t: &Table| !t.deleted.load(AO::Acquire) && (!by_name || t.name() == tab);
+    let key = if heap::is_atom(tab) {
+        TableKey::Name(tab)
+    } else {
+        TableKey::Id(Eterm(tab).local_ref_id()?)
+    };
+    let valid = |t: &Table| !t.deleted.load(AO::Acquire) && (key == TableKey::Id(t.tid) || t.name() == tab);
     let hit = RECENT_TABLES
         .try_with(|c| {
             c.borrow()
                 .iter()
-                .find(|(t, a)| *t == tab && valid(a))
+                .find(|(k, a)| *k == key && valid(a))
                 .map(|(_, a)| a.clone())
         })
         .ok()
@@ -581,21 +604,19 @@ pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
     }
     let found = {
         let r = registry().read().unwrap_or_else(|e| e.into_inner());
-        if by_name {
-            r.by_name.get(&heap::atom_id(tab)).cloned()
-        } else {
-            let id = u64::try_from(heap::int_value(tab)?).ok()?;
-            r.by_tid.get(&id).cloned()
+        match key {
+            TableKey::Name(name) => r.by_name.get(&heap::atom_id(name)).cloned(),
+            TableKey::Id(id) => r.by_tid.get(&id).cloned(),
         }
     }?;
     let found = TableRef(Rc::new(found));
     let _ = RECENT_TABLES.try_with(|c| {
         let mut c = c.borrow_mut();
-        c.retain(|(t, a)| *t != tab && !a.deleted.load(AO::Acquire));
+        c.retain(|(k, a)| *k != key && !a.deleted.load(AO::Acquire));
         if c.len() >= WHEREIS_CACHE {
             c.remove(0);
         }
-        c.push((tab, found.clone()));
+        c.push((key, found.clone()));
     });
     Some(found)
 }
@@ -608,13 +629,18 @@ pub fn all_tables() -> Vec<Arc<Table>> {
     v
 }
 
-/// Builds the opaque table identifier term: the name for named tables, else the tid.
-pub fn tab_id_term(t: &Table) -> Term {
+/// The table identifier: the name of a named table, else a reference.
+pub fn tab_id_term(t: &Table, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
     if t.opts.named_table {
-        t.name()
+        Eterm(t.name())
     } else {
-        heap::small(t.tid as i64)
+        tid_term(t, a)
     }
+}
+
+/// The reference of a table, named or not.
+pub fn tid_term(t: &Table, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
+    crate::heap::make_ref(a, t.tid, 0)
 }
 
 /// Object storage detached atomically from its table. It can be destroyed in
@@ -684,7 +710,8 @@ fn detach_deleted(tab: &Table) -> TableDrain {
 
 pub(crate) enum ExitTable {
     Delete(TableDrain),
-    Transfer(Term, OwnedTerm),
+    /// To the heir, with the `ETS-TRANSFER` message if it is to get one.
+    Transfer(Term, Option<OwnedTerm>),
 }
 
 /// Releases one owned table. Registry changes and ownership transfer are
@@ -703,14 +730,18 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
         if !heap::eq_exact(to, pid) && can_inherit(to) {
             r.transfer(&tab, to);
             drop(r);
-            let mut h = Heap::new();
-            let msg = h.tuple(&[
-                heap::mk_atom("ETS-TRANSFER"),
-                tab_id_term(&tab),
-                pid,
-                data.term(),
-            ]);
-            return Some(ExitTable::Transfer(to, OwnedTerm::from_heap(h, msg)));
+            let note = data.map(|data| {
+                let mut h = Heap::new();
+                let id = tab_id_term(&tab, &mut h).0;
+                let msg = h.tuple(&[
+                    heap::mk_atom("ETS-TRANSFER"),
+                    id,
+                    pid,
+                    data.term(),
+                ]);
+                OwnedTerm::from_heap(h, msg)
+            });
+            return Some(ExitTable::Transfer(to, note));
         }
     }
     r.remove_table(&tab);
@@ -729,7 +760,7 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
     forget_super_user(pid);
     let mut notes = Vec::new();
     while let Some(table) = exit_table_with_heir(pid, |_| true) {
-        if let ExitTable::Transfer(heir, note) = table {
+        if let ExitTable::Transfer(heir, Some(note)) = table {
             notes.push((heir, note));
         }
     }
@@ -787,7 +818,7 @@ impl Table {
     }
 
     /// `ets:rename/2`: renames a named or unnamed table (owner-only).
-    pub fn rename(self: &Arc<Self>, caller: Term, new_name: Term) -> Result<Term, EtsError> {
+    pub fn rename(self: &Arc<Self>, caller: Term, new_name: Term) -> Result<(), EtsError> {
         if !heap::is_atom(new_name) {
             return Err(EtsError::Badarg);
         }
@@ -809,12 +840,9 @@ impl Table {
             let old_id = heap::atom_id(self.name());
             r.by_name.remove(&old_id);
             r.by_name.insert(new_id, Arc::clone(self));
-            self.name.store(new_name, AO::Release);
-            Ok(new_name)
-        } else {
-            self.name.store(new_name, AO::Release);
-            Ok(heap::small(self.tid as i64))
         }
+        self.name.store(new_name, AO::Release);
+        Ok(())
     }
 
     /// `ets:setopts/2`: accepts a single option tuple or a list of option tuples (owner-only).
@@ -830,21 +858,30 @@ impl Table {
         } else {
             heap::list_to_vec(opts).ok_or(EtsError::Badarg)?
         };
-        let mut new_heir: Option<Option<(OwnedTerm, OwnedTerm)>> = None;
+        let mut new_heir: Option<Option<(OwnedTerm, Option<OwnedTerm>)>> = None;
         let mut new_access: Option<Access> = None;
         for opt in list {
             match heap::tuple_elems(opt) {
+                // Each option at most once.
+                Some([k, ..])
+                    if new_heir.is_some() && heap::atom_text(*k) == Some("heir")
+                        || new_access.is_some() && heap::atom_text(*k) == Some("protection") =>
+                {
+                    return Err(EtsError::Badarg);
+                }
                 Some([k, v]) if heap::atom_text(*k) == Some("heir") => {
-                    if heap::atom_text(*v) == Some("none") {
-                        new_heir = Some(None);
+                    new_heir = Some(if heap::atom_text(*v) == Some("none") {
+                        None
+                    } else if heap::is_pid(*v) {
+                        Some((OwnedTerm::new(*v), None))
                     } else {
                         return Err(EtsError::Badarg);
-                    }
+                    });
                 }
                 Some([k, pid, data])
                     if heap::atom_text(*k) == Some("heir") && heap::is_pid(*pid) =>
                 {
-                    new_heir = Some(Some((OwnedTerm::new(*pid), OwnedTerm::new(*data))));
+                    new_heir = Some(Some((OwnedTerm::new(*pid), Some(OwnedTerm::new(*data)))));
                 }
                 Some([k, v]) if heap::atom_text(*k) == Some("protection") => {
                     new_access = Some(match heap::atom_text(*v) {
@@ -1209,6 +1246,10 @@ impl Table {
         f: &mut dyn FnMut(Term, &mut Heap) -> Result<Term, EtsError>,
     ) -> Result<bool, EtsError> {
         self.check(caller, true)?;
+        // Judged whether or not the key is there.
+        if default.is_some_and(|d| !is_object(d, self.opts.keypos)) {
+            return Err(EtsError::Badarg);
+        }
         let mut scratch = Heap::new();
         let default_obj = |scratch: &mut Heap| -> Result<Option<Term>, EtsError> {
             match default {
@@ -1280,14 +1321,17 @@ impl Table {
         out: &mut Heap,
     ) -> Result<Term, EtsError> {
         let keypos = self.opts.keypos;
-        if !heap::is_list(op) {
-            if let Some(v) = self.update_counter_in_place(caller, key, op, default.is_some())? {
-                return Ok(heap::small(v));
-            }
-        }
         let (ops, is_list) = match heap::list_to_vec(op) {
-            Some(v) if heap::is_list(op) => (v, true),
-            _ => (vec![op], false),
+            Some(ops) => (ops, true),
+            None => {
+                let valid = default.is_none_or(|d| is_object(d, keypos));
+                if valid {
+                    if let Some(v) = self.update_counter_in_place(caller, key, op, default.is_some())? {
+                        return Ok(heap::small(v));
+                    }
+                }
+                (vec![op], false)
+            }
         };
         let mut results: Vec<i128> = Vec::new();
         let mut f = |old: Term, scratch: &mut Heap| -> Result<Term, EtsError> {
@@ -1374,18 +1418,19 @@ impl Table {
         }
     }
 
-    /// `ets:update_element/3,4`.
+    /// `ets:update_element/3,4`; `updates` is `None` when the argument was no list of
+    /// `{Pos, Value}`, which matters only once there is an object to update.
     pub fn update_element(
         &self,
         caller: Term,
         key: Term,
-        updates: &[(usize, Term)],
+        updates: Option<&[(usize, Term)]>,
         default: Option<Term>,
     ) -> Result<bool, EtsError> {
         let keypos = self.opts.keypos;
         let mut f = |old: Term, scratch: &mut Heap| -> Result<Term, EtsError> {
             let mut e = heap::tuple_elems(old).ok_or(EtsError::Badarg)?.to_vec();
-            for &(pos, v) in updates {
+            for &(pos, v) in updates.ok_or(EtsError::Badarg)? {
                 if pos == keypos || pos == 0 || pos > e.len() {
                     return Err(EtsError::Badarg);
                 }
@@ -1566,10 +1611,18 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .range::<KeyRef<Equal>, _>((Bound::Excluded(KeyRef::new(&key)), Bound::Unbounded))
+                .range::<KeyRef<Equal>, _>((Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded))
                 .next()
                 .map(|e| heap::copy_term(e.key(), out)),
         })
+    }
+
+    /// An `ordered_set` steps from any key, there or not, but not from the end.
+    fn step_from(key: &Term) -> Result<&KeyRef<Equal>, EtsError> {
+        if heap::atom_text(*key) == Some("$end_of_table") {
+            return Err(EtsError::Badarg);
+        }
+        Ok(KeyRef::new(key))
     }
 
     /// `ets:prev/2` (ordered_set).
@@ -1579,7 +1632,7 @@ impl Table {
             Store::Ordered(m) => Ok(m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(KeyRef::new(&key))))
+                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
                 .next_back()
                 .map(|e| heap::copy_term(e.key(), out))),
             Store::Hashed { .. } => self.next(caller, key, out),
@@ -1712,7 +1765,7 @@ impl Table {
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .range::<KeyRef<Equal>, _>((Bound::Excluded(KeyRef::new(&key)), Bound::Unbounded))
+                .range::<KeyRef<Equal>, _>((Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded))
                 .next()
                 .map(|e| {
                     (
@@ -1735,7 +1788,7 @@ impl Table {
             Store::Ordered(m) => Ok(m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
-                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(KeyRef::new(&key))))
+                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
                 .next_back()
                 .map(|e| {
                     (
@@ -1837,14 +1890,14 @@ impl Table {
         Ok(res)
     }
 
-    /// `ets:select_replace/2`: atomically replaces matching objects in `set` / `ordered_set`
-    /// without changing the exact (`=:=`) key.
+    /// `ets:select_replace/2`: atomically replaces matching objects, for a spec whose results keep the
+    /// exact (`=:=`) key by their form ([`MatchSpec::keeps_key`]).
     pub fn select_replace(&self, caller: Term, spec: &MatchSpec) -> Result<usize, EtsError> {
         self.check(caller, true)?;
-        if matches!(self.opts.ty, TableType::Bag | TableType::DuplicateBag) {
+        let keypos = self.opts.keypos;
+        if self.opts.ty == TableType::Bag || !spec.keeps_key(keypos) {
             return Err(EtsError::Badarg);
         }
-        let keypos = self.opts.keypos;
         let eval_replace = |old: Term, scratch: &mut Heap| -> Result<Option<Term>, EtsError> {
             let Some(new_obj) = spec.run_with_pid(old, scratch, caller) else {
                 return Ok(None);
@@ -1867,13 +1920,14 @@ impl Table {
                             .write()
                             .unwrap_or_else(|e| e.into_inner());
                         if let Some(mut v) = shard.get_mut(h, k) {
-                            let old = v.as_slice()[0].term();
-                            let rep = eval_replace(old, &mut scratch)?;
-                            if let Some(new_obj) = rep {
-                                *v = Objs::One(OwnedTerm::new(new_obj));
-                                replaced += 1;
+                            for obj in v.as_mut_slice() {
+                                let rep = eval_replace(obj.term(), &mut scratch)?;
+                                if let Some(new_obj) = rep {
+                                    *obj = OwnedTerm::new(new_obj);
+                                    replaced += 1;
+                                }
+                                scratch.clear();
                             }
-                            scratch.clear();
                         };
                     }
                 } else {
@@ -2362,6 +2416,44 @@ impl Table {
     }
 }
 
+/// What others can see of the tables (`rt_calls`), after a change of one if asked: each time another field.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let show = |t: Term| crate::rt_calls::show(Eterm(t));
+    let tables = all_tables();
+    if change {
+        static TURN: AtomicUsize = AtomicUsize::new(0);
+        let table = &tables[0];
+        let turn = TURN.fetch_add(1, AO::SeqCst);
+        match turn % 6 {
+            0 => {
+                let row = rt_heap::OwnedTerm::build(|f| rt_heap::make_tuple(f, &[Eterm::small(turn as i64)]));
+                table.insert(table.owner(), &[row.term.0]).unwrap();
+            }
+            1 => table.name.store(Eterm::NIL.0, AO::SeqCst),
+            2 => table.access.store(0, AO::SeqCst),
+            3 => *table.heir.lock().unwrap() = Some((OwnedTerm::new(Eterm::OK.0), None)),
+            // Set, and back.
+            _ => table.deleted.store(!table.deleted.load(AO::SeqCst), AO::SeqCst),
+        }
+    }
+    let one = |table: &Arc<Table>| {
+        let Table {
+            tid, name, access, owner, heir, size, deleted,
+            opts: _, // never written after `new_table`
+            store: _, // the rows, below
+            force_split_stimulated: _, // erts_debug's
+        } = &**table;
+        let mut out = Heap::new();
+        let was_deleted = deleted.swap(false, AO::SeqCst);
+        let rows: Vec<_> = table.tab2list(table.owner(), &mut out).unwrap().into_iter().map(show).collect();
+        deleted.store(was_deleted, AO::SeqCst);
+        let heir = heir.lock().unwrap().as_ref().map(|(pid, data)| (show(pid.term()), data.as_ref().map(|d| show(d.term()))));
+        format!("{tid} {name:?} {access:?} {owner:?} {heir:?} {} {deleted:?} {rows:?}", size.get())
+    };
+    format!("{:?}", tables.iter().map(one).collect::<Vec<_>>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2522,19 +2614,20 @@ mod tests {
             ..TableOpts::default()
         };
         let first = new_table(crate::atom::atom("pin_first").0, opts.clone(), caller)?;
-        let first_tid = heap::small(first.tid as i64);
+        let mut ids = Heap::new();
+        let first_tid = tid_term(&first, &mut ids).0;
         let pin = whereis_ref(first_tid).expect("live table");
         // Resolving many other tables evicts the cache entry while the reference stays live.
         let others: Vec<_> = (0..3 * WHEREIS_CACHE)
             .map(|_| new_table(crate::atom::atom("pin_other").0, opts.clone(), caller))
             .collect::<Result<_, _>>()?;
         for t in &others {
-            assert_eq!(whereis_ref(heap::small(t.tid as i64)).unwrap().tid, t.tid);
+            assert_eq!(whereis_ref(tid_term(t, &mut ids).0).unwrap().tid, t.tid);
         }
         delete_table(&first, caller)?;
         drop(first);
         // The reference still holds the deleted, emptied table.
-        assert_eq!(pin.tid, heap::int_value(first_tid).unwrap() as u64);
+        assert_eq!(Some(pin.tid), Eterm(first_tid).local_ref_id());
         assert_eq!(pin.size(), 0);
         drop(pin);
         assert!(whereis_ref(first_tid).is_none());

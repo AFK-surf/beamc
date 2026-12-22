@@ -57,7 +57,7 @@ structure EntryAbi (X : CutCtx World) : Prop where
   /-- The entry parameters are distinct (`verify_function`). -/
   nodup : (X.entry.map (fun e : U32 => e.val)).Nodup
   /-- The checker ABI's argument registers are the arch's. -/
-  argRegs : ∀ (j : Nat) (r : U32), X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) →
+  argRegs : ∀ (j : Nat) (r : U32), X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) →
     X.arch.cArgs[j]? = some r.val
   /-- Every argument location is a register. False for `cut_abi` past `|cArgs|` parameters (its
   `CtxWord` locations): BOOT-ARGS-CTXWORDS (OPEN, G7), so `bootAt_cut` covers functions with at
@@ -141,7 +141,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbi X)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog X.runtime s0 fc process args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr) :
@@ -166,7 +166,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have nd : (fc.entry.map (fun e : U32 => e.val)).Nodup := by
     rw [hent]; exact ea.nodup
   have harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32,
-      X.abi.arg_locs.val[j]? = some (certfmt.MachLoc.Reg r) := by
+      X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) := by
     rw [hent]; exact ea.hasLoc
   have hP := BeamcProofs.CertCheck.BootGlue.boot_hP (lit := X.link.literal)
     (names := X.names.names) boot nd ea.argRegs harg
@@ -235,9 +235,9 @@ theorem argLocsCut_of_entryAbi {X : CutCtx World} (mabi : BeamcProofs.Sim.MachEv
 
 /-- A function with at most `|cArgs|` parameters has no `ctx`-word argument. -/
 theorem bootCtxArgs_of_short {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
-    {prog : BeamcProofs.Sim.MachEv.Prog} {s0 : BeamcProofs.Sim.MachEv.State World}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {runtime : Runtime World} {s0 : BeamcProofs.Sim.MachEv.State World}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process World} {args : List FullVal}
-    (_boot : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
+    (_boot : BeamcProofs.Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (short : fc.entry.length ≤ arch.cArgs.length) : BootCtxArgs arch abi prog s0 fc args := by
   intro j id v hid hj hv
   have : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
@@ -334,7 +334,7 @@ theorem bootContract_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (hf : f = X.func) (init : BeamcProofs.Sim.MachEv.Init X.arch mabi X.prog f s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbiCtx X mabi)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog X.runtime s0 fc process args)
     (bootCtx : BootCtxArgs X.arch mabi X.prog s0 fc args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))

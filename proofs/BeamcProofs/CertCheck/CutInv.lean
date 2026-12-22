@@ -179,6 +179,59 @@ def EndOp : beamc_core.mach.MachOp → Prop
   | .Ret | .TailJmpFunc _ | .TailJmpInd _ => True
   | _ => False
 
+/-- **A tail resolver call** (`segprod.rs` `TailMfa`, `tail_mfa_at`): `CallFunc` on the packed
+resolver thunk followed by `CmpRI cret, 0; Jcc Eq prop; FrameExit; TailJmpInd cret`; the call
+pushes its `Barrier`, the `FrameExit`'s `Float` and `End Return`, and returns `Done`. -/
+def TailRes (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms) : Prop :=
+  c.r = .Ok .Done ∧ ∃ (func k : Std.U32) (l n : Std.U32),
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧ c.op = .CallFunc func k ∧
+    W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI c.pB.ri.cret 0#i32) ∧
+    W.mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
+    W.mf.ops.val[c.pos.val + 3]? = some (.FrameExit n) ∧
+    W.mf.ops.val[c.pos.val + 4]? = some (.TailJmpInd c.pB.ri.cret)
+
+/-- **The walk at a step a tail resolver call pushed after its `Barrier`** (its `Float`, its
+`End Return`; LV 12-22): the result is still in `x_regs[0]`, the return register holds
+`beamc_xret`. -/
+def TailStep (W : SegCalls) (ci : Std.Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
+  ∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c ∧ c.pB.steps.val.length < y.2.2.1.step.val
+
+/-- `σ` with the resolver's result in the return register, as `TailJmpInd` to `beamc_xret` puts
+it (`MachEv.xret`'s `RetPost` on `s.m.set retReg (ctxWord abi s (.xReg 0))`). -/
+def resultIn (X : CutCtx World) (σ : BeamcProofs.Sim.MachEv.State World) :
+    BeamcProofs.Sim.MachEv.State World :=
+  { σ with m := σ.m.set X.arch.retReg (BeamcProofs.Sim.MachEv.ctxWord X.mabi σ (.xReg 0)) }
+
+open Classical in
+/-- **The machine as the walk reads it** (LV 12-22): `σ` itself, but at a tail resolver's `Float` /
+`End Return` the resolver's result in the return register (`resultIn`). Only the walk's
+register and memory reads (`CohAtW`'s `Reads`) go through it; the heap view, the zones and
+`TgtPc` read `σ`. -/
+noncomputable def seen (X : CutCtx World) (W : SegCalls) (ci : Std.Usize)
+    (σ : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) :
+    BeamcProofs.Sim.MachEv.State World :=
+  if TailStep W ci y then resultIn X σ else σ
+
+/-- At step 0 (a path's start) the walk reads the machine as it is: no call's step past its first
+is step 0. -/
+theorem seen_zero {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
+    {σ : BeamcProofs.Sim.MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    (h : y.2.2.1.step.val = 0) : seen X W ci σ y = σ :=
+  if_neg fun ⟨_, _, _, lt⟩ => by omega
+
+/-- **The machine in a tail resolver's exit** (LV / P4 / Fable / B 12-22, MACRO-FACTS `Resolved`,
+tail form): the call pushes `Barrier`, `Float`, `End Return` at `n`, `n + 1`, `n + 2` (`n` its
+start's step count, TAIL-BARRIER-FIRST); the walk at its `Float` with the machine at its `FrameExit`
+(`c.pos + 3`, the frame standing, offset `d` the call's), or at its `End Return` with the machine at
+its `TailJmpInd` (`c.pos + 4`, offset 0). Each of the two is one machine hop (no empty step inside
+the call, Fable 12-22). -/
+def TailAt (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (σt : BeamcProofs.Sim.MachEv.State World) (d : Std.I64)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
+  TailRes W c ∧
+    ((y.2.2.1.step.val = c.pB.steps.val.length + 1 ∧ σt.m.pc = c.pos.val + 3 ∧ d = c.sp) ∨
+      (y.2.2.1.step.val = c.pB.steps.val.length + 2 ∧ σt.m.pc = c.pos.val + 4 ∧ d.val = 0))
+
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut
 `Label`, a non-splitting `Jmp`, a `Goto`-returning call), the call that produced the walk's
@@ -186,7 +239,10 @@ current step `y`, at the producer's stack offset `d`; the pinned SP / `ctx` hold
 moved by `d` (`PinInv`), and `d` is related to `entered` both ways (`EnterInv`, `Unent`, except
 at the op that ends the activation after a `FrameExit`, `EndOp`). The
 segments are the producer's (`segprod.produce` on the function's ops) by `cutChecked`'s
-premise. -/
+premise.
+After a tail resolver's call (`TailAt`, LV / P4 12-22) the position is instead its `FrameExit`
+(the walk at the call's `Float`) or its `TailJmpInd` (at its `End Return`): the machine past the
+window MACRO-FACTS makes one hop. -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
@@ -194,10 +250,12 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     X.prog.funcs[X.func]? = some W.mf.ops.val ∧
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
-    BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
+    (BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∨
+      TailAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
-    (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op)
+    (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op ∨
+      TailAt W c σt d y)
 
 /-- **The source has returned `v`** from the checked function by a tail BIF: into its caller's frame, or, in the
 run's outermost function, it is still at the row whose step ends the run with `v` (that step's events are
@@ -340,7 +398,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
-    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧

@@ -50,7 +50,7 @@ impl Source {
 }
 
 static PATTERNS: RwLock<Vec<Pattern>> = RwLock::new(Vec::new());
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Whether any call is traced: the one load the resolver pays when tracing is off.
 #[inline]
@@ -189,4 +189,14 @@ pub(crate) fn on_call(p: &Process, m: Eterm, f: Eterm, args: &[Eterm]) {
         }
     }
     super::procs::call(p, m, f, args);
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut patterns = PATTERNS.write().unwrap_or_else(|e| e.into_inner());
+    if change {
+        patterns.push(Pattern { module: 0, function: None, arity: None, spec: None, source: Arc::new(Source(OwnedTerm::immediate(Eterm::NIL))) });
+    }
+    format!("{:?}", patterns.iter().map(|p| (p.module, p.function, p.arity, p.spec.is_some())).collect::<Vec<_>>())
 }

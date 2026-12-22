@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.CutBootEntry
 import BeamcProofs.RouteB.Checker.CutPathsOf
 import BeamcProofs.CertCheck.BootAccept
 import BeamcProofs.Top.MachSimNarrow
+import BeamcProofs.RouteB.E2.SigsOf
 
 /-!
 # One checked function of a CUT build as a `CutCtx` (BOOT-FCLINK, CUT-SELHOP's per-function part; G7)
@@ -84,7 +85,7 @@ private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ 
 /-- `check_program_cut`'s second loop accepting: every function below `n` is accepted by
 `check_function_cut` (LV, #1931 `NoLiteralLeaCut.lean:148`). -/
 theorem loop1_valid {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {n : Std.Usize}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {n : Std.Usize}
     {sigs : alloc.vec.Vec (Std.U32 × Std.U32)} {r : Std.Usize × Std.U8}
     (h : certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
       low.functions low.exports low.literals low.on_load low.records target mach.atom_table
@@ -182,12 +183,13 @@ theorem valid_ne_literalLea : certcheck_mach.path_check.CUT_LITERAL_LEA ≠ opt_
   unfold certcheck_mach.path_check.CUT_LITERAL_LEA opt_verify.VALID; decide
 
 /-- **An accepted `check_program_cut` accepts every function** with one signature table `sigs` (its
-first loop's). -/
+first loop's), whose parameter counts are the source functions' own (`SigsOf`, T14-MAKEFUN). -/
 theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {k : Std.Usize}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
-    ∃ sigs : Slice (Std.U32 × Std.U32), ∀ g, g < mach.functions.val.length →
+    ∃ sigs : Slice (Std.U32 × Std.U32),
+      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
       ∃ gg : Std.Usize, gg.val = g ∧
         certcheck_mach.path_check.check_function_cut low target mach certs sigs gg =
           ok opt_verify.VALID := by
@@ -195,11 +197,25 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
   try dsimp only at h
   split at h
   · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_noSegments
-  obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨sigs, bad⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if bad < alloc.vec.Vec.len mach.functions then _ else _) = _ at h
   split at h
   · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_abi
-  refine ⟨alloc.vec.Vec.deref sigs, fun g hg => ?_⟩
+  rename_i hbad
+  have hsigs : BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val :=
+    BeamcProofs.RouteB.E2.sigsOf_loop0 hl0 hbad
+  have ed : (alloc.vec.Vec.deref sigs).val = sigs.val := by
+    show (Slice.from sigs.val sigs.property).val = sigs.val
+    rw [Slice.from_val]
+  obtain ⟨⟨i1, i2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if (i2 != opt_verify.VALID) = true then _ else _) = _ at h
+  split at h
+  -- the program header checks (`cut_header`: `CUT_HEADER` / `CUT_EXPORT_ARITY`) refused
+  · rename_i hne
+    have e : i2 = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
+    rw [e] at hne
+    simp at hne
+  refine ⟨alloc.vec.Vec.deref sigs, by rw [ed]; exact hsigs, fun g hg => ?_⟩
   exact loop1_valid (r := (k, opt_verify.VALID)) h rfl g (by simpa [alloc.vec.Vec.len] using hg)
 
 /-! ## `check_mach_listed`'s acceptance: the cut count and the BIF keys -/
@@ -209,7 +225,7 @@ set_option maxHeartbeats 1000000 in
 segment per cut, and its BIF keys `bif_keys f abi` are computed (`ok`). -/
 theorem checkMachListed_meta {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar')) :
@@ -306,7 +322,7 @@ theorem checkMachListed_meta {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- `check_mach` accepting is `check_mach_listed` accepting (then `arena_facts_ok` and `tgt_cover`). -/
 theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
-    {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
     ∃ ar1, certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
@@ -329,7 +345,7 @@ theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
 structure CutFnData where
   lf : BeamcCore.Mach.lower_rt.LowFunction
   mf : BeamcCore.Mach.mach.PhysMachFunction
-  cert : certfmt.Cert
+  cert : BeamcCore.Opt.certfmt.Cert
   segs : Slice opt_verify.seg.Segment
   nparams : Std.Usize
   abi : certcheck_mach.path_check.Abi
@@ -337,7 +353,7 @@ structure CutFnData where
 
 /-- **`check_function_cut` accepted function `g` with data `d`.** -/
 structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCore.Opt.Target)
-    (mach : BeamcCore.Mach.mach.PhysMachProgram) (certs : Slice certfmt.Cert) (sigs : Slice (Std.U32 × Std.U32))
+    (mach : BeamcCore.Mach.mach.PhysMachProgram) (certs : Slice BeamcCore.Opt.certfmt.Cert) (sigs : Slice (Std.U32 × Std.U32))
     (g : Nat) (d : CutFnData) : Prop where
   lf : low.functions.val[g]? = some d.lf
   mf : mach.functions.val[g]? = some d.mf
@@ -363,7 +379,7 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
 
 /-- **`check_function_cut` unfolded**: accepting function `g` gives its data. -/
 theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {fi : Std.Usize}
     (h : certcheck_mach.path_check.check_function_cut low target mach certs sigs fi =
       ok opt_verify.VALID) :
@@ -425,15 +441,17 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     listed := ⟨ar1, _, ar3, hl⟩
     bifs := hbv }
 
-/-- **An accepted `check_program_cut` gives every function's data.** -/
+/-- **An accepted `check_program_cut` gives every function's data**, and its signature table's
+parameter counts are the source functions' own (`SigsOf`). -/
 theorem accepts_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {k : Std.Usize}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
-    ∃ sigs : Slice (Std.U32 × Std.U32), ∀ g, g < mach.functions.val.length →
+    ∃ sigs : Slice (Std.U32 × Std.U32),
+      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
       ∃ d : CutFnData, d.Accepts low target mach certs sigs g := by
-  obtain ⟨sigs, hall⟩ := checkFunctionCut_of_checkProgramCut h
-  refine ⟨sigs, fun g hg => ?_⟩
+  obtain ⟨sigs, hsigs, hall⟩ := checkFunctionCut_of_checkProgramCut h
+  refine ⟨sigs, hsigs, fun g hg => ?_⟩
   obtain ⟨gg, rfl, hgg⟩ := hall g hg
   exact accepts_of_checkFunctionCut hgg
 
@@ -493,7 +511,7 @@ noncomputable def certCut (low : BeamcCore.Mach.lower_rt.LowProgram) (p : BeamcC
 
 /-- **BOOT-FCLINK**: the certificate's record of function `g` is `X_g`'s. -/
 theorem fcLink_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
@@ -505,7 +523,7 @@ theorem fcLink_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
 
 /-- Function `g` has a record in the CUT build's certificate. -/
 theorem certCut_funcs {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g) (p : BeamcCore.Opt.ssa.SsaProgram) :
     (certCut low p).funcs g = some (cutFuncCert p d.lf.ssa) := by
   simp [certCut, hd.lf]
@@ -576,7 +594,7 @@ theorem cArgs_archOf (target : BeamcCore.Opt.Target) :
 (`X.entry` the entry block's parameters, `cut_abi` on `|X.entry|` parameters within `cut_args_fit`,
 the program link's literals). Left: `VerifiedFacts`, `fits`, the arch's argument registers. -/
 theorem entryAbiCtx_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
@@ -600,7 +618,7 @@ theorem entryAbiCtx_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target 
 
 /-- **CUTS-U32** at `X_g`: at most `2 ^ 32` segments. -/
 theorem segs_le_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
@@ -613,7 +631,7 @@ theorem segs_le_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Be
 /-- **Every path of a cut of `X_g` has an accepted run** (`acc_of_checkMach` with its inputs from
 the acceptance). -/
 theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :

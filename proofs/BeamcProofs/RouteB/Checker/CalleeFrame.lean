@@ -10,7 +10,7 @@ import BeamcProofs.Sim.F0.Shared
 architectures, from
 
 * `FrameCert`: what the certificate says of every function's frame (`FrameFits`, 8-byte frames, no
-  saved CSR without a frame, `RootsInFrame`, no register root);
+  saved CSR without a frame, `RootsInFrame`, register roots only among the saved CSRs);
 * `Chain` at the caller: the activations' frames lie one above the other below `stackTop` (kept by
   `chain_callee` at the call, so an induction over the calls carries it);
 * `AtCall`: at the callee's call site, its frame is up with the body SP one frame and one return
@@ -34,7 +34,9 @@ variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
 
 /-! ## The static facts -/
 
-/-- **What the certificate says of every function's frame.** -/
+/-- **What the checks say of every function's frame.** The checks named are the strict route's
+(`check_func_cert`); on the cut route `CalleeFrameCut.frameCert_of_cut` gives `fits`, `frame8` and
+`noSave0` from the producer, and `slots` waits for `check_func_struct` (#1933). -/
 structure FrameCert (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   /-- Cert `frame_fits`: a nonzero frame holds its save area and is below `2 ^ 31`. -/
   fits : prog.FrameFits arch
@@ -44,28 +46,11 @@ structure FrameCert (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   noSave0 : ∀ g, prog.frameSize g = 0 → prog.saved arch g = []
   /-- Cert `roots_in_frame`: a StackMap slot lies below the save area. -/
   slots : ∀ g, RootsInFrame arch prog g
-  /-- **P-RA-CSR**: no StackMap row names a register root (the selection keeps none; a named premise,
-  as at `GcMachProd.gcMach_of_site`, not a check). -/
-  noRegs : ∀ g p rs, prog.stackRoots g p = some rs → ∀ r, FLoc.reg r ∉ rs
-
-/-- What the geometry needs of a register root: its function saved it. -/
-theorem FrameCert.regs (c : FrameCert arch prog) :
-    ∀ g p rs, prog.stackRoots g p = some rs → ∀ r, FLoc.reg r ∈ rs → r ∈ prog.saved arch g :=
-  fun g p rs h r hr => (c.noRegs g p rs h r hr).elim
-
-/-- No level of the activations has a register root. -/
-theorem noRegRoot_of (c : FrameCert arch prog) (s : State W) (i r : Nat) :
-    FLoc.reg r ∉ rowAt prog s i := by
-  have row : ∀ g p, FLoc.reg r ∉ (prog.stackRoots g p).getD [] := fun g p hr => by
-    cases hrs : prog.stackRoots g p with
-    | none => rw [hrs] at hr; simp at hr
-    | some rs => rw [hrs] at hr; exact c.noRegs _ _ rs hrs r (by simpa using hr)
-  cases i with
-  | zero => exact row _ _
-  | succ j =>
-    cases hj : s.frames[j]? with
-    | none => simp [rowAt, hj]
-    | some fr => simpa [rowAt, hj] using row fr.func fr.retOp
+  /-- Every register root of a StackMap row is a CSR its function saves. The selection does keep
+  `Term`s in callee-saved registers across calls (`mach::record_value_root`, `GcLocKind::PhysReg`), and
+  computes the mask from every location it uses; on the cut route it is
+  reason 115 of CUT-STRUCT-UNCHECKED (`reg_roots_saved`, V1b, with #1933; not on main yet). -/
+  regs : ∀ g p rs, prog.stackRoots g p = some rs → ∀ r, FLoc.reg r ∈ rs → r ∈ prog.saved arch g
 
 /-- **The save area's layout**: one 8-byte slot per saved CSR, at the top of the frame. -/
 structure SaveLayout (arch : MachEv.Arch) : Prop where
@@ -305,6 +290,7 @@ theorem callSite_lo {t : State W} {tr : Trace} {t₁ : State W} (site : CallSite
     obtain ⟨hres, -⟩ := hrow
     split at hres
     · rw [hres.2.2.1] at len; omega
+    · rw [hres.2.2.1] at len; omega
     · rw [hres.2.1] at len; simp at len
   | ret _ _ hfr =>
     exfalso; have l2 := congrArg List.length hfr; simp only [List.length_cons] at l2 len; omega
@@ -483,6 +469,9 @@ theorem spUp_exit {s t : State W} {tr : Trace} {t' : State W}
     unfold RowSat at h
     obtain ⟨hres, -⟩ := h
     split at hres
+    · have h3 := congrArg List.length hres.2.2.1
+      rw [hf, hfr] at h3
+      simp at h3
     · have h3 := congrArg List.length hres.2.2.1
       rw [hf, hfr] at h3
       simp at h3

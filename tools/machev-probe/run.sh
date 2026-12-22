@@ -44,6 +44,10 @@ python3 "$here/test_c30_check.py"
 python3 "$here/test_c31_check.py"
 python3 "$here/test_linkimage_check.py"
 python3 "$here/test_c32_check.py"
+python3 "$here/test_c33_check.py"
+python3 "$here/test_c34_check.py"
+python3 "$here/test_gates.py"
+python3 "$here/test_hv_events.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -157,6 +161,11 @@ case "$mw" in
   4) echo "::error title=MachEv row check::C32: a map argument or result is not well formed (U-RT-MAP), see mapwf.txt"; exit 4;;
   *) echo "::error title=MachEv row check::C32 not decided (mapwf.py status $mw), see mapwf.txt"; exit 2;;
 esac
+# C33 (RowSat's stack bounds): a growth and a switched-out call checked, no return undecided
+if grep -q "C33 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C33 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
 # C31 (U-RT-SEPARATED): off-heap binaries checked, no return undecided
 if grep -q "C31 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C31 not observed: .*' "$out/check.txt")"
@@ -184,6 +193,25 @@ if grep -q "C31 not observed" "$out/sfstatic/check.txt"; then
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfstatic: a gate clause failed, see $out/sfstatic/check.txt"; exit 4; }
+# C34 (the receive rows): sfrecv.erl, a program of its own; every case that does not depend on the
+# timing reached (--recv-rows), no call undecided
+mkdir -p "$out/sfrecv"
+erlc -o "$out/sfrecv" "$here/sfrecv.erl"
+"$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrecv:main/0 --runtime "$rt" \
+  -o "$out/sfrecv/sfrecv.exe" "$out/sfrecv/sfrecv.beam"
+(cd "$out/sfrecv" && ./sfrecv.exe) | tee "$out/sfrecv/out.txt"
+python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "$out/sfrecv/atoms.bin"
+(cd "$out/sfrecv" && PROBE_OUT="$out/sfrecv/events.jsonl" PROBE_ERR="$out/sfrecv/probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/sfrecv/globals.json" PROBE_STACK=4096 \
+  gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
+if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
+st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
+grep -E '^- C34|C34 not observed|GATE' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+if grep -q "C34 not observed" "$out/sfrecv/check.txt"; then
+  echo "::error title=MachEv row check::sfrecv $(grep -o 'C34 not observed: .*' "$out/sfrecv/check.txt")"
+  exit 2
+fi
+[ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfrecv: a gate clause failed, see $out/sfrecv/check.txt"; exit 4; }
+case "$st" in 0|3) ;; *) tail -5 "$out/sfrecv/check.txt"; echo "run.sh: check.py failed on sfrecv ($st)"; exit 2;; esac
 # C30 (U-RT-SEPARATED-LITERALS): literal words measured, the entry and every return decided
 if grep -q "C30 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C30 not observed: .*' "$out/check.txt")"
@@ -244,8 +272,8 @@ if [ "$status" -eq 3 ]; then
   echo "::warning title=MachEv row check::$n clause failures, see check.txt"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -eq 4 ]; then
-  # an admitted builtin broke a clause every admitted builtin must hold (C11): red in report mode
-  echo "::error title=MachEv row check::an admitted builtin fails C11, see check.txt"
+  # a gate clause failed (check.py is_gate): red in report mode
+  echo "::error title=MachEv row check::a gate clause failed, see check.txt"
   exit 4
 elif [ "$status" -ne 0 ]; then
   exit "$status"

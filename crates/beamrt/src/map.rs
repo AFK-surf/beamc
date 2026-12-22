@@ -498,6 +498,22 @@ pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     v
 }
 
+/// Whether the keys of `m` are in order, or it is no flat map. Unlike [`has_ordered_flat_parts`] this
+/// compares keys of any kind.
+pub(crate) fn flat_keys_in_order(m: Eterm) -> bool {
+    flat_parts(m).is_none_or(|(keys, _)| {
+        keys.windows(2).all(|pair| term::cmp_exact(Eterm(pair[0]), Eterm(pair[1])) == Ordering::Less)
+    })
+}
+
+/// A runtime copy of `m`, its keys put in order, when `m` is a compiled literal flat map whose keys
+/// are not known to be: every flat map outside the literal area has to be ordered
+/// ([`has_ordered_flat_parts`]). `None` for any other term, which can be copied word by word.
+pub(crate) fn order_literal<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm) -> Option<Eterm> {
+    let unordered = flat_parts(m).is_some() && !has_ordered_flat_parts(m);
+    unordered.then(|| make_flat(a, &sorted_entries(m)))
+}
+
 fn alloc_flat(a: &mut (impl TermAlloc + ?Sized), n: usize) -> *mut u64 {
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
@@ -509,6 +525,17 @@ fn alloc_flat(a: &mut (impl TermAlloc + ?Sized), n: usize) -> *mut u64 {
 
 fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
     make_flat_from(a, entries.iter().copied())
+}
+
+/// A flat map of any size with `entries` in the order given, in registered literal storage, as the
+/// compiler emits a literal map. Registration is permanent, so the storage is leaked.
+#[cfg(test)]
+pub(crate) fn leak_literal_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
+    let map = make_flat(a, entries);
+    let words = unsafe { core::slice::from_raw_parts(map.boxed_ptr(), map.payload().len() + 1) };
+    let storage = Box::leak(words.to_vec().into_boxed_slice());
+    heap::register_literal_area(storage.as_ptr() as usize, core::mem::size_of_val(storage));
+    Eterm::make_boxed(storage.as_ptr())
 }
 
 fn make_flat_from<A: TermAlloc + ?Sized>(
@@ -2113,6 +2140,34 @@ mod tests {
             crate::binary::as_bytes(joined.word_term(1)),
             Some(b"last write".as_slice())
         );
+    }
+
+    /// The bounds the update thunk checks enclose the literal maps out of order and nothing before or
+    /// after them; a range that is not whole objects counts as unordered.
+    #[test]
+    fn program_literals_out_of_order_are_found() {
+        let mut heap = HeapFrag::new();
+        let entries = |keys: &[i64]| keys.iter().map(|&k| (Eterm::small(k), Eterm::NIL)).collect::<Vec<_>>();
+        let mut words = Vec::new();
+        let mut push = |t: Eterm| {
+            let start = words.len();
+            let (at, n) = if t.is_cons() { (t.cons_ptr(), 2) } else { (t.boxed_ptr(), 1 + t.arity()) };
+            words.extend_from_slice(unsafe { core::slice::from_raw_parts(at, n) });
+            start * 8..words.len() * 8
+        };
+        let ordered = make_flat(&mut heap, &entries(&[1, 2, 3]));
+        push(ordered);
+        push(crate::heap::make_cons(&mut heap, Eterm::small(9), Eterm::NIL));
+        let in_order = push(crate::heap::make_binary(&mut heap, b"not terms: 12345")).end;
+        let first = push(make_flat(&mut heap, &entries(&[2, 1])));
+        push(ordered);
+        let last = push(make_flat(&mut heap, &entries(&[7, 5, 6])));
+        push(ordered);
+        let base = words.as_ptr() as usize;
+        let find = |from: usize, to: usize| unsafe { heap::unordered_literal_maps(base + from, base + to) };
+        assert_eq!(find(0, words.len() * 8), Some((base + first.start, base + last.end)));
+        assert_eq!(find(0, in_order), None);
+        assert_eq!(find(0, in_order - 8), Some((base, base + in_order - 8)));
     }
 
     #[test]

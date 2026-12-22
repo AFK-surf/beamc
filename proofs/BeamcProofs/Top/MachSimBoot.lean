@@ -49,30 +49,31 @@ theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
-          BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
+          BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have vals := inst.vals
-  have mirror := strictMirror_of_compileSpec cs cert vals
-  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
+  have mirror := strictMirror_of_compileSpec cs cert linear vals
+  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert linear
   have atoms := atomsEq_of_compileSpec cs cert
   have table' : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val := by
     have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table' litSees
+  have pc := progChecked_of_compileSpec cs cert linear vals built table' litSees
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) built pc
   have terms := certOf_entryParamsTerm mirror (lowOf st)
-    (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
+    (entryTerm_of_compileSpec cs cert linear (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
   refine ⟨certOf mirror (lowOf st), inst.abi ▸ chk, ?_⟩
   intro call process s0 boot point entered
   obtain ⟨g, hg, init⟩ := boot.init
   have hlt := machFuncOfExport_lt hg
   have hfc0 := certOf_at mirror (lowOf st) hlt
   obtain ⟨hpt, count⟩ := entryLink_of_compileSpec cs mirror cs.functionIds
-    (selId_of_compileSpec cs cert) (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg hfc0
+    (selId_of_compileSpec cs cert linear) (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg hfc0
   refine ⟨g, _, init, ?_,
     bootOk_of_entryParamsTerm (terms g _ hfc0) count (accepted_of_entry entered) boot.argsRepr
       boot.world boot.mailbox, hpt⟩
@@ -85,10 +86,10 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
     (wiring : ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
-          BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
+          BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
     (live : ∀ {s0 : MachEv.State W} {f : Nat}, Init i.arch i.abi i.prog f s0 → ∀ {fc : FuncCert},
       cert.funcs s0.func = some fc → ∀ {process : Process W} {args : List FullVal},
-      BootOk i.arch i.abi i.prog s0 fc process args →
+      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.ArrivalsOk i.prog.f0Adm →
       SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
           (Ends i.arch i.abi i.prog (i.tbl W))
@@ -103,9 +104,9 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
           ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime lowered))
             s n trace s' ∧ FullSsa.step runtime lowered s' = .stuck) :
     ComposeX86.MachSimAtBoot i G st runtime lowered := by
-  intro call process s0 boot point entered safe
+  intro call process s0 boot point entered one safe
   obtain ⟨f, fc, init, hfc, bootOk, rfl⟩ := wiring call process s0 boot point entered
-  exact live init hfc bootOk safe
+  exact live init hfc bootOk one safe
 
 /-- **`MachSimAtBoot` with `MachEv.Guard`** for a certified x86-64 run in any instance of it
 (`machSim_narrow_live` through the boot wiring). -/
@@ -124,9 +125,9 @@ theorem machSimAtBoot_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by rw [inst.arch]; exact .inl rfl
   have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
   refine machSimAtBoot_of_live wiring ?_
-  intro s0 f init fc hfc process args boot safe
+  intro s0 f init fc hfc process args boot one safe
   rw [inst.abi] at init boot chk ⊢
   exact machSim_narrow_live (archOk_of real) AbiWitness.abiOk_real real inst.xretNotEntry chk
-    inst.xretNe ⟨_, built⟩ applyFree exportsFree traces init hfc boot safe
+    inst.xretNe ⟨_, built⟩ applyFree exportsFree traces init hfc boot one safe
 
 end BeamcProofs.Top.General

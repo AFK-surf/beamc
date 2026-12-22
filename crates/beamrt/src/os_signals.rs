@@ -89,8 +89,8 @@ pub(crate) fn set_child_mask(mask: &signal::sigset_t) -> io::Result<()> {
 }
 
 static RELAY: Mutex<Option<PipeWriter>> = Mutex::new(None);
-static RELAY_FD: AtomicI32 = AtomicI32::new(-1);
-static PENDING: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RELAY_FD: AtomicI32 = AtomicI32::new(-1);
+pub(crate) static PENDING: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "linux")]
 unsafe fn errno() -> *mut i32 {

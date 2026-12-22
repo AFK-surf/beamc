@@ -203,7 +203,7 @@ theorem constNode {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {u r : U32}
       exact g
 
 /-- **`val_expr`**: the `Val u` node of `Val(u)`, else a constant's node. -/
-theorem valExpr {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {e : opt_verify.cut.ValExpr}
+theorem valExpr {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {e : BeamcCore.Opt.opt_verify.cut.ValExpr}
     {v : U32} (h : certcheck_mach.path_check.val_expr ar f e = ok (v, ar')) :
     Grows ar ar' ∧ (v ≠ ssa_sym.sym.NONE → ar'.overflow = true ∨
       (∃ x, e = .Val x ∧ ar'.nodes.val[v.val]? = some (.Val x)) ∨
@@ -316,11 +316,11 @@ theorem pushLeaves_leaf {ar : XAr} {v : U32} {out out' : alloc.vec.Vec U32}
       subst e; exact hI
 
 /-- Location `j` of the contract holds the value `Val x`. -/
-def LocVal (k : certfmt.ContractExt) (j : Nat) (x : U32) : Prop :=
+def LocVal (k : BeamcCore.Opt.certfmt.ContractExt) (j : Nat) (x : U32) : Prop :=
   ∃ (hj : j < k.mach_locs.val.length) (lane : U8), (k.mach_locs.val[j]).2 = .Val lane (.Val x)
 
 /-- **Every start leaf is a contract location's `Val` node.** -/
-theorem startAlive_named {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt}
+theorem startAlive_named {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt}
     {out : alloc.vec.Vec U32} (h : certcheck_mach.path_check.start_alive ar f k = ok (out, ar')) :
     Grows ar ar' ∧ ∀ u ∈ out.val, ar'.overflow = true ∨
       ∃ j x, LocVal k j x ∧ ar'.nodes.val[u.val]? = some (.Val x) := by
@@ -394,21 +394,21 @@ theorem startAlive_named {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {k :
 
 /-! ## `start_loc` holds the location's value -/
 
-theorem locNode_grows' {ar ar' : XAr} {l : certfmt.MachLoc} {o}
+theorem locNode_grows' {ar ar' : XAr} {l : BeamcCore.Opt.certfmt.MachLoc} {o}
     (h : certcheck_mach.path_check.loc_node ar l = ok (o, ar')) : Grows ar ar' := by
   unfold certcheck_mach.path_check.loc_node at h
   show BeamcProofs.CertCheck.SegprodTrace.Grows ar ar'
   cases l <;> simp only at h <;> grows_auto0
 
 /-- The state holds node `x` at location `l`: in its register, or as a memory word. -/
-def HeldBy (l : certfmt.MachLoc) (st : certcheck_mach.MState) (x : Nat) : Prop :=
+def HeldBy (l : BeamcCore.Opt.certfmt.MachLoc) (st : certcheck_mach.MState) (x : Nat) : Prop :=
   (∃ r : U32, l = .Reg r ∧ RegHolds st r.val x) ∨ ∃ e ∈ st.mem.val, e.2.2.val = x
 
 set_option maxHeartbeats 1000000 in
 /-- **One start location**: the arena grows, the memory words and every other register stay, and an
 accepted `Val(x)` location holds a `Val x` node. -/
-theorem startLoc_held {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {l : certfmt.MachLoc}
-    {mng : certfmt.LocMeaning} {st st' : certcheck_mach.MState} {alive : Slice U32}
+theorem startLoc_held {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {l : BeamcCore.Opt.certfmt.MachLoc}
+    {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : certcheck_mach.MState} {alive : Slice U32}
     {work work' : U64} {code : U8} (hs : Sorted st.regs.val)
     (h : certcheck_mach.path_check.start_loc ar f (l, mng) st alive work = ok (code, ar', st', work')) :
     Grows ar ar' ∧ Sorted st'.regs.val ∧ (∀ e ∈ st.mem.val, e ∈ st'.mem.val) ∧
@@ -493,7 +493,7 @@ theorem startLoc_held {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {l : ce
   have keepR : ∀ (r : U32) y, RegHolds st r.val y → RegHolds st1 r.val y := by
     intro r y hr; unfold RegHolds; rw [er]; exact hr
   -- a memory location: push the word
-  have memCase : ∀ {l' : certfmt.MachLoc},
+  have memCase : ∀ {l' : BeamcCore.Opt.certfmt.MachLoc},
       (do
         let (o, ar4) ← certcheck_mach.path_check.loc_node ar3 l'
         match o with
@@ -556,14 +556,14 @@ theorem startLoc_held {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {l : ce
 /-! ## `locs_sorted`: no register twice -/
 
 /-- `ge a (Reg r) = false`: `a` is a register below `r`. -/
-theorem ge_reg {a : certfmt.MachLoc} {r : U32}
-    (h : core.cmp.PartialOrd.ge.trait_default certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc a (.Reg r) =
+theorem ge_reg {a : BeamcCore.Opt.certfmt.MachLoc} {r : U32}
+    (h : core.cmp.PartialOrd.ge.trait_default BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc a (.Reg r) =
       ok false) : ∃ r' : U32, a = .Reg r' ∧ r'.val < r.val := by
   cases a with
   | Reg r' =>
     refine ⟨r', rfl, ?_⟩
     simp only [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
       core.cmp.impls.OrdU32.cmp] at h
     obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨o, ho, hc⟩ := (bind_eq_ok _ _ _).mp hc
@@ -579,24 +579,24 @@ theorem ge_reg {a : certfmt.MachLoc} {r : U32}
   | Slot x =>
     exfalso
     simp [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
-      core.cmp.impls.OrdIsize.cmp, read_discriminant, certfmt.MachLoc.read_discriminant] at h
+      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      core.cmp.impls.OrdIsize.cmp, read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant] at h
     try revert h
     try decide
   | CtxWord x =>
     exfalso
     simp [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
-      core.cmp.impls.OrdIsize.cmp, read_discriminant, certfmt.MachLoc.read_discriminant] at h
+      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      core.cmp.impls.OrdIsize.cmp, read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant] at h
     try revert h
     try decide
 
 /-- The location before a register is a lower register. -/
-def AdjReg (k : certfmt.ContractExt) (m : Nat) : Prop :=
+def AdjReg (k : BeamcCore.Opt.certfmt.ContractExt) (m : Nat) : Prop :=
   ∀ (h : m + 1 < k.mach_locs.val.length) (r : U32), (k.mach_locs.val[m + 1]).1 = .Reg r →
     ∃ r' : U32, (k.mach_locs.val[m]'(by omega)).1 = .Reg r' ∧ r'.val < r.val
 
-theorem locs_sorted_adj {k : certfmt.ContractExt}
+theorem locs_sorted_adj {k : BeamcCore.Opt.certfmt.ContractExt}
     (h : certcheck_mach.path_check.locs_sorted k = ok true) : ∀ m, AdjReg k m := by
   unfold certcheck_mach.path_check.locs_sorted certcheck_mach.path_check.locs_sorted_loop at h
   refine loop_success
@@ -667,7 +667,7 @@ theorem locs_sorted_adj {k : certfmt.ContractExt}
       omega
 
 /-- **No register is named by two locations.** -/
-theorem locs_distinct {k : certfmt.ContractExt}
+theorem locs_distinct {k : BeamcCore.Opt.certfmt.ContractExt}
     (h : certcheck_mach.path_check.locs_sorted k = ok true) {i j : Nat} (hij : i < j)
     (hj : j < k.mach_locs.val.length) {r : U32} (hr : (k.mach_locs.val[j]).1 = .Reg r) :
     (k.mach_locs.val[i]'(by omega)).1 ≠ .Reg r := by
@@ -692,7 +692,7 @@ theorem locs_distinct {k : certfmt.ContractExt}
 /-! ## The start-contract loop -/
 
 /-- The first `n` locations are held. -/
-def HeldUpTo (k : certfmt.ContractExt) (n : Nat) (ar : XAr) (st : certcheck_mach.MState) : Prop :=
+def HeldUpTo (k : BeamcCore.Opt.certfmt.ContractExt) (n : Nat) (ar : XAr) (st : certcheck_mach.MState) : Prop :=
   ∀ j x, j < n → LocVal k j x → ar.overflow = true ∨
     ∃ w : U32, ar.nodes.val[w.val]? = some (.Val x) ∧
       ∃ hj : j < k.mach_locs.val.length, HeldBy (k.mach_locs.val[j]).1 st w.val
@@ -700,7 +700,7 @@ def HeldUpTo (k : certfmt.ContractExt) (n : Nat) (ar : XAr) (st : certcheck_mach
 set_option maxHeartbeats 1000000 in
 /-- **The start-contract loop** ends, when accepted, holding every `Val` location. -/
 theorem pathLoop0_held {ar : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U64}
-    {k : certfmt.ContractExt} {st : certcheck_mach.MState} {alive0 : alloc.vec.Vec U32} {r}
+    {k : BeamcCore.Opt.certfmt.ContractExt} {st : certcheck_mach.MState} {alive0 : alloc.vec.Vec U32} {r}
     (hls : certcheck_mach.path_check.locs_sorted k = ok true) (hs : Sorted st.regs.val)
     (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 opt_verify.VALID 0#usize = ok r) :
     Grows ar r.1 ∧ (r.2.2.2.2.2.2.2.2.2.2 = opt_verify.VALID →
@@ -845,7 +845,7 @@ theorem startFacts_grows' {ar ar' : XAr} {facts : Slice (U32 × BeamcCore.Opt.wi
 /-! ## The start state holds every alive node -/
 
 /-- The state holds node `x`, in a register or a memory word. -/
-theorem HeldBy.stateNode {l : certfmt.MachLoc} {st : certcheck_mach.MState} {x : Nat}
+theorem HeldBy.stateNode {l : BeamcCore.Opt.certfmt.MachLoc} {st : certcheck_mach.MState} {x : Nat}
     (h : HeldBy l st x) : BeamcProofs.CertCheck.Live.StateNode st x := by
   rcases h with ⟨r, -, e, he, -, hx⟩ | ⟨e, he, hx⟩
   · exact .inl ⟨e, he, hx⟩

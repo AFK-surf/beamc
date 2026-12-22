@@ -65,19 +65,19 @@ theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
     (walk : ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), FrameStable P →
       (∀ E, P E → WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
       y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-      CohAtP P Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
+      CohAtP P Zn (Reads.ofState (seen X W ci σt y).m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
         (y.1, y.2.1) →
       ZonesIn X.mabi σt Zn →
-      ∃ npin', CohAtP P Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn npin'
+      ∃ npin', CohAtP P Zn (Reads.ofState (seen X W ci σt' y').m) (MachEv.heapView X.arch X.prog σt') cm ma vn npin'
           lits (y'.1, y'.2.1) ∧
         ∀ x, npin' x = npin x) :
     ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), FrameStable P →
       (∀ E, P E → WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
       y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-      CohAtP P Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
+      CohAtP P Zn (Reads.ofState (seen X W ci σt y).m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
         (y.1, y.2.1) →
       ZonesIn X.mabi σt Zn →
-      ∃ npin', CohAtP P Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
+      ∃ npin', CohAtP P Zn (Reads.ofState (seen X W ci σt' y').m) (MachEv.heapView X.arch X.prog σt') cm ma vn
           npin' lits (y'.1, y'.2.1) ∧
         ZonesIn X.mabi σt' Zn ∧ ∀ x, npin' x = npin x := by
   intro vn npin entryCsr pin P hP hW run tp coh z

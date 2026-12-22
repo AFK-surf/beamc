@@ -105,7 +105,7 @@ theorem pair_results_loop_grow {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     · ok_inj step; subst step; exact hg
 
 theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {pc : opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) : Grows ar r.2.1 := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
@@ -131,7 +131,7 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
 
 /-- **`paired_results` only grows the arena.** -/
 theorem paired_results_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt} {o}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt} {o}
     {rd : Slice Bool}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (o, ar')) : Grows ar ar' := by
   unfold certcheck_mach.path_check.paired_results at h

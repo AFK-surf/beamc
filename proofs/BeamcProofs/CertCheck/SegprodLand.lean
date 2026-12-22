@@ -946,8 +946,6 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (hnx : y'.2.2.2.2 = true → y'.2.2.1.step ≠ opt_verify.seg.NONE)
     (same : k.2 < E k.1 → ∀ c c', W.C ci y.2.2.1.step.val = some c →
       W.C ci y'.2.2.1.step.val = some c' → c' = c)
-    (diff : k.2 = E k.1 → ∀ c c', W.C ci y.2.2.1.step.val = some c →
-      W.C ci y'.2.2.1.step.val = some c' → c' ≠ c)
     (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → LandPrem X P c)
     (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
@@ -959,12 +957,21 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (brun : ∀ c d n, W.C ci y.2.2.1.step.val = some c →
       SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →
       (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
-    (pin : CutWalk.EntryPin) :
+    (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
+    (pin : CutWalk.EntryPin)
+    (diff : k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
+        W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
+      ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ CutWalk.TailRes W c) ∧
+        CutWalk.TailLand X W pin ci y y' (T.st k.1) (T.st k'.1))) :
     CutWalk.TgtSel X W T E pin ci k k' y y' := by
   intro hr
-  refine ⟨fun hlt => CutWalk.staySel_of I hi hr (hnx hr) (same hlt), fun heq => ?_⟩
-  have ms := CutWalk.moveSel_of I hi hr (hnx hr) (diff heq)
-  refine ⟨ms, ?_⟩
+  refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt), notail hlt⟩,
+    fun heq => ?_⟩
+  rcases diff heq with dne | tl
+  swap
+  · exact .inr tl
+  have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne
+  refine .inl ⟨ms, ?_⟩
   rcases hop with ⟨hlt, -⟩ | ⟨-, -, hm⟩
   · omega
   · exact callLand_of hm (riConst_of_inv I) prem ok

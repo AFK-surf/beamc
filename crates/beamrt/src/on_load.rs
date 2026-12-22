@@ -263,6 +263,15 @@ pub(crate) fn finish(_: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    if change {
+        HOOKS.get_or_init(|| Registry::new(Hooks { modules: BTreeMap::new(), prepared: BTreeMap::new() }));
+    }
+    format!("{:?}", HOOKS.get().map(|r| r.blocked.iter().map(|word| word.load(Ordering::SeqCst)).collect::<Vec<_>>()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

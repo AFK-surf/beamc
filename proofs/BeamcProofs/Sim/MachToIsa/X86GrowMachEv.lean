@@ -232,8 +232,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       fun _ => ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, fun _ => List.take_length,
       fun _ => by rw [hview]; exact BeamcProofs.Sim.HeapView.Le.refl _⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
-  · rw [if_pos trivial]
-    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_, fun _ => by simp⟩
+  · rw [if_pos ⟨trivial, rfl⟩]
+    refine ⟨[], none, Spec.Runtime.Fetches.done _, by simp [ArgsRepr], le_refl _, by simp, ?_⟩
     cases ms.proc.pendingExit <;> rfl
   · intro ⟨h1, h2, h3, h4⟩
     refine ⟨?_, ?_, fun f hf => ?_, ?_⟩

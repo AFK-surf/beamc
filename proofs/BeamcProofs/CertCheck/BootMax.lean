@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.ZonesInBoot
 import BeamcProofs.CertCheck.BootGlue
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.Inv0Witness
+import BeamcProofs.Sim.MachToIsa.AbiReal
 
 /-!
 # R10 witness for the boot: the entry contract of `max(a, b)`

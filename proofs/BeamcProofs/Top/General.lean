@@ -163,6 +163,14 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
+  /-- **SIGNAL-FETCH-COMMUTE, message half** (named premise; replaces `F0-ONE-PROCESS`): every
+  admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not any process's
+  inbound queue was drained first (`Runtime.FetchLocal`, `FETCH-LOCAL`, R2b-a's column
+  `beamc_core::mach_verify::linear::table::Admitted::fetch_local`). Messages and exits may arrive:
+  the machine may fetch ahead of the source (`MachRel.ahead`), and a fetched exit ends the process
+  inside the call (the per-row exit clause, ENV-END); `NO-EXIT-SIGNAL` is no longer a conjunct here
+  (#1947: it is lifted on x86-64, the A64 half stays open). -/
+  arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)
   /-- The linker places each literal symbol of the object at its data section's load address plus
   the symbol's offset (`TCB-LINK`'s clause `LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
   there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to
@@ -738,7 +746,8 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under the run's FunT index table and any external table
 (`REFERENCE-F0-RAISE`): every function of the lifter's output is F0 rows `programExt` accepts
-(`RefFunctionNif`). The argument reads only the run's beam program, plan and lift, never the linkage;
+(`RefFunctionNif`: the reference rows, the `-nifs` stub's query rows and the unboxed comparison rows of
+`is_eq_exact`). The argument reads only the run's beam program, plan and lift, never the linkage;
 the narrow check gives its inputs (`NarrowFacts`, `directTailsLinked_of_lift`,
 `directCallsLinked_of_lift`, `makeFunsLinked_of_lift`, `literalsLinked_of_narrow`). The single source
 the lowered chain, the composition layer and the lift-hop engine take the run's translation from
@@ -765,6 +774,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
   have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
+  have cmps := NarrowFacts.cmpTyped_of_narrow narrow
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
@@ -789,7 +799,8 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunctionNif_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
-    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.queryRows_of_narrow narrow f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.primRows_of_narrow narrow f member)
+    (cmps f member)
 
 /-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
 at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/
@@ -801,7 +812,8 @@ theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Tar
       LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
   LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
 
-/-- Where no `func_info` raise survives compaction and no `-nifs` query row is kept, the conclusion is
+/-- Where no `func_info` raise survives compaction and no primitive row is kept (no `-nifs` query row and
+no comparison row: the reference translation has neither), the conclusion is
 `main`'s: the reference translation is defined and `programExt` is it
 (`programExt_eq_program_of_noRaise`). -/
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
@@ -829,15 +841,11 @@ theorem inputLinks_all : Stmt.inputLinks := by
   obtain ⟨input, _, full, _⟩ := ext_of_run run (linkExternal model.link)
   exact ⟨input, full⟩
 
-/-- **`LIFT-PROJECT` for every certified run** (narrow build): the projection of the lifter's
-linked program is `programExt`'s under the run's table (`ext_of_run`; inside the reference
-translation's domain it is `FunIndexTable.liftProject_of_program_with`). -/
+/-- **`LIFT-PROJECT` for every certified run**: the projection of the lifter's linked program is
+`programExt`'s, for any program both accept (`LiftProjectExt.liftProject_ext`, no narrow premise). -/
 theorem liftProject_all : Stmt.liftProject := by
   intro World isa model prod raw target witness st img run lifted input linked full
-  obtain ⟨input', lifted', full', linked', _, projected⟩ := ext_of_run run (linkExternal model.link)
-  obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
-  obtain rfl : input' = input := Option.some.inj (full'.symm.trans full)
-  exact projected
+  exact LiftProjectExt.liftProject_ext linked full
 
 /-- **`LIFT-HOP` for every certified run** (narrow build): `liftHop_f0_wired` at the run's own
 `RealLift` (`realLiftOfRun`, whose beam program is the run's), narrow from the run's
@@ -871,8 +879,7 @@ theorem inputLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw
     ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input :=
   inputLinks_all World isa model prod raw target witness st img run
 
-/-- `LIFT-PROJECT` (D, Front C, L1; proved inside `CoreToFullSsa.program`'s domain:
-`liftProject_of_program`). -/
+/-- `LIFT-PROJECT` (L1, proved: `LiftProjectExt.liftProject_ext`). -/
 theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted)
@@ -1104,7 +1111,6 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
       (liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
-    liftProject := liftProject_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model) G run liftLinks inputLinks
     entries := entries
     optimizer := optimizer_general (isa := x86LTSR obj.text obj.relocs model.link.dataAddr) (model := model)
     backend := parts

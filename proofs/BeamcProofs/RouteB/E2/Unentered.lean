@@ -44,6 +44,7 @@ theorem entered_false_step {s s' : State W} {tr : Trace}
     revert hres
     cases (tbl.row _).resumes with
     | next => intro hres; exact hres.2.2.2.1.trans he
+    | poll => intro hres; exact hres.2.2.2.1.trans he
     | restart => intro hres; exact hres.2.2.1
   | callFunc => rfl
   | callInd => rfl

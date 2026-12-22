@@ -56,7 +56,7 @@ static USER: OnceLock<Eterm> = OnceLock::new();
 /// The `user` server the runtime restarts when it ends (OTP `user_drv`'s `#state.user`): the
 /// first one, then each restarted one; 0 once none is (after a `shutdown` exit, or when the name
 /// was taken by another process at restart).
-static CURRENT_USER: AtomicU64 = AtomicU64::new(0);
+pub(crate) static CURRENT_USER: AtomicU64 = AtomicU64::new(0);
 /// Whether the runtime's `standard_error` server was started.
 static STANDARD_ERROR: Once = Once::new();
 

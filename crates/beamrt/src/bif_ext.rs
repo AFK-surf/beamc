@@ -91,9 +91,6 @@ fn ets_err(_: EtsError) -> Exc {
 }
 
 fn table(t: Eterm) -> Result<ets::TableRef, Exc> {
-    if !(t.is_atom() || t.as_small().is_some()) {
-        return Err(Exc::badarg());
-    }
     ets::whereis_ref(t.0).ok_or_else(Exc::badarg)
 }
 
@@ -199,7 +196,7 @@ pub fn ets_new(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let tab = ets::new_table(x[0].0, opts, caller(p)).map_err(ets_err)?;
-    Ok(Eterm(ets::tab_id_term(&tab)))
+    Ok(ets::tab_id_term(&tab, p))
 }
 
 fn with_objects<R>(x: Eterm, use_objects: impl FnOnce(&[nh::Term]) -> R) -> Result<R, Exc> {
@@ -334,22 +331,19 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
-    let pairs: Vec<Eterm> = if x[2].is_tuple() {
-        vec![x[2]]
-    } else {
-        list_vec(x[2])?
-    };
-    let mut ups = Vec::with_capacity(pairs.len());
-    for pr in pairs {
-        let e = if pr.is_tuple() { pr.tuple_elems() } else { &[] };
-        if e.len() != 2 {
-            return Err(Exc::badarg());
-        }
-        ups.push((small_usize(e[0])?, to_nif(e[1], &mut h)));
-    }
+    let pairs = if x[2].is_tuple() { Ok(vec![x[2]]) } else { list_vec(x[2]) };
+    let ups = pairs.and_then(|pairs| {
+        pairs
+            .into_iter()
+            .map(|pair| match if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
+                &[pos, value] => Ok((small_usize(pos)?, to_nif(value, &mut h))),
+                _ => Err(Exc::badarg()),
+            })
+            .collect::<Result<Vec<_>, _>>()
+    });
     let default = x.get(3).map(|d| to_nif(*d, &mut h));
     Ok(bool_term(
-        tab.update_element(caller(p), key, &ups, default)
+        tab.update_element(caller(p), key, ups.as_deref().ok(), default)
             .map_err(ets_err)?,
     ))
 }
@@ -754,7 +748,7 @@ pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let ref_term = heap::make_ref(p, crate::scheduler::new_ref_id(), 0);
     let ids: Vec<Eterm> = ets::all_tables()
         .iter()
-        .map(|t| Eterm(ets::tab_id_term(t)))
+        .map(|t| ets::tab_id_term(t, p))
         .collect();
     let list = heap::make_list(p, &ids);
     let schedulers = crate::scheduler::runtime().schedulers.len().max(1);
@@ -772,8 +766,8 @@ pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn ets_rename(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let res = tab.to_arc().rename(caller(p), x[1].0).map_err(ets_err)?;
-    Ok(Eterm(res))
+    tab.to_arc().rename(caller(p), x[1].0).map_err(ets_err)?;
+    Ok(ets::tab_id_term(&tab, p))
 }
 
 pub fn ets_setopts(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -845,12 +839,12 @@ pub fn erts_internal_ets_super_user(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::OK)
 }
 
-pub fn ets_whereis(_: &mut Process, x: &[Eterm]) -> BifResult {
+pub fn ets_whereis(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !x[0].is_atom() {
         return Err(Exc::badarg());
     }
     Ok(match ets::whereis(x[0].0) {
-        Some(t) if t.opts.named_table => Eterm::small(t.tid as i64),
+        Some(t) if t.opts.named_table => ets::tid_term(&t, p),
         _ => Eterm::UNDEFINED,
     })
 }
@@ -861,7 +855,7 @@ pub fn ets_give_away(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     tab.give_away(caller(p), x[1].0).map_err(ets_err)?;
-    let id = Eterm(ets::tab_id_term(&tab));
+    let id = ets::tab_id_term(&tab, p);
     let msg = heap::make_tuple(p, &[a("ETS-TRANSFER"), id, p.pid(), x[2]]);
     let _ = crate::scheduler::send(Some(p), x[1], msg, false);
     Ok(Eterm::TRUE)
@@ -887,7 +881,7 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("name") {
         Eterm(tab.name())
     } else if item == a("id") {
-        Eterm(ets::tab_id_term(tab))
+        ets::tid_term(tab, p)
     } else if item == a("protection") {
         a(match tab.access() {
             Access::Public => "public",
@@ -899,26 +893,24 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("read_concurrency") {
         bool_term(tab.opts.read_concurrency)
     } else if item == a("write_concurrency") {
-        if ty == TableType::OrderedSet {
-            bool_term(tab.opts.write_concurrency.is_enabled())
-        } else {
-            match tab.opts.write_concurrency {
-                ets::WriteConcurrency::Off => Eterm::FALSE,
-                ets::WriteConcurrency::On => Eterm::TRUE,
-                ets::WriteConcurrency::Auto => a("auto"),
-                ets::WriteConcurrency::FixedLocks(n) => heap::make_tuple(
-                    p,
-                    &[
-                        a("debug_hash_fixed_number_of_locks"),
-                        Eterm::small(n as i64),
-                    ],
-                ),
-            }
+        match tab.opts.write_concurrency {
+            ets::WriteConcurrency::Off => Eterm::FALSE,
+            ets::WriteConcurrency::On => Eterm::TRUE,
+            ets::WriteConcurrency::FixedLocks(_) if ty == TableType::OrderedSet => Eterm::TRUE,
+            ets::WriteConcurrency::Auto => a("auto"),
+            ets::WriteConcurrency::FixedLocks(n) => heap::make_tuple(
+                p,
+                &[
+                    a("debug_hash_fixed_number_of_locks"),
+                    Eterm::small(n as i64),
+                ],
+            ),
         }
     } else if item == a("decentralized_counters") {
         bool_term(tab.opts.decentralized_counters)
-    } else if item == a("compressed")
-        || item == a("fixed")
+    } else if item == a("compressed") {
+        bool_term(tab.opts.compressed)
+    } else if item == a("fixed")
         || item == a("safe_fixed")
         || item == a("safe_fixed_monotonic_time")
     {
@@ -967,7 +959,8 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
             }
         }
     } else if item == a("heir") {
-        tab.heir_pid().map(Eterm).unwrap_or_else(|| a("none"))
+        // A dead heir inherits nothing, so it is none.
+        tab.heir_pid().map(Eterm).filter(|&pid| crate::scheduler::is_alive(pid)).unwrap_or_else(|| a("none"))
     } else if item == a("node") {
         crate::term::local_node()
     } else {
@@ -995,7 +988,7 @@ const INFO_ITEMS: &[&str] = &[
 ];
 
 pub fn ets_info(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if !(x[0].is_atom() || x[0].as_small().is_some()) {
+    if !(x[0].is_atom() || x[0].local_ref_id().is_some()) {
         return Err(Exc::badarg());
     }
     let Some(tab) = ets::whereis(x[0].0) else {
@@ -1025,7 +1018,7 @@ pub fn ets_safe_fixtable(_: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn ets_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let ids: Vec<Eterm> = ets::all_tables()
         .iter()
-        .map(|t| Eterm(ets::tab_id_term(t)))
+        .map(|t| ets::tab_id_term(t, p))
         .collect();
     Ok(heap::make_list(p, &ids))
 }
@@ -1450,7 +1443,6 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     let Some(t) = t else {
         return Ok(o);
     };
-    t.proper_list_len().ok_or_else(Exc::badarg)?;
     for opt in t.list_iter() {
         if opt == crate::atom!("global") {
             o.global = true;
@@ -1797,13 +1789,19 @@ macro_rules! math1 {
     };
 }
 
+// The C library's, as in ERTS: `f64::erf` is not stable.
+extern "C" {
+    fn erf(x: f64) -> f64;
+    fn erfc(x: f64) -> f64;
+}
+
 math1! {
     math_floor => f64::floor, math_ceil => f64::ceil, math_exp => f64::exp,
     math_sin => f64::sin, math_cos => f64::cos, math_tan => f64::tan,
     math_asin => f64::asin, math_acos => f64::acos, math_atan => f64::atan,
     math_sinh => f64::sinh, math_cosh => f64::cosh, math_tanh => f64::tanh,
     math_asinh => f64::asinh, math_acosh => f64::acosh, math_atanh => f64::atanh,
-    math_erf => erf, math_erfc => |v| 1.0 - erf(v),
+    math_erf => |v| unsafe { erf(v) }, math_erfc => |v| unsafe { erfc(v) },
 }
 
 /// Logarithms and `sqrt` are `badarith` outside their domain (ERTS checks `errno`).
@@ -1852,55 +1850,6 @@ pub fn math_pi(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn math_tau(p: &mut Process, _: &[Eterm]) -> BifResult {
     fres(p, std::f64::consts::TAU)
-}
-
-/// `erf` (no libm binding in std): Maclaurin series for |x| < 2.5, the `erfc` continued
-/// fraction (modified Lentz) beyond.
-fn erf(x: f64) -> f64 {
-    if x.is_nan() {
-        return x;
-    }
-    let ax = x.abs();
-    let r = if ax < 2.5 {
-        // Maclaurin series: erf(x) = 2/sqrt(pi) * sum (-1)^n x^(2n+1) / (n! (2n+1)).
-        let mut term = ax;
-        let mut sum = ax;
-        let x2 = ax * ax;
-        let mut n = 0.0;
-        while term.abs() > 1e-17 * sum.abs() {
-            n += 1.0;
-            term *= -x2 / n;
-            sum += term / (2.0 * n + 1.0);
-        }
-        sum * std::f64::consts::FRAC_2_SQRT_PI
-    } else {
-        // Continued fraction for erfc (Lentz).
-        let x2 = ax * ax;
-        let mut f = ax;
-        let tiny = 1e-300;
-        let (mut c, mut d) = (f, 0.0f64);
-        let mut k = 1.0;
-        loop {
-            let an = k / 2.0;
-            d = ax + an * d;
-            d = if d.abs() < tiny { tiny } else { d };
-            c = ax + an / c;
-            c = if c.abs() < tiny { tiny } else { c };
-            d = 1.0 / d;
-            let delta = c * d;
-            f *= delta;
-            if (delta - 1.0).abs() < 1e-16 || k > 500.0 {
-                break;
-            }
-            k += 1.0;
-        }
-        1.0 - (-x2).exp() / (f * std::f64::consts::PI.sqrt())
-    };
-    if x < 0.0 {
-        -r
-    } else {
-        r
-    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2555,9 +2504,10 @@ mod tests {
             to_vecs(binary_split(&mut p, &[hay, sep, global_trim_all]).unwrap()),
             vec![b"a".to_vec(), b"b".to_vec()]
         );
-        // Improper options list rejects with badarg.
+        // The tail of an improper options list is ignored, except by `binary:replace/4` (OTP 29.1.2).
         let improper = heap::make_cons(&mut p, crate::atom!("global"), Eterm::small(1));
-        assert_eq!(binary_split(&mut p, &[hay, sep, improper]), Err(Exc::badarg()));
+        assert_eq!(to_vecs(binary_split(&mut p, &[hay, sep, improper]).unwrap()).len(), 5);
+        assert_eq!(binary_replace(&mut p, &[hay, sep, sep, improper]), Err(Exc::badarg()));
     }
 
     #[test]

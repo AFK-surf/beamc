@@ -27,13 +27,48 @@ def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
     some (CoreToFullSsa.lowerSelect (CoreToFullSsa.selectKind kind) operand cases fallback pc)
   | _ => none
 
-/-- Keep every program counter and all linkage tables. A placeholder at an
-unsupported row keeps indices stable for the representation check. -/
+/-- The edge a wait resumes along: the closing `Jump` of its block, which the lifter puts in the
+next row (`CoreToFullSsa.term` lowers `Jump` to an unconditional `condBr`). -/
+def resumeOf : Option LiftSsaExt.Block → Option FullSsa.Edge
+  | some (.reference (.control (.condBr (.constant (.bool true)) edge _))) => some edge
+  | _ => none
+
+/-- A row `lowerBlock` does not lower: the `FullSsa.ExtBlock` row `CoreToFullSsa.programExt` gives
+the same instruction (`LIFT-PROJECT`). A wait takes its resume edge from the next row (`resumeOf`);
+a wait without one, which `programExt` never accepts, keeps the placeholder. `rowOf` never reads the
+last case: `lowerBlock` lowers those rows. -/
+def extRow (block : LiftSsaExt.Block) (next : Option LiftSsaExt.Block) : FullSsa.Block :=
+  match block with
+  | .landing kind writes => .ext (.landing kind writes)
+  | .caughtPrimitive op args writes handler =>
+    .ext (.caughtPrimitive (CoreToFullSsa.toExt op) args writes handler)
+  | .caughtCall call handler => .ext (.caughtCall call handler)
+  | .recvPeek message flag => .ext (.recvPeek message flag)
+  | .recvWait duration timedOut =>
+    match resumeOf next with
+    | some resume => .ext (.recvWait duration timedOut resume)
+    | none => .control (.ret (.param 0))
+  | .recvWaitForever =>
+    match resumeOf next with
+    | some resume => .ext (.recvWaitForever resume)
+    | none => .control (.ret (.param 0))
+  | .reference _ | .primitive .. | .select .. => .control (.ret (.param 0))
+
+/-- The `FullSsa` row of `block` at `pc`, followed by the row `next`: `lowerBlock`'s standard row
+where there is one, else the extended row (`extRow`). -/
+def rowOf (block : LiftSsaExt.Block) (pc : Nat) (next : Option LiftSsaExt.Block) : FullSsa.Block :=
+  (lowerBlock block pc).getD (extRow block next)
+
+/-- The `FullSsa` row of the row `block` at `pc` of `rows`. -/
+def projectRow (rows : Array LiftSsaExt.Block) (pc : Nat) (block : LiftSsaExt.Block) : FullSsa.Block :=
+  rowOf block pc rows[pc + 1]?
+
+/-- Keep every program counter and all linkage tables: a row `lowerBlock` lowers becomes that
+standard row, any other row its extended row (`projectRow`). -/
 def project : LiftSsaExt.Program → FullSsa.Program
   | .reference code => code
   | .extended tables blocks =>
-    { tables with blocks := fun m => (blocks m).mapIdx fun pc b =>
-        (lowerBlock b pc).getD (.control (.ret (.param 0))) }
+    { tables with blocks := fun m => (blocks m).mapIdx (projectRow (blocks m)) }
 
 /-- A structural coverage condition on the actual linked rows. -/
 def Representable (program : LiftSsaExt.Program) : Prop :=
@@ -251,7 +286,7 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
       cases lowered : lowerBlock block s.frame.point.pc with
       | none => simp [lowered] at covered
       | some row =>
-        simp only [LiftSsaExt.step, fetched, FullSsa.step, project, Array.getElem?_mapIdx,
+        simp only [LiftSsaExt.step, fetched, FullSsa.step, project, projectRow, rowOf, Array.getElem?_mapIdx,
           Option.map_some, lowered, Option.getD_some]
         cases block with
         | reference body =>

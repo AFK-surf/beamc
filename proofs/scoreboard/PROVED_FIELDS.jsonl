@@ -2,3 +2,4 @@
 # prepareStage (an identity stage) is default-build only: the certified build does not run the optimizer.
 #kind list
 "orchestration"
+"liftProject"

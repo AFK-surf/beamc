@@ -124,15 +124,18 @@ def rd64s(a):
     except gdb.MemoryError:
         return None
 
-def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image):
+def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image, xlo):
     """The G1 heap clauses over the term graph of `roots`: {clause: True / False}, the failures
     (first five), the counts of objects by place, `truncated` (WALK_LIMIT nodes) and the closures'
-    descriptors."""
+    descriptors. `[xlo, slo)` is the x_extra buffer: `xsep` holds when every object outside the young
+    words, and every binary's RcBinary and payload, is apart from it (XExtraSep's last two clauses)."""
     fails, n, seen, places, closures = [], 0, set(), collections.Counter(), []
     def apart(a, b):
         # [a, b) apart from the young words, the stack and the ctx words, no wrap
         return (b <= 2 ** 64 and (b <= young_lo or hlimit <= a) and (b <= slo or shi <= a)
                 and (b <= ctx or ctx + CTX_SIZE <= a))
+    def in_buf(a, b):
+        return a < slo and xlo < b
     work = list(roots)
     trunc = False
     while work:
@@ -190,6 +193,8 @@ def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image):
                         fails.append(("binsMem", "refc binary %#x: payload [%#x, +%d) unreadable" % (p, d, sz)))
                     if not apart(rc, rc + 40) or (sz and not apart(d, d + sz)):
                         fails.append(("binsSep", "refc binary %#x: RcBinary %#x or payload %#x overlaps young / stack / ctx" % (p, rc, d)))
+                    if in_buf(rc, rc + 40) or (sz and in_buf(d, d + sz)):
+                        fails.append(("xsep", "refc binary %#x: RcBinary %#x or payload %#x in the x_extra buffer" % (p, rc, d)))
                     places["refc"] += 1
         end = p + 8 * nw
         if young_lo <= p < hlimit:
@@ -200,12 +205,14 @@ def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image):
             places["image" if any(a <= p < b for a, b in image) else "off"] += 1
             if not apart(p, end):
                 fails.append(("offSep", "%s [%#x, %#x) overlaps young / stack / ctx" % (kind, p, end)))
+            if in_buf(p, end):
+                fails.append(("xsep", "%s [%#x, %#x) in the x_extra buffer" % (kind, p, end)))
         for a in kids:
             c = rd64s(a)
             if c is None:
                 fails.append(("offMem", "word %#x unreadable" % a)); continue
             work.append(c)
-    clauses = {k: True for k in ("args", "entered_valid", "fresh", "offMem", "literalsMem", "offSep", "binsMem", "binsSep")}
+    clauses = {k: True for k in ("args", "entered_valid", "fresh", "offMem", "literalsMem", "offSep", "binsMem", "binsSep", "xsep")}
     for k, _ in fails:
         clauses[k] = False
     if trunc:
@@ -306,6 +313,9 @@ class Entry(gdb.Breakpoint):
                 ar = arity_by_raw(self.addr)
             hl, sl = w("heapLimit"), w("stackLimit")
             xs = [rd64(ctx + CTX["xRegs"] + 8 * i) for i in range(min(ar or 0, X_REGS))]
+            if (ar or 0) > X_REGS:  # MachEv `xWord`: from x16 on in the x_extra buffer
+                xe = rd64(ctx + CTX_SIZE)
+                xs += [rd64(xe + 8 * i) for i in range(ar - X_REGS)]
             chk = {
                 "entered_pc": r["rip"] == self.addr,
                 "entered_ret_in_call_xentry": sym(ra).startswith("beamrt_call_xentry"),
@@ -335,14 +345,23 @@ class Entry(gdb.Breakpoint):
                 chk["sep_young_vs_stack"] = hl <= lo or ylo >= hi
                 chk["sep_young_vs_ctx"] = hl <= ctx or ylo >= ctx + CTX_SIZE
                 if ar is not None:
-                    cl, hf, places, trunc, clos = heap_walk(xs, ylo, r["r13"], hl, lo, hi, ctx, image())
+                    cl, hf, places, trunc, clos = heap_walk(xs, ylo, r["r13"], hl, lo, hi, ctx, image(), slo)
+                    # XExtraSep (BootEnteredCore's `xsep`): ctx.x_extra is the bottom of the reservation, and
+                    # the buffer up to stackLo is apart from the young words, the ctx words and (heap_walk)
+                    # the rest of the heap
+                    xe = rd64(ctx + CTX_SIZE)  # abi.rs: the word after the x registers
+                    placed = xe == slo and (hi <= ylo or hl <= slo) and (ctx + CTX_SIZE <= slo or lo <= ctx)
+                    heap["x_extra"], cl["xsep"] = xe, cl["xsep"] if placed else False
                     chk.update(cl)
-                    heap = {"places": places, "truncated": trunc, "heap_fails": hf, "closures": clos, "code_start": CODE_START[0]}
+                    heap.update({"places": places, "truncated": trunc, "heap_fails": hf, "closures": clos, "code_start": CODE_START[0]})
                 # world / mailbox: the process entered is the one call_xentry was given (its pid
                 # unchanged) and its mailbox is empty, so ArgsRepr [] [] (a non-empty mailbox: not
                 # decided here, reported)
                 if "id" in LAYOUT and rec.get("pid") is not None:
                     chk["world"] = rd64(ctx + LAYOUT["id"]) == rec["pid"]
+                # ExportBoot.entered_fresh: no message is peeked (MsgQueue.peeked, 0 = none)
+                if "mbox_peeked" in LAYOUT:
+                    chk["peekedNone"] = struct.unpack("<I", bytes(inf.read_memory(ctx + LAYOUT["mbox_peeked"], 4)))[0] == 0
                 if "mbox_len" in LAYOUT:
                     ml = rd64(ctx + LAYOUT["mbox_len"])
                     heap["mbox_len"] = ml
@@ -363,7 +382,7 @@ class Entry(gdb.Breakpoint):
                         if terms is None or len(terms) != ml or ylo is None:
                             chk["mailbox"] = None
                         else:
-                            mcl, mhf, mplaces, mtrunc, _ = heap_walk(terms, ylo, r["r13"], hl, lo, hi, ctx, image())
+                            mcl, mhf, mplaces, mtrunc, _ = heap_walk(terms, ylo, r["r13"], hl, lo, hi, ctx, image(), slo)
                             heap["mbox_places"], heap["mbox_fails"] = mplaces, mhf
                             chk["mailbox"] = None if mtrunc else all(mcl.values())
             if ar:

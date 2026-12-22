@@ -246,7 +246,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`OkStep` for B3's `Ok`** (rule 8's half): the src side of a `Next` row keeps `Ok`. The
 `justifies` half is B3's (`justOk`, with its frame `jframe`: the clauses of `JustifiesFails`). -/
 theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Std.Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
     (envT : EnvTyped f V) (dsafe : DstSafe f)
     (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
@@ -437,9 +437,9 @@ by joining (`justifies` did not decide `cond`; `branch_join_step` justified the 
 `c2 = false` on the same false edge). From `Ok` at the arena after the terminator's operands to
 `Ok` at the arena after the join, for the walk state the join leaves. -/
 theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
     {ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 ps' : certcheck_mach.path_check.P}
-    {d : BeamcCore.CertCheck.certfmt.Decision} {cond : Std.U32} {holds : Bool} {w w1 w' : Std.U64}
+    {d : BeamcCore.Opt.certfmt.Decision} {cond : Std.U32} {holds : Bool} {w w1 w' : Std.U64}
     {edges : Slice (BeamcCore.Opt.ssa.BlockId × alloc.vec.Vec Std.U32)}
     (hjs : certcheck_mach.path_check.justifies ar1 ps1 px d cond holds w = ok (false, ar2, w1))
     (nov2 : ar2.overflow = false)
@@ -487,7 +487,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a `Jump` / `Branch` terminator (`src_term = Edge`): forward, from the segment's
 `Ok ar ps` to the arena and walk state of the edge (before `bind_params`). -/
 theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
     {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
     (hb : f.blocks.val[b.val]? = some blk)
@@ -541,7 +541,7 @@ set_option maxHeartbeats 1000000 in
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a taken failure row (`src_row … true = Left t a`). -/
 theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b k : Std.Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k : Std.Usize}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
     {t : Std.U32} {a : alloc.vec.Vec Std.U32}
     (row : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w'))
@@ -652,7 +652,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 node are src nodes (`Ok` kept, typed), the decision is justified, and its value says whether the
 selector equals the key exactly. -/
 theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+    {px : BeamcCore.Opt.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
     {a : Std.Usize} {vsym : Std.U32} {last : Std.Usize}
     {v1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {v2 : alloc.vec.Vec Std.U32} {i : Std.U32}
     {ps : certcheck_mach.path_check.P} {work : Std.U64} {j : Std.Usize}
@@ -777,7 +777,7 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- A case that was not rejected ran on an arena that had not overflowed, and only grew it. -/
-theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+theorem switch_body_nov {px : BeamcCore.Opt.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
     {a : Std.Usize} {vsym : Std.U32} {last : Std.Usize}
     {v1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {v2 : alloc.vec.Vec Std.U32} {i : Std.U32} {b : Bool}
     {ps : certcheck_mach.path_check.P} {work : Std.U64} {j : Std.Usize}
@@ -848,7 +848,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`src_switch`'s loop** (accepted, not overflowed): `Ok` kept along the cases tried, and each
 case `j < last` decided whether the selector equals its key exactly (`j = a`). -/
 theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+    {px : BeamcCore.Opt.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
     {a : Std.Usize} {vsym : Std.U32} {last : Std.Usize}
     (A0 : BeamcCore.Opt.ssa_sym.sym.Arena) (ps0 : certcheck_mach.path_check.P)
     (vlt : (absArena A0).length < NONE → vsym.val < (absArena A0).length)
@@ -974,7 +974,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`src_switch` taking an edge**: an exact switch on a `Term` value, the selector's symbol, the
 loop over cases `< last` accepted, and the edge's arguments symbolised. -/
 theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P}
     {val : BeamcCore.Opt.ssa.ValId} {kind : BeamcCore.Opt.ssa.SwitchKind}
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {dflt : BeamcCore.Opt.ssa.BlockId}
     {dargs : Slice BeamcCore.Opt.ssa.ValId} {arm : Std.U32} {w w' : Std.U64}
@@ -1099,7 +1099,7 @@ open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`Ok` across a switch terminator taking an edge** (forward: `Ok ar ps` before, `Ok ar' ps` after),
 with the decisions: the selector's value equals key `j'` exactly at `j' = a`, for every case tried. -/
 theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P}
     {val : BeamcCore.Opt.ssa.ValId} {kind : BeamcCore.Opt.ssa.SwitchKind}
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {dflt : BeamcCore.Opt.ssa.BlockId}

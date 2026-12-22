@@ -55,23 +55,23 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
   gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
-    X entryCsr pin (cm pi) (ma pi) σt σt' y
+    X entryCsr pin W ci (cm pi) (ma pi) σt σt' y
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps'
   bar : ∀ step o imm args, ev = .Barrier step o imm args →
     BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
     BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
-      X entryCsr pin (cm pi) (ma pi) σt σt' s y
+      X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
-    ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState σt.m)
+    ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits (y.1, y.2.1) →
       AliveIn y.1 psT y.2.1.epoch →
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
       SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-          (barPin ps' npin fz st2 (Reads.ofState σt'.m)))
+          (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)))
 
 /-- **One source move for a target step** (named premise, SRC-MOVE): `StepSrc` with its `event` clause asked
 as `EventPrem`, each accepted path's own event premises. -/

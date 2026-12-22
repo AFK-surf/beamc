@@ -204,7 +204,7 @@ theorem const_node_leaf {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u 
       exact g1
 
 theorem val_expr_leaf {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {e : BeamcCore.CertCheck.opt_verify.cut.ValExpr} {v : U32}
+    {e : BeamcCore.Opt.opt_verify.cut.ValExpr} {v : U32}
     (h : certcheck_mach.path_check.val_expr ar f e = ok (v, ar')) : CInv ar ar' v := by
   cases e with
   | Val u =>
@@ -359,7 +359,7 @@ theorem ops_later {p : WNode → Bool} {ar : Arena} {a b : U32}
   ht.elim (allR_later ha) (allR_later hb)
 
 /-- **A contract location's address** is `SpEntry` or `Ctx` plus an immediate. -/
-theorem loc_node_later {ar ar' : Arena} {l : certfmt.MachLoc} {o : Option (U32 × U8)}
+theorem loc_node_later {ar ar' : Arena} {l : BeamcCore.Opt.certfmt.MachLoc} {o : Option (U32 × U8)}
     (h : certcheck_mach.path_check.loc_node ar l = ok (o, ar')) :
     Grows ar ar' ∧ ∀ q, o = some q → Later (fun _ => True) (AllR pStable) ar' q.1 := by
   have core : ∀ {n : Node} {c k a : U32} {i : U64} {ar1 ar2 : Arena},
@@ -410,7 +410,7 @@ theorem Named.mono {ar ar' : Arena} {st : MState} (g : Grows ar ar') (h : Named 
     fun e he => ⟨(h.2.2.2 e he).1.mono g, (h.2.2.2 e he).2.mono g⟩⟩
 
 theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : MState} {alive : Slice U32}
+    {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {alive : Slice U32}
     {work work' : U64} {code : U8}
     (hs : Named ar st)
     (h : certcheck_mach.path_check.start_loc ar f e st alive work = ok (code, ar', st', work')) :
@@ -547,7 +547,7 @@ theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- **The start-contract loop** (`path_loop0`): every node the state names is a word leaf or an
 address, and only the registers, the terms and the memory entries change. -/
-theorem path_loop0_named {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 : Arena}
+theorem path_loop0_named {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt} {ar0 : Arena}
     {work st0 alive0 code i3 res} (h0 : Named ar0 st0)
     (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 alive0 code i3 = ok res) :
     Grows ar0 res.1 ∧ res.2.2.2.2.2.2.2.2.2.1 = { st0 with
@@ -729,7 +729,7 @@ theorem startNode_of_leaf {T : Arena} {x : Nat} (no : T.overflow = false)
 
 /-- **`START-NODES`, the node part**: the preamble's state and literals have `StartShape` in every
 later arena without overflow (the walk starts in the arena `paired_results` grew). -/
-theorem startShape_of_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startShape_of_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
     {ar0 : Arena} {work work1 : U64} {ar : Arena} {st : MState} {env : alloc.vec.Vec U32}
     {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}

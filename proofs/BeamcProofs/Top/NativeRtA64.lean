@@ -65,7 +65,6 @@ theorem rtSite_planA64 {sym : Callee → String}
     (csok : CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms)
     (hw : CodeAt code x.pc [w]) (ext : A64ExternAt code relocs x.pc) (bl31 : w.getLsbD 31 = true)
     (hrel : RelocAtA64 relocs x.pc (sym c)) (noSite : costs x.pc = none)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc)
     (restartBlock : ∀ tr s' (v : EventState A64St W),
       RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -80,17 +79,13 @@ theorem rtSite_planA64 {sym : Callee → String}
   refine ⟨1, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c x.pc hrel u ms upc running hc csok rel.sep enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
-  · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
+  · obtain ⟨tr, s', rs, erased, hvw, hexit, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
-    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, hsig, -, hsep⟩ :=
+    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, -, -, hsep⟩ :=
       rs
-    have pending' : s'.proc.pendingExit = none := by
-      split at hsig
-      · obtain ⟨msgs, e, hs, -, -, hpe, -⟩ := hsig
-        rw [hpe, pending, noExit _ _ _ _ hs]; rfl
-      · rw [hsig.2.2, pending]
+    have pending' : s'.proc.pendingExit = none := hexit pending
     have ctx' : s'.m.regs 28 = s'.proc.ctxAddr := by
       have := hctxR; simp only [Arch.a64] at this; rw [this, hctxA]; exact rel.ctx
     have block : A64Block code relocs costs mabi prog ret dep start v s' [] := by
@@ -115,6 +110,31 @@ theorem rtSite_planA64 {sym : Callee → String}
         · obtain ⟨-, hent0, hal⟩ := facts
           refine ⟨henv, fun h => ?_, by show (s'.m.regs 31).toNat % 16 = 0; rw [sp']; exact hal⟩
           rw [hfunc, hpc', depth] at h
+          rw [hent]; exact hent0 h
+      | poll =>
+        rw [hR] at hres hret
+        obtain ⟨hpcOr, hfunc, hframes, hent, hsp, -⟩ := hres
+        obtain ⟨vpc, regs'⟩ := hret
+        have sp' : s'.m.regs 31 = ms.m.regs 31 := hsp
+        have hdep : dep s'.func s'.m.pc = dep ms.func ms.m.pc := by
+          rcases hpcOr with e | e
+          · rw [hfunc, e, depth]
+          · rw [hfunc, e]
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep.1 rel.sep⟩, ?_, ?_,
+          allStart _ _, hvw⟩⟩
+        · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
+          rw [sp', hlo]; exact rel.stackLo
+        · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
+          rw [sp', htop]; exact rel.stackTop
+        · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
+          refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,
+            fun h => ?_, ?_⟩
+          · rw [hdep] at h
+            rw [hlo, hfunc, hframes]; exact room h
+          · rw [sp', hdep, hfunc, hframes]; exact hsp0
+        · obtain ⟨-, hent0, hal⟩ := facts
+          refine ⟨henv, fun h => ?_, by show (s'.m.regs 31).toNat % 16 = 0; rw [sp']; exact hal⟩
+          rw [hdep] at h
           rw [hent]; exact hent0 h
       | restart =>
         rw [hR] at hret

@@ -29,14 +29,29 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top
 open BeamcProofs.Top.LitValue (LitKindsCovered)
 
+/-- `lit_admitted_kinds` accepting: `lit_kinds` admits the literal (the key-order check,
+reason 89, only refuses more). -/
+theorem lit_kinds_of_admitted_kinds {lits : Slice ssa.LitNode} {atoms : Slice String}
+    {n : Std.U32}
+    (h : BeamcCore.MachVerify.mach_verify.cert.lit_admitted_kinds lits atoms n = ok 0#u16) :
+    BeamcCore.MachVerify.mach_verify.cert.lit_kinds lits n = ok 0#u16 := by
+  unfold BeamcCore.MachVerify.mach_verify.cert.lit_admitted_kinds at h
+  obtain ⟨why, hwhy, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hw : why = 0#u16
+  · subst hw; exact hwhy
+  · exfalso
+    split at h
+    · exact hw (Result.ok_injective h)
+    · rename_i hne; simp_all
+
 /-- `lit_admitted` accepting: the literal is a pointer literal whose kinds `lit_kinds` admits. -/
-theorem lit_kinds_of_admitted {lits : Slice ssa.LitNode} {n : Std.U32}
-    (h : BeamcCore.MachVerify.mach_verify.cert.lit_admitted lits n = ok 0#u16) :
+theorem lit_kinds_of_admitted {lits : Slice ssa.LitNode} {atoms : Slice String} {n : Std.U32}
+    (h : BeamcCore.MachVerify.mach_verify.cert.lit_admitted lits atoms n = ok 0#u16) :
     BeamcCore.MachVerify.mach_verify.cert.lit_kinds lits n = ok 0#u16 := by
   unfold BeamcCore.MachVerify.mach_verify.cert.lit_admitted at h
   obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
-  · exact h
+  · exact lit_kinds_of_admitted_kinds h
   · cases Result.ok_injective h
 
 /-- **The kinds of every literal a `LeaSym` names are covered** in a strictly checked x86-64 run

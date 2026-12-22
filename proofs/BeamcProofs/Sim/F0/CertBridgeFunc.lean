@@ -831,12 +831,14 @@ def LitLeaOk (prog : BeamcCore.Mach.lower_rt.LowProgram) (target : Target)
     (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
   ∀ (k : Nat) d l, mf.ops.val[k]? = some (.LeaSym d (.Literal l)) →
     target = .LinuxX86_64 ∧
-      mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16
+      mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals)
+          (alloc.vec.Vec.deref prog.atom_table) l = .ok 0#u16
 
 /-- `literal_op_ok` accepting a literal's `LeaSym`. -/
 theorem literal_op_ok_lit {prog : BeamcCore.Mach.lower_rt.LowProgram} {x86 : Bool} {d : U8} {l : U32}
     (h : mach_verify.cert.literal_op_ok prog x86 (.LeaSym d (.Literal l)) = .ok true) :
-    x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16 := by
+    x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals)
+          (alloc.vec.Vec.deref prog.atom_table) l = .ok 0#u16 := by
   unfold mach_verify.cert.literal_op_ok at h
   dsimp only at h
   split at h
@@ -856,7 +858,8 @@ theorem literal_lea_ok_loop_true {prog : BeamcCore.Mach.lower_rt.LowProgram}
       mach_verify.cert.literal_lea_ok_loop prog mf x86 ok1 k = .ok true →
       ok1 = true ∧ ∀ j (hj : j < mf.ops.val.length), k.val ≤ j →
         ∀ d l, mf.ops.val[j] = .LeaSym d (.Literal l) →
-          x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals) l = .ok 0#u16 := by
+          x86 = true ∧ mach_verify.cert.lit_admitted (alloc.vec.Vec.deref prog.literals)
+          (alloc.vec.Vec.deref prog.atom_table) l = .ok 0#u16 := by
   intro m
   induction m with
   | zero =>

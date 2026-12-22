@@ -19,6 +19,24 @@ local macro "unfold_lift " field:ident : tactic =>
     (`BeamcProofs.Sim.BeamToSsa.LiftSsaExt ++ field.getId))
   `(tactic| unfold $actual:ident)
 
+open private getInteger from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A bit read's reference primitive produces no Boolean, so its result has one representation. -/
+theorem bit_read_rep {names : CoreToFullSsa.ExtCtx} {kind : ssa.BsKind} {unit flags : U32} {op : Prim}
+    (recognized : LiftSsaExt.prim names (.BsGet kind unit flags) = some (.reference op))
+    (f : ssa.SsaFunction) (dsts : List ssa.ValId) : CoreToFullSsa.resultRep f dsts op = op := by
+  cases op
+  case isFloat =>
+    exfalso
+    cases kind <;>
+      simp [LiftSsaExt.prim, CoreToFullSsa.prim, getInteger, LiftSsaExt.getFloat] at recognized <;>
+      split at recognized <;> simp_all
+  case bsEnsureAtLeast =>
+    exfalso
+    cases kind <;>
+      simp [LiftSsaExt.prim, CoreToFullSsa.prim, getInteger, LiftSsaExt.getFloat] at recognized <;>
+      split at recognized <;> simp_all
+  all_goals rfl
+
 /-- An extended binary or integer read with a supported primitive and an
 ordinary failure continuation lowers at every PC. The computed slots and
 failure address come from the actual CoreSSA function layout. -/
@@ -40,7 +58,7 @@ theorem bit_read_row {f : ssa.SsaFunction} {names : CoreToFullSsa.ExtCtx} {base 
   simp only [LiftSsaExt.instr, notCall, CoreToFullSsa.instr, CoreToFullSsa.prim,
     LiftSsaExt.primitiveWithOperands_of_prim _ recognized, next]
   unfold_lift primitiveBlock
-  simp [noHandler]
+  simp [noHandler, bit_read_rep recognized, -CoreToFullSsa.resultRep]
 
 /-- Link an actual single-function program with a primitive at entry and
 distinct success and failure return rows. The caller supplies the ordinary

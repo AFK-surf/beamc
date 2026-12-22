@@ -796,7 +796,7 @@ pub fn referenced_byte_size(_: &mut Process, x: &[Eterm]) -> BifResult {
         // SAFETY: a live refc binary term keeps its payload alive.
         unsafe { (*rc).used.load(std::sync::atomic::Ordering::Acquire) as u64 }
     } else {
-        crate::binary::byte_size(t)
+        crate::binary::bit_size(t) / 8
     };
     Ok(Eterm::small(n as i64))
 }
@@ -1035,9 +1035,9 @@ pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {
 fn checksum_combine(x: &[Eterm], combine: fn(u32, u32, u64) -> u32) -> BifResult {
     let len = Int::from_term(x[2])
         .and_then(|value| value.to_i64())
-        .and_then(|value| u64::try_from(value).ok())
+        .and_then(|value| u32::try_from(value).ok())
         .ok_or_else(Exc::badarg)?;
-    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, len);
+    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, u64::from(len));
     Ok(Eterm::small(i64::from(value)))
 }
 
@@ -1046,7 +1046,8 @@ pub fn crc32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn adler32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
-    checksum_combine(x, zlib_rs::adler32::adler32_combine)
+    // ERTS answers the first checksum for an empty second part, whatever the second one is.
+    checksum_combine(x, |a, b, len| if len == 0 { a } else { zlib_rs::adler32::adler32_combine(a, b, len) })
 }
 
 pub fn warning_map(_: &mut Process, _: &[Eterm]) -> BifResult {
@@ -1345,19 +1346,22 @@ pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
-/// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}` and `{tag, Tag}`.
+/// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}`, `{tag, Tag}` and `priority`.
 pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if x[0] != a("process") || !scheduler::is_process_monitor_target(x[1]) {
+    let time_offset = x[0] == a("time_offset") && x[1] == a("clock_service");
+    let process = x[0] == a("process") && scheduler::is_process_monitor_target(x[1]);
+    let port = x[0] == a("port") && x[1].is_local_port();
+    if !time_offset && !process && !port {
         return Err(Exc::badarg());
     }
     let (alias, tag, priority) = parse_monitor_options(x[2])?;
-    let mref = scheduler::monitor_tagged(p, x[1], tag, priority);
+    let mref = if time_offset {
+        scheduler::monitor_time_offset(p, tag, priority)
+    } else {
+        scheduler::monitor_tagged(p, x[1], tag, priority)
+    };
     if let Some(mode) = alias {
-        let rid = mref.word(0);
-        // A monitor that ended at once (`noproc`) leaves only an `explicit_unalias` alias.
-        if mode == AliasMode::ExplicitUnalias || scheduler::has_monitor(p, rid) {
-            scheduler::install_monitor_alias(p, rid, mode, priority);
-        }
+        scheduler::install_monitor_alias(p, mref.word(0), mode, priority);
     }
     Ok(mref)
 }
@@ -1410,7 +1414,7 @@ fn timer_reply(p: &mut Process, tag: &str, tref: Eterm, res: Eterm) {
 pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
     let (async_, info) = timer_opts(x[1], true)?;
-    let res = match scheduler::cancel_timer(id) {
+    let res = match id.and_then(scheduler::cancel_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     };
@@ -1428,7 +1432,7 @@ pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
     let (async_, _) = timer_opts(x[1], false)?;
-    let res = match scheduler::read_timer(id) {
+    let res = match id.and_then(scheduler::read_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
     };
@@ -1838,7 +1842,7 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
     })
 }
 
-static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
+pub(crate) static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
 
 /// `erlang:system_flag(backtrace_depth, _)`: frames kept in an exception's stacktrace.
 pub(crate) fn backtrace_depth() -> usize {
