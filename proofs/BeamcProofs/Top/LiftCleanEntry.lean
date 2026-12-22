@@ -2,12 +2,13 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.CaughtAtHeadReal
 import BeamcProofs.Top.LiftHop.BsMatchSites
 import BeamcProofs.Top.LayoutNarrowY
+import BeamcProofs.Top.DecoderFacts
 import BeamcProofs.Top.LiftLiteralSite
 import BeamcProofs.Top.NarrowRegisters
 
 /-! # Placement at a primitive, from a clean entry (shared by the G4 families)
 
-`FamilySites` takes any agreeing entry pair. Such a pair may already carry a caught exception that has
+A family statement could take any agreeing entry pair. Such a pair may already carry a caught exception that has
 nothing to do with the program: `PendingLanding` only asks that both sides carry the same one and
 stand on its handlers' targets. A family statement that then claims "the state is placed" of every
 reachable state is false for every program with an instruction of the family. A booted call starts
@@ -165,22 +166,14 @@ theorem placed_at_exec (piecesDecode : PlacementPieces)
 
 /-! ## The program's side conditions, read off its bytecode -/
 
-/-- One instruction inside the register files: its X and Y operands, its implicit X count and the
-frame an `allocate*` asks for. -/
-structure InstrInFiles (ins : beam.BeamInstr) : Prop where
-  xBelow : ∀ a ∈ ins.args.val, LayoutNarrow.XBelow a
-  implicitX : ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024
-  yBelow : ∀ a ∈ ins.args.val, LayoutNarrow.YBelow a
-  alloc : LayoutNarrow.AllocBelow ins
-
-/-- What the placement facts need of the program: conditions on its bytecode and literals alone. -/
+/-- What the placement facts need of the program: its size and its literals. The rest is given by the
+decoder (`DecoderFacts`: registers, implicit X counts, frames). -/
 structure PlainBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop where
   /-- At most `u32::MAX` modules, each with at most `u32::MAX` instructions. -/
   modulesFit : prog.modules.val.length ≤ 2 ^ 32 - 1
   codeFits : ∀ m ∈ prog.modules.val, m.code.val.length ≤ U32.max
   /-- No module literal holds a native record. -/
   recordFree : LiftLiteralValue.RecordFreeLiterals prog
-  registers : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, InstrInFiles ins
 
 /-- The immediates of a placed function are linked, in a program without native record literals. -/
 theorem placed_immediates
@@ -203,7 +196,6 @@ theorem placed_layout
       site.state.lay.nx.val ≤ 1024 ∧ site.state.lay.ny.val ≤ 1025 := by
   obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := site.lifted.origin _ setting.prog
   have inModule := List.mem_of_getElem? atM
-  have each := fits.registers _ inModule
   obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
     LiftFuncRows.prepared_rows prepared info infoMem
   have few := fits.modulesFit
@@ -219,13 +211,16 @@ theorem placed_layout
     cases hc : site.lifted.input.m.code.val[info.info_idx.val]? with
     | none => rw [hc] at marker; cases marker
     | some ins => rw [hc] at marker; exact ⟨ins, rfl, Option.some.inj marker⟩
-  have arity := NarrowRegisters.arity_le_of_implicit operands opcode fun ins member => (each ins member).implicitX
+  have arity := NarrowRegisters.arity_le_of_implicit operands opcode fun _ member =>
+    DecoderFacts.decoded_implicit real inModule member
   refine ⟨inModule, LayoutNarrow.placement_nx_le site (by rw [readyFi]; exact arity) ?_, ?_⟩
   · intro _ ins _ _ atJ
-    have ok := each ins (List.mem_of_getElem? atJ)
-    exact ⟨ok.xBelow, ok.implicitX⟩
+    have member := List.mem_of_getElem? atJ
+    exact ⟨fun a arg => (DecoderFacts.decoded_keeps real inModule member a arg).1,
+      DecoderFacts.decoded_implicit real inModule member⟩
   · have := LayoutNarrow.placement_ny_le site fun _ ins atJ =>
-      ⟨(each ins (List.mem_of_getElem? atJ)).yBelow, (each ins (List.mem_of_getElem? atJ)).alloc⟩
+      ⟨fun a arg => (DecoderFacts.decoded_keeps real inModule (List.mem_of_getElem? atJ) a arg).2,
+        DecoderFacts.decoded_alloc real inModule (List.mem_of_getElem? atJ)⟩
     omega
 
 end BeamcProofs.Top.LiftCleanEntry

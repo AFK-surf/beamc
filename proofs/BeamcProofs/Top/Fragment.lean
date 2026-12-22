@@ -38,16 +38,16 @@ def frameOps : List Nat := [13, 136, 172]
 `is_any_native_record` 186, `is_native_record` 187, `is_record_accessible` 190. -/
 def typeTestOps : List Nat := [45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 115, 129, 159, 186, 187, 190]
 /-- `F3` floats: `fmove` 96, `fconv` 97, `fadd` 98, `fsub` 99, `fmul` 100, `fdiv` 101,
-`fnegate` 102 (reference semantics modelled; lift coverage is `LIFT-COVER-NEW`).
+`fnegate` 102 (reference semantics modelled; lift coverage is `LIFT-COVER`).
 `fclearerror` 94 and `fcheckerror` 95 are obsolete: the OTP 29 loader refuses them
 (`beam_load.c`), so the reference front end refuses them too, a faithful refusal and no row. -/
 def floatOps : List Nat := [96, 97, 98, 99, 100, 101, 102]
 /-- `F4` tuples and records: `set_tuple_element` 67, `get_record_field` 191 (reference
-semantics modelled; lift coverage is `LIFT-COVER-NEW`). -/
+semantics modelled; lift coverage is `LIFT-COVER`). -/
 def tupleRecordOps : List Nat := [67, 191]
 /-- `F5` bit syntax: `bs_get_float2` 118, `bs_init_writable` 133, `bs_get_utf8` 138,
 `bs_skip_utf8` 139, `bs_get_utf16` 140, `bs_skip_utf16` 141, `bs_get_utf32` 142,
-`bs_skip_utf32` 143 (reference semantics modelled; lift coverage is `LIFT-COVER-NEW`). UTF
+`bs_skip_utf32` 143 (reference semantics modelled; lift coverage is `LIFT-COVER`). UTF
 segment construction in `bs_create_bin` and the obsolete `bs_put_utf*` / `bs_utf*_size` are
 not part of this group. -/
 def bitOps : List Nat := [118, 133, 138, 139, 140, 141, 142, 143]

@@ -273,7 +273,6 @@ theorem get_utf_decoded
     (kind : UtfBitKind) (op : ins.opcode.val = utfOpcode true kind)
     (below : ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg)
     (xNarrow : site.state.lay.nx.val ≤ 1024)
-    (plain : ∀ dst, ins.args.val[4]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty)
     (notTry : ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label)
     {f : FullBeam.Instr} {l : List FullBeam.Instr}
     (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l))
@@ -286,8 +285,8 @@ theorem get_utf_decoded
     lower_get_utf kind op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   have opcode := utf_opcode_eq op
-  obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
-    dst_of_register dDec (plain dstArg (by simp [args])) xNarrow (below dstArg (by simp [args]))
+  obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
+    dst_of_register dDec xNarrow (below dstArg (by simp [args]))
   obtain ⟨x, value⟩ := read_one fetched moves
   have inRange := argInRange_of_registerBelow (below ms (by simp [args]))
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
@@ -309,7 +308,7 @@ theorem get_utf_decoded
     (LiftEmissionGrowth.grows_of_keeps fun _ held => (LiftEmissionGrowth.Worker.read _ _ _ _ held _ readRun).2.1)
     (congrArg (fun x => x.2.2.1) (LiftBoundsFields.Worker.read _ _ _ _ _ readRun))
     (LiftEmissionEffects.Worker.read _ _ _ _ _ readRun)
-    (arg_at (ins := ins) (k := 4#usize) (x := dst.operand) (by simp [args])) body dstRange aliasFree
+    (arg_at (ins := ins) (k := 4#usize) (x := dstArg) (by simp [args])) names body dstRange aliasFree
     lower_get_utf_label failPc fetched srcsRead
     (fun q same => LiftBitReadPrims.utf_agree runtime _ _ false x same)
     (context_reads setting site linked readRun inRange (src_of_register msDec) value)

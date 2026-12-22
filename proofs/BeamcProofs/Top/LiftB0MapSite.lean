@@ -304,7 +304,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
     (destRanges : ∀ r ∈ destRegs, r.inRange site.state ∧ r.unaliased site.state)
     (mapRange : ArgInRange site.state mapArg) (fieldsRange : ∀ a ∈ fields.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
-    (notTry : LabelNotTry site destLabel) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN, switch-gate)
+    (notTry : LabelNotTry site destLabel) -- `LABEL-NOT-TRY`: `site_label_not_try`
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     LocalStepSite runtime folded lifted s t site := by
   have fits := site.lifted.rows
@@ -524,7 +524,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
       obtain ⟨exact, small⟩ := site.registerWidth
       exact ⟨by rw [emitRegs, emitLay]; exact exact, by rw [emitRegs]; exact small⟩
     obtain ⟨_, afterRegs⟩ := write_dsts pairs (by simpa using pairsSnd)
-      (fun k r v found => destsAt k r (List.getElem?_zip_eq_some.mp found).1)
+      (fun k r v found => ⟨_, destsAt k r (List.getElem?_zip_eq_some.mp found).1, .operand r⟩)
       (fun p member => Register.inRange_of_lay emitLay (ranges p member).1) sizedE writeRun
     have written : after.regs.val = bindSlots site.state keysState.regs.val pairs := by
       rw [afterRegs, emitRegs, ← preRegs, bindSlots_of_lay emitLay]

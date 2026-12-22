@@ -114,9 +114,17 @@ theorem max_reg_in_below {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32
     exact max_reg_in_loop_flat below _ 0#usize mx my mf r rfl hmx run
   all_goals exact max_reg_in_flat (by first | (simp only [XFlat]; done) | simpa only [XFlat, XBelow] using below) hmx run
 
+/-- `max_reg_in` keeps the X count at most `MAX_REG` on this operand. -/
+def KeepsX (a : beamc_core.beam.BeamArg) : Prop :=
+  ∀ (mx my mf : U32) (r : U32 × U32 × U32), mx.val ≤ 1024 →
+    BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r → r.1.val ≤ 1024
+
+theorem KeepsX.of_below {a : beamc_core.beam.BeamArg} (below : XBelow a) : KeepsX a :=
+  fun _ _ _ _ hmx run => max_reg_in_below below hmx run
+
 theorem instruction_layout_loop_below {ins : beamc_core.beam.BeamInstr} {mx my mf : U32} {k : Usize}
     {out : U16 × alloc.vec.Vec beamc_core.beam.BeamArg × U32 × U32 × U32}
-    (below : ∀ a ∈ ins.args.val, XBelow a) (hmx : mx.val ≤ 1024)
+    (below : ∀ a ∈ ins.args.val, KeepsX a) (hmx : mx.val ≤ 1024)
     (run : FnLift.instruction_layout_loop ins mx my mf k = ok out) :
     out.1 = ins.opcode ∧ out.2.1 = ins.args ∧ out.2.2.1.val ≤ 1024 := by
   unfold FnLift.instruction_layout_loop at run
@@ -131,7 +139,7 @@ theorem instruction_layout_loop_below {ins : beamc_core.beam.BeamInstr} {mx my m
       obtain ⟨⟨r1, r2, r3⟩, hr, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨k2, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-      exact max_reg_in_below (below a (List.mem_of_getElem? (index_some ha))) hmx1 hr
+      exact below a (List.mem_of_getElem? (index_some ha)) _ _ _ _ hmx1 hr
     · cases Result.ok_injective step
   · rintro ⟨mx1, my1, mf1, k1⟩ result hmx1 step
     simp only [FnLift.instruction_layout_loop.body] at step
@@ -153,7 +161,7 @@ macro "alloc_branch" run:ident : tactic =>
 
 theorem instruction_layout_below {ins : beamc_core.beam.BeamInstr} {mx my mf : U32}
     {out : U32 × U32 × U32}
-    (below : ∀ a ∈ ins.args.val, XBelow a)
+    (below : ∀ a ∈ ins.args.val, KeepsX a)
     (implicit : ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024)
     (hmx : mx.val ≤ 1024)
     (run : FnLift.instruction_layout ins mx my mf = ok out) : out.1.val ≤ 1024 := by
@@ -186,7 +194,7 @@ theorem instruction_layout_below {ins : beamc_core.beam.BeamInstr} {mx my mf : U
 theorem compute_layout_loop_below {stop start : Usize} {bm : beamc_core.beam.BeamModule}
     {mx my mf : U32} {out : U32 × U32 × U32}
     (below : ∀ (j : Nat) ins, start.val ≤ j → j < stop.val → bm.code.val[j]? = some ins →
-      (∀ a ∈ ins.args.val, XBelow a) ∧
+      (∀ a ∈ ins.args.val, KeepsX a) ∧
       ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024)
     (hmx : mx.val ≤ 1024)
     (run : FnLift.compute_layout_loop stop bm mx my mf start = ok out) : out.1.val ≤ 1024 := by
@@ -224,12 +232,12 @@ theorem compute_layout_loop_below {stop start : Usize} {bm : beamc_core.beam.Bea
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       exact hmx1
 
-/-- **`compute_layout`'s X area is at most `MAX_REG`** when the arity, every X operand of the
-function's instructions (one level into `List`s) and every implicit X count are. -/
+/-- **`compute_layout`'s X area is at most `MAX_REG`** when the arity and every implicit X count
+are, and every operand of the function's instructions keeps the count there. -/
 theorem compute_layout_nx_le {self : FnLift} {input : LiftInput} {out : FnLift}
     (arity : self.fi.arity.val ≤ 1024)
     (below : ∀ (j : Nat) ins, self.fi.start.val ≤ j → j < self.fi.end.val → input.m.code.val[j]? = some ins →
-      (∀ a ∈ ins.args.val, XBelow a) ∧
+      (∀ a ∈ ins.args.val, KeepsX a) ∧
       ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024)
     (run : FnLift.compute_layout self input = ok out) : out.lay.nx.val ≤ 1024 := by
   unfold FnLift.compute_layout at run
@@ -264,7 +272,7 @@ theorem placement_nx_le {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf 
     (arity : site.lifted.ready.fi.arity.val ≤ 1024)
     (below : ∀ (j : Nat) ins, site.lifted.ready.fi.start.val ≤ j → j < site.lifted.ready.fi.end.val →
       site.lifted.input.m.code.val[j]? = some ins →
-      (∀ a ∈ ins.args.val, XBelow a) ∧
+      (∀ a ∈ ins.args.val, KeepsX a) ∧
       ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024) :
     site.state.lay.nx.val ≤ 1024 := by
   obtain ⟨info, split, layout, splitFi, readyFi, layoutRun, lay⟩ := LiftHopGeneric.placement_lay site
