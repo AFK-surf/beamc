@@ -20,7 +20,7 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.CutEndLabel
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.ArmsReach (ArmRun)
-open BeamcProofs.RouteB.Checker.Walk (WState Iter iter_running)
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.SsaSym.W (Reads)
 
 /-- Some machine reads (the arena's growth does not depend on them). -/
@@ -32,7 +32,7 @@ def Good (z : WState) : Prop :=
 
 theorem iter_grow {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {y z : WState}
     (hi : Iter s ch y z) (good : Good z) : Grow (y.1, y.2.1) (z.1, z.2.1) := by
-  have hy := iter_running hi
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   rcases y with ⟨ar, st, cur, ev, run⟩
   rcases z with ⟨ar', st', cur', ev', run'⟩
   simp only at hy
@@ -68,7 +68,7 @@ theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
   | refl => intro i hi; exact absurd hi (Nat.not_lt_zero i)
   | @iter n y z ps hw hi ih =>
     intro i hin
-    have hy := iter_running hi
+    have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
     have g := iter_grow hi good
     rcases Nat.lt_or_ge i n with h | h
     · obtain ⟨y1, psi, w1, r1, g1⟩ := ih (fun hf => by rw [hy] at hf; cases hf) i h
@@ -89,7 +89,7 @@ theorem walk_length {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List
     (w : WalkRun s ch x0 ps0 N (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr) : N = tr.length := by
   obtain ⟨n, y, rfl, hw, hi⟩ := WalkRun.stopped_inv h0 w rfl
-  have hr := iter_running hi
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have I := runInv_walk hw h0 c0
   obtain ⟨ar1, st1, cur1, ev1, run1⟩ := y
   simp only at hr
