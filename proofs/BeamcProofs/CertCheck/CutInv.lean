@@ -195,7 +195,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`, literals `lits`) of path `pi`:
-P1's `CohAtF` (the full `CohAt` of #1806, with the run's prophecies `cm pi` / `ma pi` of path `pi`
+P1's `CohAtW` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
@@ -212,9 +212,9 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
-    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
-      pin.sp pin.ctx (y.1, y.2.1) ∧
+      pin.sp pin.ctx X.syms (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧

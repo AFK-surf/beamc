@@ -187,7 +187,7 @@ variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
 
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**, for `CohAtP P`
-(`CohAtF`: `P := Frame …`): the register
+(`CohAtW`: `P := WalkEnv …`): the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
 theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
     (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
@@ -210,7 +210,7 @@ theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
 
 /-- **`cohAtP_finishBarrier_c'` keeping the pins of the pending results `Pend`** (BAR-RES-REPR):
 the collecting barrier's walk step with FINISH-BARRIER-SORTED discharged, for `CohAtP P`
-(`CohAtF`: `P := Frame …`): the register
+(`CohAtW`: `P := WalkEnv …`): the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
 theorem cohAtP_finishBarrier_c'_keepPend {P : BeamcProofs.SsaSym.W.WEnv → Prop}
     (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}

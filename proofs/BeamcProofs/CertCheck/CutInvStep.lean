@@ -1,5 +1,5 @@
 import BeamcProofs.CertCheck.CutInv0
-import BeamcProofs.CertCheck.WalkKeep
+import BeamcProofs.RouteB.Checker.Walk
 
 /-!
 # The cut walk invariant, from index `i` to `i + 1` (LV, CUT-SWITCH `Checked.Inv` step)
@@ -18,7 +18,7 @@ A running walk state at index `i + 1` (`WalkRun.succ_inv`) is either
   `u1raised_of_barrier` / `pair_barrier_args`); here the premise `event`.
 
 Named premises (owner LV unless said): `hop` (the machine hop realizes the step: `prem`'s
-static facts, `coh` (E2's `StepEffect` enters only there, through the `CohAtF` step lemmas), both of a
+static facts, `coh` (E2's `StepEffect` enters only there, through the `cohAtP_*` step lemmas at `WalkEnv`), both of a
 silent step only; the composition layer), `event` (**EVENT-STEP**: the whole `InvBody` after an
 event: the tgt valuation across the barrier, the `B_BIFCMP` boundary (BIFCMP-WALK) or the collection
 (**GC-KEEPS**), and the src side of the pairing, the `u1raised` layer), `gcG` (V2 `applyGc_grow`).
@@ -104,20 +104,21 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
     (∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena y.1) cond.val) ∧
     (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-  /-- **A silent hop carries `CohAtF`** (P4 / P1, #1806's full `CohAt`; lead ruling (b) 12-19 14:03):
+  /-- **A silent hop carries `CohAtW`** (P4 / P1, #1806's full `CohAt`; the run's constants `X.syms` fixed,
+  EFF-ENV-FIXED; lead ruling (b) 12-19 14:03):
   for the run's prophecies and the frame's entry words, those of the activation (`TgtPc`: the machine's
   SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
   writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
-  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas), not of
+  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtP_*` step lemmas), not of
   any record (reviewer B P1 on #1989, round 3). -/
   coh : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr
-      pin.sp pin.ctx (y.1, y.2.1) →
-    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
+      pin.sp pin.ctx X.syms (y.1, y.2.1) →
+    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtW Zn' (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr
-      pin.sp pin.ctx (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
+      pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from
   the producing call of `y`'s step to that of `y'`'s, over the absorbed ops in between. Required for
   a **silent step only** (`y'` running): at an event (a barrier, an end) the cursor stays while the
@@ -175,7 +176,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' hco.toCohAt.1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
+  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 

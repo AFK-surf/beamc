@@ -10,7 +10,7 @@ than the callee-saved ones (`X86_CSR` = rbx / rbp / r12), the scratch GPRs `s0` 
 allocatable FP registers, the FP scratch ones `fs0` / `fs1`, and the pinned `heap` / `reds`. So a
 role register that a barrier step built by `call_clobbers` does not write is a callee-saved GPR,
 `sp` or `ctx` (`call_clobbers_writes`): exactly the registers the non-collecting row keeps
-(`MachEv.RowSat`), which BAR-NC-KEEP (`BarNcRegs.regsOld_nc`'s `keepW`) needs.
+(`MachEv.RowSat`), which BAR-NC-KEEP's `keepW` needs.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

@@ -33,9 +33,10 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
     ∃ E' ρ' φ', CohAtE Zn R lits (ar', st) E' ρ' φ' ∧ E'.live = E.live ∧
       E'.valNode = E.valNode ∧
       (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
-      E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ E'.view = E.view := by
+      E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ E'.view = E.view ∧
+      BeamcProofs.CertCheck.Extend.KeepsSyms E E' := by
   obtain ⟨b, bm, rb, lb, hc, opq, cov, lt, lrl⟩ := c
-  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hl, hval, hcsr, hsp, hctx, hview⟩ :=
+  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hl, hval, hcsr, hsp, hctx, hview, hks⟩ :=
     BeamcProofs.CertCheck.CohGrow.cohGrow_dead R hc opq ⟨b, bm, rb⟩ g fa hlb
   have hlive : ∀ i, E.live i → E'.live i := fun i h => by rw [hl]; exact h
   have hlen : ar.nodes.val.length ≤ ar'.nodes.val.length := g.1.length_le
@@ -46,7 +47,7 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
     fun p hp => lt_of_lt_of_le (lb p hp) hlen, hc', opq',
     fun x hx => ((cov x hx).mono gs).monoL hlive,
     LitsTrue.extend lt lb hρ,
-    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr, hsp, hctx, hview⟩
+    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr, hsp, hctx, hview, hks⟩
   rcases b.2.2 with h | h
   · exact .inl h
   · exact .inr (lt_of_lt_of_le h hlen)

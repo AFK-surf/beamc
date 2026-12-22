@@ -81,13 +81,17 @@ theorem cohGrow_dead (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
       E'.memAt = E.memAt ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ E'.live = E.live ∧
       E'.valNode = E.valNode ∧ (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
-      E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ E'.view = E.view := by
+      E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ E'.view = E.view ∧
+      BeamcProofs.CertCheck.Extend.KeepsSyms E E' := by
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   have ss : SStep (ar, st) (ar', st) :=
     sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g) rfl
   obtain ⟨h1, h2, h3, h3v, h4, -⟩ := cohMove_exL R hc ia.1 ia.2.1 ia.2.2 ss wf fu opq no sm E.live
     (fun _ h => h) (fun _ h _ => h) (fun i _ hl hi => absurd (hlb i hl) (by omega))
   exact ⟨_, _, _, h1, h2, h3, h4, rfl, rfl, fun k v hk => by
-    simp [BeamcProofs.CertCheck.Extend.Ex, hk], rfl, rfl, h3v⟩
+    simp [BeamcProofs.CertCheck.Extend.Ex, hk], rfl, rfl, h3v, rfl, rfl, rfl,
+    fun _ _ h => by simp [BeamcProofs.CertCheck.Extend.Ex, h],
+    fun _ _ h => by simp [BeamcProofs.CertCheck.Extend.Ex, h],
+    fun _ _ h => by simp [BeamcProofs.CertCheck.Extend.Ex, h]⟩
 
 end BeamcProofs.CertCheck.CohGrow
