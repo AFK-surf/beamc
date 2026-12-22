@@ -145,8 +145,9 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
 
 /-- **E-bif**: a BIF row (`RowSem.bifDirect`) whose call (this key's BIF on these argument words:
 `hraised` is asked only of the call the row reads, B on #2060) raises `e` with events `tr` (the
-source, N5, ends its run with `tr` then the exit) lands the target at step 0 of the propagation code after
-it; `tr` is what the source owes. -/
+source, N5, ends its run with `trs` then the exit) lands the target at step 0 of the propagation code after
+it; `trs` is what the source owes, `tr` up to internal events: the source's step also charges the call, which may
+yield (P2, 12-22). -/
 theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
     {σs : State World} {σt σt' : MachEv.State World} {tr : Trace}
     {ops : List mach.MachOp} {pcs : List Nat}
@@ -165,9 +166,10 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
         ((List.range arity).map (fun i => P.arch.arg σt.m (2 + i))) vals →
       P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) modAtom funAtom vals =
         (outcome, w₁, tr) →
-      ∃ e, outcome = .raised e ∧
-        stepEnds (low P.runtime P.code) σs (tr ++ [.evExit e]) (.exited e)) :
-    ∃ e, stepEnds (low P.runtime P.code) σs (tr ++ [.evExit e]) (.exited e) ∧
+      ∃ e trs, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
+    ∃ e trs, BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
       unwW P mabi pcs.length 0 σs σt' := by
   have hpend' := hk _ _ _ _ hrs (by rw [hsem]; nofun) hpend
   have hpos : 0 < pcs.length := hpc.1
@@ -177,14 +179,14 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
   rw [hsem] at hS
   unfold MachEv.RowSem.holds at hS
   obtain ⟨modAtom, funAtom, arity, vals, outcome, hkey, -, -, hargs, hstep, hout'⟩ := hS
-  obtain ⟨e, rfl, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
+  obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
   obtain ⟨hret, hexc⟩ := hout'
   have hp0 := pcs_zero hpos h0
   have hcls : MachEv.ctxWord mabi σt' .excClass ≠ 0 := fun h => by
     have h1 := hexc.1
     rw [h, hz] at h1
     cases h1
-  refine ⟨e, hsrc, e, ops, pcs, hpos, ⟨tr, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+  refine ⟨e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout, hret, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
