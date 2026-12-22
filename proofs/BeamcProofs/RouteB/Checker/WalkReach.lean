@@ -116,6 +116,29 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     obtain ⟨h1, h2⟩ := indirect i reg n hf hop
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
 
+/-- **A `CallInd` of `beamc_xret` comes back at the next op** (`indirect` of `absorbedStep_of`, from
+the resolver's result: it returned `beamc_xret`, which is no function entry). -/
+theorem indirect_of_xret {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : Trace} {reg : U8}
+    {n : U32} (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
+    (hop : opOf P s = some (.CallInd reg n)) (hx : s.m.regs reg.val = P.prog.xret)
+    (none : P.prog.funcAt P.prog.xret = none) :
+    s'.func = s.func ∧ s'.m.pc = s.m.pc + 1 := by
+  have hop' : P.prog.opAt s.func s.m.pc = some (.CallInd reg n) := hop
+  cases h with
+  | localOp _ hops h _ =>
+    exfalso
+    simp only [MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] at hop'
+    cases h <;> simp_all
+  | rtCall _ hc => simp [MachEv.AbiTable.calleeAt, hop'] at hc
+  | callInd _ h1 h2 =>
+    rw [hop'] at h1
+    cases h1
+    rw [hx, none] at h2
+    cases h2
+  | callXret _ _ _ _ _ _ hr => exact ⟨rfl, hr.2.2.2.1⟩
+  | frameNop _ h1 => rcases h1 with h1 | h1 <;> (rw [hop'] at h1; cases h1)
+  | _ => simp_all
+
 /-- A run inside a cold stub has a later boundary: where the stub comes back. -/
 theorem later_of_inStub {st : Nat → MachEv.State World}
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
