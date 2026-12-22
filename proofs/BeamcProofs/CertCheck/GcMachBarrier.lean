@@ -65,19 +65,30 @@ noncomputable def barW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64) (ρ
     (R' : Reads) (results : Slice U32) (st' : Coh.MState) (i : Nat) : BitVec 64 :=
   open Classical in if ResT A E results st' i then retW R' st' i else relocW A E g ρ i
 
+/-- **The live set after a collecting barrier**: `GcLive`, and the paired `Val` results the call
+returned in a register. -/
+def BarLive (R : Reads) (roots : Slice opt_verify.seg.Loc) (results : Slice U32) (arB : Arena)
+    (st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64) (i : Nat) : Prop :=
+  GcLive R roots arB E ρ i ∨
+    ∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧ ∃ k, (wArena arB)[i]? = some (.Val k)
+
 /-- **What a collecting barrier did** (`GcSite` with the results), at the boundary's base
 `(arB, stB)` and the state after the barrier `st'`. -/
 structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
     (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (roots saved : Slice opt_verify.seg.Loc) (results : Slice U32)
-    (arB : Arena) (stB st' : Coh.MState) (P : WEnv → Prop := fun _ => True) : Prop where
+    (arB : Arena) (stB st' : Coh.MState) (csrW : Nat → BitVec 64)
+    (P P' : WEnv → Prop) : Prop where
   /-- As `GcSite.move`, for the pinned valuations; with the results (BAR-RES-REPR) and the term
   words of `st'` at `barW`. -/
   move : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → Pinned pin arB.nodes.val.length ρ → E.valNode = vn →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live arB stB → E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+      view'.Le hv' ∧
+      P' { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k),
+                  live := BarLive R roots results arB st' E ρ } ∧
+      (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
@@ -99,8 +110,11 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
         (wArena arB)[e.2.val]? = some (.Val k) →
         ∃ t v, vn e.2.val = some (t, v) ∧
           BeamcProofs.Sim.LaneRepr view' t (R'.reg e.1.val) v)
-  /-- A `saved` register (one the barrier does not write) keeps its word. -/
-  keptReg : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → R'.reg r.val = R.reg r.val
+  /-- A `saved` register (one the barrier does not write) that is no root and holds a GC-stable
+  word keeps it. -/
+  keptReg : SavedKeep R R' roots saved arB stB
+  /-- The entry CSR words after the call, which is inside the frame. -/
+  csr : BeamcProofs.CertCheck.GcMachProd.CsrSite Zn R R' csrW true saved arB stB st' P
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
@@ -134,7 +148,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena arB) ad.val ∧ isFlagsLeaf ((wArena arB)[ad.val]?) = false)
     (lk : LitsKept (wArena arB) st'.epoch.val (ApplyGc.ubS stB) lits)
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {P : WEnv → Prop}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {P P' : WEnv → Prop}
+    {csrW : Nat → BitVec 64}
     (termRoots : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → E.valNode = vn →
       (∀ e ∈ stB.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
         ((wArena arB)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
@@ -145,10 +160,6 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       unbVal (ApplyGc.ubS stB) w = true → ¬ TermNode (wArena arB) E i)
     (addrNoVal : ∀ e ∈ st'.mem.val, ∀ y w, Reaches (wArena arB) e.1.val y →
       (wArena arB)[y]? = some w → isValueNode w = false)
-    (csrReg : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → ∀ e ∈ st'.regs.val, ∀ k,
-      (wArena ar')[e.2.val]? = some (.Csr k) → R'.reg e.1.val = (E.csr k.val).getD 0)
-    (csrHome : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena arB)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = (E.csr k.val).getD 0)
     {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st'.epoch.val = some R'.mem)
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[y.val]? = some (.Val k))
@@ -168,12 +179,12 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     (termsHeld : ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
       t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t)
     {hv hv' : BeamcProofs.Sim.HeapView}
-    (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st' P) :
-    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' P := by
+    (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st' csrW P P') :
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' P P' := by
   classical
   intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
   have evn := hvn
-  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
+  obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
   obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
@@ -309,10 +320,9 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   let fv : Nat → BitVec 64 := fun i =>
     if i < arB.nodes.val.length ∧ ¬ ResT (wArena arB) E results st' i then relocW (wArena arB) E g ρ i
     else retW R' st' i
-  let live' : Nat → Prop := fun i => (i < arB.nodes.val.length ∧ E.live i ∧
-    (TermNode (wArena arB) E i → HeldW R (wArena arB) E ρ roots (ρ i))) ∨
-    ∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧ ∃ k, (wArena arB)[i]? = some (.Val k)
-  let E0 : WEnv := { E with view := view', epoch := st'.epoch.val }
+  let live' : Nat → Prop := BarLive R roots results arB st' E ρ
+  let E0 : WEnv :=
+    { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k) }
   have fv_old : ∀ {i : Nat}, i < arB.nodes.val.length → ¬ ResT (wArena arB) E results st' i →
       fv i = relocW (wArena arB) E g ρ i := fun hi hr => if_pos ⟨hi, hr⟩
   have fv_ret : ∀ {i : Nat}, (arB.nodes.val.length ≤ i ∨ ResT (wArena arB) E results st' i) →
@@ -344,7 +354,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hy' : y = (Classical.choose hex).2 := UScalar.eq_of_val_eq (by rw [hyv, heq])
       exact resOne E ρ φ hc _ hm e he heq' (hy' ▸ hy) (by rw [heq]; exact ht)
   have ag : EnvAgree (wArena arB) st'.epoch.val E E0 := by
-    refine ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    refine ⟨rfl, rfl, rfl, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
       fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ _ => rfl⟩
   have notResV : ∀ {i : Nat} {w : WNode}, (wArena arB)[i]? = some w → isValueNode w = false →
       ¬ ResT (wArena arB) E results st' i := by
@@ -461,7 +471,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hb : e.2.val < arB.nodes.val.length := by rw [h2]; exact below e0 he0
       have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
       have hsn : StateNode stB e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv⟩ | ⟨hr, c0, hcc, himm⟩ | ⟨hkr, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv⟩ | ⟨hr, c0, hcc, himm⟩ | ⟨hkr, hnr, hs⟩
       · refine .inr (.inr (.inl ⟨hb, k, ?_⟩))
         rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb)]; exact hk
       · have hw1 : (wArena arB)[e.2.val]? = some w := by
@@ -474,8 +484,9 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
           rw [hR, hc.pv.imm _ c0 hcc1]; exact imm_tag himm
         rw [(gReg e.1 hr).1 (.inl h3), hR, hc.pv.imm _ c0 hcc1]
         exact gImm _ (imm_tag himm)
-      · exact .inr (.inl ⟨hb, Stable.down preW wf' (len1 ▸ hb) (ApplyGc.Stable.up (wArena_prefix pF) hs), hR,
-          site.keptReg e.1 hkr, hsn⟩)
+      · have hs1 := Stable.down preW wf' (len1 ▸ hb) (ApplyGc.Stable.up (wArena_prefix pF) hs)
+        exact .inr (.inl ⟨hb, hs1, hR,
+          site.keptReg e ((Prod.ext h1 h2 : e = e0) ▸ he0) hkr hnr hs1, hsn⟩)
     · exact .inr (.inr (.inr hl))
   have mvv : ∀ {e0 e : U32 × U32}, e0.1.val = e.1.val → e0.2 = e.2 → e0 = e := by
     intro e0 e h1 h2
@@ -628,7 +639,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     intro e he; rw [← er']; exact he
   have cmem : ∀ {e}, e ∈ st'.mem.val → e ∈ c.val := by
     intro e he; rw [mem'] at he; exact he
-  refine ⟨E0, fv, live', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_⟩
   · -- value nodes: their new words represent their values in the new view
     have resRepr : ∀ i, (∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧
@@ -704,9 +715,30 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         rw [fv_ret (.inr hr), retW_eq e he (.inr hr)]
       · rw [fv_old hb (fun h => ht h.1), relocW, if_neg ht]
         exact ((hpin _ _ (resPin e he hres k hkv (notTermVn ht hkv))).2).symm
-  · -- a register holding an entry word holds `E`'s entry word
+  · -- a register holding an entry word is its home: it holds the new entry word
     intro e he k hk
-    exact csrReg E ρ φ hc hP e he k hk
+    rcases regCase e he with ⟨e1, he1, h1, h2⟩ | hr | hl
+    · obtain rfl := mvv h1 h2
+      obtain ⟨e0, he0, h1, ⟨h2, hkp⟩ | ⟨hl, -⟩⟩ := regBase e1 he1
+      · have hb : e1.2.val < arB.nodes.val.length := by rw [h2]; exact below e0 he0
+        have hk1 : (wArena arB)[e1.2.val]? = some (.Csr k) := by rw [← old hb]; exact hk
+        have hkA : (wArena arA)[e1.2.val]? = some (.Csr k) := by
+          rw [BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb)]; exact hk1
+        rcases hkp with ⟨k', hk', hid, hnone, hs⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c1, hc', -⟩ | ⟨-, -, hs⟩
+        · rw [hkA] at hk'; cases hk'
+          exact site.csr.reg e1 ((Prod.ext h1 h2 : e1 = e0) ▸ he0) k hk1 hid hnone hs
+        · rw [hkA] at hw; cases hw; simp [isValueNode] at hv
+        · rw [hkA] at hc'; cases hc'
+        · exfalso
+          obtain ⟨w, hw, -, -, -, hc'⟩ := hs _ .refl
+          rw [hkA] at hw; cases hw; simp [isCsr] at hc'
+      · obtain ⟨kf, hkf⟩ := newFresh hl hk
+        cases hkf
+    · obtain ⟨hb, ⟨kf, hkf⟩ | ⟨kf, hkf⟩⟩ := resB _ hr
+      · rw [old hb, wFreshB hkf] at hk; cases hk
+      · rw [old hb, wValB hkf] at hk; cases hk
+    · obtain ⟨kf, hkf⟩ := newFresh (le_trans lenBA hl) hk
+      cases hkf
   · -- the value nodes the state after the barrier names are live
     intro x hx w hw hv
     have hv2 : ((wArena ar')[x]?.any isValueNode) = true := by rw [hw]; simpa using hv
@@ -766,7 +798,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     have hs := addrStable e he
     obtain ⟨w', hw', -⟩ := hs _ .refl
     rw [cvOld _ (lt1 hw') (fun h => notTermS _ hs h.1) (.inl hs), relocW, if_neg (notTermS _ hs)]
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hrh, hne, hn⟩
     · have hv1 : ((wArena arB)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
@@ -776,7 +808,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       have hb := lt1 hcn
       show _ = ρx (wArena ar') 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf' (Nat.zero_le _), old hb, hcn]
-      exact csrHome E ρ φ hc hP e he' _ hcn
+      exact site.csr.home E ρ φ hc hP e he' r hrh hne hcn
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
     refine ⟨fun k w hw hsw => ?_, fun k hk => ?_, fun b k w hw hH => ?_, fun b k w hw ht => ?_⟩
     · have hsw' : BeamcProofs.CertCheck.Region.StackWord k w stB := by
@@ -809,12 +841,15 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         Zn'.heap (collectVal (wArena ar') E0 ρ φ fv b.val + k.bv).toNat w.val
       rw [hcv, fv_barW hb]
       exact gZone b k w hw ht hb
-  · -- the kept literals' value nodes keep their words
+  · -- the kept literals' value nodes keep their words, and no kept literal reads an entry word
     intro p hp
     rcases lk p hp with hs | ⟨nl, hi⟩
-    · exact stableFv_of_stable hub hs
-    · intro y hy
-      obtain ⟨w, hw, hnl, hepw⟩ := nl y hy
+    · exact ⟨stableFv_of_stable hub hs, csrAgree_of_stable E E0 hs⟩
+    · refine ⟨fun y hy => ?_, fun y k hy hk => ?_⟩
+      swap
+      · obtain ⟨w, hw, -, -, hcs⟩ := nl y hy
+        rw [hk] at hw; cases hw; simp [isCsr] at hcs
+      obtain ⟨w, hw, hnl, hepw, -⟩ := nl y hy
       refine ⟨w, hw, hnl, fun hv => ?_, hepw⟩
       have himm := hi E ρ hc.pv (lt p hp) y hy (by rw [hw]; simpa using hv)
       have hnr : ¬ ResT (wArena arB) E results st' y := fun hr => (resTnew y hr).2 p hp hy
