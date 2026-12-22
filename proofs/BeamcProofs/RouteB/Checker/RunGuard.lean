@@ -1,0 +1,383 @@
+import BeamcProofs.RouteB.Checker.RunStep
+import BeamcProofs.RouteB.Checker.RunInd
+import BeamcProofs.RouteB.Checker.RunProbe
+import BeamcProofs.RouteB.Checker.CutGuardOf
+import BeamcProofs.Sim.MachEvXShiftReal
+
+/-!
+# `GuardRuns` from the walk's facts at each op (K2, CUT-P-GUARD; x86-64)
+
+The frames (`RunFrames.FrInv`), the stack limit (`RunProbe.ProbeInv`), the flags (`RunFlags.FlagInv`),
+the answer inside a resolver's call (`RunInd.IndInv`) and `InMem` hold along every run from boot. With
+them the guard's call-site condition (`CallSiteOk`), the collector's walk, the return addresses, the
+call pushes, the no-dense-table clause and progress (`CanStep`) follow from static facts of the code
+(`CodeStatic`) and of the runtime table (`TblFacts`, `PackedRow`, `LimFacts`). What is left of each
+running state is `WalkFacts`: where a `Store` not through SP goes, that a resolver is called on a
+builtin, and the called row's domain; and the landing value.
+-/
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.RouteB.Checker.RunGuard
+
+open beamc_core BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+open BeamcProofs.Top (RelSeg)
+open BeamcProofs.RouteB.Checker
+open BeamcProofs.RouteB.Checker.CutGuard
+open BeamcProofs.RouteB.Checker.CutGuardOf
+open BeamcProofs.RouteB.Checker.FrameChain
+open BeamcProofs.RouteB.Checker.FrameRoots
+open BeamcProofs.RouteB.Checker.RunFrames
+open BeamcProofs.RouteB.Checker.RunFlags
+open BeamcProofs.RouteB.Checker.RunStep
+open BeamcProofs.RouteB.Checker.RunInd
+open BeamcProofs.RouteB.Checker.RunProbe
+open BeamcProofs.RouteB.Checker.StepClass
+
+variable {World : Type} {prog : Prog} {tbl : AbiTable World} {dep : Nat → Nat → Bool}
+  {fl : Nat → Nat → mach.Cond → Bool} {rows : Nat → Option (Nat × List FLoc)}
+  {runtime : Runtime World}
+  {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+
+/-- **What a `Store` to the word at `a` is owed.** -/
+structure StoreFacts (prog : Prog) (dep : Nat → Nat → Bool) (s : MachEv.State World)
+    (a : BitVec 64) : Prop where
+  keeps : WordKeeps abiReal prog s a
+  low : ∀ i < 8, (a + BitVec.ofNat 64 i).toNat < entrySlot prog dep s ∨
+    s.stackTop.toNat ≤ (a + BitVec.ofNat 64 i).toNat
+  limit : ∀ i < 8, ∀ j < 8,
+    a + BitVec.ofNat 64 i ≠ s.proc.ctxAddr + 16#64 + BitVec.ofNat 64 j
+
+/-- **What the walk owes of a running state `s`, at its own op** (x86-64). -/
+structure WalkFacts (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat)) (s : MachEv.State World) : Prop where
+  /-- A `Store` through another register than SP writes only bytes that may be written, none in
+  `[entry slot, stackTop)` and none of the stack limit. -/
+  store : OffSeparated abiReal prog s → BinsSeparated abiReal s → ∀ r b off,
+    prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+    StoreFacts prog dep s (s.m.addr b.val off)
+  builtin : Builtin prog tbl unpack s
+  pre : ∀ c, tbl.calleeAt prog s.func s.m.pc = some c →
+    (tbl.row c).sem.pre Arch.x86 abiReal prog s
+
+/-- A row writes no stack slot of its own. -/
+theorem rowOf_noSlots {arch : Arch} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (o : Option RtEntry) (m : MState) :
+    (rowOf arch unpack exportOf o).writtenSlots m = [] := by
+  unfold rowOf
+  repeat' split
+  all_goals rfl
+
+/-- **The concrete table has `TblFacts`.** -/
+theorem tblFacts_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
+    TblFacts (abiTable (W := World) arch thunkOf unpack exportOf) where
+  noSlots c m := rowOf_noSlots (entryOf c) m
+  grow := rfl
+
+/-- **`RunStatic.noPoll` for the concrete table**: only `CallRt RecvWait` polls. -/
+theorem noPoll_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {prog : Prog}
+    (h : ∀ g k n, prog.opAt g k ≠ some (.CallRt .RecvWait n)) (g k : Nat)
+    (c : BeamcProofs.Sim.MachEv.Callee)
+    (hc : (abiTable (W := World) arch thunkOf unpack exportOf).calleeAt prog g k = some c) :
+    ((abiTable (W := World) arch thunkOf unpack exportOf).row c).resumes ≠ .poll := by
+  unfold AbiTable.calleeAt at hc
+  split at hc
+  · rename_i sym n hop
+    cases hc
+    cases sym
+    case RecvWait => exact absurd hop (h _ _ _)
+    all_goals (intro e; cases e)
+  · cases hc; intro e; cases e
+  · rename_i f n _
+    cases ht : (abiTable (W := World) arch thunkOf unpack exportOf).thunkOf f.val with
+    | none => rw [ht] at hc; cases hc
+    | some t => rw [ht] at hc; cases hc; cases t <;> (intro e; cases e)
+  · cases hc
+
+/-- **The static facts of a CUT build's program** (x86-64): named premise CUT-STRUCT-UNCHECKED (V1b),
+from the acceptance of `check_func_struct` for every function; `RunStatic.params` from `cut_args_fit`,
+and `StepStatic.xret`, the thunk clause of `StepStatic.tail` and `FlagStatic.env` from the instance. -/
+structure CodeStatic (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool)
+    (fl : Nat → Nat → mach.Cond → Bool) : Prop where
+  run : RunStatic prog tbl dep
+  step : StepStatic prog tbl
+  flags : FlagStatic prog fl
+  ind : IndStatic prog tbl
+  probe : ProbeStatic prog tbl
+  nonempty : ∀ (g : Nat) (ops : List mach.MachOp), prog.funcs[g]? = some ops → 0 < ops.length
+  /-- A `Store` through SP writes a slot of the function's frame, with the frame up. -/
+  spStore : ∀ g k r b off, prog.opAt g k = some (.Store r b off) → b.val = 4 →
+    dep g k = true ∧ 0 ≤ off.val ∧ off.val + 8 ≤ (prog.frameSize g : Int)
+
+theorem CodeStatic.noDiv (cs : CodeStatic prog tbl dep fl) {g k : Nat} (rem : Bool) :
+    prog.opAt g k ≠ some (.DivRem rem) :=
+  fun h => cs.step.refused _ _ _ h trivial
+
+/-- **What holds of every running state on a run from boot.** -/
+structure RunInv (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool) (fl : Nat → Nat → mach.Cond → Bool)
+    (s : MachEv.State World) : Prop where
+  frames : FrInv abiReal prog tbl dep s
+  flags : FlagInv prog fl s
+  inside : PcIn prog s
+  ind : IndInv prog tbl s
+  probe : ProbeInv prog tbl dep s
+  mem : InMem abiReal prog s
+
+/-- **The concrete table's resolver row.** -/
+theorem packedRow_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind} :
+    PackedRow (abiTable (W := World) arch thunkOf unpack exportOf) unpack exportOf := ⟨rfl, rfl⟩
+
+/-- The boot state has its frames. -/
+theorem frInv_init {f : Nat} {s0 : MachEv.State World} (st : RunStatic prog tbl dep)
+    (init : MachEv.Init Arch.x86 abiReal prog f s0) : FrInv abiReal prog tbl dep s0 := by
+  obtain ⟨-, pc, fr, -, en, ra, -, ctx, -, -, lo, hi, al, -, -, sep, -⟩ := init
+  have hd : dep s0.func s0.m.pc = false := by rw [pc]; exact st.depth.entry _
+  have ea := entrySlot_down (prog := prog) hd
+  have e8 : Arch.x86.raPush = 8 := rfl
+  rw [e8] at hi al
+  refine ⟨?_, by rw [ea]; exact lo, ?_, by rw [fr]; simp, ctx, (by rw [hd]; intro h; cases h),
+    sep.ctxApart⟩
+  · rw [ea, fr]
+    refine ⟨hi, ?_⟩
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]; exact ra
+  · rw [ea, fr]
+    intro b hb
+    simp only [slots, List.mem_singleton] at hb
+    omega
+
+/-- `SP + off` for a nonnegative offset, with no wrap. -/
+theorem addr_nonneg {m : MState} {b : Std.U8} {off : Std.I32} (h0 : 0 ≤ off.val)
+    (h1 : ((m.regs b.val).toNat : Int) + off.val < 2 ^ 64) :
+    ((m.addr b.val off).toNat : Int) = (m.regs b.val).toNat + off.val := by
+  have hv : (off.bv.signExtend 64).toInt = off.val :=
+    BitVec.toInt_signExtend_of_le (by decide)
+  have hc := BitVec.toInt_eq_toNat_cond (off.bv.signExtend 64)
+  have hlt := (off.bv.signExtend 64).isLt
+  have hxl := (m.regs b.val).isLt
+  unfold MState.addr
+  rw [BitVec.toNat_add]
+  split at hc <;> omega
+
+/-- The stack pointer is within the activation's frame. -/
+theorem sp_window {s : MachEv.State World}
+    (window : s.stackLo.toNat + prog.frameSize s.func + 8 ≤ entrySlot prog dep s) :
+    s.stackLo.toNat + 8 ≤ (s.m.regs Arch.x86.spReg).toNat ∧
+      (dep s.func s.m.pc = false →
+        s.stackLo.toNat + prog.frameSize s.func + 8 ≤ (s.m.regs Arch.x86.spReg).toNat) := by
+  unfold entrySlot at window
+  constructor
+  · split at window <;> omega
+  · intro h; rw [h] at window; simpa using window
+
+/-- **Where a `Store` goes**, through SP or not. -/
+theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
+    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) (r b : Std.U8) (off : Std.I32)
+    (hop : prog.opAt s.func s.m.pc = some (.Store r b off)) :
+    StoreFacts prog dep s (s.m.addr b.val off) := by
+  by_cases hb : b.val = 4
+  · obtain ⟨hd, h0, h8⟩ := cs.spStore _ _ _ _ _ hop hb
+    have ea : entrySlot prog dep s = (s.m.regs b.val).toNat + prog.frameSize s.func := by
+      rw [hb]; exact entrySlot_up hd
+    have top := I.chain.top
+    have ht := s.stackTop.isLt
+    have lo := (sp_window (P.window cs.probe)).1
+    have esp : (s.m.regs b.val).toNat = (s.m.regs Arch.x86.spReg).toNat := by rw [hb]; rfl
+    have e := addr_nonneg (m := s.m) (b := b) h0 (by omega)
+    refine ⟨wordKeeps_stack I.ctxOut os bs (by omega) (by omega),
+      below_bytes (by omega) (by omega), fun i hi j hj he => ?_⟩
+    have o := (lim_bytes I.ctxOut j hj).2
+    rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
+      Nat.mod_eq_of_lt (by omega)] at o
+    omega
+  · exact w.store os bs r b off hop hb
+
+/-- **What a step writes may be written** (`StepWritesKeep`). -/
+theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s) (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) (xs : XExtraSep abiReal prog s) :
+    StepWritesKeep Arch.x86 abiReal prog s := by
+  have hs := (s.m.regs Arch.x86.spReg).isLt
+  have ap : CtxApart abiReal s := I.ctxOut
+  have top := I.chain.top
+  have ge : (s.m.regs Arch.x86.spReg).toNat ≤ entrySlot prog dep s := by unfold entrySlot; omega
+  have sub : ∀ n : Nat, n ≤ (s.m.regs Arch.x86.spReg).toNat →
+      (s.m.regs Arch.x86.spReg - BitVec.ofNat 64 n).toNat =
+        (s.m.regs Arch.x86.spReg).toNat - n := by
+    intro n hn
+    rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  refine ⟨⟨fun r b off ho => (store_of_walk cs I P w os bs r b off ho).keeps,
+    fun rem ho => absurd ho (cs.noDiv rem)⟩, fun hop _ => ?_, fun frame ho p hp => ?_, fun f _ j hj => ?_⟩
+  · have lo := (sp_window (P.window cs.probe)).1
+    have e := sub 8 (by omega)
+    show WordKeeps abiReal prog s (s.m.regs Arch.x86.spReg - BitVec.ofNat 64 8)
+    exact wordKeeps_stack ap os bs (by omega) (by omega)
+  · have lo := (sp_window (P.window cs.probe)).2 (cs.run.depth.enter _ _ _ ho).1
+    have ef := cs.run.frameOp _ _ _ (.inl ho)
+    have e := sub frame.val (by omega)
+    exact byteKeeps_frame ap os bs (by omega) (by omega) hp
+  · have hn := cs.run.params f
+    have e6 : Arch.x86.cArgs.length = 6 := rfl
+    by_cases hx : j < 16
+    · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
+          s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg j)) := ite_eq_left hx
+      have real : CtxReal abiReal (.xReg j) := hx
+      have n1 := (ap _ real).1
+      have n2 := (ap .heapLimit trivial).1
+      have n3 := (ap .xExtra trivial).1
+      have e1 : abiReal.ctxOff (.xReg j) = 0x68 + 8 * j := rfl
+      have e2 : abiReal.ctxOff .heapLimit = 0x08 := rfl
+      have e3 : abiReal.ctxOff .xExtra = 0xe8 := rfl
+      rw [e]
+      refine wordKeeps_ctx ap os bs real ?_ ?_
+      · rw [e1, e2] at *
+        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
+        omega
+      · rw [e1, e3] at *
+        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
+        omega
+    · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
+          ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16)) := ite_eq_right hx
+      have pin : (ctxWord abiReal s .xExtra).toNat + 8 * 240 = s.stackLo.toNat := xs.1
+      have hst := s.stackLo.isLt
+      have ea : (ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16))).toNat =
+          (ctxWord abiReal s .xExtra).toNat + 8 * (j - 16) := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := 8 * (j - 16)) (by omega),
+          Nat.mod_eq_of_lt (by omega)]
+      rw [e]
+      exact wordKeeps_xbuf ap os xs (by omega) (by omega)
+
+/-- **Every running state a run from boot reaches has its frames and its separations.** -/
+theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : PackedRow tbl unpack exportOf) (entry : f < prog.funcs.length) (init : MachEv.Init Arch.x86 abiReal prog f s0)
+    (walk : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t → t.outcome = .running →
+      WalkFacts prog tbl dep unpack t) {t : MachEv.State World}
+    (reach : ReachFromM Arch.x86 abiReal prog tbl runtime s0 t) (run : t.outcome = .running) :
+    RunInv prog tbl dep fl t := by
+  have go : ∀ {a t : MachEv.State World} {k : Nat} {tr : Trace},
+      RelSeg (MachEvStep Arch.x86 abiReal prog tbl runtime) a k tr t →
+      ReachFromM Arch.x86 abiReal prog tbl runtime s0 a → a.outcome = .running →
+      RunInv prog tbl dep fl a → t.outcome = .running → RunInv prog tbl dep fl t := by
+    intro a t k tr seg
+    induction seg with
+    | nil => exact fun _ _ I _ => I
+    | @cons a b c n first rest step path ih =>
+      intro reach run J stop
+      obtain ⟨I, F, -, J, P, m⟩ := J
+      have hb : b.outcome = .running := by
+        cases path with
+        | nil => exact stop
+        | cons step2 _ => exact running_of_step step2
+      have w := walk a reach run
+      obtain ⟨mo, mb, mx⟩ := m
+      have k := stepWritesKeep_of_walk cs I P w mo.2 mb.2 mx
+      have m' : InMem abiReal prog b :=
+        ⟨machEvStep_off step k mo mx, machEvStep_bins step k mb mx, machEvStep_xsep step k mb.2 mx⟩
+      obtain ⟨k0, tr0, seg0⟩ := reach
+      exact ih ⟨k0 + 1, tr0 ++ first,
+        seg0.append (by simpa using RelSeg.cons step (RelSeg.nil b))⟩ hb
+        ⟨I.step cs.run tf mx (fun r b off ho => (store_of_walk cs I P w mo.2 mb.2 r b off ho).low) cs.noDiv
+            step hb, F.step cs.run cs.flags I step hb,
+          pcIn_step cs.run cs.step cs.nonempty I step hb,
+          J.step cs.run pr I w.builtin step hb,
+          P.step cs.run cs.probe lf I mx
+            (fun r b off ho => (store_of_walk cs I P w mo.2 mb.2 r b off ho).limit) cs.noDiv step hb, m'⟩ stop
+  obtain ⟨k, tr, seg⟩ := reach
+  have m0 : InMem abiReal prog s0 := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, hx⟩ := init
+    exact ⟨⟨om, os⟩, ⟨bm, bsp⟩, hx⟩
+  have p0 : PcIn prog s0 := by
+    have hf := List.getElem?_eq_getElem entry
+    have fn : s0.func = f := init.1
+    exact pcIn_of_lt (by rw [fn]; exact hf) (by rw [init.2.1]; exact cs.nonempty _ _ hf)
+  exact go seg ⟨0, [], .nil s0⟩ init.2.2.2.1 ⟨frInv_init cs.run init, .init cs.flags init, p0,
+    .zero init.2.1, .init cs.run init, m0⟩ run
+
+/-- **The call-site condition** (GUARD-SITE). -/
+theorem callSiteOk_of {s : MachEv.State World} (st : RunStatic prog tbl dep) (tf : TblFacts tbl)
+    (I : FrInv abiReal prog tbl dep s) {c : Callee} (hc : tbl.calleeAt prog s.func s.m.pc = some c)
+    (room : s.stackLo.toNat + 8 ≤ (s.m.regs Arch.x86.spReg).toNat) :
+    CallSiteOk Arch.x86 abiReal prog (tbl.row c) c s := by
+  have top := I.chain.top
+  have ge : (s.m.regs Arch.x86.spReg).toNat ≤ entrySlot prog dep s := by unfold entrySlot; omega
+  have al := I.align (entrySlot prog dep s) (by cases s.frames <;> simp [slots])
+  have hop : ∃ ops op, prog.funcs[s.func]? = some ops ∧ ops[s.m.pc]? = some op := by
+    unfold AbiTable.calleeAt at hc
+    cases h : prog.opAt s.func s.m.pc with
+    | none => rw [h] at hc; cases hc
+    | some op =>
+      unfold Prog.opAt at h
+      cases hf : prog.funcs[s.func]? with
+      | none => simp [hf] at h
+      | some ops => exact ⟨ops, op, rfl, by simpa [hf] using h⟩
+  obtain ⟨ops, op, hf, hop⟩ := hop
+  refine ⟨room, by omega, ?_, I.ctx, ?_, fun col => ⟨(st.rowRoots _ _ _ hc col).2,
+    fun fr hfr => (I.calls fr hfr).2.1⟩⟩
+  · refine callAlign_of st.cs hf hop hc al ?_
+    by_cases hg : c = .grow
+    · cases hd : dep s.func s.m.pc with
+      | true => exact .inl (entrySlot_up hd).symm
+      | false => exact .inr ⟨hg, (entrySlot_down hd).symm⟩
+    · exact .inl (body_of_callee st hc hg).1
+  · by_cases hg : c = .grow
+    · subst hg; trivial
+    · have h : s.entered = true ∨ prog.frameSize s.func = 0 :=
+        (body_of_callee st hc hg).2.imp_left I.entered
+      cases c <;> first | exact h | exact absurd rfl hg
+
+/-- **`GuardRuns` from the walk's facts**: the guard's six K2 facts, with SITE, STEP, FRAMES
+and DENSE discharged from static facts. `landing` (LV) is owed of stopped states too. -/
+theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State World}
+    (cs : CodeStatic prog tbl dep fl) (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : PackedRow tbl unpack exportOf) (entry : f < prog.funcs.length)
+    (init : MachEv.Init Arch.x86 abiReal prog f s0)
+    (walk : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t → t.outcome = .running →
+      WalkFacts prog tbl dep unpack t)
+    (landing : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t →
+      LandingVal Arch.x86 abiReal prog t) :
+    GuardRuns Arch.x86 abiReal prog tbl rows runtime s0 := by
+  refine guardRuns_of_opFacts cs.run.cs.frames ro init fun t reach => ?_
+  by_cases run : t.outcome = .running
+  · obtain ⟨I, F, inside, J, P, mo, mb, mx⟩ := runInv cs tf lf pr entry init walk reach run
+    have w := walk t reach run
+    have k := stepWritesKeep_of_walk cs I P w mo.2 mb.2 mx
+    exact {
+      site := fun c hc => callSiteOk_of cs.run tf I hc (sp_window (P.window cs.probe)).1
+      step := canStep_of_run cs.run cs.step cs.flags I F inside (fun _ h => J.target cs.ind h)
+        (fun _ => (sp_window (P.window cs.probe)).1)
+        (fun fr ho => by
+          have h := (sp_window (P.window cs.probe)).2 (cs.run.depth.enter _ _ _ ho).1
+          rw [cs.run.frameOp _ _ _ (.inl ho)]; omega) k.1
+      landing := landing t reach
+      pre := fun _ => w.pre
+      writes := fun _ os bs xs => stepWritesKeep_of_walk cs I P w os bs xs
+      tail := fun _ r => cs.run.tail _ _ r
+      frames := fun _ => ⟨entrySlot prog dep t, I.chain,
+        fun c hc col => ⟨(cs.run.rowRoots _ _ _ hc col).1, (body_of_callee cs.run hc (by
+          rintro rfl; rw [tf.grow] at col; cases col)).1⟩,
+        fun ret => (entrySlot_down (by
+          rcases ret with h | ⟨r, h, -⟩
+          · exact cs.run.depth.ret _ _ h
+          · exact cs.run.depth.tailInd _ _ _ h)).symm⟩ }
+  · obtain ⟨k, tr, seg⟩ := id reach
+    obtain ⟨u, ru, hu, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+    have site : ∀ c, tbl.calleeAt prog u.func u.m.pc = some c →
+        CallSiteOk Arch.x86 abiReal prog (tbl.row c) c u := fun c hc =>
+      have R := runInv cs tf lf pr entry init walk ru hu
+      callSiteOk_of cs.run tf R.frames hc (sp_window (R.probe.window cs.probe)).1
+    exact {
+      site := by rw [e]; exact site
+      step := fun h => absurd h run
+      landing := landing t reach
+      pre := fun h => absurd h run
+      writes := fun h => absurd h run
+      tail := fun h => absurd h run
+      frames := fun h => absurd h run }
+
+end BeamcProofs.RouteB.Checker.RunGuard
