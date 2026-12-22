@@ -82,7 +82,6 @@ structure EnvAgree (A : WArena) (ep : Nat) (E E' : WEnv) : Prop where
   spEntry : E'.spEntry = E.spEntry
   ctx : E'.ctx = E.ctx
   xret : E'.xret = E.xret
-  csr : ∀ k w, E.csr k = some w → E'.csr k = some w
   callRet : ∀ c k w, E.callRet c k = some w → E'.callRet c k = some w
   callExc : ∀ c w, E.callExc c = some w → E'.callExc c = some w
   literal : ∀ n w, E.literal n = some w → E'.literal n = some w
@@ -93,6 +92,21 @@ structure EnvAgree (A : WArena) (ep : Nat) (E E' : WEnv) : Prop where
   the shared arena, from another path, but no stable node reaches one). -/
   load : ∀ (i : Nat) (a e : U32), A[i]? = some (WNode.Load a e) → u e < ep →
     E'.memAt (u e) = E.memAt (u e)
+
+/-- **The entry words `x` reads are kept** (CSR-PHYSREG-ROOT): `E'` has `E`'s word of every CSR whose
+leaf `Csr(k)` the node `x` reaches. `EnvAgree` does not ask it: a collection moves the entry word of
+a CSR that is a caller's root, at its home. A GC-stable node reaches no such leaf
+(`csrAgree_of_stable`). -/
+def CsrAgree (A : WArena) (E E' : WEnv) (x : Nat) : Prop :=
+  ∀ y (k : Aeneas.Std.U8), Reaches A x y → A[y]? = some (.Csr k) → E'.csr k.val = E.csr k.val
+
+theorem CsrAgree.kid {A : WArena} {E E' : WEnv} {x c : Nat} (h : CsrAgree A E E' x) (k : Kid A x c) :
+    CsrAgree A E E' c := fun y r hr => h y r (Relation.ReflTransGen.head k hr)
+
+theorem csrAgree_of_stable {A : WArena} {ep : Nat} {ub : Nat → Bool} {x : Nat} (E E' : WEnv)
+    (h : Stable A ep ub x) : CsrAgree A E E' x := fun y k hr hk => by
+  obtain ⟨w, hw, -, -, -, hc⟩ := h y hr
+  rw [hk] at hw; cases hw; simp [isCsr] at hc
 
 theorem condition_of_fst {f g : FlagState} {p : BitVec 64 × BitVec 64} (hf : f.1 = some p)
     (hg : g.1 = some p) (c : beamc_core.mach.Cond) : f.condition c = g.condition c := by
@@ -125,11 +139,11 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
     (ag : EnvAgree O ep E E')
     (hfv : ∀ i w, O[i]? = some w → isValueNode w = false → fv i = ρ i)
     (hflv : ∀ i, flv i = φ i) :
-    ∀ x, StableFv O ep fv ρ x → ρx A 0 E' ρ φ fv flv x = ρ x := by
+    ∀ x, StableFv O ep fv ρ x → CsrAgree O E E' x → ρx A 0 E' ρ φ fv flv x = ρ x := by
   intro x
   induction x using Nat.strong_induction_on with
   | _ x ih =>
-  intro st
+  intro st sc
   obtain ⟨w, hwO, nl, hval, hep⟩ := st x .refl
   have hlen : x < O.length := (List.getElem?_eq_some_iff.mp hwO).1
   have hw : A[x]? = some w := by rw [old_at pre hlen]; exact hwO
@@ -141,7 +155,7 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
     fun {j v} hj h => by rw [← old_at pre (by omega)]; exact h
   have kid : isValueNode w = false → ∀ k ∈ kidsW w, u k < x →
       ρx A 0 E' ρ φ fv flv (u k) = ρ (u k) :=
-    fun nv k hk hlt => ih _ hlt (st.kid ⟨w, hwO, nv, k, hk, rfl⟩)
+    fun nv k hk hlt => ih _ hlt (st.kid ⟨w, hwO, nv, k, hk, rfl⟩) (sc.kid ⟨w, hwO, nv, k, hk, rfl⟩)
   rw [ρx_new wf (Nat.zero_le x), hw]
   have hwf := wf x w hw
   cases w <;> simp only [isReadLeaf] at nl <;>
@@ -150,7 +164,7 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
   case Fresh k => exact hfvx
   case SpEntry => rw [ag.spEntry]; exact (pv.spEntry x hwO).symm
   case Ctx => rw [ag.ctx]; exact (pv.ctx x hwO).symm
-  case Csr k => rw [ag.csr _ _ (pv.csr x k hwO)]; rfl
+  case Csr k => rw [sc x k .refl hwO, pv.csr x k hwO]; rfl
   case CallRet c k => rw [ag.callRet _ _ _ (pv.callRet x c k hwO)]; rfl
   case CallExc c => rw [ag.callExc _ _ (pv.callExc x c hwO)]; rfl
   case Literal n => rw [ag.literal _ _ (pv.literal x n hwO)]; rfl
@@ -201,7 +215,7 @@ theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : 
     (hfv : ∀ i w, O[i]? = some w → isValueNode w = false → fv i = ρ i)
     (hflv : ∀ i, flv i = φ i) {ub : Nat → Bool} (hub : UnbKeep O ub fv ρ) :
     ∀ x, Stable O ep ub x → ρx A 0 E' ρ φ fv flv x = ρ x :=
-  fun x st => stableFv_eval pre wf pv fl ag hfv hflv x (stableFv_of_stable hub st)
+  fun x st => stableFv_eval pre wf pv fl ag hfv hflv x (stableFv_of_stable hub st) (csrAgree_of_stable E E' st)
 
 /-- Writing a word that is already there changes nothing. -/
 theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
@@ -385,12 +399,12 @@ theorem litsTrue_collect {ar ar' : Arena} {E E0 : WEnv} {ρ : Nat → BitVec 64}
     (pr : ar.nodes.val <+: ar'.nodes.val) (wf : Arena.WF (wArena ar'))
     {ep : Nat} (pv : PathVal (wArena ar) E ρ) (fl : FlagsVal (wArena ar) ρ φ) (ag : EnvAgree (wArena ar) ep E E0)
     (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
-    (kept : ∀ p ∈ pre.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (kept : ∀ p ∈ pre.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
     (h : LitsTrue ρ pre) : LitsTrue (collectVal (wArena ar') E0 ρ φ fv) pre := by
   intro p hp
   unfold LitTrue
   show ρx (wArena ar') 0 E0 ρ φ fv φ p.1.val = _
-  rw [stableFv_eval (wArena_prefix pr) wf pv fl ag hfv (fun _ => rfl) _ (kept p hp)]
+  rw [stableFv_eval (wArena_prefix pr) wf pv fl ag hfv (fun _ => rfl) _ (kept p hp).1 (kept p hp).2]
   exact h p hp
 
 end BeamcProofs.CertCheck.Collect

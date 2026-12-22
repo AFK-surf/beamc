@@ -101,7 +101,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
   open Classical in
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (npin x).or (fz x) else none,
-    cohAtF_event_barrier_c entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _ prem,
+    cohAtF_event_barrier_c entryCsr entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _ prem,
     pp.of_push hps.1 hps.2 (fun y hy => by
       obtain ⟨w, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)
       simp [hy, hw]), pf, src, tpc⟩

@@ -189,8 +189,8 @@ variable {lits : certcheck_word.Lits}
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**, for `CohAtP P`
 (`CohAtF`: `P := Frame …`): the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
-theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
-    (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+theorem cohAtP_finishBarrier_c' {P P' : BeamcProofs.SsaSym.W.WEnv → Prop}
+    (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (hP' : BeamcProofs.CertCheck.Walk.FrameStable P') (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
@@ -203,17 +203,17 @@ theorem cohAtP_finishBarrier_c' {P : BeamcProofs.SsaSym.W.WEnv → Prop}
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st' P) :
-    BeamcProofs.CertCheck.Walk.CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
-  BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c hP R R' h c fa nnv sia col
+      step ar st results terms ar' st' P P') :
+    BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
+  BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c hP hP' R R' h c fa nnv sia col
     (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
 
 /-- **`cohAtP_finishBarrier_c'` keeping the pins of the pending results `Pend`** (BAR-RES-REPR):
 the collecting barrier's walk step with FINISH-BARRIER-SORTED discharged, for `CohAtP P`
 (`CohAtF`: `P := Frame …`): the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
-theorem cohAtP_finishBarrier_c'_keepPend {P : BeamcProofs.SsaSym.W.WEnv → Prop}
-    (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+theorem cohAtP_finishBarrier_c'_keepPend {P P' : BeamcProofs.SsaSym.W.WEnv → Prop}
+    (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (hP' : BeamcProofs.CertCheck.Walk.FrameStable P') (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar')
@@ -227,12 +227,12 @@ theorem cohAtP_finishBarrier_c'_keepPend {P : BeamcProofs.SsaSym.W.WEnv → Prop
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st' P)
+      step ar st results terms ar' st' P P')
     (pok : BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK Pend R lits s step ar st results terms ar'
       st') :
-    BeamcProofs.CertCheck.Walk.CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
+    BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
       (ar', st') :=
-  BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c_keepPend hP R R' h c fa nnv sia col
+  BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c_keepPend hP hP' R R' h c fa nnv sia col
     (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok
 
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**: the register
