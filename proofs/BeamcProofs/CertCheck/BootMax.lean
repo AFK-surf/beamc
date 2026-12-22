@@ -91,6 +91,92 @@ theorem maxSafe (runtime : Runtime World) (process : Process World) (a b : Int64
       | nil => rw [h2]; exact fun h => by cases h
       | cons first rest => rw [r2] at first; cases first
 
+/-! ## The entry regions of `max` -/
+
+theorem sat_add_pos {k y : I64} (hk : 0 ≤ k.val) (hy : 0 < y.val) :
+    0 < (core.num.I64.saturating_add k y).val := by
+  have hk2 : k.val < 2 ^ 63 := by simpa using k.hmax
+  have hy2 : y.val < 2 ^ 63 := by simpa using y.hmax
+  show 0 < (BitVec.ofInt _ (Max.max (IScalar.min .I64) (Min.min (IScalar.max .I64)
+    (k.val + y.val)))).toInt
+  rw [BitVec.toInt_ofInt, IScalar.min_def, IScalar.max_def]
+  simp only [IScalarTy.I64_numBits_eq]
+  have e : Max.max (-2 ^ (64 - 1)) (Min.min (2 ^ (64 - 1) - 1) (k.val + y.val)) =
+      Min.min (2 ^ 63 - 1) (k.val + y.val) := by omega
+  rw [e, Int.bmod_eq_of_le (by omega) (by omega)]
+  omega
+
+/-- The zones of `max`'s entry: no stack, no heap, every `ctx` range. -/
+def maxZones : Region.Zones where
+  stack := fun _ _ => False
+  ctx := fun _ _ => True
+  heap := fun _ _ => False
+  alloc := fun _ _ => False
+  stack_ctx := fun _ _ _ _ h _ => h.elim
+  stack_heap := fun _ _ _ _ h _ => h.elim
+  ctx_heap := fun _ _ _ _ _ h => h.elim
+  stack_alloc := fun _ _ _ _ h _ => h.elim
+  ctx_alloc := fun _ _ _ _ _ h => h.elim
+  alloc_heap := fun _ _ _ _ h _ => h.elim
+
+/-- The entry state of `max` has no known region: no heap room, no start term, an empty stack
+window (`stack_lo = stack_hi = 0`); the `ctx` words lie in a zone of their own (`E.ctx` below 2^63 - 8, real
+offsets nonnegative). -/
+theorem max_regionFacts {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64}
+    {st : certcheck_mach.MState} (hroom : st.room = 0#i64) (hterms : st.terms.val = [])
+    (hlo : st.stack_lo = 0#i64) (hhi : st.stack_hi = 0#i64) (hctx : E.ctx.toNat + 8 ≤ 2 ^ 63) :
+    ∃ Zn, Region.RegionFacts Zn E ρ st := by
+  refine ⟨maxZones, ?_, ?_, ?_, ?_⟩
+  · rintro k w hw ⟨guard, nl, hg, hn, hk, hs⟩
+    obtain ⟨i1, hi1, hg2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hg
+    change ok _ = ok _ at hi1
+    have e1 := Result.ok_injective hi1
+    have hi1v : i1.val = 18544 := by
+      rw [← e1, UScalar.hcast_val_eq]; decide +kernel
+    have hgv : guard.val = i1.val + 16 := by
+      have proof := IScalar.add_equiv i1 16#i64
+      rw [hg2] at proof
+      simp only [Result.match.ok] at proof
+      scalar_tac
+    rw [hlo] at hn
+    have hlt : (0#i64 : I64) < guard := by
+      show (0#i64 : I64).val < guard.val
+      scalar_tac
+    rw [if_pos hlt] at hn
+    obtain ⟨r, hr, hrv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+      (IScalar.neg_step (0#i64 : I64) (by scalar_tac))
+    have enl : nl = r := Result.ok_injective (hn.symm.trans hr)
+    rw [hhi] at hs
+    have hk' : 0 ≤ k.val := by
+      have h1 : nl.val ≤ k.val := hk
+      have h2 : nl.val = 0 := by rw [enl, hrv]; scalar_tac
+      omega
+    have hs' : (core.num.I64.saturating_add k (UScalar.hcast .I64 w)).val ≤ 0 := hs
+    have hw' : 0 < (UScalar.hcast .I64 w).val := by
+      have hw8 : w.val < 256 := by scalar_tac
+      have hw0 : 0 < w.val := hw
+      rw [UScalar.hcast_val_eq]
+      simp only [IScalarTy.I64_numBits_eq]
+      rw [Int.bmod_eq_of_le (by omega) (by omega)]
+      omega
+    have := sat_add_pos hk' hw'
+    omega
+  · intro k hk
+    refine ⟨?_, trivial⟩
+    have h0 := BeamcProofs.CertCheck.BootRun.ctx_real_offset_nonneg hk
+    have hv : k.val = k.bv.toInt := rfl
+    have hc := BitVec.toInt_eq_toNat_cond k.bv
+    have hlt := k.bv.isLt
+    have hk63 : k.bv.toNat < 2 ^ 63 := by split at hc <;> omega
+    rw [BitVec.toNat_add, Nat.mod_eq_of_lt (by omega)]
+    omega
+  · rintro b k w hw ⟨-, hr, -⟩
+    rw [hroom] at hr
+    exact absurd hr (by decide)
+  · rintro b k w hw ⟨hc, -⟩
+    have := Region.contains_mem hc
+    simp [alloc.vec.Vec.deref, hterms] at this
+
 /-! ## The context and the contract -/
 
 /-- **`Xmax`**: `max`'s checked-function context. `segs` / `bifs` are LV's (`Inv0Witness`). -/
