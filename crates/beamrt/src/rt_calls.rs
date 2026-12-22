@@ -1,0 +1,480 @@
+//! The runtime calls of compiled code interact with nobody (`U-RT-CALLS`: the `tr` and `w₁` items of
+//! `MachEv.RowSem`).
+//!
+//! A row says `tr = []` and `w₁ = s.proc.world`: the call has no event and leaves the world alone. The
+//! two are checked apart, on the real thunks, called on the stack of a real process of a real scheduler:
+//!
+//! * **`tr`**: [`Seen::events`], what the process did in the call: gave up its slice, took a message,
+//!   sent one, ran a builtin, ended. Lean erases `evYield` before it compares traces
+//!   (`eraseInternalEvents`), so the count of `SwitchedOut` is more than what is trusted.
+//! * **`w₁`**: [`Seen::changed`]. `World` is any type at all, read by the oracles alone, and for a run
+//!   one can always choose one that makes `w₁ = w` true, but for `nifLoaded`, which reads it without
+//!   moving it (the NIF table is the same). What is checked is stronger and can be false: *when the call
+//!   returns it has done nothing that another process, a port, the operating system or a later question
+//!   of this process can tell*, but what its events say. [`World::now`] is everything there is to tell.
+//!
+//! Not told apart, and why that is right (META-RT's text):
+//! * Resources and time: `erlang:memory`, `statistics(garbage_collection)`, reductions. The builtins that
+//!   ask are not admitted.
+//! * A collection ends off-heap objects that nothing refers to any more. In a certified image those are
+//!   binaries only: no admitted function makes a NIF resource, whose destructor could close a socket or a
+//!   pipe. A pull request that admits one has to judge this anew.
+//! * Taking a message disarms the timer of the `receive`, the inside of the `wait` oracle.
+//! * The first `make_fun` of a lambda records its identity; which was first cannot be told.
+//! * Tracing and system monitors, off here: nothing admitted turns them on.
+//!
+//! Direct system calls are seen only as open descriptors and as bytes on descriptors 1 and 2.
+//!
+//! Nothing is left out by oversight: [`own_half`], [`shared_half`] and `scheduler::world` take `Process`,
+//! `Shared`, `Runtime` and `Scheduler` apart without `..`, as `port::world` and `ets::world` do theirs, so a new field does not compile until it has a place, and
+//! `every_static_is_classified` fails on a `static` or `thread_local!` that [`STATICS`] does not name.
+
+use crate::process::{Process, Shared};
+use crate::scheduler::{self, SpawnOpts};
+use crate::term::Eterm;
+use crate::ProcessCtx;
+use crate::{bif, exports, heap};
+use beamc_core::abi;
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::os::fd::FromRawFd;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+// ---------------------------------------------------------------------------------------------------
+// tr: what a process does
+// ---------------------------------------------------------------------------------------------------
+
+/// Lean's events, but those it erases as internal to the call path (`evApply`, `evFunCall`,
+/// `evGcSafepoint`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// `evYield`: the process gave up its slice, for `Process::yield_reason`. With nothing else to run
+    /// the scheduler lets it go on at once; it counts all the same.
+    SwitchedOut(u64),
+    /// `evRecv`, with the message.
+    Received(String),
+    /// `evSend`, with the message.
+    Sent(String),
+    /// `evBif`.
+    Builtin(String),
+    /// `evExit`, `evReturn`.
+    Ended,
+}
+
+static LOG: Mutex<Option<Vec<(u64, Event)>>> = Mutex::new(None);
+
+/// The places in the runtime where an event of process `pid` happens call this.
+pub(crate) fn happened(pid: u64, event: impl FnOnce() -> Event) {
+    if let Some(log) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        log.push((pid, event()));
+    }
+}
+
+/// A term as text: a collection moves terms, so words are no way to compare them.
+pub(crate) fn show(t: Eterm) -> String {
+    String::from_utf8_lossy(&bif::display_bytes(t)).into_owned()
+}
+
+// ---------------------------------------------------------------------------------------------------
+// w₁: what there is to tell
+// ---------------------------------------------------------------------------------------------------
+
+type Items = Vec<(&'static str, String)>;
+
+/// The half of a process that only its scheduler touches.
+pub(crate) fn own_half(p: &Process) -> Items {
+    let Process {
+        // Lean's state, which the rows speak of themselves; the last two are compared all the same.
+        ctx: _, switch_sp: _, yield_reason: _, ret_val: _, stack_lo: _, stack_hi: _, cs_regs: _, resume_fn: _,
+        resume_args: _, heap: _, stack: _, raw_trace: _, mbox, dict,
+        // The same for every process, or caches of what `STATICS` lists.
+        nif_modules: _, fast_mfa_cache: _,
+        // Of a collection or an exit in progress, and of the persistent terms borrowed.
+        roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
+        // Resources and time.
+        reductions: _, context_switches: _, call_history: _,
+        id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
+        async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
+        monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
+        initial_call, seq_trace, long_message_queue, literal_sweep_requested, apply_resume, trap, dirty,
+        pending_bif, nif_call,
+    } = p;
+    let unfinished = [apply_resume.is_some(), trap.is_some(), dirty.is_some(), nif_call.is_some()];
+    let links: Vec<_> = links.iter().map(|l| (show(l.peer), l.priority)).collect();
+    let messages: Vec<_> = mbox.terms().map(show).collect();
+    let dictionary: Vec<_> = dict.sorted_entries().into_iter().map(|(k, v)| (show(k), show(v))).collect();
+    vec![
+        ("identity", format!("{id} {started} {hibernating} {spawned_by:?} {initial_call:?}")),
+        ("links", format!("{links:?}")),
+        ("monitors", format!("{:?}", monitors.iter().collect::<Vec<_>>())),
+        ("late_downs", format!("{late_downs:?}")),
+        ("aliases", format!("{aliases:?} {monitor_aliases:?}")),
+        ("suspensions", format!("{suspensions:?} {suspended_by:?}")),
+        ("system_tasks", format!("{} {literal_sweep_requested}", system_tasks.len())),
+        ("flags", format!("{trap_exit} {async_dist} {sensitive} {error_handler:?} {max_heap:?} {:?}", mbox.data())),
+        ("exit", format!("{} {}", exit_reason.is_some(), pending_exit.is_some())),
+        ("name", format!("{name:?}")),
+        ("ports", format!("{ports:?}")),
+        ("seq_trace", format!("{} {long_message_queue:?}", seq_trace.is_some())),
+        ("recv_timer", format!("{recv_timer:?} {paused_recv_ms:?} {}", recv_timer.map_or(0, |_| *recv_timer_deadline))),
+        ("mailbox", format!("{messages:?}")),
+        ("mailbox_scan", mbox.scan_position()),
+        ("unfinished_call", format!("{unfinished:?} {pending_bif:?}")),
+        ("dictionary", format!("{dictionary:?}")),
+    ]
+}
+
+/// The half other threads reach.
+pub(crate) fn shared_half(sh: &Shared) -> Items {
+    let Shared {
+        inbound, state: _, priority, alive, system, named, id: _, prio_hint, group_leader, trace,
+        timed_out, wait_gen,
+        // The scheduler's bookkeeping; the sweep of persistent terms.
+        idle_heap_deadline: _, home: _, literal_generation: _,
+    } = sh;
+    let get = Ordering::SeqCst;
+    let leader = group_leader.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| show(l.term));
+    vec![
+        ("signals", format!("{} {}", inbound.pending(), prio_hint.load(get))),
+        ("standing", format!("{} {} {} {}", priority.load(get), alive.load(get), system.load(get), named.load(get))),
+        ("group_leader", format!("{leader:?}")),
+        ("traced", format!("{}", trace.flags())),
+        // A timer that fires for another generation than this ends no wait.
+        ("wait_generation", format!("{} {}", wait_gen.load(get), timed_out.load(get))),
+    ]
+}
+
+/// A word of shared state.
+trait Word: Sync {
+    fn read(&self) -> u64;
+    /// Changes it, and back when called again.
+    fn flip(&self);
+}
+macro_rules! words { ($($t:ident)*) => { $(impl Word for std::sync::atomic::$t {
+    fn read(&self) -> u64 { self.load(Ordering::SeqCst) as u64 }
+    fn flip(&self) { self.fetch_xor(1, Ordering::SeqCst); }
+})* } }
+words!(AtomicU64 AtomicUsize AtomicU8 AtomicI64 AtomicI32);
+impl Word for std::sync::atomic::AtomicBool {
+    fn read(&self) -> u64 {
+        self.load(Ordering::SeqCst) as u64
+    }
+    fn flip(&self) {
+        self.fetch_xor(true, Ordering::SeqCst);
+    }
+}
+impl<T: Word> Word for crate::pad::CachePadded<T> {
+    fn read(&self) -> u64 {
+        (**self).read()
+    }
+    fn flip(&self) {
+        (**self).flip()
+    }
+}
+
+/// The visible statics that are one word, named `file:STATIC`.
+macro_rules! visible_words { ($($file:literal $name:ident = $path:path;)*) => {
+    const WORDS: &[(&str, &dyn Word)] = &[$((concat!($file, ":", stringify!($name)), &$path)),*];
+} }
+visible_words! {
+    "bif_apps.rs" BACKTRACE_DEPTH = crate::bif_apps::BACKTRACE_DEPTH;
+    "certified.rs" ENABLED = crate::certified::ENABLED;
+    "dist.rs" IDENTITY = crate::dist::IDENTITY;
+    "erts_debug.rs" INTERNAL_STATE = crate::erts_debug::INTERNAL_STATE;
+    "erts_debug.rs" UNICODE_LOOP_LIMIT = crate::erts_debug::UNICODE_LOOP_LIMIT;
+    "erts_debug.rs" RE_LOOP_LIMIT = crate::erts_debug::RE_LOOP_LIMIT;
+    "ets.rs" SUPER_USER_COUNT = crate::ets::SUPER_USER_COUNT;
+    "exports.rs" EXPORT_GENERATION = crate::exports::EXPORT_GENERATION;
+    "exports.rs" FIRST_PROCESS = crate::exports::FIRST_PROCESS;
+    "gc.rs" CODE_GEN = crate::gc::CODE_GEN;
+    "io_poller.rs" PENDING_WORK = crate::io_poller::PENDING_WORK;
+    "max_heap.rs" DEFAULT = crate::max_heap::DEFAULT;
+    "net/inet_sendfile.rs" ACTIVE_JOBS = crate::net::inet_sendfile::ACTIVE_JOBS;
+    "net/prim_inet.rs" NEXT_DRIVER_SERIAL = crate::net::prim_inet::NEXT_DRIVER_SERIAL;
+    "net/prim_socket.rs" USE_REGISTRY = crate::net::prim_socket::USE_REGISTRY;
+    "nif.rs" NIF_GEN = crate::nif::NIF_GEN;
+    "nif/api.rs" REF_COUNTER = crate::nif::api::REF_COUNTER;
+    "nif/api.rs" UNIQUE = crate::nif::api::UNIQUE;
+    "nif/api.rs" MONITOR_COUNTER = crate::nif::api::MONITOR_COUNTER;
+    "nif/api.rs" LAST_NOW = crate::nif::api::LAST_NOW;
+    "nif/sync.rs" NEXT_KEY = crate::nif::sync::NEXT_KEY;
+    "os_signals.rs" RELAY_FD = crate::os_signals::RELAY_FD;
+    "os_signals.rs" PENDING = crate::os_signals::PENDING;
+    "port.rs" FD_READERS = crate::port::FD_READERS;
+    "scheduler.rs" NEXT_REF = crate::scheduler::NEXT_REF;
+    "scheduler.rs" MON_TAGS_N = crate::scheduler::MON_TAGS_N;
+    "scheduler_diag.rs" WALL_TIME = crate::scheduler_diag::WALL_TIME;
+    "stdio.rs" CURRENT_USER = crate::stdio::CURRENT_USER;
+    "system_logger.rs" TARGET = crate::system_logger::TARGET;
+    "trace.rs" SEQ_TRACER = crate::trace::SEQ_TRACER;
+    "trace.rs" SEQ_GENERATION = crate::trace::SEQ_GENERATION;
+    "trace.rs" TIMESTAMP_SEQUENCE = crate::trace::TIMESTAMP_SEQUENCE;
+    "trace/calls.rs" ACTIVE = crate::trace::calls::ACTIVE;
+    "trace/procs.rs" TIMESTAMP_SEQUENCE = crate::trace::procs::TIMESTAMP_SEQUENCE;
+    "trace/system.rs" ACTIVE = crate::trace::system::ACTIVE;
+    "trace/system.rs" LONG_GC = crate::trace::system::LONG_GC;
+    "trace/system.rs" LARGE_HEAP = crate::trace::system::LARGE_HEAP;
+    "trace/system.rs" LONG_SCHEDULE = crate::trace::system::LONG_SCHEDULE;
+    "trace/system.rs" MQ_LOW = crate::trace::system::MQ_LOW;
+    "trace/system.rs" MQ_HIGH = crate::trace::system::MQ_HIGH;
+    "trace/system.rs" MQ_GEN = crate::trace::system::MQ_GEN;
+}
+
+/// The visible tables of modules that keep them private: `(item, the module's world, which also changes it)`.
+type Table = fn(bool) -> String;
+const TABLES: &[(&str, Table)] = &[
+    ("connections", crate::dist::control::world),
+    ("nif_libraries", crate::nif::world),
+    ("nif_types", crate::nif::resource::world),
+    ("on_load_hooks", crate::on_load::world),
+    ("open_ports", crate::port::world),
+    ("record_declarations", crate::record::world),
+    ("sockets", crate::net::prim_socket::world),
+    ("system_monitor", crate::trace::system::world),
+    ("selected_descriptors", crate::nif::select::world),
+    ("trace_sessions", crate::trace::world),
+    ("trace_patterns", crate::trace::calls::world),
+    ("trace_new", |change| {
+        let new = crate::trace::procs::new_processes();
+        if change {
+            new.set(1, Eterm::NIL);
+        }
+        new.flags().to_string()
+    }),
+    ("atoms", |change| {
+        if change {
+            crate::atom::atom("rt_calls_control_atom");
+        }
+        crate::atom::count().to_string()
+    }),
+    ("arguments", |change| {
+        let mut args = exports::PLAIN_ARGS.lock().unwrap();
+        if change {
+            args.push("control".into());
+        }
+        format!("{args:?}")
+    }),
+    ("environment", |change| {
+        if change {
+            // SAFETY: no other thread of the test reads it.
+            unsafe { std::env::set_var("RT_CALLS_CONTROL", "1") };
+        }
+        let mut all: Vec<_> = std::env::vars_os().collect();
+        all.sort();
+        format!("{all:?}")
+    }),
+    ("current_directory", |change| {
+        if change {
+            std::env::set_current_dir("/").unwrap();
+        }
+        format!("{:?}", std::env::current_dir())
+    }),
+    ("ets", crate::ets::world),
+    ("persistent_terms", |change| {
+        if change {
+            crate::ets::pterm::put(crate::atom!("error").0, Eterm::NIL.0);
+        }
+        let mut out = crate::nif::heap::Heap::new();
+        let all = crate::ets::pterm::get_all(&mut out);
+        format!("{:?}", all.into_iter().map(|(k, v)| (show(Eterm(k)), show(Eterm(v)))).collect::<Vec<_>>())
+    }),
+];
+
+/// Everything there is to tell, by item.
+#[derive(Clone)]
+pub(crate) struct World(BTreeMap<&'static str, String>);
+
+impl World {
+    pub(crate) fn now(p: &Process) -> Self {
+        let mut items: Items = own_half(p);
+        items.extend(shared_half(p.shared()));
+        items.extend(scheduler::world(p.id));
+        items.extend(WORDS.iter().map(|(name, word)| (*name, word.read().to_string())));
+        items.extend(TABLES.iter().map(|(name, table)| (*name, table(false))));
+        items.push(("descriptors", descriptors()));
+        items.push(("stack", callers_frame().iter().map(|word| word.load(Ordering::SeqCst)).fold(0u64, |h, w| h.rotate_left(7) ^ w).to_string()));
+        let n = items.len();
+        let all: BTreeMap<_, _> = items.into_iter().collect();
+        assert_eq!(all.len(), n, "two items of one name");
+        World(all)
+    }
+
+    fn changed_since(&self, before: &World) -> Vec<&'static str> {
+        assert!(self.0.keys().eq(before.0.keys()));
+        self.0.iter().filter(|(k, v)| before.0[*k] != **v).map(|(k, _)| *k).collect()
+    }
+}
+
+/// The words of a frame above every call, on the process's own stack: its caller's.
+static CALLERS_FRAME: (AtomicUsize, AtomicUsize) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
+fn callers_frame() -> &'static [AtomicU64] {
+    let (at, len) = (CALLERS_FRAME.0.load(Ordering::SeqCst), CALLERS_FRAME.1.load(Ordering::SeqCst));
+    // SAFETY: `entry`'s array, alive while the body runs.
+    unsafe { core::slice::from_raw_parts(at as *const AtomicU64, len) }
+}
+
+/// The open descriptors and what each is.
+fn descriptors() -> String {
+    let mut open: Vec<String> = Vec::new();
+    for fd in 0..1024 {
+        let mut st: libc::stat = unsafe { core::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut st) } == 0 {
+            open.push(format!("{fd}:{}:{}", st.st_dev, st.st_ino));
+        }
+    }
+    open.join(" ")
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A call, seen
+// ---------------------------------------------------------------------------------------------------
+
+/// What a process did, and what of the world is not as it was.
+pub(crate) struct Seen {
+    pub(crate) events: Vec<Event>,
+    /// Items of [`World`], and `output` for bytes written to descriptor 1 or 2.
+    pub(crate) changed: Vec<&'static str>,
+    pub(crate) before: World,
+    pub(crate) after: World,
+}
+
+/// Runs `f` in process `p`, the running process of the only scheduler, and tells what came of it.
+pub(crate) fn observe<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> (R, Seen) {
+    let mut pipe = [0; 2];
+    let mut saved = [0; 2];
+    unsafe {
+        assert_eq!(libc::pipe(pipe.as_mut_ptr()), 0);
+        libc::fcntl(pipe[0], libc::F_SETFL, libc::O_NONBLOCK);
+        for fd in [1, 2] {
+            saved[fd as usize - 1] = libc::dup(fd);
+            libc::dup2(pipe[1], fd);
+        }
+    }
+    let before = World::now(p);
+    *LOG.lock().unwrap() = Some(Vec::new());
+    let result = f(p);
+    let log = LOG.lock().unwrap().take().unwrap();
+    let after = World::now(p);
+    let mut written = Vec::new();
+    unsafe {
+        for fd in [1, 2] {
+            libc::dup2(saved[fd as usize - 1], fd);
+            libc::close(saved[fd as usize - 1]);
+        }
+        libc::close(pipe[1]);
+        let _ = std::fs::File::from_raw_fd(pipe[0]).read_to_end(&mut written);
+    }
+    let mut changed = after.changed_since(&before);
+    if !written.is_empty() {
+        changed.push("output");
+    }
+    let events = log.into_iter().filter(|(pid, _)| *pid == p.id).map(|(_, event)| event).collect();
+    (result, Seen { events, changed, before, after })
+}
+
+/// Calls a thunk as compiled code does: on the process's stack, the pinned registers loaded from `ctx`
+/// and stored back, `args` in the argument registers after `ctx`. The first argument is in the frame
+/// register of the grow thunk too.
+pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
+    unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64) -> u64 {
+    core::arch::naked_asm!(
+        "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15",
+        "mov r15, rdi",
+        "mov r13, [r15 + {heap}]",
+        "mov r14, [r15 + {reds}]",
+        "mov rax, rsi",
+        "mov rsi, rdx", "mov rdx, rcx", "mov rcx, r8",
+        "mov r10, rsi",
+        "call rax",
+        "mov [r15 + {heap}], r13",
+        "mov [r15 + {reds}], r14",
+        "pop r15", "pop r14", "pop r13", "pop r12", "pop rbp", "pop rbx",
+        "ret",
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64) -> u64 {
+    core::arch::naked_asm!(
+        "stp x19, x20, [sp, #-96]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
+        "stp x25, x26, [sp, #48]", "stp x27, x28, [sp, #64]", "stp x29, x30, [sp, #80]",
+        "mov x28, x0",
+        "ldr x26, [x28, #{heap}]",
+        "ldr x27, [x28, #{reds}]",
+        "mov x16, x1",
+        "mov x1, x2", "mov x2, x3", "mov x3, x4",
+        "mov x9, x1",
+        "blr x16",
+        "str x26, [x28, #{heap}]",
+        "str x27, [x28, #{reds}]",
+        "ldp x21, x22, [sp, #16]", "ldp x23, x24, [sp, #32]", "ldp x25, x26, [sp, #48]",
+        "ldp x27, x28, [sp, #64]", "ldp x29, x30, [sp, #80]", "ldp x19, x20, [sp], #96",
+        "ret",
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A process to call from
+// ---------------------------------------------------------------------------------------------------
+
+static BODY: Mutex<Option<fn(&mut Process)>> = Mutex::new(None);
+
+/// Runs `body` in a compiled process of a runtime with one scheduler, in an operating-system process of
+/// its own: nothing else runs, so whatever changes, the call changed. `test` is the calling test's name.
+pub(crate) fn in_a_process_alone(test: &str, body: fn(&mut Process)) {
+    const CHILD: &str = "BEAMRT_RT_CALLS_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .envs([(CHILD, "1"), ("BEAMRT_SCHEDULERS", "1")])
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("body done"), "{}\n{text}", out.status);
+        print!("{text}");
+        return;
+    }
+    extern "C" fn entry(ctx: *mut ProcessCtx) -> u64 {
+        let body = BODY.lock().unwrap().take().unwrap();
+        let frame: [AtomicU64; 512] = core::array::from_fn(|i| AtomicU64::new(0x5aa5_0000 | i as u64));
+        CALLERS_FRAME.0.store(frame.as_ptr() as usize, Ordering::SeqCst);
+        CALLERS_FRAME.1.store(frame.len(), Ordering::SeqCst);
+        body(unsafe { crate::process::from_ctx(ctx) });
+        // Signals left waiting are not to end the process otherwise than by returning.
+        let p = unsafe { crate::process::from_ctx(ctx) };
+        scheduler::fetch_signals(p);
+        p.pending_exit.take();
+        println!("body done");
+        Eterm::OK.0
+    }
+    // `observe` takes descriptor 2 away.
+    let stderr = unsafe { libc::dup(2) };
+    std::panic::set_hook(Box::new(move |why| {
+        let why = format!("{why}\n");
+        unsafe { libc::write(stderr, why.as_ptr().cast(), why.len()) };
+    }));
+    *BODY.lock().unwrap() = Some(body);
+    let opts = SpawnOpts { stack_reserve: 8 << 20, ..Default::default() };
+    let reason = scheduler::spawn_compiled_and_wait(entry as *const () as usize, &[], opts);
+    assert_eq!(reason.term, Eterm::NORMAL);
+}
+
+/// A process that waits for ever.
+fn idle_process() -> Eterm {
+    scheduler::spawn_rust(|p| assert!(p.receive(|_| false, None).is_none()), SpawnOpts::default(), None)
+}
+
+#[cfg(test)]
+mod tests;

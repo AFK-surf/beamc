@@ -1904,6 +1904,19 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
     }
 }
 
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut t = table();
+    if change {
+        t.peers.insert(atom("ok"), Entry::default());
+    }
+    let mut peers: Vec<String> =
+        t.peers.iter().map(|(node, e)| format!("{node:?} {} {:?} {}", e.generation, e.controller, e.outgoing.len())).collect();
+    peers.sort();
+    format!("{:?} {peers:?}", t.kernel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

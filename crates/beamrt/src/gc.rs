@@ -573,7 +573,7 @@ static CODE: RwLock<Option<CodeMap>> = RwLock::new(None);
 /// only take the lock when it changed (Track 9C: stack walks for GC and exceptions run on
 /// every scheduler, and the `RwLock` reader count was one cache line they all bounced).
 #[cfg(not(target_arch = "wasm32"))]
-static CODE_GEN: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
+pub(crate) static CODE_GEN: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
 
 #[cfg(not(target_arch = "wasm32"))]
 type CodeMap = Arc<Vec<Arc<RegisteredCodeModule>>>;

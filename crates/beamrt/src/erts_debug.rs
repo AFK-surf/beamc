@@ -242,12 +242,12 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(make_list(p, &info))
 }
 
-static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
+pub(crate) static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
 const DEFAULT_UNICODE_LOOP_LIMIT: i64 = 40_000;
-static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
+pub(crate) static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
 /// ERTS `re` loop limit (`CONTEXT_REDS * LOOP_FACTOR`).
 const DEFAULT_RE_LOOP_LIMIT: i64 = 40_000;
-static RE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_RE_LOOP_LIMIT);
+pub(crate) static RE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_RE_LOOP_LIMIT);
 
 fn atom_name(term: Eterm) -> &'static str {
     if term.is_atom() {

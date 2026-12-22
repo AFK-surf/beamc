@@ -327,3 +327,15 @@ pub unsafe fn deliver_down(hdr: *mut ResourceHdr, pid: ErlNifPid, mon: ErlNifMon
 pub(crate) fn cstring(s: &str) -> CString {
     CString::new(s.replace('\0', "")).expect("no interior NUL")
 }
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut r = registry().lock().unwrap_or_else(|e| e.into_inner());
+    if change {
+        r.types.insert(("rt_calls".into(), "control".into()), 0);
+    }
+    let mut all: Vec<_> = r.types.keys().cloned().collect();
+    all.sort();
+    format!("{all:?} {}", ref_table().lock().unwrap_or_else(|e| e.into_inner()).len())
+}

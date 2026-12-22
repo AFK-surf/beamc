@@ -11,7 +11,7 @@ const SHARED_BINARIES: u64 = 1 << 62;
 // OTP's default on every target: no limit (`size => 0`), `kill` and `error_logger` on. A
 // per-process limit is the application's to set; memory the instance does not have ends
 // the instance (`fatal::out_of_memory`).
-static DEFAULT: AtomicU64 = AtomicU64::new(KILL | ERROR_LOGGER);
+pub(crate) static DEFAULT: AtomicU64 = AtomicU64::new(KILL | ERROR_LOGGER);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MaxHeap(u64);

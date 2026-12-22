@@ -61,7 +61,7 @@ const SEND_TIMEOUT: u8 = 30;
 /// `delay_send` (`INET_LOPT_DELAY_SEND`): `0` (`false`) by default.
 const DELAY_SEND: u8 = 31;
 
-static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
+pub(crate) static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
 
 /// A port to end after an active close with `exit_on_close`.
 enum PortExit {

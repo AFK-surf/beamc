@@ -1842,7 +1842,7 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
     })
 }
 
-static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
+pub(crate) static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
 
 /// `erlang:system_flag(backtrace_depth, _)`: frames kept in an exception's stacktrace.
 pub(crate) fn backtrace_depth() -> usize {

@@ -1538,7 +1538,7 @@ pub use crate::sys::fd::write_fd_all;
 
 /// `{fd, In, _}` reader threads still able to deliver input.
 #[cfg(not(target_arch = "wasm32"))]
-static FD_READERS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FD_READERS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fd_reader(pt: &Arc<Port>, fd: i32) {
@@ -2564,6 +2564,48 @@ pub fn debug_frame(packet: u8, data: &[u8]) -> Vec<u8> {
 /// Delivers an owned term (keeps `OwnedTerm` in the public API surface for port users).
 pub fn deliver(dest: Eterm, msg: OwnedTerm) {
     scheduler::deliver_owned(dest, msg);
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let PortTable {
+        ports, next,
+        direct_data_immed: _, // a copy of `PortState::data`
+        wake_w: _, zombies: _, // ways to the I/O thread; children to be reaped
+    } = table();
+    let mut open: Vec<String> = Vec::new();
+    for shard in ports.iter() {
+        for port in shard.0.read().unwrap_or_else(|e| e.into_inner()).values() {
+            let Port { id, name, bytes_in, bytes_out, data_immed, opts: _, inet, st, fd_write: _ } = &**port;
+            let mut st = st.lock().unwrap_or_else(|e| e.into_inner());
+            if change {
+                static TURN: AtomicU64 = AtomicU64::new(0);
+                match TURN.fetch_add(1, Ordering::SeqCst) % 6 {
+                    0 => st.out.push_back(1),
+                    1 => st.inbuf.push(1),
+                    2 => st.data = Some(OwnedTerm::immediate(Eterm::OK)),
+                    3 => st.monitors.insert(1, Eterm::OK),
+                    4 => st.links.push(Eterm::OK),
+                    _ => drop(next.fetch_add(1, Ordering::SeqCst)),
+                }
+            }
+            let PortState {
+                owner, links, monitors, data, stdin, stdout, child, out, inbuf, got_eof, closed, close_after_flush,
+                fd_out, ram_file, resolver,
+            } = &*st;
+            let PortMonitors { single, overflow } = monitors;
+            let present = [stdin.is_some(), stdout.is_some(), child.is_some(), ram_file.is_some(), resolver.is_some(), inet.is_some()];
+            open.push(format!(
+                "{id} {name} {bytes_in:?} {bytes_out:?} {data_immed:?} {owner:?} {links:?} {single:?} {:?} {:?} {out:?} \
+                 {inbuf:?} {got_eof} {closed} {close_after_flush} {fd_out:?} {present:?}",
+                overflow.as_ref().map(|all| all.len()),
+                data.as_ref().map(|data| crate::rt_calls::show(data.term)),
+            ));
+        }
+    }
+    open.sort();
+    format!("{next:?} {open:?}")
 }
 
 #[cfg(test)]

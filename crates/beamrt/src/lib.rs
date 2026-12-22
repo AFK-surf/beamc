@@ -95,6 +95,8 @@ mod process_request;
 pub mod program;
 pub mod re;
 pub mod record;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod rt_calls;
 pub mod scheduler;
 mod scheduler_diag;
 #[cfg(not(target_arch = "wasm32"))]

@@ -262,7 +262,7 @@ static INTEGRATED_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Cross-shard count of active watched interests (per-fd Read/Write/Error bits), armed timers,
 /// and in-flight deliveries across all live `POLLERS` shards. Cache-line padded to avoid false
 /// sharing with `POLLERS`. Gives `may_deliver()` a single-atomic, lock-free cross-shard check.
-static PENDING_WORK: crate::pad::CachePadded<AtomicUsize> =
+pub(crate) static PENDING_WORK: crate::pad::CachePadded<AtomicUsize> =
     crate::pad::CachePadded::new(AtomicUsize::new(0));
 
 struct DeliverGuard<'a>(&'a Poller);

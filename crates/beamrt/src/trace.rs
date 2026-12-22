@@ -52,9 +52,9 @@ const SEQ_TIMESTAMP: u8 = 1 << 3;
 const SEQ_STRICT_MONOTONIC: u8 = 1 << 4;
 const SEQ_MONOTONIC: u8 = 1 << 5;
 
-static SEQ_TRACER: AtomicU64 = AtomicU64::new(Eterm::FALSE.0);
-static SEQ_GENERATION: AtomicU64 = AtomicU64::new(0);
-static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static SEQ_TRACER: AtomicU64 = AtomicU64::new(Eterm::FALSE.0);
+pub(crate) static SEQ_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct SeqTrace {
     generation: u64,
@@ -1047,4 +1047,14 @@ pub(crate) fn system_monitor(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     super::closed_world_bifs::notsup(p, args)
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut all = sessions();
+    if change {
+        all.insert(-1, Weak::new());
+    }
+    format!("{:?}", all.keys().collect::<Vec<_>>())
 }

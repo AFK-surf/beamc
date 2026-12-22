@@ -4998,6 +4998,8 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
         record_call_history(p, b);
     }
     charge(p, 1);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Builtin(format!("{}:{}/{}", b.module, b.name, b.arity)));
     let result = (b.f)(p, args);
     if let Err(e) = &result {
         if e.class == EXC_GATED {

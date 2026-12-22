@@ -202,7 +202,7 @@ struct Socket {
 type Owners = HashMap<Term, HashMap<u64, Weak<Socket>>>;
 
 static REGISTRY: OnceLock<Mutex<Owners>> = OnceLock::new();
-static USE_REGISTRY: AtomicBool = AtomicBool::new(true);
+pub(crate) static USE_REGISTRY: AtomicBool = AtomicBool::new(true);
 
 fn register_in_socket_registry(st: &mut State, sock_term: Term) {
     if st.reg_ref_id.is_some() {
@@ -1536,6 +1536,18 @@ fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         }
     }
     Ok(atom("ok"))
+}
+
+/// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let mut owners = REGISTRY.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    if change {
+        owners.entry(Eterm::NIL.0).or_default();
+    }
+    let mut all: Vec<String> = owners.iter().map(|(owner, sockets)| format!("{owner} {}", sockets.len())).collect();
+    all.sort();
+    format!("{all:?}")
 }
 
 #[cfg(test)]

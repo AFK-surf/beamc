@@ -62,7 +62,7 @@ impl WallTime {
     }
 }
 
-static WALL_TIME: AtomicBool = AtomicBool::new(false);
+pub(crate) static WALL_TIME: AtomicBool = AtomicBool::new(false);
 
 struct Barrier {
     remaining: AtomicUsize,

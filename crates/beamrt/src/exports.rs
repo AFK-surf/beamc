@@ -1912,7 +1912,7 @@ crate::blocking_thunk!(
 );
 
 type FunKey = (usize, u32, u32);
-static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
+pub(crate) static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
 
 const FUN_CACHE_SIZE: usize = 512;
 thread_local! {
@@ -3025,7 +3025,7 @@ pub(crate) fn is_first_process(p: &Process) -> bool {
 }
 
 /// The id of the process [`Boot`] runs in.
-static FIRST_PROCESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+pub(crate) static FIRST_PROCESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 /// Program entry called by the `main` that `beamc-driver` links into every standalone
 /// executable: registers the compiled program (atoms first, so program atom ids are

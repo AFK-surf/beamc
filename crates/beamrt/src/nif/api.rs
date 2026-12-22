@@ -1288,7 +1288,7 @@ pub unsafe extern "C" fn enif_whereis_port(
 // References, unique integers, hashing, term <-> binary
 // ---------------------------------------------------------------------------
 
-static REF_COUNTER: AtomicU64 = AtomicU64::new(1);
+pub(crate) static REF_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Fresh local reference id words (3 × u32, like ERTS ordinary refs).
 pub fn new_ref_words() -> [u32; 3] {
@@ -1310,7 +1310,7 @@ pub unsafe extern "C" fn enif_make_ref(env: *mut ErlNifEnv) -> ErlNifTerm {
     r(envr(env).heap.local_ref(&new_ref_words()))
 }
 
-static UNIQUE: AtomicI64 = AtomicI64::new(1);
+pub(crate) static UNIQUE: AtomicI64 = AtomicI64::new(1);
 
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_unique_integer(
@@ -1580,7 +1580,7 @@ fn monitor_token_uses_fixed_width_slots() {
     assert_eq!(token.data[24..], 0x1234_5678u64.to_ne_bytes());
 }
 
-static MONITOR_COUNTER: AtomicU64 = AtomicU64::new(1);
+pub(crate) static MONITOR_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[no_mangle]
 pub unsafe extern "C" fn enif_monitor_process(
@@ -1687,7 +1687,7 @@ pub extern "C" fn enif_convert_time_unit(val: i64, from: c_int, to: c_int) -> i6
     }
 }
 
-static LAST_NOW: AtomicI64 = AtomicI64::new(0);
+pub(crate) static LAST_NOW: AtomicI64 = AtomicI64::new(0);
 
 #[no_mangle]
 pub unsafe extern "C" fn enif_now_time(env: *mut ErlNifEnv) -> ErlNifTerm {

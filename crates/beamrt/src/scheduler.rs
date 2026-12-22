@@ -414,7 +414,7 @@ const STEAL_GRACE_NS: u64 = 10_000;
 const SOLO_YIELD_CONTINUE_CAP: u8 = 8;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
-static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
+pub(crate) static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
 const _: () = assert!(REG_SHARDS.is_power_of_two());
@@ -2430,6 +2430,8 @@ impl Scheduler {
             let system_monitor = crate::trace::system::schedule_in(p);
             p.set_fast_mfa_cache(mfa_cache);
             unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            crate::rt_calls::happened(p.id, || crate::rt_calls::Event::SwitchedOut(p.yield_reason));
             p.set_fast_mfa_cache(core::ptr::null_mut());
             if let Some(slice) = system_monitor {
                 slice.complete(p);
@@ -3431,7 +3433,16 @@ pub fn send_with(
                 .map_err(|_| BadDest);
         }
     }
-    send_untraced(from, dest, msg, priority, connect)
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let pid = from.as_ref().map(|p| p.id);
+    let sent = send_untraced(from, dest, msg, priority, connect);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let sent = sent.inspect(|_| {
+        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(msg));
+        pid.map(|pid| crate::rt_calls::happened(pid, event)).unwrap_or(())
+    });
+    #[allow(clippy::let_and_return)] // tests record it in between
+    sent
 }
 
 /// The `send` trace event of a send that will not fail with `badarg`.
@@ -3933,7 +3944,7 @@ fn down_msg(
 /// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
 /// keeps the common tag-less case lock-free.
 static MON_TAGS: Mutex<Option<crate::pad::FastIdMap<u64, OwnedTerm>>> = Mutex::new(None);
-static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn install_monitor_tag(ref_id: u64, tag: Eterm) {
     let previous = MON_TAGS
@@ -4616,6 +4627,8 @@ pub fn recv_remove(p: &mut Process) -> Eterm {
     match p.mbox.remove() {
         Some(m) => {
             let t = m.term;
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Received(crate::rt_calls::show(t)));
             p.attach_frag(m.frag);
             crate::trace::system::message_queue_changed(p);
             t
@@ -4837,6 +4850,8 @@ fn exit_reason_at_exit(p: &mut Process) -> OwnedTerm {
 
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Ended);
     let me = p.pid();
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
     // with it, and a fault injected for it and not taken.
@@ -7984,5 +7999,88 @@ mod tests {
             .next_timer_deadline
             .store(NO_TIMER_DEADLINE, Ordering::Relaxed);
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+    }
+}
+
+/// What others can see of the runtime's tables (`rt_calls`), by name: `me`'s own half is left out.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(me: u64) -> Vec<(&'static str, String)> {
+    let Runtime {
+        names, registry, timer_refs, next_pid, live_processes, spawned, schedulers,
+        // Set at the start; work in progress of other threads, which these tests do not have; the choice of
+        // a scheduler and the backing off of idle ones.
+        config: _, start: _, dirty_cpu: _, dirty_io: _, sleepers: _, spinners: _, oversub: _, urgent_total: _,
+        rr: _,
+    } = runtime();
+    let mut controlled = Vec::new();
+    for scheduler in schedulers {
+        let Scheduler {
+            timers: _, // `timer_wheel_len`
+            controls, controls_pending,
+            // Who is to run is in the state of each process; the rest is about sleeping and waking.
+            id: _, rq: _, len: _, urgent: _, sleeping: _, netpoller: _, spin_handoff: _, running: _,
+            last_push_ns: _, spin_backoff_until_ns: _, spin_loop_entries: _, wake_sent_ns: _, wake_deferred: _,
+            thread: _, next_timer_deadline: _,
+            // statistics/1 alone tells.
+            context_switches: _, steals: _, wall_time: _,
+        } = scheduler;
+        controlled.push((controls.lock().unwrap().len(), controls_pending.load(Ordering::SeqCst)));
+    }
+    let mut processes = Vec::new();
+    for shard in registry.iter() {
+        for (id, cell) in shard.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|(id, _)| **id != me) {
+            // SAFETY: there is one scheduler and it runs the caller.
+            let p = unsafe { cell.proc_mut() };
+            processes.push(format!(
+                "{id} {} {:?} {:?}",
+                cell.sh.state.load(Ordering::SeqCst),
+                crate::rt_calls::shared_half(&cell.sh),
+                crate::rt_calls::own_half(p)
+            ));
+        }
+    }
+    processes.sort();
+    let mut named: Vec<_> = names.lock().unwrap().iter().map(|(name, who)| (*name, who.0)).collect();
+    named.sort();
+    let mut timers: Vec<_> = timer_refs.lock().unwrap().iter().map(|(id, t)| (*id, t.deadline, t.dest.0)).collect();
+    timers.sort();
+    let tags = MON_TAGS.lock().unwrap().as_ref().map_or(0, |tags| tags.len());
+    vec![
+        ("processes", format!("{processes:?}")),
+        ("spawned", format!("{spawned:?} {next_pid:?} {live_processes:?}")),
+        ("scheduler_controls", format!("{controlled:?}")),
+        ("names", format!("{named:?}")),
+        ("timers", format!("{timers:?}")),
+        ("timer_wheel", timer_wheel_len().to_string()),
+        ("monitor_tags", tags.to_string()),
+        ("exit_waiters", EXIT_WAITERS.lock().unwrap().len().to_string()),
+    ]
+}
+
+/// Whether `pid` is suspended in a `receive`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn waits(pid: Eterm) -> bool {
+    lookup(pid.pid_id()).is_some_and(|c| c.sh.state.load(Ordering::SeqCst) == ST_WAITING)
+}
+
+/// Changes the table `item` of [`world`] and no other.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn change_world(item: &str, other: Eterm) {
+    let rt = runtime();
+    match item {
+        "processes" => push_signal(&lookup(other.pid_id()).unwrap(), Signal::RequestComplete, false),
+        "spawned" => drop(rt.spawned.fetch_add(1, Ordering::SeqCst)),
+        "scheduler_controls" => rt.schedulers[0].controls_pending.store(true, Ordering::SeqCst),
+        "names" => drop(rt.names.lock().unwrap().insert(u32::MAX, other)),
+        "timers" => {
+            let timer = TimerRef { deadline: 0, dest: other, scheduler: 0, node: NO_TIMER };
+            rt.timer_refs.lock().unwrap().insert(u64::MAX, timer);
+        }
+        "timer_wheel" => drop(rt.schedulers[0].add_recv_timer(rt.now_ms() + 600_000, other.pid_id(), u64::MAX)),
+        "monitor_tags" => {
+            MON_TAGS.lock().unwrap().get_or_insert_with(Default::default).insert(u64::MAX, OwnedTerm::immediate(Eterm::NIL));
+        }
+        "exit_waiters" => drop(EXIT_WAITERS.lock().unwrap().insert(u64::MAX, std::sync::mpsc::channel().0)),
+        _ => panic!("no table {item}"),
     }
 }

@@ -34,7 +34,7 @@ use std::time::Duration;
 // ---------------------------------------------------------------------------
 
 // Low word is the atom ID. Zero creation identifies a non-distributed runtime.
-static IDENTITY: AtomicU64 = AtomicU64::new(0);
+pub(crate) static IDENTITY: AtomicU64 = AtomicU64::new(0);
 
 /// `(node(), creation)` of this runtime.
 pub fn local_node_identity() -> (Term, u32) {

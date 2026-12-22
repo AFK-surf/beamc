@@ -451,7 +451,7 @@ fn registry() -> &'static RwLock<Registry> {
     })
 }
 
-static SUPER_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static SUPER_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn super_users() -> &'static RwLock<HashSet<Term>> {
     static S: OnceLock<RwLock<HashSet<Term>>> = OnceLock::new();
@@ -2414,6 +2414,44 @@ impl Table {
             }
         }
     }
+}
+
+/// What others can see of the tables (`rt_calls`), after a change of one if asked: each time another field.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn world(change: bool) -> String {
+    let show = |t: Term| crate::rt_calls::show(Eterm(t));
+    let tables = all_tables();
+    if change {
+        static TURN: AtomicUsize = AtomicUsize::new(0);
+        let table = &tables[0];
+        let turn = TURN.fetch_add(1, AO::SeqCst);
+        match turn % 6 {
+            0 => {
+                let row = rt_heap::OwnedTerm::build(|f| rt_heap::make_tuple(f, &[Eterm::small(turn as i64)]));
+                table.insert(table.owner(), &[row.term.0]).unwrap();
+            }
+            1 => table.name.store(Eterm::NIL.0, AO::SeqCst),
+            2 => table.access.store(0, AO::SeqCst),
+            3 => *table.heir.lock().unwrap() = Some((OwnedTerm::new(Eterm::OK.0), None)),
+            // Set, and back.
+            _ => table.deleted.store(!table.deleted.load(AO::SeqCst), AO::SeqCst),
+        }
+    }
+    let one = |table: &Arc<Table>| {
+        let Table {
+            tid, name, access, owner, heir, size, deleted,
+            opts: _, // never written after `new_table`
+            store: _, // the rows, below
+            force_split_stimulated: _, // erts_debug's
+        } = &**table;
+        let mut out = Heap::new();
+        let was_deleted = deleted.swap(false, AO::SeqCst);
+        let rows: Vec<_> = table.tab2list(table.owner(), &mut out).unwrap().into_iter().map(show).collect();
+        deleted.store(was_deleted, AO::SeqCst);
+        let heir = heir.lock().unwrap().as_ref().map(|(pid, data)| (show(pid.term()), data.as_ref().map(|d| show(d.term()))));
+        format!("{tid} {name:?} {access:?} {owner:?} {heir:?} {} {deleted:?} {rows:?}", size.get())
+    };
+    format!("{:?}", tables.iter().map(one).collect::<Vec<_>>())
 }
 
 #[cfg(test)]
