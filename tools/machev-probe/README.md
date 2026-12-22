@@ -248,11 +248,15 @@ child to a wrong but equal-looking place would pass.
 `hv_probe.py` lists, mechanically, what a real run of hello88 could falsify: the fields of
 `NativeModel.LoadsImage` (Top/General.lean), the top-level conjuncts of every `RowSem.holds` branch and
 of `RowSat` (Sim/MachEv.lean), and the rows of `proofs/scoreboard/TCB.jsonl`. Each gets a verdict
-pinned to its text: `probe:<clauses>` (a probe decides it on hello88), `hv:<id>` (decided false, a
-HELLO_VACUOUS row), `untested:<id>` (no probe; a TCB_UNTESTED row registers it, so hello-vacuous counts
-it), `untested` (no probe and no row: hello-vacuous should count it and does not yet) or `model`
-(the model's own bookkeeping, nothing a run could falsify). `--check` fails on an assertion without a
-verdict (new, or its text changed) and on a verdict citing an id that does not exist; `--tsv` writes
+pinned to its text: `probe:<clauses>` (a probe decides it: every part of it, were it wrong on what the
+run reaches, would turn a check red), `hv:<id>` (decided false, a HELLO_VACUOUS row), `untested:<id>` (no
+probe, or one that reads a part, which the note names; a TCB_UNTESTED row registers it, so hello-vacuous
+counts it), `untested` (no probe and no row: hello-vacuous should count it and does not yet), `see:<ids>`
+(made of other assertions of the list, not counted as probed) or `model` (the model's own bookkeeping,
+nothing a run could falsify). The trace and world clauses inside a conjunct are an assertion of their own,
+`<id>.event`. `--check` fails on an assertion without a verdict (new, or its text changed), on a verdict
+without an assertion, on one citing an id that does not exist, and on a probed one with a trace or world
+clause that `.event` does not list (`test_hv_events.py`); `--tsv` writes
 the table. Conjuncts are split by Lean's precedence: a top-level `→` / `↔` / `∨` keeps the whole
 statement one assertion, and a conjunct starting with `if` / `match` / `∀` / `∃` / `fun` / `let` runs to
 the end. The counts by verdict are what `hv_probe.py` prints on the tree at hand (none is kept here:
