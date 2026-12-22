@@ -351,8 +351,8 @@ theorem create_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.Be
 /-! ## The site -/
 
 /-- **`bs_create_bin`** (177). -/
-theorem create_bin_opcode : OpcodeSites .binary 177 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem create_bin_opcode : OpcodeRuns .binary 177 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, heap, live, unitWord, dstArg, items, segs, srcs, d, fl, args, segsDec, dDec, target, single⟩ :=
     lower_create_bin p.opcode low
@@ -362,7 +362,7 @@ theorem create_bin_opcode : OpcodeSites .binary 177 := by
   obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout p.setting p.shape.toPlainBytecode p.site
   obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec xNarrow (p.below dstArg (by simp [args]))
-  obtain ⟨xs, srcsRead⟩ := exec_reads_run p.fetched (ne_stuck_of_next moves)
+  obtain ⟨xs, srcsRead⟩ := exec_reads_run p.fetched notStuck
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bit_loop_dispatch_parts (create := true) p.found
     (opcode.trans (by simp [LiftLiteral.bitLoopOpcode])) dispatch
@@ -422,6 +422,6 @@ theorem create_bin_opcode : OpcodeSites .binary 177 := by
       obtain ⟨ready, ran, done, reads, kept⟩ := segments_run p.setting p.site p.linked itemsBelow walk rowAt later
         types lits (ReadDone.start p.site) srcsRead (walked _ _ _ lowered)
       exact ⟨ready, [], ran, done, reads, kept⟩)
-    (p.next restEq) p.agree.process (ne_stuck_of_next moves)).continuing
+    (p.next restEq) p.agree.process notStuck).continuing
 
 end BeamcProofs.Top.LiftBitCreateSite

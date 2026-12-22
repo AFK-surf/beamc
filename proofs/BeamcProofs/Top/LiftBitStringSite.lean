@@ -236,8 +236,8 @@ theorem match_bits_test {World : Type} (runtime : Runtime World) (caller : Nat) 
 /-! ## The opcode -/
 
 /-- **`bs_match_string`** (132). -/
-theorem match_string_opcode : OpcodeSites .binary 132 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem match_string_opcode : OpcodeRuns .binary 132 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, width, offset, bytes, sv, fl, args, source, src, target, single⟩ :=
     lower_match_string p.opcode low
@@ -271,7 +271,7 @@ theorem match_string_opcode : OpcodeSites .binary 132 := by
     rcases failCase with ⟨zero, _⟩ | ⟨_, at_⟩
     · exact absurd zero nonzero
     · exact at_
-  obtain ⟨x, read⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, read⟩ := read_one p.fetched notStuck
   have fetched := p.fetched
   rw [string_bits (placement_module_pieces p.setting p.site).1 source counted copied] at fetched
   have close : ∀ (passes : Bool) (sp : Process World) (tp : Nat → Process World),

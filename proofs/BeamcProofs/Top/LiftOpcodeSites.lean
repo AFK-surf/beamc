@@ -110,6 +110,22 @@ def OpcodeSites (fam : Family) (op : Nat) : Prop :=
     LiftGuard.sourceStep runtime folded s = .next events s' →
     ∃ width, ContinuingSite runtime folded lifted core s t width
 
+/-- **The stronger form of `OpcodeSites`**: every placed instruction with this opcode that is not stuck, whether
+its step continues or ends the run. It gives the continuing steps (`OpcodeRuns.sites`) and the end of the run
+(`LiftOpcodeStops.OpcodeRuns.stops`). -/
+def OpcodeRuns (fam : Family) (op : Nat) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    PlacedAt runtime core real lifted folded entry s t op instruction →
+    instrFamily instruction = fam →
+    LiftGuard.sourceStep runtime folded s ≠ .stuck →
+    ∃ width, ContinuingSite runtime folded lifted core s t width
+
+theorem OpcodeRuns.sites {fam : Family} {op : Nat} (runs : OpcodeRuns fam op) : OpcodeSites fam op := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  exact runs runtime core real lifted folded entry s t instruction p family (by rw [moves]; intro h; cases h)
+
 /-- **The obligation of the later pieces of a `bs_match` (182)**: they run between two placements
 (`MatchPiecePlacement`). -/
 def PieceSites : Prop :=

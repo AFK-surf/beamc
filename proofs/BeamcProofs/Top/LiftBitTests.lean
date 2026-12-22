@@ -124,8 +124,8 @@ theorem test_tail_source_step {World : Type} (runtime : Runtime World) (source :
     simp [FullBeam.exec, read, eval, RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
 
 /-- **`bs_test_tail2`** (121). -/
-theorem test_tail_opcode : OpcodeSites .binary 121 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem test_tail_opcode : OpcodeRuns .binary 121 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, width, sv, fl, args, src, target, single⟩ := lower_test_tail p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
@@ -153,9 +153,9 @@ theorem test_tail_opcode : OpcodeSites .binary 121 := by
     rcases failCase with ⟨zero, _⟩ | ⟨_, at_⟩
     · exact absurd zero nonzero
     · exact at_
-  obtain ⟨x, read⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, read⟩ := read_one p.fetched notStuck
   obtain ⟨address, ctx, rfl, live⟩ := LiftBsMatch.bsEnsure_live_of runtime s.currentModule
-    (LiftRecordFamily.not_malformed_of_step_at (values := [x]) p.fetched (by simp [read]) (ne_stuck_of_next moves))
+    (LiftRecordFamily.not_malformed_of_step_at (values := [x]) p.fetched (by simp [read]) notStuck)
   have liveT : t.process.heap[address]? = some ctx := by
     rw [← LiftBitReadPrims.heap_of_same p.agree.process]; exact live
   exact LiftB0TypeTests.read_test_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows p.stopAt
@@ -207,8 +207,8 @@ theorem check_not_obsolete {m : beam.BeamModule} {defined : Slice Bool} {ins : b
     cases Result.ok_injective h
 
 /-- **`bs_test_unit`** (131): the decoder refuses it, so no placed instruction has this opcode. -/
-theorem test_unit_opcode : OpcodeSites .binary 131 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem test_unit_opcode : OpcodeRuns .binary 131 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   exfalso
   obtain ⟨_, _, checked⟩ := DecoderFacts.decoded_checked real p.inModule p.inCode
   have word : UScalar.cast .U32 p.ins.opcode = 131#u32 := by

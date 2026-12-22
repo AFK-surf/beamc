@@ -207,8 +207,8 @@ theorem start4_atom_parts {st after : FnLift} {input : LiftInput} {operands : Sl
 /-! ## The sites -/
 
 /-- **`bs_get_tail`** (165) and **`bs_get_position`** (167). -/
-theorem get_position_opcode (tail : Bool) : OpcodeSites .binary (if tail then 165 else 167) := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem get_position_opcode (tail : Bool) : OpcodeRuns .binary (if tail then 165 else 167) := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨ms, dstArg, live, sv, d, args, msDec, dDec, single⟩ := lower_get_position tail p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
@@ -217,11 +217,11 @@ theorem get_position_opcode (tail : Bool) : OpcodeSites .binary (if tail then 16
   obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout p.setting p.shape.toPlainBytecode p.site
   obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec xNarrow (p.below dstArg (by simp [args]))
-  obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, value⟩ := read_one p.fetched notStuck
   have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     rw [List.mapM_cons, value]; rfl
   obtain ⟨result, eval, target⟩ := get_position_values tail
-    (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead (ne_stuck_of_next moves))
+    (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead notStuck)
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bitstring_dispatch_parts (kind := .getPosition tail) p.found opcode dispatch
   obtain ⟨container, v, readState, cAt, readRun, body⟩ := get_position_parts run
@@ -237,15 +237,15 @@ theorem get_position_opcode (tail : Bool) : OpcodeSites .binary (if tail then 16
     exact ⟨ready, events, setup, done, read⟩
 
 /-- **`bs_set_position`** (168). -/
-theorem set_position_opcode : OpcodeSites .binary 168 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem set_position_opcode : OpcodeRuns .binary 168 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨ms, posArg, sv, posSrc, args, msDec, posDec, single⟩ := lower_set_position p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
   have opcode : p.ins.opcode = 168#u16 := UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)
-  obtain ⟨x, y, value, posValue, srcsRead⟩ := LiftTestOpcodes.two_run p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, y, value, posValue, srcsRead⟩ := LiftTestOpcodes.two_run p.fetched notStuck
   obtain ⟨p', eval, target⟩ := set_position_values
-    (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead (ne_stuck_of_next moves))
+    (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead notStuck)
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bitstring_dispatch_parts (kind := .setPosition) p.found opcode dispatch
   obtain ⟨container, pos, v, w, mid, readState, cAt, pAt, readRun, posRun, body⟩ := set_position_parts run
@@ -264,8 +264,8 @@ theorem set_position_opcode : OpcodeSites .binary 168 := by
   exact ⟨ready, events, setup, done, read⟩
 
 /-- **`bs_start_match4`** (170). -/
-theorem start_match4_opcode : OpcodeSites .binary 170 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem start_match4_opcode : OpcodeRuns .binary 170 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, live, src, dstArg, sv, d, args, srcDec, dDec, form⟩ := lower_start_match4 p.opcode low
   have opcode : p.ins.opcode = 170#u16 := UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)
@@ -278,11 +278,11 @@ theorem start_match4_opcode : OpcodeSites .binary 170 := by
   rcases form with ⟨atom, rfl, single⟩ | ⟨fl, target, single⟩
   · -- `no_fail` or `resume`: no edge
     obtain ⟨rfl, rfl⟩ := List.cons.inj single
-    obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+    obtain ⟨x, value⟩ := read_one p.fetched notStuck
     have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
       rw [List.mapM_cons, value]; rfl
     obtain ⟨result, p', eval, target⟩ := start_no_fail_values
-      (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead (ne_stuck_of_next moves))
+      (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead notStuck)
     obtain ⟨source, v, readState, sAt, readRun, body⟩ := start4_atom_parts
       (arg_at (ins := p.ins) (k := 0#usize) (x := .Atom atom) (by simp [args])) run
     obtain rfl := Result.ok_injective
@@ -297,7 +297,7 @@ theorem start_match4_opcode : OpcodeSites .binary 170 := by
   · -- a failure label, as `bs_start_match3`
     obtain ⟨rfl, rfl⟩ := List.cons.inj single
     obtain ⟨label, rfl, failCase⟩ := failTarget_cases target
-    obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+    obtain ⟨x, value⟩ := read_one p.fetched notStuck
     have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
       rw [List.mapM_cons, value]; rfl
     obtain ⟨source, v, readState, sAt, readRun, body⟩ := start4_label_parts
@@ -323,6 +323,6 @@ theorem start_match4_opcode : OpcodeSites .binary 170 := by
       (fun q same => start_match_agree runtime _ x same)
       (fun q exc proc trace ran => start_match_keeps q exc proc trace ran)
       (context_reads p.setting p.site p.linked readRun (p.inRange (by simp [args])) srcDec value)
-      (p.next restEq) p.agree.process (ne_stuck_of_next moves)).continuing
+      (p.next restEq) p.agree.process notStuck).continuing
 
 end BeamcProofs.Top.LiftBitPositionSites

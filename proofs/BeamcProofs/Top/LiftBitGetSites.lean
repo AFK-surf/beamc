@@ -554,8 +554,8 @@ theorem fixed_get_site (p : PlacedAt runtime core real lifted folded entry s t o
     (p.next single) p.agree.process moves
 
 /-- **`bs_get_integer2`** (117). -/
-theorem get_integer_opcode : OpcodeSites .binary 117 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem get_integer_opcode : OpcodeRuns .binary 117 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, live, sizeArg, unit, flagsArg, dstArg, sv, sizeSrc, d, fl, endian, signed, args, msDec, sizeDec,
     dDec, target, flagsDec, single⟩ := lower_get_integer p.opcode low
@@ -577,14 +577,14 @@ theorem get_integer_opcode : OpcodeSites .binary 117 := by
         flags_signed p.setting p.site p.linked flagsDec flagsRun, same] at row
       exact row)
     (fun x y q same => get_integer_agree runtime _ _ _ _ x y same)
-    (fun x y q exc proc trace ran => get_integer_keeps q exc proc trace ran) (ne_stuck_of_next moves)).continuing
+    (fun x y q exc proc trace ran => get_integer_keeps q exc proc trace ran) notStuck).continuing
 
 /-- **`bs_get_binary2` with a size operand** (119). The literal size `all` is
 `LiftBitAllSite.get_binary_all`. -/
 theorem get_binary_sized (p : PlacedAt runtime core real lifted folded entry s t 119 instruction)
     (family : instrFamily instruction = .binary)
     (sized : ∀ sizeArg, p.ins.args.val[3]? = some sizeArg → atomName p.site.context.module sizeArg ≠ some "all")
-    {events : Trace} {s' : State World} (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, live, sizeArg, unit, flagsArg, dstArg, sv, d, fl, args, msDec, dDec, target, flagsDec,
@@ -614,11 +614,11 @@ theorem get_binary_sized (p : PlacedAt runtime core real lifted folded entry s t
       rw [same] at row
       exact row)
     (fun x y q same => get_binary_agree runtime _ _ x y same)
-    (fun x y q exc proc trace ran => get_binary_keeps q exc proc trace ran) (ne_stuck_of_next moves)).continuing
+    (fun x y q exc proc trace ran => get_binary_keeps q exc proc trace ran) notStuck).continuing
 
 /-- **`bs_start_match3`** (166). -/
-theorem start_match_opcode : OpcodeSites .binary 166 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem start_match_opcode : OpcodeRuns .binary 166 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, src, live, dstArg, sv, d, fl, args, srcDec, dDec, target, single⟩ := lower_start_match p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
@@ -627,7 +627,7 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
   obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout p.setting p.shape.toPlainBytecode p.site
   obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec xNarrow (p.below dstArg (by simp [args]))
-  obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, value⟩ := read_one p.fetched notStuck
   have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     rw [List.mapM_cons, value]; rfl
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
@@ -656,6 +656,6 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
     (fun q same => start_match_agree runtime _ x same)
     (fun q exc proc trace ran => start_match_keeps q exc proc trace ran)
     (context_reads p.setting p.site p.linked readRun (p.inRange (by simp [args])) srcDec value)
-    (p.next restEq) p.agree.process (ne_stuck_of_next moves)).continuing
+    (p.next restEq) p.agree.process notStuck).continuing
 
 end BeamcProofs.Top.LiftBitGetSites

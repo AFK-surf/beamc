@@ -182,14 +182,13 @@ theorem decoded_unit {core : ssa.SsaProgram} (real : RealLift core) {m : beam.Be
     (by rw [opcode]; with_unfolding_all rfl) found
 
 /-- **`bs_skip_bits2`** (120). -/
-theorem skip_bits_opcode : OpcodeSites .binary 120 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem skip_bits_opcode : OpcodeRuns .binary 120 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, sizeArg, unit, flagsArg, sv, sizeSrc, fl, args, msDec, sizeDec, target, single⟩ :=
     lower_skip_bits p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
   have opcode : p.ins.opcode = 120#u16 := UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)
-  have runs := ne_stuck_of_next moves
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bitstring_dispatch_parts (kind := .skipBits) p.found opcode dispatch
   simp only [bitstringBody] at run
@@ -200,7 +199,7 @@ theorem skip_bits_opcode : OpcodeSites .binary 120 := by
     ((arg_at (ins := p.ins) (k := 2#usize) (x := sizeArg) (by simp [args])).symm.trans sAt)
   obtain ⟨label, rfl, failCase⟩ := failTarget_cases target
   have fetched := p.fetched
-  obtain ⟨x, y, value, sizeValue, srcsRead⟩ := LiftTestOpcodes.two_run fetched runs
+  obtain ⟨x, y, value, sizeValue, srcsRead⟩ := LiftTestOpcodes.two_run fetched notStuck
   obtain ⟨container, v, w, mid, readState, failure, unitArg, unitWord, word, cAt, readRun, sizeRun, failAt, uAt,
     unitRun, body⟩ := skip_parts run
   obtain rfl := Result.ok_injective
@@ -236,7 +235,7 @@ theorem skip_bits_opcode : OpcodeSites .binary 120 := by
         (Prim.bsSkip unit.val).eval runtime s.currentModule q [x, y] := fun q => by
     rw [sameUnit]
     exact LiftBinaryEvalAgree.bsSkipInteger_eval runtime _ q unit.val x y
-  have safe := LiftRecordFamily.not_malformed_of_step_at fetched srcsRead runs
+  have safe := LiftRecordFamily.not_malformed_of_step_at fetched srcsRead notStuck
   rcases failCase with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
   · exact (LiftEffectSite.handler_effect_site p.setting p.shape.codeFits p.site p.uncaught p.stopAt p.within dispatch
       skipZero mono grows labels body lower_skip_of fetched srcsRead evals

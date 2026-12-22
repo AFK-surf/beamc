@@ -480,7 +480,7 @@ theorem all_tested_site (p : PlacedAt runtime core real lifted folded entry s t 
 theorem get_binary_all (p : PlacedAt runtime core real lifted folded entry s t 119 instruction)
     (family : instrFamily instruction = .binary) {sizeArg : beam.BeamArg} (sizeAt : p.ins.args.val[3]? = some sizeArg)
     (isAll : atomName p.site.context.module sizeArg = some "all")
-    {events : Trace} {s' : State World} (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, live, sizeArg', unit, flagsArg, dstArg, sv, d, fl, args, msDec, dDec, target, -, form⟩ :=
@@ -498,11 +498,11 @@ theorem get_binary_all (p : PlacedAt runtime core real lifted folded entry s t 1
   obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout p.setting p.shape.toPlainBytecode p.site
   obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec xNarrow (p.below dstArg (by simp [args]))
-  obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, value⟩ := read_one p.fetched notStuck
   have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     rw [List.mapM_cons, value]; rfl
   obtain ⟨address, ctx, rfl, alive⟩ :=
-    get_all_live (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead (ne_stuck_of_next moves))
+    get_all_live (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead notStuck)
   -- the lifter's steps
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bitstring_dispatch_parts (kind := .getFixed .binary) p.found opcode dispatch
@@ -562,12 +562,12 @@ theorem get_binary_all (p : PlacedAt runtime core real lifted folded entry s t 1
       failPc p.fetched (p.next restEq)
 
 /-- **`bs_get_binary2`** (119). -/
-theorem get_binary_opcode : OpcodeSites .binary 119 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem get_binary_opcode : OpcodeRuns .binary 119 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   by_cases isAll : ∃ sizeArg, p.ins.args.val[3]? = some sizeArg ∧
       atomName p.site.context.module sizeArg = some "all"
   · obtain ⟨sizeArg, sizeAt, all⟩ := isAll
-    exact get_binary_all p family sizeAt all moves
-  · exact get_binary_sized p family (fun sizeArg sizeAt all => isAll ⟨sizeArg, sizeAt, all⟩) moves
+    exact get_binary_all p family sizeAt all notStuck
+  · exact get_binary_sized p family (fun sizeArg sizeAt all => isAll ⟨sizeArg, sizeAt, all⟩) notStuck
 
 end BeamcProofs.Top.LiftBitAllSite

@@ -19,7 +19,6 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftExecOutcome (ne_stuck_of_next)
 open BeamcProofs.Top.LiftOpcodeSites
 open BeamcProofs.Top.LiftDataSites
 open BeamcProofs.Top.LiftDataOpcodes (placed_dispatch single_lowered)
@@ -242,9 +241,8 @@ def TotalSizeReturns (gc : Bool) : Prop :=
 /-- **Opcodes 10 and 124 in the family `binary`**: `tuple_size`, `byte_size` and `bit_size` with any failure operand,
 under any handler. -/
 theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
-    OpcodeSites .binary (if gc then 124 else 10) := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
-  have notStuck := ne_stuck_of_next moves
+    OpcodeRuns .binary (if gc then 124 else 10) := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rest, same, low, restEq, -⟩ := binary_lowered p.lowered family
   obtain ⟨i', at_, shape⟩ := single_lowered (by rw [p.opcode]; cases gc <;> decide)
     (by rw [p.opcode]; cases gc <;> decide) low

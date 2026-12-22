@@ -288,10 +288,8 @@ theorem call_not_total (gc : Bool)
 /-! ## The opcodes -/
 
 /-- **Opcodes 11 and 125 in the family `arith`**: `+`, `-` and `*` with any failure operand, under any handler. -/
-theorem arithmetic_opcode (gc : Bool) : OpcodeSites .arith (if gc then 125 else 11) := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
-  have notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck := by
-    rw [moves]; intro h; cases h
+theorem arithmetic_opcode (gc : Bool) : OpcodeRuns .arith (if gc then 125 else 11) := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, same, single, at_⟩ := placed_reference p family (by cases gc <;> decide)
   obtain ⟨fail, live, index, a, b, c, f, shape, failDec, low⟩ := bif2_decoded gc at_
   obtain ⟨kind, m, n, sa, sb, d, imported, modName, funName, aDec, bDec, dstDec, rfl⟩ :=
