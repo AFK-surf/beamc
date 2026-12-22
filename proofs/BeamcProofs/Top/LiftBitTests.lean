@@ -136,10 +136,12 @@ theorem test_tail_opcode : OpcodeSites .binary 121 := by
     p.within p.found (by rw [opcode]; decide) (by rw [opcode]; decide) dispatch skipZero readRun tested
     (fun st e0 ran => test_tail_edges p.found opcode ran (by simp [args]) labelOf) p.linked
     (p.inRange (by rw [args]; simp)) src read (P := .bsTestTail width.val) (passes := ctx.remaining == width.val)
+    (sourceProcess := s.process) (targetProcess := fun reds => { t.process with reds })
     (fun _ _ made condType _ lowered => ensure_exactly_body made condType lowered)
     (fun caller reds => (LiftBinaryEvalAgree.bsTestTail_agree runtime caller
       (process := { t.process with reds := reds }) liveT).1)
-    (test_tail_source_step runtime folded s p.fetched read live) (p.next restEq) edgeArgsRead p.setting
+    (test_tail_source_step runtime folded s p.fetched read live)
+    (fun reds same => by simp only [ite_self]; exact same) (p.next restEq) edgeArgsRead p.setting
     p.shape.codeFits failPc
 
 /-! ## `bs_test_unit` is not loadable -/
