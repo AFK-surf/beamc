@@ -172,11 +172,18 @@ object as linked, at the link map's addresses plus the load bias:
 - **target**: each relocation of `.text` holds the address of the symbol it names: for one the object
   defines, its section's address plus its offset; else the address in the image's symbol table.
 - **extern**: at the address of each function the code calls in the runtime stand the bytes
-  `libbeamrt.a` defines under that name, and its PC-relative fields hold the addresses of the symbols
-  they name. The functions named there are checked the same way, one level deep: most thunks differ
-  only in the function they call. It is red when another called name's function
-  would pass for one (`alike`), and stops when a function leaves nothing to compare; the fields not
-  checked (GOT, TLS, local symbols) are counted.
+  `libbeamrt.a` defines under that name, and its PC-relative fields lead where the archive's relocations
+  say: to a global symbol, to a place in a section (found from a name the section has), or through the
+  global offset table, whose word holds the name's address (or, where the linker went round the table,
+  straight to the name, with the instruction the linker makes for that). The functions such a field
+  names directly by a global symbol are checked the same way, one level deep: most thunks differ only in
+  the function they call. Of everything else a field leads to, the address is checked, not the content.
+  That holds for variables too, whose content the process changes (`META-RT`'s); their kind and size are
+  checked and the log lists them, but for those reached through the table. It is red when another called
+  name's function would pass for one (`alike`), and stops when a function leaves nothing to compare. The
+  other fields are counted (`function_fields_unchecked`): mostly functions of the host's libc and
+  constants without a name; also thread-local ones, places in a section the linker splits, and names the
+  image has not exactly once.
 - **table**: `.rodata` and `.data.rel.ro` (the compiled tables, and the program descriptor beamrt
   registers them from) hold the object's bytes, and each relocated word its symbol's address.
 - **atom**: the names in beamrt's atom table (`ProgramAtoms.names`; `layout.py` gives the place) are
