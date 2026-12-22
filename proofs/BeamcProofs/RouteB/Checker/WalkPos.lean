@@ -111,6 +111,10 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
     (c : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l cc : Std.U32) (k : Nat),
     (P.W g).C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
       (P.W g).mf.ops.val[k]? = some (.Label l) → BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l = k
+  /-- A cut not at op 0 is at a `Label` the producer has a cut for. -/
+  cutAt : ∀ e, e < (P.X g).cert.cut.cuts.val.length → cutPc (P.X g) e ≠ 0 →
+    ∃ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l) ∧
+      BeamcProofs.CertCheck.SegprodTrace.IsCut (P.W g).p0 l
   /-- The first step's call is reached from the cut, and is not the cut's own `Label`. -/
   start : ∀ (ci : Std.Usize), ci.val < (P.X g).segs.val.length →
     ∃ (b : Std.I64) (c0 : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
@@ -125,7 +129,8 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
 /-- The prophecies are read by none of them. -/
 theorem FnFacts.withProph {P : WProg World} {g : Nat} (h : FnFacts P g) (cm ma pw) :
     FnFacts (withProph P cm ma pw) g :=
-  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.edgeCut, h.edgePc, h.start, h.link, h.lits, h.stat⟩
+  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.edgeCut, h.edgePc, h.cutAt, h.start,
+    h.link, h.lits, h.stat⟩
 
 /-! ## The whole program -/
 

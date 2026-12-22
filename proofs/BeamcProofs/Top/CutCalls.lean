@@ -14,10 +14,12 @@ import BeamcProofs.Top.CutCtxOf
   entry and at the framed offset elsewhere, and is no `Label` there (a segment does not end where it starts);
 * `cutLabel`: a call at a `Label` is at a cut's position (CUT-POS);
 * `edgeCut` / `edgePc`: a label the producer has a cut for is bound at that cut, and the producer's position of it is
-  the position of its `Label` (EDGE-AT-PC).
+  the position of its `Label` (EDGE-AT-PC);
+* `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS).
 
 Premises: `ops`, the machine program's code of the function is the producer's; `below` / `uniq`, its labels are
-below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `small`, fewer than `2 ^ 32` blocks.
+below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `small` / `smallL`, fewer than
+`2 ^ 32 - 1` blocks and labels (the last `u32` is the producer's `NONE`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -50,6 +52,8 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
   edgePc : ∀ (ci : Usize), ci.val < X.segs.val.length → ∀ (j : Nat) (c : Call W.mf W.sigs W.atoms) (l cc : U32) (k : Nat),
     W.C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
       W.mf.ops.val[k]? = some (.Label l) → labelAt c.pB l = k
+  cutAt : ∀ e, e < X.cert.cut.cuts.val.length → cutPc X e ≠ 0 →
+    ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
 
 /-- **An accepted function has the producer's call table.** -/
 theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
@@ -59,7 +63,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (ops : E.prog.funcs[g]? = some d.mf.ops.val) (below : LabelsBelow d.mf)
     (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val)
-    (small : (alloc.vec.Vec.len d.lf.ssa.blocks).val < 2 ^ 32) :
+    (small : (alloc.vec.Vec.len d.lf.ssa.blocks).val + 1 < 2 ^ 32) (smallL : d.mf.num_labels.val + 1 < 2 ^ 32) :
     ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧
       CallsOf (cutCtxOf E p t g d) target W := by
   classical
@@ -67,7 +71,10 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   obtain ⟨_, _, _, hl⟩ := hd.listed
   obtain ⟨-, hlen, -⟩ := checkMachListed_meta hl
   obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
-  obtain ⟨nl, tab⟩ := htab small
+  obtain ⟨nl, hor, tab⟩ := htab (by omega)
+  have hnl : nl ≠ opt_verify.seg.NONE.val := by
+    have hN : (opt_verify.seg.NONE).val = 4294967295 := by simp [opt_verify.seg.NONE]
+    omega
   obtain ⟨hcl, hlab⟩ := BeamcProofs.CertCheck.CutPos.cut_labels_match_ok hmatch
   rw [vec_deref_val, vec_deref_val] at hcl
   have labels : ∀ (k : Nat) (c : U32 × U32), d.cert.cut.cuts.val[k]? = some c →
@@ -96,7 +103,9 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   have hopsX : (cutCtxOf E p t g d).prog.funcs[(cutCtxOf E p t g d).func]? = some d.mf.ops.val := ops
   refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, ar1, p0, C⟩, rfl, rfl, rfl, ?_⟩
   refine ⟨hri, fun ci h => ?_, fun ci h => ?_, ⟨fr, hfr, fun ci h => ?_⟩, fun ci h j c l hc hop => ?_,
-    fun ci h j c l cc hc hcc hn => ?_, fun ci h j c l cc k hc hcc hn hk => ?_⟩
+    fun ci h j c l cc hc hcc hn => ?_, fun ci h j c l cc k hc hcc hn hk => ?_,
+    fun e he h0 => BeamcProofs.CertCheck.CutPos.cut_label_at (X := cutCtxOf E p t g d) hopsX below uniq tab hnl labels
+      he h0⟩
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact I
   · obtain ⟨_, _, -, -, -, -, en⟩ := hC ci h

@@ -57,6 +57,7 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
   cutLabel := hW.cutLabel
   edgeCut := hW.edgeCut
   edgePc := hW.edgePc
+  cutAt := hW.cutAt
   start ci h := by
     obtain ⟨_, -, hs⟩ := hW.start
     obtain ⟨_, b, c0, -, -, -, h0, ha, hl⟩ := hs ci h

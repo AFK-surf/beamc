@@ -18,8 +18,8 @@ the same words, its heap view, zones and `ctx` stay, and it stands at the first 
 The ops the producer absorbs on the way to the `Jcc` end at no boundary (`notB_of_passed`): the absorbed run stops at a
 cut `Label` (`Absorb.goto`'s `nc`), and none of its ops has a step in some segment, is a cold stub's `Jcc`, a runtime
 call or, after the first, an unwinding jump. Named premises: of the boundary `k` the step starts at (`BranchRun`), it is
-inside no resolver's call, no cold stub and no propagation code, and not at the jump into it; of the producer's tables
-(`CutLabels`), the cuts are at cut `Label`s.
+inside no resolver's call, no cold stub and no propagation code, and not at the jump into it; of the function's
+code (`EntryLabel`), op 0 is no `Label` the producer has no cut for.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -433,13 +433,25 @@ theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
     rw [at_] at hop hcall
     exact key hpc hcall hop (fun _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
 
-/-- **The cuts are at cut `Label`s** (named premise, of the producer's tables): a cut but the entry's is at a `Label`,
-and the producer has a cut for each `Label` a cut is at. The first half and, for the cuts but the entry's, the second
-are `produce`'s; that no other label is bound at op 0 is the compiler's code (`produce` does not check it). -/
+/-- **No cut-less `Label` at op 0** (CUT-LABELS, named premise): the entry's cut is at op 0, before the prologue, so a
+`Label` there the producer has no cut for would be gone over while the machine stands at a cut point. `produce` does
+not check it. -/
+def EntryLabel (P : WProg World) (g : Nat) : Prop :=
+  ∀ l, (P.W g).mf.ops.val[0]? = some (.Label l) → IsCut (P.W g).p0 l
+
+/-- **The cuts are at cut `Label`s**: a cut not at op 0 is at a `Label`, and the producer has a cut for each `Label` a
+cut is at. -/
 def CutLabels (P : WProg World) (g : Nat) : Prop :=
   ∀ e, e < (P.X g).cert.cut.cuts.val.length →
     (cutPc (P.X g) e ≠ 0 → ∃ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l)) ∧
     ∀ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l) → IsCut (P.W g).p0 l
+
+theorem cutLabels_of {g : Nat} (F : FnFacts P g) (E0 : EntryLabel P g) : CutLabels P g := by
+  intro e he
+  by_cases h0 : cutPc (P.X g) e = 0
+  · exact ⟨fun h => absurd h0 h, fun l hl => E0 l (by rw [← h0]; exact hl)⟩
+  · obtain ⟨l, hop, hc⟩ := F.cutAt e he h0
+    exact ⟨fun _ => ⟨l, hop⟩, fun l' hl => by rw [hop] at hl; cases hl; exact hc⟩
 
 theorem not_atCut_of {g : Nat} (CL : CutLabels P g) {s : MachEv.State World} (hf : s.func = g)
     (af : AfterGoto (P.W g).mf.ops.val s.m.pc)
@@ -637,7 +649,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k')
-    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (CL : CutLabels P g)
+    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (E0 : EntryLabel P g)
     (R : BranchRun P τ.st k)
     {pin : EntryPin} {ci : Usize} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y)
@@ -682,7 +694,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   -- the run comes to the `Jcc`
   obtain ⟨i, hki, hik, hd, hsi, hri, hgo⟩ : ∃ i, k ≤ i ∧ i ≤ k' ∧ d = c.sp ∧
       τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧ ∀ m, k ≤ m → m < i → Passed P τ.st m := by
-    rcases run_absorbed h0 hz thunk T CL (k0 := k) hin ha0
+    rcases run_absorbed h0 hz thunk T (cutLabels_of F E0) (k0 := k) hin ha0
       (fun l h => by
         have h1 := c.atOp
         rw [hop] at h1
@@ -823,7 +835,7 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k')
-    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (CL : CutLabels P g)
+    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (E0 : EntryLabel P g)
     (R : BranchRun P τ.st k)
     {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y)
@@ -851,7 +863,7 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
   have e := Result.ok_injective hte
   simp only [Prod.mk.injEq, true_and] at e
   obtain ⟨-, -, -, rfl⟩ := e
-  exact branchHop_of h0 hz thunk hg F T hlt hin hB nB CL R hs ht chk hstp hk
+  exact branchHop_of h0 hz thunk hg F T hlt hin hB nB E0 R hs ht chk hstp hk
     (fun c cond' l hc hop => arm stp cond th el c cond' l ch hstp hk hc hop hch) hcur
 
 end BeamcProofs.RouteB.Checker.BranchHopOf

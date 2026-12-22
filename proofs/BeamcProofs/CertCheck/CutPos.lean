@@ -336,6 +336,41 @@ theorem cutEdge_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.o
   unfold labelAt
   rw [r.labelPos, hlp, hx]
 
+/-- `cut_of` reads the producer's cut table (`cut_of_get`'s converse). -/
+theorem isCut_of_get {p : mach_verify.segprod.Prod} {l c : U32} (h : p.cut_of.val[l.val]? = some c)
+    (hn : c ≠ opt_verify.seg.NONE) : IsCut p l := by
+  have hv : (UScalar.cast .Usize l : Usize).val = l.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  obtain ⟨hlt, e⟩ := List.getElem?_eq_some_iff.mp h
+  refine ⟨c, ?_, hn⟩
+  unfold mach_verify.segprod.cut_of
+  simp only [lift, bind_ok]
+  rw [if_pos (by
+    show (UScalar.cast .Usize l : Usize).val < (alloc.vec.Vec.len p.cut_of).val
+    rw [hv]
+    simpa using hlt), alloc.vec.Vec.index_slice_index]
+  unfold alloc.vec.Vec.index_usize
+  have e2 : p.cut_of[(UScalar.cast .Usize l : Usize).val]? = p.cut_of.val[l.val]? := by rw [hv]; rfl
+  rw [e2, h]
+
+/-- **CUT-POS, the converse** (CUT-LABELS): a cut not at op 0 is at a `Label`, and the producer has a cut for it. -/
+theorem cut_label_at {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.ops.val)
+    (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val)
+    {nl : Nat} {p0 : mach_verify.segprod.Prod} {cl : List U32}
+    (tab : CutTab mf nl p0.label_pos.val p0.cut_of.val cl) (hnl : nl ≠ opt_verify.seg.NONE.val)
+    (labels : ∀ (k : Nat) (c : U32 × U32), X.cert.cut.cuts.val[k]? = some c → cl[k]? = some c.1)
+    {e : Nat} (he : e < X.cert.cut.cuts.val.length) (h0 : cutPc X e ≠ 0) :
+    ∃ l, mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut p0 l := by
+  have hc := List.getElem?_eq_getElem he
+  generalize X.cert.cut.cuts.val[e] = q at hc
+  have hm := List.mem_of_getElem? (labels e q hc)
+  have hq := cutPc_eq hops hc
+  have hq0 : q.1.val ≠ 0 := fun h => h0 (by rw [hq, h]; rfl)
+  obtain ⟨x, l, hx, hop, hl⟩ := tab.pos q.1 hm hq0
+  rw [hq, labelStart_eq below uniq tab.below hq0 hop hl]
+  obtain ⟨c, h1, h2⟩ := tab.rev hnl q.1 hm hq0 x l hx hop
+  exact ⟨l, hop, isCut_of_get h1 h2⟩
+
 /-- **A cut label's table entry is where the function binds it** (EDGE-AT-PC): with the labels below the label
 count and bound once, the producer's position of a label it has a cut for is the position of its `Label`. The two
 renamed cases of `CutTab` (the id past every label for `Label 0`) agree with it. -/
