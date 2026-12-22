@@ -2648,6 +2648,102 @@ mod tests {
         assert!(checked(early_grow, 1));
     }
 
+    /// CSR-HOMES (B 12-22): a collection is refused unless every callee-saved register's entry
+    /// word is in its home (`certcheck_mach::csr_homes_ok`).
+    #[test]
+    fn collections_need_csr_homes() {
+        use crate::certcheck_mach::{csr_home_nodes, csr_slots_of, finish_barrier, next_event, reg_set, Cursor, Ev, MState, CM_ALIAS};
+        // The last event of the walk of `ops` from label 0, `declared` the callee-saved registers
+        // the start contract gives as `EntryWord`; `else_arm`: the arm every branch takes.
+        let run = |ops: Vec<MachOp>, frame: u32, mask: u8, declared: &[u8], else_arm: u32| -> Ev {
+            let sps = alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }];
+            let mut m = mf(ops, frame, 1, sps);
+            m.saved_csr_mask = mask;
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+            let mut st = MState::new();
+            st.stack_lo = 64;
+            st.stack_hi = 64;
+            st.csr_homes = csr_home_nodes(&mut ar, &csr_slots_of(mask));
+            for r in declared {
+                let c = ar.intern(Node::Csr(*r));
+                reg_set(&mut st, *r as u32, c);
+            }
+            let mut cur = Cursor { step: 0, choice: 0 };
+            let mut gcs = 0;
+            let mut ev = Ev::Bad(0);
+            for _ in 0..32 {
+                ev = next_event(&mut ar, &out.segs[0], &mut st, &[else_arm; 8], &mut cur);
+                match ev {
+                    Ev::Gc { .. } => gcs += 1,
+                    Ev::Branch { .. } => {}
+                    // A call: `finish_barrier` collects (`barrier_gc_step`).
+                    Ev::Barrier { step, .. } => {
+                        let res = ar.fresh();
+                        if !finish_barrier(&mut ar, &out.segs[0], &mut st, step, &[res], &[res], &mut cur) {
+                            ev = Ev::Bad(CM_ALIAS);
+                            break;
+                        }
+                        gcs += 1;
+                    }
+                    _ => break,
+                }
+            }
+            assert!(gcs > 0 || matches!(ev, Ev::Bad(_)), "the walk collects: {ev:?}");
+            ev
+        };
+        let all = crate::mach::X86_CSR;
+        let gc = || [MachOp::MovRI { dst: 6, imm: 3 }, MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 }];
+        let cat = |parts: &[&[MachOp]]| -> Vec<MachOp> { parts.iter().flat_map(|p| p.iter().cloned()).collect() };
+        let refused = Ev::Bad(CM_ALIAS);
+
+        // (1) `rbx` is never written nor saved, and the start does not declare it: both reads would
+        // be one word across the move.
+        let test_bit = |label: u32| [MachOp::CmpRI { a: 3, imm: 1 }, MachOp::Jcc { cond: Cond::Eq, label }];
+        let bits = cat(&[&test_bit(1), &gc(), &test_bit(1), &[MachOp::MovRI { dst: 0, imm: 15 }, MachOp::Ret, MachOp::Label(1), MachOp::Trap]]);
+        assert_eq!(run(bits.clone(), 0, 0, &[5, 12], 1), refused, "an undeclared callee-saved register");
+        assert!(matches!(run(bits, 0, 0, &all, 1), Ev::End { .. }), "the same, declared");
+
+        // (2) `rbx` is written and not saved, and the function never returns.
+        let clobber = cat(&[&[MachOp::MovRI { dst: 3, imm: 15 }], &gc(), &[MachOp::Trap]]);
+        assert_eq!(run(clobber, 0, 0, &all, 0), refused, "an unsaved register written before a collection");
+
+        // (3) / (4) the save slot of `rbx` (`rsp + 24` of a 32-byte frame) is overwritten, directly
+        // and through a derived address.
+        let enter = [MachOp::FrameEnter { frame: 32 }, MachOp::MovRI { dst: 1, imm: 15 }];
+        let direct = cat(&[&enter, &[MachOp::Store { src: 1, base: 4, off: 24 }], &gc(), &[MachOp::Trap]]);
+        assert_eq!(run(direct, 32, 1, &all, 0), refused, "the save slot overwritten");
+        let lea = [MachOp::Lea { dst: 2, base: 4, off: 24 }, MachOp::Store { src: 1, base: 2, off: 0 }];
+        let derived = cat(&[&enter, &lea, &gc(), &[MachOp::Trap]]);
+        assert_eq!(run(derived, 32, 1, &all, 0), refused, "the save slot overwritten through a derived address");
+
+        // A function that saved `rbx` collects inside its frame, `rbx` holding its own word.
+        let leave = [MachOp::MovRI { dst: 0, imm: 15 }, MachOp::FrameExit { frame: 32 }, MachOp::Ret];
+        let saved = cat(&[&enter, &[MachOp::MovRI { dst: 3, imm: 31 }, MachOp::Store { src: 1, base: 4, off: 8 }], &gc(), &leave]);
+        assert!(matches!(run(saved.clone(), 32, 1, &all, 0), Ev::End { .. }), "a saved register");
+        // The same function without the save.
+        assert_eq!(run(saved, 32, 0, &all, 0), refused, "the same register, not saved");
+
+        // The same two at a collecting call (`barrier_gc_step`).
+        let call = [MachOp::CallFunc { func: 0, safepoint: 0 }];
+        let through = |mask: u8| {
+            let ops = cat(&[&enter, &[MachOp::MovRI { dst: 3, imm: 31 }], &call, &leave]);
+            run(ops, 32, mask, &all, 0)
+        };
+        assert!(matches!(through(1), Ev::End { .. }), "a saved register across a call");
+        assert_eq!(through(0), refused, "an unsaved register written before a call");
+
+        // A stack growth collects before the frame is entered: every home is the register.
+        let grow = |first: &[MachOp]| cat(&[first, &[MachOp::GrowStack { frame: 32 }], &enter, &leave]);
+        assert!(matches!(run(grow(&[]), 32, 1, &all, 0), Ev::End { .. }), "a stack growth");
+        assert_eq!(run(grow(&[MachOp::MovRI { dst: 3, imm: 15 }]), 32, 1, &all, 0), refused, "a growth after the register is written");
+
+        // A loop that never returns still declares every entry word at its head.
+        let looping = cat(&[&[MachOp::Label(0)], &gc(), &[MachOp::Jmp { label: 0 }]]);
+        assert!(matches!(run(looping.clone(), 0, 0, &all, 0), Ev::End { .. }), "a non-returning loop");
+        assert_eq!(run(looping, 0, 0, &[3, 5], 0), refused, "the loop with one entry word undeclared");
+    }
+
     #[test]
     fn stub_gc_keeps_frame_slot_roots() {
         use crate::abi::{GcRootKind, StackMapRoot};
@@ -2656,12 +2752,12 @@ mod tests {
         let slot_root = MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 8 }] };
         let ops = alloc::vec![
             MachOp::FrameEnter { frame: 16 },
-            MachOp::Store { src: 3, base: 4, off: 8 },
+            MachOp::Store { src: 1, base: 4, off: 8 },
             MachOp::CmpRR { a: 10, b: 11 },
             MachOp::Jcc { cond: Cond::Ugt, label: 1 },
             MachOp::Label(2),
-            MachOp::Load { dst: 3, base: 4, off: 8 },
-            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::Load { dst: 1, base: 4, off: 8 },
+            MachOp::MovRR { dst: 0, src: 1 },
             MachOp::FrameExit { frame: 16 },
             MachOp::Ret,
             MachOp::Label(1),
@@ -2677,7 +2773,7 @@ mod tests {
         if let StepKind::Gc { roots, .. } = &seg.steps[gi].kind {
             assert!(roots.iter().any(|l| matches!(l, Loc::Mem { width: 8, .. })), "{roots:?}");
         }
-        // The walk: the term value in `r3` goes to the slot, through the collection, back to
+        // The walk: the term value in `rcx` goes to the slot, through the collection, back to
         // `rax` (a root keeps a `Term`-lane value node: `v` is in `st.terms`, as a Term-lane start
         // value is on a real path).
         let walk = |ar: &mut Arena, s: &Segment| -> Ev {
@@ -2687,7 +2783,11 @@ mod tests {
             // `RG_STACK` only inside them).
             st.stack_lo = 64;
             st.stack_hi = 64;
-            reg_set(&mut st, 3, v);
+            for r in crate::mach::X86_CSR {
+                let c = ar.intern(Node::Csr(r));
+                reg_set(&mut st, r as u32, c);
+            }
+            reg_set(&mut st, 1, v);
             st.terms.push(v);
             let mut cur = Cursor { step: 0, choice: 0 };
             let mut ev = Ev::Bad(0);

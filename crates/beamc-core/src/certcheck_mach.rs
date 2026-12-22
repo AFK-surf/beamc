@@ -1469,8 +1469,12 @@ fn loc_in(ls: &[Loc], l: &Loc) -> bool {
 
 /// A one-sided GC step: the epoch boundary (`gc_boundary`) with `kept` as the saved locations,
 /// then the flags become fresh, a new epoch starts holding the carried frame slots, and (with a
-/// heap register and `room > 0`) the new allocation region. `false` when the boundary refuses.
+/// heap register and `room > 0`) the new allocation region. `false` when a callee-saved register's
+/// home does not hold its entry word (`csr_homes_ok`), or the boundary refuses.
 pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32, entered: bool) -> bool {
+    if !csr_homes_ok(ar, st, entered) {
+        return false;
+    }
     let saved = with_csrs(kept);
     let carry = match gc_boundary(ar, st, roots, &saved, entered) {
         Some(c) => c,
@@ -2158,8 +2162,12 @@ pub fn barrier_gc_step(
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                let saved = unwritten_regs(st, ws);
-                gc_boundary(ar, st, roots, &saved, true)
+                if csr_homes_ok(ar, st, true) {
+                    let saved = unwritten_regs(st, ws);
+                    gc_boundary(ar, st, roots, &saved, true)
+                } else {
+                    None
+                }
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -2316,6 +2324,60 @@ pub fn csr_home_slot(st: &MState, r: u32, entered: bool) -> u32 {
         }
     }
     out
+}
+
+/// The node the state holds register `r` at, `NONE` when the path never bound it (`reg_get` without
+/// the fresh binding).
+fn reg_bound(st: &MState, r: u32) -> u32 {
+    let mut out = NONE;
+    let mut i = 0;
+    while i < st.regs.len() {
+        if st.regs[i].0 == r {
+            out = st.regs[i].1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The node the state's writes hold the 8-byte word at `addr` at: the last write of that word, `NONE`
+/// when none is known or a later write may alias it (`mem_read` without the read of the entry memory).
+fn slot_bound(ar: &Arena, st: &MState, addr: u32) -> u32 {
+    let mut i = st.mem.len();
+    let mut out = NONE;
+    let mut done = false;
+    while i > 0 && !done {
+        i -= 1;
+        let (a, w, v) = st.mem[i];
+        if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == 8 {
+            out = v;
+            done = true;
+        } else if i >= st.mem_facts && !disjoint_in(ar, st, a, w, addr, 8) {
+            done = true;
+        }
+    }
+    out
+}
+
+/// **CSR-HOMES**: at a collection every callee-saved register `r` of the target has its entry word
+/// `Csr(r)` in its home (`csr_home_slot`: its save slot inside a frame that saves it, else `Reg r`). The
+/// caller may keep a root there, which the collector moves in that home: a home holding any other
+/// word would hand it a wrong root, and a home the path knows nothing of would keep a stale fact
+/// about the caller's word across the move. Only looks up (it binds nothing); unknown is refused.
+pub fn csr_homes_ok(ar: &Arena, st: &MState, entered: bool) -> bool {
+    let csrs = crate::mach::X86_CSR;
+    let mut ok = true;
+    let mut i = 0;
+    while i < csrs.len() {
+        let r = csrs[i] as u32;
+        let a = csr_home_slot(st, r, entered);
+        let v = if a == NONE { reg_bound(st, r) } else { slot_bound(ar, st, a) };
+        if v == NONE || csr_leaf(ar, v) != r {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
 }
 
 /// A register `l` holding the leaf `Csr(r)` ("the caller's CSR `r` word", which the collector
@@ -2510,6 +2572,34 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
 mod tests {
     use super::*;
     use crate::opt_verify::seg::{SymStep, Write};
+
+    /// Every callee-saved register of the target at its entry word, as a function entry binds them
+    /// (`csr_homes_ok` wants each in its home at a collection).
+    fn bind_csrs(ar: &mut Arena, st: &mut MState) {
+        for r in crate::mach::X86_CSR {
+            let c = ar.intern(Node::Csr(r));
+            reg_set(st, r as u32, c);
+        }
+    }
+
+    /// `super::apply_gc` where every callee-saved register the test does not place is at its entry
+    /// word, and one it uses for something else is saved by the frame (its slot has the word).
+    fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32, entered: bool) -> bool {
+        let sp = ar.intern(Node::SpEntry);
+        for r in crate::mach::X86_CSR {
+            let c = ar.intern(Node::Csr(r));
+            let held = reg_bound(st, r as u32);
+            if held == NONE {
+                reg_set(st, r as u32, c);
+            } else if held != c {
+                let k = ar.imm((-1024 - 8 * r as i64) as u64);
+                let home = ar.add(sp, k, false);
+                st.csr_homes.push((r as u32, home));
+                st.mem.push((home, 8, c));
+            }
+        }
+        super::apply_gc(ar, st, roots, kept, room, entered)
+    }
 
     /// BAR-RES-HELD: a barrier's value goes only to a register, and no register twice.
     #[test]
@@ -3547,6 +3637,7 @@ mod tests {
         };
         let mut st = MState::new();
         st.terms.push(v);
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, v);
         st.mem.push((root, 8, v));
         st.mem.push((other, 8, w));
@@ -3578,6 +3669,7 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
         };
         let mut st2 = MState::new();
+        bind_csrs(&mut ar, &mut st2);
         reg_set(&mut st2, 0, v);
         let mut cur2 = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
@@ -3844,6 +3936,7 @@ mod tests {
         };
         let mut st = MState::new();
         st.epoch = 1;
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 13, old);
         reg_set(&mut st, 14, small);
         reg_set(&mut st, 15, old);
@@ -3969,11 +4062,10 @@ mod tests {
     }
 
     /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.
-    /// Inside the frame the slot stays the home whatever it holds, so `Reg r` is not: its `Csr(r)`
-    /// becomes fresh, and the slot, not holding `Csr(r)`, carries nothing (the CSR fact is lost on
-    /// both, fail-closed). Reading the home off the slot's content let `Reg 3` keep `Csr(3)`.
+    /// Inside the frame the slot stays the home whatever it holds, so `Reg r` is not: the collection
+    /// is refused (`csr_homes_ok`). Reading the home off the slot's content let `Reg 3` keep `Csr(3)`.
     #[test]
-    fn an_overwritten_save_slot_keeps_no_csr_fact() {
+    fn an_overwritten_save_slot_refuses_the_collection() {
         let mut ar = Arena::new();
         let c3 = ar.intern(Node::Csr(3));
         let other = ar.imm(7);
@@ -3982,10 +4074,9 @@ mod tests {
         let slot = st.csr_homes[0].1;
         reg_set(&mut st, 3, c3);
         st.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st.clone(), &[], &[], 0, true));
         st.mem.push((slot, 8, other));
-        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
-        assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
-        assert_ne!(mem_read(&mut ar, &st, slot, 8), c3);
+        assert!(!apply_gc(&mut ar, &mut st, &[], &[], 0, true));
     }
 
     /// The stack-growth collection (outside the frame): `Reg r` is the home even when the save
@@ -4058,6 +4149,13 @@ mod tests {
         };
         let mut st = MState::new();
         st.terms.push(v);
+        bind_csrs(&mut ar, &mut st);
+        // `r12` is saved by the frame, so its register may hold anything; its slot has its word.
+        let km8 = ar.imm((-8i64) as u64);
+        let home = ar.add(sp, km8, false);
+        let c12 = ar.intern(Node::Csr(12));
+        st.csr_homes.push((12, home));
+        st.mem.push((home, 8, c12));
         reg_set(&mut st, 12, interior);
         reg_set(&mut st, 13, v);
         reg_set(&mut st, 14, slot);
@@ -4085,6 +4183,7 @@ mod tests {
         };
         let a = ar.val(1);
         let mut st = MState::new();
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, a);
         st.mem.push((a, 8, a));
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -4114,6 +4213,7 @@ mod tests {
         };
         let a = ar.val(1);
         let mut st = MState::new();
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, a);
         st.tags.push((a, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((a, 3));
@@ -4127,7 +4227,9 @@ mod tests {
         assert_eq!(st.terms, alloc::vec![res]);
         assert_eq!(st.flags, NONE);
         assert_eq!(st.epoch_regs, st.regs);
-        assert_eq!(st.regs, alloc::vec![(0, res)]);
+        let csrs: Vec<(u32, u32)> = crate::mach::X86_CSR.iter().map(|r| (*r as u32, ar.intern(Node::Csr(*r)))).collect();
+        assert_eq!(st.regs[0], (0, res));
+        assert_eq!(st.regs[1..], csrs[..]);
     }
 }
 
@@ -5319,7 +5421,14 @@ mod path_check {
                     return CC_SYNC;
                 }
                 return match end {
-                    Some(e) => raise_ok(ar, &ps, class, reason, &e, work),
+                    Some(e) => {
+                        let c = raise_ok(ar, &ps, class, reason, &e, work);
+                        if c == VALID {
+                            csr_raise_ok(ar, &st)
+                        } else {
+                            c
+                        }
+                    }
                     None => CC_END,
                 };
             }
@@ -7460,6 +7569,18 @@ mod path_check {
         }
     }
 
+    /// At a `Raise` every callee-saved register's entry word is in its home (`csr_homes_ok`). The
+    /// runtime call is inside the frame: the propagation code after it (`FrameExit; Ret`) reloads the
+    /// saved registers from their slots and hands the others back as they are, so the caller
+    /// finds its words as at a return (C1). `CC_END` otherwise.
+    fn csr_raise_ok(ar: &Arena, st: &MState) -> u8 {
+        if csr_homes_ok(ar, st, true) {
+            VALID
+        } else {
+            CC_END
+        }
+    }
+
     /// C1: at a `Return` / `TailCall` exit every callee-saved register `r` holds its entry word
     /// `Csr(r)` (the caller's walk keeps a CSR across the call barrier as saved, so the callee
     /// must hand it back unchanged). The CSRs are the target's, `mach::X86_CSR` (the single
@@ -8152,6 +8273,59 @@ mod path_check {
                 paths: alloc::vec![px(Vec::new())],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// A `Raise` needs every callee-saved register's word in its home: `rbx` written and not
+        /// saved is refused, saved first it passes, and an overwritten save slot is refused.
+        #[test]
+        fn a_raise_needs_csr_homes() {
+            let run = |saved: bool, clobber_reg: bool, clobber_slot: bool| -> u8 {
+                let mut ar = Arena::new();
+                let mut seg = raise_seg(&mut ar, 1, 0);
+                let sp = ar.intern(Node::SpEntry);
+                let km8 = ar.imm((-8i64) as u64);
+                let slot = Loc::Mem { addr: ar.add(sp, km8, false), width: 8 };
+                let rbx = ar.intern(in_reg(3));
+                let k = ar.imm(7);
+                let mut pre: Vec<Write> = Vec::new();
+                if saved {
+                    pre.push(Write { loc: slot.clone(), val: rbx });
+                }
+                if clobber_reg {
+                    pre.push(Write { loc: Loc::Reg(3), val: k });
+                }
+                if clobber_slot {
+                    pre.push(Write { loc: slot, val: k });
+                }
+                let n = pre.len() as u32;
+                let mut steps: Vec<SymStep> = Vec::new();
+                for (i, w) in pre.into_iter().enumerate() {
+                    steps.push(st(StepKind::Float, alloc::vec![w], i as u32 + 1));
+                }
+                for mut s in seg.steps {
+                    if s.next != NONE {
+                        s.next += n;
+                    }
+                    steps.push(s);
+                }
+                seg.steps = steps;
+                seg.ends[0].0 += n;
+                let abi = Abi {
+                    arg_locs: alloc::vec![MachLoc::Reg(0)],
+                    names: Vec::new(),
+                    heap_reg: NONE,
+                    stack_lo: 64,
+                    stack_hi: 64,
+                    csr_slots: if saved { alloc::vec![(3, -8)] } else { Vec::new() },
+                    reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64),
+                };
+                let f = raise_fn();
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &raise_cert(), &abi)
+            };
+            assert_eq!(run(false, false, false), VALID);
+            assert_eq!(run(false, true, false), CC_END);
+            assert_eq!(run(true, true, false), VALID);
+            assert_eq!(run(true, true, true), CC_END);
         }
 
         #[test]
