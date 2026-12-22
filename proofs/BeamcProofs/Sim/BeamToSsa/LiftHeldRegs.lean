@@ -140,12 +140,14 @@ theorem held_tryCase {s : State World} (around : Around Held s) {slot : Nat}
   · trivial
 
 theorem held_catchEnd {s : State World} (around : Around Held s) (runtime : Runtime World) {slot : Nat}
-    (held : Held (nextPoint s) s.frame.regs) (caught : ∀ a, Held (nextPoint s) (s.frame.regs.write 0 a)) :
+    (held : Held (nextPoint s) s.frame.regs)
+    (caught : s.frame.caught ≠ none → ∀ a, Held (nextPoint s) (s.frame.regs.write 0 a)) :
     ResultHeld Held (catchEnd runtime s slot) := by
   unfold catchEnd
   split
-  · split
-    · exact ⟨⟨around.handlers, around.stack⟩, caught _⟩
+  · rename_i pending
+    split
+    · exact ⟨⟨around.handlers, around.stack⟩, caught (by rw [pending]; simp) _⟩
     · trivial
   · exact held_popHandler around held
 
@@ -175,7 +177,7 @@ theorem Returns.charge {s : State World} {mode : CallMode} (returns : Returns He
 theorem held_enterCall {s : State World} (around : Around Held s) {point : Point} (args : List FullVal)
     {mode : CallMode} (returns : Returns Held s mode) (free : Free Held point) :
     ResultHeld Held (enterCall s point args mode) := by
-  refine ⟨⟨fun h member => by cases member, ?_⟩, free _⟩
+  refine ⟨⟨fun h member => (by cases member), ?_⟩, free _⟩
   cases mode with
   | tail => exact around.stack
   | keep dst =>
@@ -218,7 +220,7 @@ structure TablesFree (Held : Point → RegFile → Prop) (exports : Exports) (fu
   closures : ∀ m i entry, funs m i = some entry → Free Held ⟨m, entry.pc⟩
 
 theorem nif_tables : TablesFree Held nifExports nifFuns :=
-  ⟨fun _ _ _ _ run => by cases run, fun _ _ _ run => by cases run⟩
+  ⟨fun _ _ _ _ run => Export.noConfusion run, fun _ _ _ run => Option.noConfusion run⟩
 
 variable {exports : Exports} {funs : FunEntries}
 
@@ -326,23 +328,33 @@ theorem held_callFun {s : State World} (around : Around Held s) (tables : Tables
     · exact held_raise around' _
   · exact held_raise around' _
 
+theorem timeoutValue_infinity (runtime : Runtime World) :
+    timeoutValue runtime (.atom runtime.infinityAtom) = some none := by
+  simp [timeoutValue]
+
+/-- A wait keeps the fact; without a timeout it never falls through. -/
 theorem held_waitTimeout {s : State World} (around : Around Held s) (runtime : Runtime World) {resume : Nat}
-    (timeout : FullVal) (held : Held (nextPoint s) s.frame.regs)
+    (timeout : FullVal) (held : timeoutValue runtime timeout ≠ some none → Held (nextPoint s) s.frame.regs)
     (resumed : Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs) :
     ResultHeld Held (waitTimeout runtime s resume timeout) := by
+  have around' : ∀ process, Around Held { s with process } := fun _ => ⟨around.handlers, around.stack⟩
   unfold waitTimeout
   split
-  · exact held_raise ⟨around.handlers, around.stack⟩ _
-  · split
-    · exact ⟨⟨around.handlers, around.stack⟩, held⟩
+  · exact held_raise (around' _) _
+  · rename_i duration value
+    split
+    · rename_i zero
+      have falls := held (by rw [value, zero]; simp)
+      exact ⟨⟨around.handlers, around.stack⟩, falls⟩
     · split
       split
       · rw [ResultHeld.prepend]
-        exact held_jump ⟨around.handlers, around.stack⟩ runtime resumed
+        exact held_jump (s := { s with process := _ }) (around' _) runtime resumed
       · split
-        · exact ⟨⟨around.handlers, around.stack⟩, held⟩
+        · rename_i finite
+          have falls := held (by rw [value]; intro same; rw [Option.some.inj same] at finite; cases finite)
+          exact ⟨⟨around.handlers, around.stack⟩, falls⟩
         · trivial
-      · trivial
 
 /-! ## One instruction -/
 
@@ -352,18 +364,22 @@ def Owes (Held : Point → RegFile → Prop) (runtime : Runtime World) (s : Stat
     (∀ values results process trace regs, args.mapM (FullBeam.Src.read s.frame.regs) = some values →
       op.eval runtime s.currentModule s.process values = .values results process trace →
       s.frame.regs.writeMany dsts results = some regs → Held (nextPoint s) regs) ∧
-    ∀ target, fail = some target → Held ⟨s.frame.point.modAtom, target⟩ s.frame.regs
+    ∀ values exc process trace target, args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      op.eval runtime s.currentModule s.process values = .failed exc process trace →
+      fail = some target → Held ⟨s.frame.point.modAtom, target⟩ s.frame.regs
   | .jump target => Held ⟨s.frame.point.modAtom, target⟩ s.frame.regs
   | .tryEnter _ target | .catchEnter _ target =>
     Free Held ⟨s.frame.point.modAtom, target⟩ ∧ Held (nextPoint s) s.frame.regs
   | .tryEnd _ | .redsCheck _ | .nifStart _ _ _ => Held (nextPoint s) s.frame.regs
   | .tryCase _ => ∀ a b c, Held (nextPoint s) (((s.frame.regs.write 0 a).write 1 b).write 2 c)
-  | .catchEnd _ => Held (nextPoint s) s.frame.regs ∧ ∀ a, Held (nextPoint s) (s.frame.regs.write 0 a)
+  | .catchEnd _ => Held (nextPoint s) s.frame.regs ∧
+    (s.frame.caught ≠ none → ∀ a, Held (nextPoint s) (s.frame.regs.write 0 a))
   | .tryCaseEnd _ | .raise _ _ _ | .ret _ => True
   | .callLocal target _ mode => Free Held ⟨s.frame.point.modAtom, target⟩ ∧ Returns Held s mode
   | .callExt _ _ _ mode | .callFun _ _ mode | .apply _ _ _ mode => Returns Held s mode
-  | .waitTimeout resume _ | .wait resume =>
+  | .waitTimeout resume _ =>
     Held (nextPoint s) s.frame.regs ∧ Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs
+  | .wait resume => Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs
 
 theorem held_exec {s : State World} (around : Around Held s) (runtime : Runtime World) (p : FullBeam.Program)
     (tables : TablesFree Held p.exports p.funs) (ins : FullBeam.Instr) (owes : Owes Held runtime s ins) :
@@ -382,11 +398,10 @@ theorem held_exec {s : State World} (around : Around Held s) (runtime : Runtime 
         · rename_i regs written
           exact ⟨⟨around.handlers, around.stack⟩, owes.1 values results process trace regs read ran written⟩
       · rename_i exc process trace ran
-        dsimp only
         rw [ResultHeld.prepend]
         have around' : Around Held { s with process } := ⟨around.handlers, around.stack⟩
         split
-        · exact held_jump around' runtime (owes.2 _ rfl)
+        · exact held_jump around' runtime (owes.2 values exc process trace _ read ran rfl)
         · exact held_raise around' _
   | jump target => exact held_jump around runtime owes
   | tryEnter slot target => exact held_pushHandler around owes.1 owes.2
@@ -427,15 +442,12 @@ theorem held_exec {s : State World} (around : Around Held s) (runtime : Runtime 
   | waitTimeout resume timeout =>
     simp only [FullBeam.exec]
     split
-    · exact held_waitTimeout around runtime _ owes.1 owes.2
+    · exact held_waitTimeout around runtime _ (fun _ => owes.1) owes.2
     · trivial
-  | wait resume => exact held_waitTimeout around runtime _ owes.1 owes.2
+  | wait resume =>
+    exact held_waitTimeout around runtime _ (fun finite => absurd (timeoutValue_infinity runtime) finite) owes
   | redsCheck cost =>
     simp only [FullBeam.exec]
-    split
-    rename_i tr next charged
-    have nextIs : next = (s.charge runtime cost).2 := by rw [charged]
-    subst nextIs
     have frame := charge_frame runtime s cost
     refine ⟨⟨fun h member => around.handlers h (by rw [← frame]; exact member),
       (around.charge runtime cost).stack⟩, ?_⟩
