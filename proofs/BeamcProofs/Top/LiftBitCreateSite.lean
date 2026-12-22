@@ -266,7 +266,7 @@ theorem create_parts {st after : FnLift} {input : LiftInput} {ins : beam.BeamIns
   obtain ⟨⟨segments, values⟩, final, walked, run⟩ := LiftLiteral.lift_continue_success run
   unfold FnLift.lift_bs_segments at walked
   obtain ⟨capacity, _, walked⟩ := (bind_eq_ok _ _ _).mp walked
-  dsimp only at run
+  try dsimp only at run
   unfold finishCreate at run
   rw [LiftRegisters.indexed_of_getElem? ins.args 0#usize fail (by simp [args]), bind_ok] at run
   obtain ⟨edge, ready, failRun, run⟩ := LiftLiteral.lift_continue_success run
@@ -276,7 +276,7 @@ theorem create_parts {st after : FnLift} {input : LiftInput} {ins : beam.BeamIns
   obtain ⟨status, _, unitRun⟩ := (bind_eq_ok _ _ _).mp unitRun
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective unitRun)
   obtain ⟨⟨d, allocated⟩, fresh, run⟩ := (bind_eq_ok _ _ _).mp run
-  dsimp only at run
+  try dsimp only at run
   obtain ⟨row, made, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨next, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [LiftRegisters.indexed_of_getElem? ins.args 4#usize dst (by simp [args]), bind_ok] at run
@@ -382,7 +382,7 @@ theorem create_bin_opcode : OpcodeSites .binary 177 := by
   have emptyValues : (alloc.vec.Vec.new ssa.ValId).val = [] := by first | rfl | simp
   rw [emptySegments, List.nil_append] at segmentsVal
   rw [emptyValues, List.nil_append] at valuesVal
-  dsimp only at segmentsVal valuesVal
+  try dsimp only at segmentsVal valuesVal
   subst segmentsVal valuesVal
   -- a linked row has a walk
   obtain ⟨tsegs, tops, walked⟩ : ∃ tsegs tops, ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId)
