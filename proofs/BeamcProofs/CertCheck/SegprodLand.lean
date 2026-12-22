@@ -645,9 +645,10 @@ theorem call_endOp_not_goto {mf : BeamcCore.Mach.mach.PhysMachFunction}
 /-- **Nothing is absorbed at an op ending the activation**: an absorption from such a point to a
 call's entry is the identity. -/
 theorem absorb_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {x : SegprodTrace.Pt}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {p0 : mach_verify.segprod.Prod}
+    {x : SegprodTrace.Pt}
     {op : beamc_core.mach.MachOp} (hx : mf.ops.val[x.1]? = some op) (he : CutWalk.EndOp op)
-    {y : SegprodTrace.Pt} (a : SegprodTrace.Absorb mf sigs atoms x y) : y = x := by
+    {y : SegprodTrace.Pt} (a : SegprodTrace.Absorb mf sigs atoms p0 x y) : y = x := by
   cases a with
   | refl => rfl
   | goto c0 hx0 hr0 _ _ _ =>
@@ -662,10 +663,10 @@ theorem absorb_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
 /-- After a `FrameExit` call `c`, the walk's next call `c'` (reached from `c`'s exit over
 absorbed ops) is at the op ending the activation: `EndOp c'.op`. -/
 theorem frameExit_next_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {p0 : mach_verify.segprod.Prod}
     (c c' : SegprodTrace.Call mf sigs atoms) {o : mach_verify.segprod.Op} (hr : c.r = .Ok o)
     {f : U32} (hc : c.op = .FrameExit f) {e : SegprodTrace.Pt} (hx : e.1 = c.pos.val + 1)
-    (a : SegprodTrace.Absorb mf sigs atoms e c'.entry) : CutWalk.EndOp c'.op := by
+    (a : SegprodTrace.Absorb mf sigs atoms p0 e c'.entry) : CutWalk.EndOp c'.op := by
   obtain ⟨op, hop, he⟩ := frameExit_endOp c hr hc
   have hy := absorb_endOp (hx ▸ hop) he a
   have hp : c'.pos.val = c.pos.val + 1 := by
@@ -735,7 +736,7 @@ absorbed ops from boundary `k`; the trajectory runs the prefix and `c`'s op sile
 activation (`frameExit_next_endOp`, from `c'` reached from the exit, `MoveSel`). -/
 theorem land_call {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : BeamcProofs.Spec.Runtime W} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {d : I64} {P : List Nat}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {d : I64} {P : List Nat}
     {pin : CutWalk.EntryPin}
     (c c' : SegprodTrace.Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws))
@@ -752,7 +753,7 @@ theorem land_call {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiT
     (hfun : prog.funcs[(st k).func]? = some mf.ops.val)
     (hsv : c.pB.ri.ctx.val ∉ prog.saved arch (st k).func)
     (a : SegprodTrace.AbsorbS arch abi prog tbl runtime mf sigs atoms ((st k).m.pc, d) c.entry n)
-    (a' : SegprodTrace.Absorb mf sigs atoms (c.pos.val + 1, c.sp') c'.entry)
+    (a' : SegprodTrace.Absorb mf sigs atoms p0 (c.pos.val + 1, c.sp') c'.entry)
     (hctx : (st k).m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : (st k).m.regs c.pB.ri.sp.val = pin.sp + d.bv)
     (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val (st k) d.val)
     (un : BeamcProofs.RouteB.E2.Unent (prog.saved arch (st k).func) (st k) d.val ∨ CutWalk.EndOp c.op)
@@ -857,7 +858,7 @@ theorem landPrem_ri {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = 
 `AbsorbLJ.silent`. -/
 theorem sil_of_lj {World : Type} {X : CutWalk.CutCtx World} {mabi : MachEv.Abi} {W : CutWalk.SegCalls}
     {x y : SegprodTrace.Pt}
-    (lj : SegprodTrace.AbsorbLJ W.mf W.sigs W.atoms x y)
+    (lj : SegprodTrace.AbsorbLJ W.mf W.sigs W.atoms W.p0 x y)
     (below : SegprodTrace.LabelsBelow W.mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val) :
     ∃ n, SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms x y n :=
   lj.silent below uniq
@@ -877,7 +878,7 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
     (sil : ∀ c d, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.Absorb W.mf W.sigs W.atoms ((T.st k).m.pc, d) c.entry →
+      SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k).m.pc, d) c.entry →
       ∃ n, SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms
         ((T.st k).m.pc, d) c.entry n)
     (sel : CutWalk.MoveSel W ci y y')
@@ -981,8 +982,8 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
     (lj : ∀ c d, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.Absorb W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry →
-      SegprodTrace.AbsorbLJ W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry)
+      SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k.1).m.pc, d) c.entry →
+      SegprodTrace.AbsorbLJ W.mf W.sigs W.atoms W.p0 ((T.st k.1).m.pc, d) c.entry)
     (below : SegprodTrace.LabelsBelow W.mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val)
     (brun : ∀ c d n, W.C ci y.2.2.1.step.val = some c →
       SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →

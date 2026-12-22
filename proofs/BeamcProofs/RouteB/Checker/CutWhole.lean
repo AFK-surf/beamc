@@ -300,6 +300,11 @@ inductive WRun.ATrav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (k0
       ¬ R.Cut (kr, 0) →
       R.ATrav k0 (i + 1) (kr, 0)
 
+/-- **The traversal of a path from cut `c` of function `g`**: it starts with the machine at that cut's own position
+(EMPTY-STEPS: a traversal with no step yet is at its path's start, not at some other cut). -/
+def WRun.Trav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (g c k0 i : Nat) (x : Nat × Nat) : Prop :=
+  R.ATrav k0 i x ∧ (R.T.st k0).m.pc = cutPc (P.X g) c
+
 /-- **Where an activation's traversal is**: at its start's frame depth, at the start's boundary or past it, with no cut
 point of that depth after the start up to where it is. The callee states a `call` skips are deeper, and a hop passes no
 boundary, so nothing is asked of either. -/
@@ -579,22 +584,22 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
-      ∃ k0 eC pin ks, R.ATrav k0 ch.length k ∧ Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
+      ∃ k0 eC pin ks, R.Trav g c k0 ch.length k ∧ Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1)
   | none => False
 
 /-- The whole-program `Inv` (`wholeChecked`'s): the per-function `Inv` with the prophecies of the
-traversal `k0`, the activation's traversal `ATrav` from `k0` to the current state (across the
+traversal `k0`, the activation's traversal `Trav` from `k0`, at the path's cut, to the current state (across the
 calls before it, on a piece from a resume point), and the stack. -/
 def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (n : Nat)
     (π : Nat → Nat) (i : Nat) (σs : State World) (k : Nat × Nat) : Prop :=
   match dec n with
-  | some (.cut g c) => ∃ k0 eC pin ks, R.ATrav k0 i k ∧
+  | some (.cut g c) => ∃ k0 eC pin ks, R.Trav g c k0 i k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) ∧
       Stack ks σs (R.T.st k.1)
-  | some (.resume g c ch) => ∃ k0 eC pin ks, R.ATrav k0 (ch.length + i) k ∧
+  | some (.resume g c ch) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
         (ch.length + i) σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.unwind L) => P.unw L i σs (R.T.st k.1)
@@ -850,7 +855,7 @@ theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
     cases w with
     | cut g c =>
       rintro ⟨-, hcut, eC, pin, ks, h, hk⟩
-      exact ⟨k.1, eC, pin, ks, .start rfl hcut (hCB _ hcut).1, hstart g eC pin c σs k hcut h π, hk⟩
+      exact ⟨k.1, eC, pin, ks, ⟨.start rfl hcut (hCB _ hcut).1, h.2.2.2.2.1⟩, hstart g eC pin c σs k hcut h π, hk⟩
     | resume g c ch =>
       rintro ⟨-, k0, eC, pin, ks, ha, h, hk⟩
       refine ⟨k0, eC, pin, ks, by simpa using ha, inv_congr h (fun j hj => ?_), hk⟩
@@ -1285,7 +1290,7 @@ stack `ks`, a target step follows a listed path `p` of `g` extending the index, 
   the whole-program contract of a continuation holds (CALLPOST, the stack popped). -/
 def StepW (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) : Prop :=
-  ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.ATrav k0 i k →
+  ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
     Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) →
     Stack ks σs (R.T.st k.1) → (∃ p ∈ P.paths g, Extends p c π i) → (semW P mabi R).tgtStep k ev k' →
     ∃ p ∈ P.paths g, Extends p c π i ∧
@@ -1419,7 +1424,7 @@ theorem whole_inv_iff (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g : Nat) (p0 : CPath)
     (s : Nat) (π : Nat → Nat) (m : Nat) (σs : State World) (k : Nat × Nat) :
     (wholeChecked P mabi R Stack).Inv (startOf g p0 s) π m σs k ↔
-      ∃ k0 eC pin ks, R.ATrav k0 (s + m) k ∧
+      ∃ k0 eC pin ks, R.Trav g p0.shape.startCut k0 (s + m) k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
           (splice p0 s π) (s + m) σs (R.T.st k.1) ∧
         Stack ks σs (R.T.st k.1) := by
@@ -1689,7 +1694,7 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
       (wholeChecked P mabi R Stack).Inv (startOf g p0 s) (push π i b) (i + 1) σs' σt' := by
     intro σs' b eC' pin' hb hI' hks' hnc
     refine (whole_inv_iff P mabi R Stack g p0 s _ (i + 1) σs' σt').mpr
-      ⟨k0, eC', pin', ks, by rw [show s + (i + 1) = s + i + 1 by omega]; exact .hop htr hstep hnc.1 hnc.2,
+      ⟨k0, eC', pin', ks, by rw [show s + (i + 1) = s + i + 1 by omega]; exact ⟨.hop htr.1 hstep hnc.1 hnc.2, htr.2⟩,
         ?_, hks'⟩
     have hf : splice p0 s (push π i b) = push (splice p0 s π) (s + i) (p.choice (s + i)) := by
       funext j; rw [splice_push, hb]

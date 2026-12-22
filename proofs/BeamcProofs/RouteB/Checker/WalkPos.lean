@@ -100,6 +100,23 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
     (c : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l : Std.U32),
     (P.W g).C ci j = some c → c.op = .Label l →
       ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e
+  /-- A label the producer has a cut for is bound at the cut. -/
+  edgeCut : ∀ (ci : Std.Usize), ci.val < (P.X g).segs.val.length → ∀ (j : Nat)
+    (c : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l cc : Std.U32),
+    (P.W g).C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
+      ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧
+        BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l = cutPc (P.X g) e
+  /-- The producer's position of such a label is the position of its `Label`. -/
+  edgePc : ∀ (ci : Std.Usize), ci.val < (P.X g).segs.val.length → ∀ (j : Nat)
+    (c : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l cc : Std.U32) (k : Nat),
+    (P.W g).C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
+      (P.W g).mf.ops.val[k]? = some (.Label l) → BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l = k
+  /-- The first step's call is reached from the cut, and is not the cut's own `Label`. -/
+  start : ∀ (ci : Std.Usize), ci.val < (P.X g).segs.val.length →
+    ∃ (b : Std.I64) (c0 : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+      (P.W g).C ci 0 = some c0 ∧
+      BeamcProofs.CertCheck.SegprodTrace.Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
+        (cutPc (P.X g) ci.val, b) c0.entry ∧ ∀ l, c0.op = .Label l → c0.pos.val ≠ cutPc (P.X g) ci.val
   link : (P.X g).LinkOk
   lits : (P.X g).LitFacts
   stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
@@ -108,7 +125,7 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
 /-- The prophecies are read by none of them. -/
 theorem FnFacts.withProph {P : WProg World} {g : Nat} (h : FnFacts P g) (cm ma pw) :
     FnFacts (withProph P cm ma pw) g :=
-  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.link, h.lits, h.stat⟩
+  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.edgeCut, h.edgePc, h.start, h.link, h.lits, h.stat⟩
 
 /-! ## The whole program -/
 
@@ -121,7 +138,7 @@ def OnWalk (R : WRun P mabi) (g : Nat) (pin : EntryPin) (ci : Std.Usize)
   g < P.nfun ∧ ∃ (k0 : Nat) (eC : Nat → BitVec 64) (pi : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (tr : List (Nat × Nat)) (i : Nat) (psT : certcheck_mach.path_check.P)
     (lits : certcheck_word.Lits) (σs : State World),
-    R.ATrav k0 i x ∧ Accepted (P.X g) pi ci ar0 w0 ∧ PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧
+    R.Trav g ci.val k0 i x ∧ Accepted (P.X g) pi ci ar0 w0 ∧ PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧
     TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧ Facts y.1 ∧
     InvBody (P.X g) eC pin ci.val (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st x.1) pi ci ar0 w0 y psT
 
@@ -173,7 +190,7 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
       congr 1
       omega
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht _ hlt
-  rw [cst] at hinv
+  rw [cst] at hinv trav
   exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, s + i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa,
     hinv pi ci ar0 w0 tr rfl hA ht hlt hch y psT lits hT fa vu hr⟩
 

@@ -66,24 +66,37 @@ structure Good (p0 : Prod') (f0 v0 : U32) (p : Prod') (f : U32) : Prop where
   first : (f0 ≠ opt_verify.seg.NONE → f = f0) ∧
     (f0 = opt_verify.seg.NONE → f = opt_verify.seg.NONE ∨
       (f.val = p0.steps.val.length ∧ p0.steps.val.length < p.steps.val.length))
+  /-- No step gets the index `NONE` (`push_step`'s `MAX_STEPS`; SEG-SMALL). -/
+  cap : p0.steps.val.length ≤ opt_verify.seg.NONE.val → p.steps.val.length ≤ opt_verify.seg.NONE.val
+
+/-- An index other than `NONE` is below it. -/
+theorem lt_none {i : U32} (h : i ≠ opt_verify.seg.NONE) : i.val < opt_verify.seg.NONE.val := by
+  have upper : opt_verify.seg.NONE.val = 2 ^ 32 - 1 := by
+    unfold opt_verify.seg.NONE core.num.U32.MAX
+    rfl
+  have h1 : i.val < 2 ^ 32 := by
+    have := i.hBounds
+    simpa [UScalarTy.numBits] using this
+  have h2 : i.val ≠ opt_verify.seg.NONE.val := fun e => h (UScalar.eq_of_val_eq e)
+  omega
 
 /-- A pending step the call may hand back: the old one or a new one. -/
 def V (p0 : Prod') (v0 : U32) (p : Prod') (v : U32) : Prop :=
   v = v0 ∨ (p0.steps.val.length ≤ v.val ∧ v.val < p.steps.val.length)
 
 theorem good_refl (p : Prod') (f v : U32) : Good p f v p f := by
-  refine ⟨le_refl _, fun j b0 _ h => ⟨b0, h, rfl, .inl rfl⟩, fun j b hj h => ?_, fun h => rfl,
-    fun h => .inl h⟩
+  refine ⟨le_refl _, fun j b0 _ h => ⟨b0, h, rfl, .inl rfl⟩, fun j b hj h => ?_, ⟨fun _ => rfl,
+    fun h => .inl h⟩, fun h => h⟩
   have := (List.getElem?_eq_some_iff.mp h).1
   omega
 
 /-- Appending a step with no `next` and unset arms. -/
 theorem Good.append {p0 p p' : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {x : SymStep}
-    (hs : p'.steps.val = p.steps.val ++ [x]) (hn : x.next = opt_verify.seg.NONE) (hb : Bare x.kind) :
-    Good p0 f0 v0 p' f := by
+    (hs : p'.steps.val = p.steps.val ++ [x]) (hn : x.next = opt_verify.seg.NONE) (hb : Bare x.kind)
+    (hc : p.steps.val.length < opt_verify.seg.NONE.val) : Good p0 f0 v0 p' f := by
   have hl : p'.steps.val.length = p.steps.val.length + 1 := by rw [hs]; simp
   refine ⟨by have := g.len; omega, fun j b0 hj h => ?_, fun j b hj h => ?_, ⟨g.first.1, fun h =>
-    (g.first.2 h).imp id fun t => ⟨t.1, by have := t.2; omega⟩⟩⟩
+    (g.first.2 h).imp id fun t => ⟨t.1, by have := t.2; omega⟩⟩, fun _ => by omega⟩
   · obtain ⟨b, hb', hk, hn'⟩ := g.old j b0 hj h
     refine ⟨b, ?_, hk, ?_⟩
     · rw [hs, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)]
@@ -121,7 +134,8 @@ theorem err_of_ne_ok {T : Type} {r : core.result.Result T U16} (h : ∀ x, r ≠
 theorem Good.steps_eq {p0 p q : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f)
     (h : q.steps = p.steps) : Good p0 f0 v0 q f :=
   ⟨by rw [h]; exact g.len, fun j b0 hj h0 => by rw [h]; exact g.old j b0 hj h0,
-    fun j b hj h0 => by rw [h] at h0 ⊢; exact g.new j b hj h0, by rw [h]; exact g.first⟩
+    fun j b hj h0 => by rw [h] at h0 ⊢; exact g.new j b hj h0, by rw [h]; exact g.first,
+    by rw [h]; exact g.cap⟩
 
 /-- A result that is never a `Goto` and only bare steps. -/
 abbrev StepOnly (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
@@ -276,7 +290,8 @@ theorem good_push_step {p0 p p' : Prod'} {f0 v0 f : U32} {kind : StepKind}
   rcases push_step_ok h with ⟨e1, e2⟩ | ⟨i, e1, hiv, hs, -, -⟩
   · subst e2
     exact ⟨g, .inl ⟨e1, rfl⟩⟩
-  · refine ⟨g.append hs rfl hb, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
+  · have hc : p.steps.val.length < opt_verify.seg.NONE.val := by rw [← hiv]; exact lt_none (hN i e1)
+    refine ⟨g.append hs rfl hb hc, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
       (rw [hs]; simp; try omega)
 
 /-- **`push_end`** keeps `Good`; on success the new index is fresh. -/
@@ -312,7 +327,8 @@ theorem good_push_end {p0 p p' : Prod'} {f0 v0 f : U32} {e : opt_verify.seg.SegE
   rcases push_end_ok h with ⟨e1, e2⟩ | ⟨i, e1, hiv, hs, -, -⟩
   · subst e2
     exact ⟨g, .inl ⟨e1, rfl⟩⟩
-  · refine ⟨g.append hs rfl trivial, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
+  · have hc : p.steps.val.length < opt_verify.seg.NONE.val := by rw [← hiv]; exact lt_none (hN i e1)
+    refine ⟨g.append hs rfl trivial hc, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
       (rw [hs]; simp; try omega)
 
 /-- **`link`** of a pending step to a fresh one keeps `Good`: a link from the step that was pending
@@ -342,14 +358,14 @@ theorem good_link {p0 p p' : Prod'} {f0 v0 f f' v i : U32}
   by_cases hp : v = opt_verify.seg.NONE
   · have e := hn hp
     have hl : p'.steps.val.length = p.steps.val.length := by rw [e]
-    refine ⟨⟨by omega, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_⟩, hl, hfN⟩
+    refine ⟨⟨by omega, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_, by rw [hl]; exact g.cap⟩, hl, hfN⟩
     · obtain ⟨b, hb, hk, hn'⟩ := g.old j b0 hj h0
       exact ⟨b, by rw [e]; exact hb, hk, by first | (rw [hl]; exact hn') | exact hn'⟩
     · rw [e] at h0; rw [hl]; exact g.new j b hj h0
     · rw [hl]; exact hfirst
   · obtain ⟨hlt, e⟩ := hs hp
     have hl : p'.steps.val.length = p.steps.val.length := by rw [e]; simp
-    refine ⟨⟨by omega, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_⟩, hl, hfN⟩
+    refine ⟨⟨by omega, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_, by rw [hl]; exact g.cap⟩, hl, hfN⟩
     · obtain ⟨b, hb, hk, hn'⟩ := g.old j b0 hj h0
       by_cases hjv : j = v.val
       · subst hjv
@@ -721,7 +737,9 @@ theorem good_setKind {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i :
   have e : (back { ss with kind := sk }).val = p.steps.val.set i.val { ss with kind := sk } :=
     hset _
   have hl : (back { ss with kind := sk }).val.length = p.steps.val.length := by rw [e]; simp
-  refine ⟨?_, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_⟩
+  refine ⟨?_, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_, fun h => ?_⟩
+  rotate_right
+  · show (back _).val.length ≤ _; rw [hl]; exact g.cap h
   · show _ ≤ (back _).val.length; rw [hl]; exact g.len
   · obtain ⟨b, hb, hk, hn⟩ := g.old j b0 hj h0
     show ∃ b, (back _).val[j]? = some b ∧ _

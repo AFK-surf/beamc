@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.AbsorbedOf
 import BeamcProofs.RouteB.Checker.WalkPos
 import BeamcProofs.RouteB.Checker.CutDead
 import BeamcProofs.Top.CutCalls
@@ -54,9 +55,24 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
   acc := by rw [hX]; exact acc_cutCtxOf hd ty E p t
   ends := hW.ends
   cutLabel := hW.cutLabel
+  edgeCut := hW.edgeCut
+  edgePc := hW.edgePc
+  start ci h := by
+    obtain ⟨_, -, hs⟩ := hW.start
+    obtain ⟨_, b, c0, -, -, -, h0, ha, hl⟩ := hs ci h
+    exact ⟨b, c0, h0, ha, hl⟩
   link := link
   lits := lits
   stat := stat
+
+/-- **`TableOf` of an accepted function**, from its call table: what MACRO-FACTS' `absorbed` and `tail` are read
+off (`AbsorbedOf.boundaryOwes_of`). -/
+theorem tableOf_of {target : BeamcCore.Opt.Target} {g : Nat} {P : WProg World}
+    (hW : CallsOf (P.X g) target (P.W g)) (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
+    (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow (P.W g).mf)
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val) :
+    BeamcProofs.RouteB.Checker.AbsorbedOf.TableOf P g :=
+  ⟨ops, hW.inv, below, uniq⟩
 
 variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : State World}
 

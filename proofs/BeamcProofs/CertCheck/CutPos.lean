@@ -223,6 +223,41 @@ theorem cut_of_get {p : mach_verify.segprod.Prod} {l cc : U32}
     exact List.getElem?_eq_getElem hlt
   · exact absurd (Result.ok_injective h).symm hn
 
+/-- **A `Label` with a step is not the call's `start`** (`one_op`'s `Label`: at `start` it is absorbed). -/
+theorem label_not_start {p0 : mach_verify.segprod.Prod} {steps : List SymStep} {ar : XA}
+    {C : Nat → Option (Call mf sigs atoms)} (I : Inv mf sigs atoms p0 steps ar C) {j : Nat}
+    {c : Call mf sigs atoms} (hc : C j = some c) {l : U32} (hop : c.op = .Label l) : c.pos.val ≠ c.start.val := by
+  intro he
+  have he : c.pos = c.start := UScalar.eq_of_val_eq he
+  obtain ⟨c', hc', o, -⟩ := I.get j _ (List.getElem?_eq_getElem (I.lt hc))
+  rw [hc] at hc'
+  cases hc'
+  cases o with
+  | stepped hr _ _ _ =>
+    have h := c.eq
+    rw [hr, hop] at h
+    obtain ⟨-, -, h | ⟨_, h, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_label h
+    · cases h.1
+    · cases h
+  | inCall lo hb _ _ =>
+    have hp : c.pA = c.pB := by
+      have h := c.eq
+      rw [hop, he] at h
+      unfold mach_verify.segprod.one_op at h
+      try dsimp only at h
+      obtain ⟨cc, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hb : (c.start != c.start) = false := by simp
+      simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact (ok_snd h).symm
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact (ok_snd h).symm
+    have := (List.getElem?_eq_some_iff.mp hb).1
+    rw [hp] at this
+    omega
+
 /-- **CUT-POS, the cut `Label`s**: a `Label` some step of the segment was pushed at is a cut's, and its
 call is at that cut's `cutPc`. -/
 theorem cutLabel_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.ops.val)
@@ -257,7 +292,7 @@ theorem cutLabel_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.
   · have hg : p0.cut_of.val[l.val]? = some cc := by
       rw [← (I.lp j c hc).2.isCut]
       exact cut_of_get hcc hn
-    obtain ⟨hm, h0, he⟩ := tab.of l.val cc hg hn
+    obtain ⟨hm, h0, he, -⟩ := tab.of l.val cc hg hn
     obtain ⟨e, hel, hev⟩ := List.mem_iff_getElem.mp hm
     have hlt : e < X.cert.cut.cuts.val.length := by omega
     refine ⟨e, hlt, ?_⟩
@@ -272,5 +307,57 @@ theorem cutLabel_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.
     rcases he with he | ⟨h1, h2⟩
     · exact .inl he.symm
     · exact .inr ⟨h1, h2⟩
+
+/-- **CUT-POS, the cut edges**: a label the producer has a cut for is bound at that cut's `cutPc`. -/
+theorem cutEdge_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.ops.val)
+    (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val)
+    {nl : Nat} {p0 p : mach_verify.segprod.Prod} {cl : List U32}
+    (tab : CutTab mf nl p0.label_pos.val p0.cut_of.val cl)
+    (hlen : X.cert.cut.cuts.val.length = cl.length)
+    (labels : ∀ (k : Nat) (c : U32 × U32), X.cert.cut.cuts.val[k]? = some c → cl[k]? = some c.1)
+    (r : Rest p0 p) {l cc : U32} (hcc : mach_verify.segprod.cut_of p l = ok cc)
+    (hn : cc ≠ opt_verify.seg.NONE) :
+    ∃ e, e < X.cert.cut.cuts.val.length ∧ labelAt p l = cutPc X e := by
+  have hg : p0.cut_of.val[l.val]? = some cc := by
+    rw [← r.isCut]
+    exact cut_of_get hcc hn
+  obtain ⟨hm, h0, -, hlp⟩ := tab.of l.val cc hg hn
+  obtain ⟨x, l', hx, hop, he⟩ := tab.pos cc hm h0
+  obtain ⟨e, hel, hev⟩ := List.mem_iff_getElem.mp hm
+  have hlt : e < X.cert.cut.cuts.val.length := by omega
+  refine ⟨e, hlt, ?_⟩
+  have hcut := List.getElem?_eq_getElem hlt
+  generalize X.cert.cut.cuts.val[e] = q at hcut
+  have hq : q.1 = cc := by
+    have h1 := labels e q hcut
+    rw [List.getElem?_eq_getElem hel, hev] at h1
+    exact (Option.some.inj h1).symm
+  rw [cutPc_eq hops hcut, hq, labelStart_eq below uniq tab.below h0 hop he]
+  unfold labelAt
+  rw [r.labelPos, hlp, hx]
+
+/-- **A cut label's table entry is where the function binds it** (EDGE-AT-PC): with the labels below the label
+count and bound once, the producer's position of a label it has a cut for is the position of its `Label`. The two
+renamed cases of `CutTab` (the id past every label for `Label 0`) agree with it. -/
+theorem edge_labelAt (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val)
+    {nl : Nat} {p0 p : mach_verify.segprod.Prod} {cl : List U32}
+    (tab : CutTab mf nl p0.label_pos.val p0.cut_of.val cl) (r : Rest p0 p) {l cc : U32}
+    (hcc : mach_verify.segprod.cut_of p l = ok cc) (hn : cc ≠ opt_verify.seg.NONE) {k : Nat}
+    (hk : mf.ops.val[k]? = some (.Label l)) : labelAt p l = k := by
+  have hg : p0.cut_of.val[l.val]? = some cc := by
+    rw [← r.isCut]
+    exact cut_of_get hcc hn
+  obtain ⟨hm, h0, hc, hlp⟩ := tab.of l.val cc hg hn
+  obtain ⟨x, l', hx, hop, he⟩ := tab.pos cc hm h0
+  have b1 := below k l hk
+  have b2 := below x.val l' hop
+  have b3 := tab.below
+  have e : l' = l := UScalar.eq_of_val_eq (by
+    rcases he with e1 | ⟨e1, e2⟩ <;> rcases hc with e3 | ⟨e3, e4⟩ <;> omega)
+  rw [e] at hop
+  have hxk : x.val = k := uniq l _ _ hop hk
+  unfold labelAt
+  rw [r.labelPos, hlp, hx]
+  exact hxk
 
 end BeamcProofs.CertCheck.CutPos
