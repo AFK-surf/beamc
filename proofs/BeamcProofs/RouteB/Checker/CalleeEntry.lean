@@ -21,7 +21,7 @@ open BeamcProofs.RouteB.Checker.CalleeRun
 variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
 
 theorem wordsKeep_refl (h : HeapView) (a : List (BitVec 64)) : WordsKeep h h a a :=
-  ⟨rfl, fun _ w _ ha hr => ⟨w, ha, hr⟩⟩
+  ⟨le_rfl, fun _ w _ ha hr => ⟨w, ha, hr⟩⟩
 
 /-- **The callee's entry state has kept its caller.** -/
 theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frames)
@@ -89,8 +89,11 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
       cases i with
       | zero => simpa [lvlLoc, FLoc.at] using h
       | succ j =>
-        simp only [lvlLoc, frameLoc] at h
-        split at h <;> simp_all [FLoc.at]
+        rw [lvlLoc, if_neg (by omega)] at h
+        simp only [frameLoc] at h
+        split at h
+        · cases h
+        · cases h; rfl
   have rd : ∀ i x, x ∈ rowAt prog s i → i ≤ s.frames.length →
       t.read (lvlLoc arch prog t 1 i x) = s.read (lvlLoc arch prog s 0 i x) := by
     intro i x hx hi
