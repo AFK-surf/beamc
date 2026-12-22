@@ -43,6 +43,40 @@ theorem LineRun.mono {ops : List beamc_core.mach.MachOp} {st : Nat → MState} {
     (run : LineRun ops st lo hi) (h : lo ≤ lo') : LineRun ops st lo' hi :=
   ⟨fun i a b => run.pc i (le_trans h a) b, fun i a b => run.step i (le_trans h a) b⟩
 
+/-- An op a straight-line run goes through: a local op that falls through and that nothing but the op
+before it reaches (no label, unconditional jump, call, return, frame op or trap). A `Jcc` counts: the
+run is on its untaken side. -/
+def StraightOp : beamc_core.mach.MachOp → Prop
+  | .Label _ | .Jmp _ | .CallFunc _ _ | .CallRt _ _ | .TailJmpFunc _ | .GrowStack _
+  | .FrameEnter _ | .FrameExit _ | .Ret | .Trap | .CallInd _ _ | .TailJmpInd _ => False
+  | _ => True
+
+/-- Ops `lo .. hi - 1` are `StraightOp`s. -/
+def Straight (ops : List beamc_core.mach.MachOp) (lo hi : Nat) : Prop :=
+  ∀ q, lo ≤ q → q < hi → ∃ op, ops[q]? = some op ∧ StraightOp op
+
+theorem Straight.mono {ops : List beamc_core.mach.MachOp} {lo lo' hi : Nat} (s : Straight ops lo hi)
+    (h : lo ≤ lo') : Straight ops lo' hi := fun q a b => s q (le_trans h a) b
+
+/-- **The look-backs go over straight-line ops only** (`may_write` is true of every other op). -/
+theorem straight_of_noWriter {mf : BeamcCore.Mach.mach.PhysMachFunction} {r : Std.U8} {lo hi : Nat}
+    (nw : NoWriter mf r lo hi) : Straight mf.ops.val lo hi := by
+  intro q a b
+  obtain ⟨op, hop, hw⟩ := nw q a b
+  refine ⟨op, hop, ?_⟩
+  cases op <;> first
+    | trivial
+    | (simp [mach_verify.segprod.may_write] at hw)
+
+/-- The op a look-back found, then the ops it went over. -/
+theorem straight_cons {mf : BeamcCore.Mach.mach.PhysMachFunction} {r : Std.U8} {j hi : Nat}
+    {op : beamc_core.mach.MachOp} (hop : mf.ops.val[j]? = some op) (h : StraightOp op)
+    (nw : NoWriter mf r (j + 1) hi) : Straight mf.ops.val j hi := by
+  intro q a b
+  rcases Nat.eq_or_lt_of_le a with rfl | a
+  · exact ⟨op, hop, h⟩
+  · exact straight_of_noWriter nw q a b
+
 /-- A straight-line run over ops that do not write `r` leaves `r`. -/
 theorem lineRun_keeps {mf : BeamcCore.Mach.mach.PhysMachFunction} {st : Nat → MState} {r : Std.U8}
     {lo : Nat} : ∀ d, LineRun mf.ops.val st lo (lo + d) → NoWriter mf r lo (lo + d) →
@@ -75,25 +109,33 @@ theorem machStep_leaSym {ops : List beamc_core.mach.MachOp} {m m' : MState} {d :
 
 /-- **What `const_before` found is the register's value at `pos`**, on every straight-line run into
 `pos` from the `MovRI` it found. -/
-theorem const_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
+theorem const_before_value_straight {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
     {k : Std.U64} (h : mach_verify.segprod.const_before mf pos r = ok (some k)) :
-    ∃ j, j < pos.val ∧ ∀ st, LineRun mf.ops.val st j pos.val → (st pos.val).regs r.val = k.bv := by
+    ∃ j, j < pos.val ∧ Straight mf.ops.val j pos.val ∧
+      ∀ st, LineRun mf.ops.val st j pos.val → (st pos.val).regs r.val = k.bv := by
   obtain ⟨j, hj, hop, nw⟩ := const_before_sound h
-  refine ⟨j, hj, fun st run => ?_⟩
+  refine ⟨j, hj, straight_cons hop trivial nw, fun st run => ?_⟩
   obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le (Nat.succ_le_of_lt hj)
   have hd' : pos.val = (j + 1) + d := hd
   have s := machStep_movRI (run.step j le_rfl hj) (by rw [run.pc j le_rfl hj.le]; exact hop)
   rw [hd'] at nw run ⊢
   exact (lineRun_keeps d (run.mono (Nat.le_succ j)) nw).trans s
 
+/-- `const_before_value_straight` without the ops in between. -/
+theorem const_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
+    {k : Std.U64} (h : mach_verify.segprod.const_before mf pos r = ok (some k)) :
+    ∃ j, j < pos.val ∧ ∀ st, LineRun mf.ops.val st j pos.val → (st pos.val).regs r.val = k.bv :=
+  let ⟨j, hj, _, v⟩ := const_before_value_straight h
+  ⟨j, hj, v⟩
+
 /-- **What `xentry_before` found is the register's value at `pos`**: the address of the x-entry
 symbol, on every straight-line run into `pos` from the `LeaSym` it found. -/
 theorem xentry_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
     {f : Std.U32} (h : mach_verify.segprod.xentry_before mf pos r = ok (some f)) :
-    ∃ j, j < pos.val ∧ ∀ st, LineRun mf.ops.val st j pos.val →
+    ∃ j, j < pos.val ∧ Straight mf.ops.val j pos.val ∧ ∀ st, LineRun mf.ops.val st j pos.val →
       (st pos.val).regs r.val = (st pos.val).env.syms (.XEntry f) := by
   obtain ⟨j, hj, hop, nw⟩ := xentry_before_sound h
-  refine ⟨j, hj, fun st run => ?_⟩
+  refine ⟨j, hj, straight_cons hop trivial nw, fun st run => ?_⟩
   obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le (Nat.succ_le_of_lt hj)
   have hd' : pos.val = (j + 1) + d := hd
   have s := machStep_leaSym (run.step j le_rfl hj) (by rw [run.pc j le_rfl hj.le]; exact hop)
@@ -134,6 +176,7 @@ theorem t14_makeFun_call {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {arch
     (ri : ∃ ri, BeamcCore.CertCheck.mach.reg_info t = ok ri ∧ mach_verify.segprod.regs_of ri = ok p.ri)
     (args : arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs t) :
     ∃ (f : Std.U32) (n : Std.U64) (np fv : Std.U32) (j : Nat), j < pos.val ∧
+      Straight mf.ops.val j pos.val ∧
       sigs.val[f.val]? = some (np, fv) ∧ n.val ≤ np.val ∧
       (∃ words ar1, mach_verify.segprod.xreg_words ar (UScalar.cast .U32 n) = ok (.Ok words, ar1) ∧
         ∃ ws roots imm, imm.val = [UScalar.cast .U64 f] ∧
@@ -149,10 +192,17 @@ theorem t14_makeFun_call {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {arch
             (.fn (.local (prog.modAtom f.val) index (np.val - n.val)) caps) := by
   obtain ⟨-, -, a1, f, ha1, hf, a3, n, ha3, hn, -, a2, k, ha2, hk, np, fv, hsig, hnp, hkv, words, ar1,
     hx, ws, roots, imm, himm, ho⟩ := t14_makeFun h
-  obtain ⟨j1, hj1, v1⟩ := xentry_before_value hf
-  obtain ⟨j2, hj2, v2⟩ := const_before_value hk
-  obtain ⟨j3, hj3, v3⟩ := const_before_value hn
-  refine ⟨f, n, np, fv, min j1 (min j2 j3), by omega, hsig, hnp,
+  obtain ⟨j1, hj1, s1, v1⟩ := xentry_before_value hf
+  obtain ⟨j2, hj2, s2, v2⟩ := const_before_value_straight hk
+  obtain ⟨j3, hj3, s3, v3⟩ := const_before_value_straight hn
+  have hs : Straight mf.ops.val (min j1 (min j2 j3)) pos.val := by
+    rcases min_choice j1 (min j2 j3) with e | e
+    · rw [e]; exact s1
+    · rw [e]
+      rcases min_choice j2 j3 with e | e
+      · rw [e]; exact s2
+      · rw [e]; exact s3
+  refine ⟨f, n, np, fv, min j1 (min j2 j3), by omega, hs, hsig, hnp,
     ⟨words, ar1, hx, ws, roots, imm, himm, ho⟩, ?_⟩
   intro st s s' tr w₁ run hs link hold
   have r1 := v1 st (run.mono (by omega))
