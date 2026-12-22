@@ -4288,6 +4288,27 @@ mod path_check {
         epoch: u32,
     }
 
+    /// The path's literals of epoch `ep`: the set its boundary found (`P.lits_ep`), or for the
+    /// path's last epoch, which has no boundary, `ps.lits`. A word of epoch `ep` is expanded
+    /// under these only: a literal of a later epoch is about words a collection has since moved.
+    fn lits_at(ps: &P, ep: u32) -> Lits {
+        let mut out = Lits::new();
+        out.v = ps.lits.v.clone();
+        let mut i = 0;
+        while i < ps.lits_ep.len() {
+            if ps.lits_ep[i].0 == ep {
+                out.v = ps.lits_ep[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Was a literal of epoch `ep` taken before the next unpaired barrier?
+    fn before_next_bar(ps: &P, ep: u32) -> bool {
+        ps.next_bar >= ps.bars.len() || ep <= ps.bars[ps.next_bar].epoch
+    }
+
     /// Per path: the src environment (value → node), which values the start contract makes
     /// readable, the tgt literals by step, the tgt barriers.
     struct P {
@@ -4295,6 +4316,9 @@ mod path_check {
         readable: Vec<bool>,
         lits: Lits,
         lit_at: Vec<(u32, u32, bool, u32)>,
+        /// `(epoch, literals)`: `lits` as each epoch's boundary (a `Gc` step or a barrier) found
+        /// it, before `filter_lits` (`lits_at`).
+        lits_ep: Vec<(u32, Vec<(u32, bool)>)>,
         bars: Vec<Bar>,
         next_bar: usize,
         next_pair: usize,
@@ -5186,6 +5210,7 @@ mod path_check {
             readable: Vec::new(),
             lits: Lits::new(),
             lit_at: Vec::new(),
+            lits_ep: Vec::new(),
             bars: Vec::new(),
             next_bar: 0,
             next_pair: 0,
@@ -5631,6 +5656,7 @@ mod path_check {
                 let prev = alive_at(ps, epoch);
                 let terms = term_subset(ar, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
+                    ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                         ps.gc_epochs.push(st.epoch);
@@ -5652,6 +5678,7 @@ mod path_check {
                 }
             }
             Ev::Gc { step } => {
+                ps.lits_ep.push((st.epoch - 1, ps.lits.v.clone()));
                 filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                 if !bifcmp_step(seg, step) {
                     ps.gc_epochs.push(st.epoch);
@@ -5943,6 +5970,9 @@ mod path_check {
                     Some(x) => x,
                     None => return false,
                 };
+                if !before_next_bar(ps, ep) {
+                    return false;
+                }
                 let pre = match premises(ps, px, first, count, ep) {
                     Some(l) => l,
                     None => return false,
@@ -6002,6 +6032,9 @@ mod path_check {
             Some(x) => x.2,
             None => return None,
         };
+        if !before_next_bar(ps, ep) {
+            return None;
+        }
         let end = (first as usize).saturating_add(count as usize);
         if end > px.derive_steps.len() {
             return None;
@@ -6564,8 +6597,9 @@ mod path_check {
             _ => return false,
         };
         let alive = alive_at(ps, ep);
-        let wa = wexpand(ar, &ps.lits, &alive, a, ep, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, &alive, b, ep, work) };
+        let now = lits_at(ps, ep);
+        let wa = wexpand(ar, &now, &alive, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &now, &alive, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -6987,7 +7021,10 @@ mod path_check {
         if v == NONE {
             NONE
         } else {
-            vword_at(ar, ps, v, epoch, work)
+            // `W_ALLOC` never applies here: a barrier's epoch is before the path's last one.
+            let alive = alive_at(ps, epoch);
+            let now = lits_at(ps, epoch);
+            wexpand(ar, &now, &alive, v, epoch, work)
         }
     }
 
@@ -8156,6 +8193,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: alloc::vec![(4, eq, true, 0), (9, eq, true, 1)],
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -8224,6 +8262,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: Vec::new(),
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -8583,6 +8622,75 @@ mod path_check {
                 paths: alloc::vec![p],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// EVENT-STEP (LV): `if a < b { f(x) } else { f(x) }` against `f(x); test a < b`: the source
+        /// must be decided before the event; a target literal taken after it does not decide it.
+        #[test]
+        fn ev_decision_after_the_barrier_is_refused() {
+            let bif = |id: u32, d: u32| SsaBlock {
+                id: BlockId(id),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(d), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(d)]),
+            };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1), ValId(2)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(3), lhs: ValId(1), rhs: ValId(2) }],
+                term: SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, bif(1, 4), bif(2, 5)], alloc::vec![ValType::Term, ValType::I64, ValType::I64, ValType::Bool, ValType::Term, ValType::Term]);
+            let run = |test_first: bool| {
+                let mut ar = Arena::new();
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let r2 = ar.intern(in_reg(2));
+                let cmp = ar.intern(Node::Sub(r1, r2));
+                let fl = ar.intern(in_flags());
+                let cond = ar.intern(Node::SetCC(cond_code(Cond::Lt), fl, fl));
+                let ph = ar.imm(0);
+                let call = |next: u32| {
+                    st(
+                        StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r0], roots: Vec::new() },
+                        alloc::vec![Write { loc: Loc::Reg(0), val: ph }, Write { loc: Loc::Flags, val: NONE }],
+                        next,
+                    )
+                };
+                let test = |next: u32| st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], next);
+                let ret = || SegEnd::Return { vals: alloc::vec![r0] };
+                let end = || st(StepKind::End, Vec::new(), NONE);
+                let (steps, ends, bars, lit) = if test_first {
+                    let s = alloc::vec![test(1), st(StepKind::Branch { cond, then_step: 2, else_step: 4 }, Vec::new(), NONE), call(3), end(), call(5), end()];
+                    (s, alloc::vec![(3, ret()), (5, ret())], [2, 4], 1)
+                } else {
+                    let s = alloc::vec![call(1), test(2), st(StepKind::Branch { cond, then_step: 3, else_step: 4 }, Vec::new(), NONE), end(), end()];
+                    (s, alloc::vec![(3, ret()), (4, ret())], [0, 0], 2)
+                };
+                let path = |arm: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, arm + 1], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+                let ext = |arm: usize| {
+                    let mut p = px(alloc::vec![Decision::FromTgtWord { step: lit, rule: W_I64_CMP, first: 0, count: 0 }]);
+                    p.pairs = alloc::vec![(bars[arm], 2)];
+                    p
+                };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let cert = Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0), path(1)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(2), val(2))])],
+                    paths: alloc::vec![ext(0), ext(1)],
+                    cut_rank: alloc::vec![0],
+                };
+                let mut a3 = bif_abi();
+                a3.arg_locs = alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1), MachLoc::Reg(2)];
+                check_mach(&mut ar, &f, &any_facts(&f), &[Segment { steps, ends }], &cert, &a3)
+            };
+            assert_eq!(run(true), VALID);
+            assert_eq!(run(false), CC_DECIDE);
         }
 
         #[test]

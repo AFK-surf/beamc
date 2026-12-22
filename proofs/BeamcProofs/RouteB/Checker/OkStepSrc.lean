@@ -199,13 +199,15 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     (ty : BeamcProofs.SsaSym.TypedOps f (absArena a) → BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : BeamcProofs.SsaSym.EnvTyped f V) :
     Ok f V a' q := by
-  refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, fun step0 lit0 pol0 ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, fun step0 lit0 pol0 ep e bn => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lts, inner⟩ := h.2.2 step0 lit0 pol0 ep e bn
   have typed := ty vs.typed
   refine ⟨restrictEnv Ew a.nodes.val.length, ρ, PathVal.grow g pv, hep,
     ValSem.grow g vs typed (BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf),
-    lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp),
-    fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len, fun st l p e2 => ?_⟩
+    fun now hn => ?_, fun st l p e2 => ?_⟩
+  · obtain ⟨lt, ll, lslt⟩ := lts now hn
+    exact ⟨lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp),
+      fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len⟩
   obtain ⟨l1, ls, litlt⟩ := inner st l p e2
   exact ⟨l1, LiveSub.grow g h.1 bd litlt ls, Nat.lt_of_lt_of_le litlt g.len⟩
 
@@ -302,7 +304,7 @@ theorem join_row_ok {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (lanes : EnvLanes f ar ps) (ok : Ok f V ar q) :
     Ok f V ar' q ∧ (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ EnvLanes f ar' ps' ∧
-      ps'.lits = ps.lits ∧ ps'.lit_at = ps.lit_at := by
+      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) := by
   obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, hq, -, tk⟩ := join_row_true h
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   have rel := instr_sym_realizes hq nov bound
@@ -372,7 +374,7 @@ def JInv (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (q ps0 : certcheck_mach.p
   ar.overflow = false ∧ ((absArena ar).length < NONE →
     absArena ar0 <+: absArena ar ∧
     (Ok f V ar0 q → (absArena ar0).WF → EnvLanes f ar0 ps0 →
-      Ok f V ar q ∧ (absArena ar).WF ∧ EnvLanes f ar ps ∧ ps.lits = ps0.lits ∧ ps.lit_at = ps0.lit_at))
+      Ok f V ar q ∧ (absArena ar).WF ∧ EnvLanes f ar ps ∧ ps.lits = ps0.lits ∧ (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar) = (ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar)))
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 theorem JInv.start {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {q ps0 : certcheck_mach.path_check.P}
@@ -442,7 +444,7 @@ theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (justOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps)
-    (fin : FinUnder ar') (lits1 : ps1.lits = ps.lits) (litat1 : ps1.lit_at = ps.lit_at) :
+    (fin : FinUnder ar') (lits1 : ps1.lits = ps.lits) (litat1 : (ps1.lit_at, ps1.lits_ep, ps1.bars, ps1.next_bar) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar)) :
     absArena ar1 <+: absArena ar' ∧
       (Ok f V ar1 ps → (absArena ar1).WF → EnvLanes f ar1 ps1 → Ok f V ar' ps' ∧ (absArena ar').WF) := by
   obtain ⟨-, c2, arJ, hjc, hc, hj2⟩ := branch_join_step_join hbj

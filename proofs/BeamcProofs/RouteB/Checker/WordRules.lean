@@ -248,6 +248,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
     cases holds
     · simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨-, -, hop, -⟩ := common op a b wa wb ar1 ar2 work2 h
@@ -269,6 +270,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
       rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_hi] at he <;> cases he
     · try simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
@@ -293,6 +295,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
       obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hvk, hwa0, hop, hs⟩ := common _ a b wa wb ar1 ar2 work2 h
@@ -322,7 +325,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
       have la := term_lane_of vs fa hva
       have o2 := no_ovf_back g3.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits hawf (hsP alv halv)
+      have WX := hwx f V E ρ ar' now (alloc.vec.Vec.deref alv) ep hov hp hep vs (hlits now hnow) hawf (hsP alv halv now hnow)
       have ts := (Wexpand.is_small_sound hp hov hs).2 rfl (Wexpand.Grows.refl _) hwa0 hpre
       have lv := vlkLive E ar' ar2 a b wa wb cond.val hvk g3.1 hawf
         (vkid_fails hget (p1.1.trans g12.1)).1 (vkid_fails hget (p1.1.trans g12.1)).2 (ts.2 hpl)
@@ -340,6 +343,7 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
@@ -569,6 +573,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
     cases holds
     · simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨-, -, -, hop, hs⟩ := common op a b wa wb ar2 work2 h
@@ -587,6 +592,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
       rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
     · try simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
@@ -611,6 +617,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
       obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hvk, hwa0, hwb0, hop, hs⟩ := common _ a b wa wb ar2 work2 h
@@ -655,7 +662,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
       have lb := lane_of vs (fb.resolve_left hbn) hvb
       have o2 := no_ovf_back g3.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits hawf (hsP alv halv)
+      have WX := hwx f V E ρ ar' now (alloc.vec.Vec.deref alv) ep hov hp hep vs (hlits now hnow) hawf (hsP alv halv now hnow)
       have novf := hnovf (hsQ alv halv)
       obtain ⟨hno, hlv⟩ := novf _ _ _ _ _ hs (Wexpand.Grows.refl _) hpre
       have lv := vlkLive E ar' ar2 a b wa wb cond.val hvk g3.1 hawf
@@ -683,6 +690,7 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
@@ -873,6 +881,7 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
   | Op op a b =>
     simp only at h
     obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨hvk, hwa0, hto⟩ := common op a b wa wb ar2 work2 h
@@ -917,7 +926,7 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
     have o3 := no_ovf_back g4.2 o4
     have o2 := no_ovf_back g3.2 o3
     have o1 := no_ovf_back g12.2 o2
-    have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits hawf (hsP alv halv)
+    have WX := hwx f V E ρ ar' now (alloc.vec.Vec.deref alv) ep hov hp hep vs (hlits now hnow) hawf (hsP alv halv now hnow)
     obtain ⟨-, c', hlitn, -⟩ := lit_says_spec hls hov
     have hlitw : (wArena ar')[lit.val]? = some (.SetCC c' wa wb) := by
       rw [wArena_get, hlitn]; rfl
@@ -959,6 +968,7 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
     simp only [lift] at hop1; ok_inj hop1; subst hop1
     obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨-, -, hto⟩ := common (op ||| 32768#u16) a b wa wb ar2 work2 h
@@ -1231,6 +1241,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
     cases holds
     · simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨-, -, -, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
@@ -1251,6 +1262,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
       rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
     · try simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
@@ -1275,6 +1287,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
       obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hvk, hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
@@ -1331,7 +1344,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
       have lb := lane_of vs (fb.resolve_left hbn) hvb
       have o2 := no_ovf_back g27.2 hov
       have o1 := no_ovf_back g12.2 o2
-      have WX := hwx f V E ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep hov hp hep vs hlits hawf (hsP alv halv)
+      have WX := hwx f V E ρ ar' now (alloc.vec.Vec.deref alv) ep hov hp hep vs (hlits now hnow) hawf (hsP alv halv now hnow)
       have ta := (Wexpand.is_small_sound hp hov hs1).2 rfl g37 hwa0 hpre
       have tb := (Wexpand.is_small_sound hp hov hs2).2 rfl (g5.trans (g6.trans g7)) hwbn hpre
       have lv := vlkLive E ar' ar2 a b wa wb cond.val hvk g27.1 hawf
@@ -1376,6 +1389,7 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)

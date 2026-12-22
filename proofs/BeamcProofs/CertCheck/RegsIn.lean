@@ -1256,7 +1256,7 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
     change (Std.bind _ _) = _ at h
@@ -1271,6 +1271,8 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
     · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+      peel_bind h
+      peel_bind h
       peel_bind h as b1
       have fin : ar2 = ar3 → st2 = st1 → KS P (ar, st) (ar2, st2) := by
         rintro rfl rfl
@@ -1301,6 +1303,8 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
       (ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ks_refl P _)
   | Gc _ =>
     try simp only at h
+    peel_bind h
+    peel_bind h
     peel_bind h as l
     peel_bind h as b
     peel_bind h as v

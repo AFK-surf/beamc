@@ -73,7 +73,7 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
@@ -86,6 +86,8 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     split at h
     · rename_i hb
       subst hb
+      peel_bind h
+      peel_bind h
       peel_bind h
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
@@ -116,6 +118,8 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
   | Gc _ =>
     refine ⟨(fun _ _ _ _ he => by cases he), fun _ => ?_⟩
     try simp only at h
+    peel_bind h
+    peel_bind h
     peel_bind h
     peel_bind h
     peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
