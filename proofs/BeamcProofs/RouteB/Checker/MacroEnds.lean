@@ -121,4 +121,66 @@ theorem related_running {R : WRun P mabi}
     · exact unw _ _ _ _ h.2
     · exact h.elim
 
+/-- **N3 at the concrete table**: today's table lets no signal arrive inside a call, so a row keeps
+the pending exit. -/
+theorem rowKeepsNoExit_abiTable {arch : MachEv.Arch} {prog : MachEv.Prog} {runtime : Runtime World}
+    {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
+    RowKeepsNoExit arch mabi prog runtime (MachEv.abiTable arch thunkOf unpack exportOf) := by
+  intro row s s' tr h _ hp
+  unfold MachEv.RowSat at h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, hsig, -⟩ := h
+  split at hsig
+  · obtain ⟨msgs, e, hs, -, -, hpe, -⟩ := hsig
+    have he : e = none := hs.2.1
+    rw [hpe, hp, he]; rfl
+  · rw [hsig.2.2, hp]
+
+/-- No row of the concrete table is `RecvPeek`. -/
+theorem noPeek_abiTable {arch : MachEv.Arch} {thunkOf : Nat → Option MachEv.ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (c : MachEv.Callee) :
+    ((MachEv.abiTable (W := World) arch thunkOf unpack exportOf).row c).sem ≠ .recvPeek := by
+  show (MachEv.rowOf arch unpack exportOf (MachEv.entryOf c)).sem ≠ .recvPeek
+  unfold MachEv.rowOf
+  repeat' split
+  all_goals simp [MachEv.osBodyRow, MachEv.unmodeledRow]
+
+open MacroWindow in
+/-- **MACRO-FACTS of a followed run**, from what is left of them: the walk's position (`called`,
+`toCall`), the cold stubs (`stubQuiet`, `back`; G7) and the producer's link to the program
+(`ProducerOf`). -/
+theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P)
+    (h0 : s0.proc.pendingExit = none) {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ}
+    (hF : FollowedAt F)
+    (stubQuiet : ∀ i c, InLen τ.len i → InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c)
+    (called : ∀ i c, InLen τ.len (i + 1) → ¬ InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → ¬ MacroEmit.QuietCallee c →
+      Produced P (τ.st i))
+    (toCall : τ.len = none → ∀ k, B P τ.st k → ComesTo P τ.st k)
+    (back : τ.len = none → ∀ i sb, AtStub P (τ.st i) sb → ∃ j, i < j ∧ AtBack P (τ.st j) sb) :
+    MacroFacts F where
+  followed := hF
+  later := fun hinf k => by
+    rw [hF.bounds]
+    exact later_of (cut_sub (by have := F.cut0; rwa [hF.cuts] at this)) (toCall hinf) (back hinf) k
+  emit := fun i hin ne => by
+    rw [hF.bounds]
+    exact emit_of htbl hP stubQuiet called hin ne
+  endsIn := fun {k j σ o w output final} hl hk hin _ _ he => by
+    have hB : ¬ B P τ.st j := by
+      have := hl.2.2 j hk (Nat.le_refl j)
+      change ¬ F.B j at this
+      rwa [hF.bounds] at this
+    have keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl := by
+      rw [htbl]; exact rowKeepsNoExit_abiTable
+    have noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek := by
+      rw [htbl]; exact noPeek_abiTable
+    exact absurd he (endsIn_of keep noPeek h0 (by omega) hin hB)
+  windowEnds := fun hin hw => windowEnds_of hP hin hw
+
 end BeamcProofs.RouteB.Checker.MacroEnds
