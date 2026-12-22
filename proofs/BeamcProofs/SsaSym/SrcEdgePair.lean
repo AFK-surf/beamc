@@ -456,7 +456,9 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
       obtain ⟨-, c2, arJ, hjc, hc2, -⟩ := branch_join_step_join hbj
       obtain ⟨t', arL, psL, saved, uses', ops', hl0, -, -, -, hl1⟩ := join_cond_some hjc hc2
-      exact (join_loop1_pair hl1).trans (join_loop0_pair (f := f) hl0)
+      have h0 := join_loop0_pair (f := f) hl0
+      have h1 := join_loop1_pair hl1
+      exact h1.trans h0
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
   obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb

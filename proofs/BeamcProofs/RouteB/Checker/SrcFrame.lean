@@ -17,7 +17,7 @@ namespace BeamcProofs.RouteB.Checker.SrcFrame
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.ArenaFrame
 open BeamcProofs.RouteB.Checker.JustifiesFrame
-open BeamcProofs.RouteB.Cut.Word (gt_src_val gt_arg_word)
+open BeamcProofs.RouteB.Checker.Rule6Args (gt_src_val gt_arg_word)
 open BeamcProofs.SsaSym.Ext (iteB_f iteB_t)
 
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
