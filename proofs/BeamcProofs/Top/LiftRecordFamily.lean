@@ -32,6 +32,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftRecordSites (record_loop_mono record_loop_prefix)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput Eff)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -54,13 +55,13 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 
 private theorem valId_lt (id : ssa.ValId) : id.val < 2 ^ 32 := by scalar_tac
 
-/-- A source step that moves on did not hit a `malformed` primitive (any failure label). -/
+/-- A source step that is not stuck did not hit a `malformed` primitive (any failure label). -/
 theorem not_malformed_of_step_at {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {s s' : State World} {events : Trace} {op : Prim} {srcs : List FullBeam.Src} {dsts : List Nat}
+    {s : State World} {op : Prim} {srcs : List FullBeam.Src} {dsts : List Nat}
     {fail : Option Nat} {values : List FullVal}
     (fetched : source.fetch s.frame.point = some (.reference (.exec op srcs dsts fail)))
     (read : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
-    (step : LiftGuard.sourceStep runtime source s = .next events s') :
+    (step : LiftGuard.sourceStep runtime source s ≠ .stuck) :
     op.eval runtime s.currentModule s.process values ≠ .malformed := by
   intro bad
   rw [LiftGuard.source_fetch_reference runtime source s fetched] at step
@@ -123,7 +124,7 @@ theorem handler_prim_site
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -312,14 +313,14 @@ theorem handler_prim_site
     · obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
+      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
         targetAtPc (.inl ⟨none, shape⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
     · obtain rfl := outcomes.2 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))⟩
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -363,14 +364,14 @@ theorem handler_prim_site
     · obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
+      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
         caughtAt (.inr ⟨target, rfl⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
     · obtain rfl := outcomes.2 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)⟩
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)
 
 
 /-! ### The opcodes -/
@@ -488,7 +489,7 @@ theorem label_prim_site_process (argsRead : EdgeArgsRead)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have fits := site.lifted.rows
   have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -687,7 +688,7 @@ theorem label_prim_site_process (argsRead : EdgeArgsRead)
     have resume := LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := v) site done
       stopAt within dispatch nextWidth afterActive nextAt (by rw [nextWidth, skipZero]; exact nextPc) targetPcA
       dstRange aliasFree layoutA writtenRegs stackA freshD handlersReady
-    exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup readyAt
+    exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup readyAt
       (.inl ⟨_, .reference _ _ _ _⟩) targetRead evalT rfl processOut
       (by simp [FullSsa.bindResults, writes]) resume)⟩
   · -- the primitive fails: the fail label
@@ -705,7 +706,7 @@ theorem label_prim_site_process (argsRead : EdgeArgsRead)
       simp only at hh hc modEq
       subst hh hc modEq
       rfl
-    exact ⟨_, .placed site (.fallibleJump fetched srcsRead outcome setup readyAt
+    exact .ofJump fetched srcsRead outcome ⟨_, .placed site (.fallibleJump fetched srcsRead outcome setup readyAt
       (.reference _ _ _ _) targetRead evalT rfl processOut (frameEq ▸ landingPath) (.inr pending))⟩
   · exact absurd outcome safe
 
@@ -771,7 +772,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
-    ∃ width, ContinuingSite runtime source program core s t width :=
+    ExecOutcome runtime source program core s t :=
   label_prim_site_process argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
     nonzero listed notTry mono growsRead labelsR tables argD body dstRange aliasFree lowerLabel failPc fetched
     srcsRead (OutcomeAgree.of_reprocess (eval := fun p => sop.eval runtime s.currentModule p values) reproc outcomes)
@@ -926,8 +927,8 @@ theorem record_field_raise_site
       [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -1049,8 +1050,8 @@ theorem record_field_jump_site (argsRead : EdgeArgsRead)
       [dst.beamSlot] (some pc))))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -1178,8 +1179,8 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
             t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have safe := not_malformed_of_step_at fetched srcsRead moves
   rcases failOf with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
   · exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
@@ -1617,8 +1618,8 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
       (rsrc :: srcs) [dst.beamSlot] fail)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -1742,8 +1743,8 @@ theorem put_record_create_prim_site (argsRead : EdgeArgsRead)
       (∀ exc proc trace, sop.eval runtime s.currentModule s.process xs = .failed exc proc trace → trace = []))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -1842,8 +1843,8 @@ theorem put_record_create_site (argsRead : EdgeArgsRead)
       srcs [dst.beamSlot] fail)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width :=
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t :=
   put_record_create_prim_site argsRead setting codeFits site uncaught stopAt within found opcode notTry argF argR
     argC argD argL sources keyOf evenLen idxsLen inRange linked srcsRead dstRange aliasFree layoutOf failOf fetched
     (fun p q => put_record_reprocess runtime _ _ _ _ _ p q) (put_record_shape runtime _ _ _ _ _ _) nextPc process

@@ -16,6 +16,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -297,8 +298,8 @@ theorem get_record_field_external_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨m, n, f, sv, d, fl, idDec, fieldDec, srcDec, dDec, flDec, rfl⟩ :=
     lower_get_record_field_external op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -363,8 +364,8 @@ theorem put_record_external_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨ps, keys, values, d, fl, m, n, hp, hk, hv, dDec, flDec, idDec, rfl⟩ :=
     lower_put_record_external op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -382,7 +383,7 @@ theorem put_record_external_decoded
   have opcode : ins.opcode = 189#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
-  obtain ⟨xs, srcsRead⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨sources, keyOf, evenLen, idxsLen⟩ :=
     put_record_fields site linked covered hp hk hv srcsRead
   have itemsBelow : ∀ b ∈ fields.val, RegisterItemBelow site.state.lay b := below (.List fields) (by simp [args])

@@ -1,6 +1,7 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftRecordLiteral
 import BeamcProofs.Top.LiftRecordOpcode
+import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The record instructions are continuing sites (G4 `record` family)
 
@@ -16,11 +17,13 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 open BeamcProofs.Top.LiftRecordFamilySites
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry)
 
 open private lowerStructured lowerRecords from BeamcProofs.Frontend.DecodeInstructions
 
@@ -123,21 +126,19 @@ structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift c
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → RecordShape ins →
     ∀ label : U32, ins.args.val.head? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
 
-/-- **G4 `record` family from a clean entry**: on a `RecordProgram`, every reachable agreeing pair
-whose source instruction is in the `record` family and takes a continuing step is a continuing site.
-`FamilySites .record` allows any agreeing entry pair, also one that already carries an unrelated
-caught exception (`LiftCleanEntry`); the coverage of a booted call starts at `State.initial`. -/
-def RecordSites : Prop :=
+/-- **The outcome of the record instructions**: on a `RecordProgram`, from a clean entry, at every reachable agreeing pair
+whose source instruction is one of them and is not stuck, it continues or raises (`ExecOutcome`). -/
+def RecordOutcomes : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
     Setting runtime core real lifted folded → RecordProgram real → LiftCleanEntry.CleanEntry entry →
-    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+    ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
       Reachable (LiftGuard.sourceStep runtime folded) entry s →
       folded.fetch s.frame.point = some instruction →
       instrFamily instruction = .record →
       StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, ContinuingSite runtime folded lifted core s t width
+      LiftGuard.sourceStep runtime folded s ≠ .stuck →
+      ExecOutcome runtime folded lifted core s t
 
 /-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
 (guards, data, selects, raises, trims) are in other families. -/
@@ -164,11 +165,9 @@ theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift co
       subst image
       simp [LiftIndirect.foldInstruction, instrFamily] at family
 
-/-- **G4 `record` family**: a placed record instruction is decoded (`LiftRecordDecode`) and its site
-closed by the per-operation wrappers above; a pending block label fetches a `jump`. That the state is
-placed and catches nothing is proved from the clean entry (`LiftCleanEntry.placed_at_exec`). -/
-theorem record_family_sites : RecordSites := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+/-- The record instructions continue or raise, on both sides alike. -/
+theorem record_family_outcomes : RecordOutcomes := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t instruction reached
     fetched family agree moves
   obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
       primFamily op ≠ .binary := by
@@ -254,5 +253,68 @@ theorem record_family_sites : RecordSites := by
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
+
+/-- **G4 `record` family from a clean entry**: on a `RecordProgram`, every reachable agreeing pair
+whose source instruction is in the `record` family and takes a continuing step is a continuing site.
+`FamilySites .record` allows any agreeing entry pair, also one that already carries an unrelated
+caught exception (`LiftCleanEntry`); the coverage of a booted call starts at `State.initial`. -/
+def RecordSites : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
+    Setting runtime core real lifted folded → RecordProgram real → LiftCleanEntry.CleanEntry entry →
+    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+      Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      folded.fetch s.frame.point = some instruction →
+      instrFamily instruction = .record →
+      StatesAgree core lifted s t →
+      LiftGuard.sourceStep runtime folded s = .next events s' →
+      ∃ width, ContinuingSite runtime folded lifted core s t width
+
+/-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
+(guards, data, selects, raises, trims) are in other families. -/
+theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
+    {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {first : LiftGuard.SourceInstruction}
+    {rest : List LiftGuard.SourceInstruction} {instruction : LiftGuard.SourceInstruction}
+    (lowered : LiftGuard.lowerSource ctx pc ins = some (first :: rest))
+    (image : SourceImage real point first instruction) (family : instrFamily instruction = .record) :
+    ∃ l, Frontend.lowerInstruction ctx pc ins = some l ∧ first :: rest = l.map .reference := by
+  unfold LiftGuard.lowerSource at lowered
+  split at lowered
+  · rename_i l hl
+    exact ⟨l, hl, (Option.some.inj lowered).symm⟩
+  · exfalso
+    repeat' split at lowered
+    all_goals
+      first
+      | (obtain ⟨rfl, -⟩ := List.cons.inj (Option.some.inj lowered))
+      | (simp only [Option.map_eq_some_iff] at lowered
+         obtain ⟨_, -, e⟩ := lowered
+         obtain ⟨rfl, -⟩ := List.cons.inj e)
+    all_goals
+      simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image
+      subst image
+      simp [LiftIndirect.foldInstruction, instrFamily] at family
+
+/-- **The record instructions are continuing sites** (C3). -/
+theorem record_family_sites : RecordSites := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+    fetched source agree moves
+  exact (record_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- **The record instructions that end the run are stop sites** (G5): from a safe clean entry, the
+`stops` clause of `LiftReverse.Coverage` at these instructions. -/
+theorem record_family_stops {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
+    (setting : Setting runtime core real lifted folded) (fits : RecordProgram real)
+    (clean : CleanEntry entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : instrFamily instruction = .record)
+    (agree : StatesAgree core lifted s t)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (record_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
 
 end BeamcProofs.Top.LiftRecordProgram

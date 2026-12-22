@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftBitFloatSite
 import BeamcProofs.Top.LiftBitInitSite
 import BeamcProofs.Top.LiftFloatFamilySites
 import BeamcProofs.Top.PlacementFacts
+import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The F5 bit instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F5)
 
@@ -26,6 +27,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftCleanEntry
 open BeamcProofs.Top.LiftBitReadDecode
 open BeamcProofs.Top.LiftFloatFamilySites (float_lowered)
@@ -133,22 +135,23 @@ structure BitProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core
     (ins.opcode.val = 118 ∨ ∃ get kind, ins.opcode.val = utfOpcode get kind) →
     ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
 
-/-- **The statement for the F5 bit reads**, from a clean entry of a `BitProgram`. -/
-def BitSites : Prop :=
+/-- **The outcome of the F5 bit reads**: on a `BitProgram`, from a clean entry, at every reachable agreeing pair
+whose source instruction is one of them and is not stuck, it continues or raises (`ExecOutcome`). -/
+def BitOutcomes : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
     Setting runtime core real lifted folded → BitProgram real → CleanEntry entry →
-    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+    ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
       Reachable (LiftGuard.sourceStep runtime folded) entry s →
       folded.fetch s.frame.point = some instruction →
       BitSource instruction →
       StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, ContinuingSite runtime folded lifted core s t width
+      LiftGuard.sourceStep runtime folded s ≠ .stuck →
+      ExecOutcome runtime folded lifted core s t
 
-/-- **The F5 bit reads are continuing sites** (C3). -/
-theorem bit_family_sites : BitSites := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+/-- The F5 bit reads continue or raise, on both sides alike. -/
+theorem bit_family_outcomes : BitOutcomes := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t instruction reached
     fetched bit agree moves
   obtain ⟨op, a, w, fl, rfl, notPiece, binary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
       ¬ MatchPiecePrim op ∧ primFamily op = .binary := by
@@ -197,15 +200,50 @@ theorem bit_family_sites : BitSites := by
     rw [family] at jumpFamily
     cases jumpFamily
 
-/-- **A placed `bs_init_writable` is a continuing site.** -/
-theorem init_writable_sites
+/-- **The statement for the F5 bit reads**, from a clean entry of a `BitProgram`. -/
+def BitSites : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
+    Setting runtime core real lifted folded → BitProgram real → CleanEntry entry →
+    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+      Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      folded.fetch s.frame.point = some instruction →
+      BitSource instruction →
+      StatesAgree core lifted s t →
+      LiftGuard.sourceStep runtime folded s = .next events s' →
+      ∃ width, ContinuingSite runtime folded lifted core s t width
+
+/-- **The F5 bit reads are continuing sites** (C3). -/
+theorem bit_family_sites : BitSites := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+    fetched source agree moves
+  exact (bit_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- **The F5 bit reads that end the run are stop sites** (G5): from a safe clean entry, the
+`stops` clause of `LiftReverse.Coverage` at these instructions. -/
+theorem bit_family_stops {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
+    (setting : Setting runtime core real lifted folded) (fits : BitProgram real)
+    (clean : CleanEntry entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : BitSource instruction)
+    (agree : StatesAgree core lifted s t)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (bit_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
+
+/-- A placed `bs_init_writable` continues. -/
+theorem init_writable_outcome
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (op : ins.opcode.val = 133) (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
-    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+    ExecOutcome runtime folded lifted core s t := by
   obtain ⟨ins', pieces, insAt, lowered, _, each⟩ := placementPieces runtime core real lifted folded s t setting site
   obtain rfl := Option.some.inj (found.symm.trans insAt)
   obtain ⟨f, l, low, rfl⟩ : ∃ f l, Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l) ∧
@@ -226,5 +264,16 @@ theorem init_writable_sites
   obtain ⟨stop, stopAt, within⟩ := placementInsideAll runtime core real lifted folded s t _ setting site fetched (by decide)
   exact LiftBitInitSite.init_writable_decoded setting site stopAt within found op low fetched
     (fun _ => inBlock runtime core real lifted folded s t ins _ setting site found lowered) process
+
+/-- **A placed `bs_init_writable` is a continuing site**; it never ends a run. -/
+theorem init_writable_sites
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (op : ins.opcode.val = 133) (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width :=
+  (init_writable_outcome setting site found op process).continuing
 
 end BeamcProofs.Top.LiftBitFamilySites

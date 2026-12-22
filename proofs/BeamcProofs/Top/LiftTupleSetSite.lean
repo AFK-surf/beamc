@@ -16,6 +16,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftRecordFamily (OutcomeAgree)
 open BeamcProofs.Top.LiftRecordFamilySites (dst_of_register arg_at src_of_register)
@@ -78,7 +79,7 @@ theorem plain_prim_site
             t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -207,7 +208,7 @@ theorem plain_prim_site
   have resume := LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := v) site done
     stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA
     dstRange aliasFree layoutA writtenRegs stackA (le_of_eq dVal.symm) handlersReady
-  exact ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl setup targetAt
+  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl setup targetAt
     (.inl ⟨none, .reference _ _ _ _⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) resume)⟩
 
 /-- **How `set_tuple_element` (67) decodes.** -/
@@ -306,14 +307,14 @@ theorem set_tuple_element_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨valueArg, tupleArg, index, slot, valueSrc, args, slotDec, valueDec, e⟩ := lower_set_tuple_element op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   have opcode : ins.opcode = LiftLiteral.miscOpcode .tupleSet := UScalar.eq_of_val_eq (by rw [op]; rfl)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register slotDec (plain tupleArg (by simp [args])) xNarrow (below tupleArg (by simp [args]))
-  obtain ⟨xs, srcsRead⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨x, y, tupleValue, value, rfl⟩ : ∃ x y, (FullBeam.Src.reg dst.beamSlot).read s.frame.regs = some x ∧
       valueSrc.read s.frame.regs = some y ∧ xs = [x, y] := by
     cases hx : (FullBeam.Src.reg dst.beamSlot).read s.frame.regs with

@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LiftTupleSetSite
 import BeamcProofs.Top.LiftOpcodeOrigin
 import BeamcProofs.Top.LiftFloatFamilySites
+import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # `set_tuple_element` is a continuing site (`LIFT-COVER-NEW` / `LIFT-L4B`, F4: 67)
 
@@ -16,6 +17,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftCleanEntry
 open BeamcProofs.Top.LiftFloatFamilySites (float_lowered)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
@@ -67,17 +69,17 @@ structure TupleSetProgram (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extend
   indexFits : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val = 67 →
     ∀ index : U64, ins.args.val[2]? = some (.Unsigned index) → index.val ≤ U32.max
 
-/-- **`set_tuple_element` is a continuing site** (C3). -/
-theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+/-- `set_tuple_element` that is not stuck continues. -/
+theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
     (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
-    (clean : CleanEntry entry) (s t s' : State World) (events : Trace) {index : Nat} {a : List FullBeam.Src}
+    (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
     (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
     (agree : StatesAgree core lifted s t)
-    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
-    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+    (moves : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    ExecOutcome runtime folded lifted core s t := by
   obtain ⟨-, active⟩ := placed_at_exec placementPieces setting (caughtInv_reachable setting clean reached) agree
     fetched (by simp [primFamily])
   rcases active with placed | label
@@ -101,5 +103,34 @@ theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.Ssa
         setting site found (by subst single; simpa using lowered)) agree.process moves
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     cases jumpFamily
+
+/-- **`set_tuple_element` is a continuing site** (C3). -/
+theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
+    (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
+    (clean : CleanEntry entry) (s t s' : State World) (events : Trace) {index : Nat} {a : List FullBeam.Src}
+    {w : List Nat} {fl : Option Nat}
+    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width :=
+  (tuple_set_outcome runtime core real lifted folded entry setting fits clean s t reached fetched agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- The `stops` clause of `LiftReverse.Coverage` at `set_tuple_element` (G5). -/
+theorem tuple_set_stops {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
+    (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
+    (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
+    {w : List Nat} {fl : Option Nat}
+    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
+    (agree : StatesAgree core lifted s t)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (tuple_set_outcome runtime core real lifted folded entry setting fits clean s t reached fetched agree
+    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
 
 end BeamcProofs.Top.LiftTupleSetFamily
