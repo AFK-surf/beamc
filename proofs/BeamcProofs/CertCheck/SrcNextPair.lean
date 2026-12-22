@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.RouteB.Checker.SrcSilent
 import BeamcProofs.RouteB.Checker.SrcFrame
+import BeamcProofs.SsaSym.SrcReject
 
 /-!
 # The src walk comes to the next barrier (EVENT-STEP's src side; LV)
@@ -188,16 +189,23 @@ theorem src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_veri
     {o : certcheck_mach.path_check.SrcOut}
     (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, true), ar', ps', w')) :
     ∃ t a, o = .Edge t a := by
-  unfold certcheck_mach.path_check.src_block at h
-  repeat' (first
-    | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨x, -, h⟩ := h)
-    | (split at h)
-    | (dsimp only at h))
-  all_goals first
-    | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and, and_false] at h; done)
-    | (have e := Result.ok_injective h
-       simp only [Prod.mk.injEq] at e
-       exact ⟨_, _, e.1.1.symm⟩)
+  have key : BeamcProofs.SsaSym.Ext.Res (certcheck_mach.path_check.src_block ar f px pc ps bi w)
+      (fun x => x.1.2 = true → ∃ t a, x.1.1 = .Edge t a) := by
+    unfold certcheck_mach.path_check.src_block
+    repeat' (first
+      | (with_reducible refine BeamcProofs.SsaSym.Ext.res_ok ?_
+         dsimp only
+         intro hm
+         first
+           | (cases hm; done)
+           | exact ⟨_, _, rfl⟩
+           | exact ⟨_, _, by assumption⟩)
+      | (with_reducible refine BeamcProofs.SsaSym.Ext.res_ite (fun _ => ?_) (fun _ => ?_))
+      | (with_reducible refine BeamcProofs.SsaSym.Ext.res_uncurry (fun _ _ => ?_))
+      | (with_reducible refine BeamcProofs.SsaSym.Ext.res_bind (fun _ _ => ?_))
+      | split
+      | dsimp only)
+  exact key _ h rfl
 
 /-- The terminator a block goes on from: not a self tail call. -/
 theorem src_block_term {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_verify.cut.PathCert}
@@ -248,8 +256,8 @@ theorem src_block_term {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pc : opt_veri
   peel_bind h as ⟨ar2, ps2, w2, res⟩ with hmid
   change (Std.bind _ _) = _ at h
   peel_bind h as lastOnly with hlo
-  simp only [core.option.Option.is_none, if_true, Result.ok.injEq] at hbyt
-  subst hbyt
+  have hbyt' : ok (decide (arm ≥ nfail)) = ok byt := hbyt
+  obtain rfl := Result.ok_injective hbyt'
   change (ite _ _ _) = _ at hmid
   rw [ite_eq_iff] at hmid
   rcases hmid with ⟨-, hmid⟩ | ⟨hge, hmid⟩
@@ -371,9 +379,9 @@ structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
     (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop where
   going : x.2.2.2.2.2 = true
   blk : (pc.f_blocks.val[x.2.2.2.2.1.val]?.map (·.val)) = some b
-  bu : bu.val = b
-  sb : f.blocks.val[b]? = some sb
-  arm : ∃ arm, pc.f_arms.val[x.2.2.2.2.1.val]? = some arm ∧ opt_verify.cut.failure_row sb arm = ok fr
+  hbu : bu.val = b
+  hsb : f.blocks.val[b]? = some sb
+  harm : ∃ arm, pc.f_arms.val[x.2.2.2.2.1.val]? = some arm ∧ opt_verify.cut.failure_row sb arm = ok fr
   rows : Relation.ReflTransGen (ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)))
     (x.1, x.2.1, x.2.2.1, 0#usize, none) z
   left : z.2.2.2.2 = none
@@ -446,9 +454,9 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       rcases hz with rfl | ⟨sb', bu', fr', h⟩
       · exact ⟨hg, hbk, rfl, hsb, ⟨arm, harm, hfr⟩, .refl, rfl⟩
       · have e1 : bu' = bu := UScalar.eq_of_val_eq h.bu
-        have e2 : sb' = sb := Option.some.inj (h.sb.symm.trans hsb)
+        have e2 : sb' = sb := Option.some.inj (h.hsb.symm.trans hsb)
         subst e1 e2
-        obtain ⟨arm', ha', hf'⟩ := h.arm
+        obtain ⟨arm', ha', hf'⟩ := h.harm
         have e3 : arm' = arm := Option.some.inj (ha'.symm.trans harm)
         subst e3
         have e4 : fr' = fr := Result.ok_injective (hf'.symm.trans hfr)
@@ -508,7 +516,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
       ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
     · exact ⟨_, _, sb, bu, fr, z1, .refl,
-        ⟨hzR.going, hzR.blk, hzR.bu, hzR.sb, hzR.arm, hzR.rows.trans c1, l1⟩, hsil, e1, .inl ⟨z2, c2, l2, e2⟩⟩
+        ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, hzR.rows.trans c1, l1⟩, hsil, e1, .inl ⟨z2, c2, l2, e2⟩⟩
     · -- the terminator
       simp only at hl hp hsil
       subst hl
@@ -550,7 +558,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           rw [hk]
           exact .term bu st3 i2 hsb het hterm h3 fin1 h
       · refine ⟨_, _, sb, bu, fr, (arR, psR, wR, k1, none), .refl,
-          ⟨hzR.going, hzR.blk, hzR.bu, hzR.sb, hzR.arm, chR, rfl⟩, hsil, hp,
+          ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, chR, rfl⟩, hsil, hp,
           .inr ⟨hk, i2, ts, _, _, _, m, fn, args, hbif, ho ▸ hterm, hq⟩⟩
     · -- the taken failure row
       simp only at hl e2 hp hrow
@@ -617,11 +625,11 @@ theorem rows_cursors {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     | Next =>
       cases takes with
       | true => exact absurd hrow src_row_taken_ne_next
-      | false => exact cursors_step (src_row_pair hrow)
+      | false => exact (cursors_step (src_row_pair hrow) : Sync2 ps ps1)
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
-      | true => exact kept_step (src_taken_keep hrow)
+      | true => exact (kept_step (src_taken_keep hrow) : Sync2 ps ps1)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft
