@@ -22,7 +22,8 @@ propagation code of its function, running, `retReg` holding the non-value or, be
 its check compares with (`0` after a packed resolver; RAISE-RESOLVER), the flags of the
 `CmpRI` when the step is the `Jcc`, no pending exit, a nonzero exception class and the exception
 words decoding to `e` up to its stack trace; and every frame below returns to a propagation code
-of the program (`PropSite`), the op after its call.
+of the program (`PropSite`), the op after its call, whose check the producer steps and whose `Jcc` it folds
+(`RetSite`; what the positions of the next code are read off, `UnwindPos.lean`).
 
 **`unwStep_of`** proves `CutWhole.UnwStepM` (on machine steps; `CutWhole.unwStep_of_M` takes it to the run) for `unwW` from the ops' machine steps: each op before
 the `Ret` keeps the relation, silently and at the same depth; the `Ret` lands in the caller's
@@ -101,6 +102,18 @@ def PropSite (arch : MachEv.Arch) (prog : MachEv.Prog) (L : Nat) (fr : MachFrame
     pcs.length = L ∧ pcs[0]? = some fr.retOp ∧
     ∃ a imm, ops[fr.retOp]? = some (.CmpRI a imm) ∧ imm.bv.signExtend 64 = MachEv.theNonValue
 
+/-- **The producer has a step at op `pc` of function `g`**: some step of some segment of `g` was pushed by a call at that
+op, and the op is no `Label`. -/
+def StepAt (P : WProg World) (g pc : Nat) : Prop :=
+  g < P.nfun ∧ ∃ (ci : Std.Usize) (hs : ci.val < (P.X g).segs.val.length) (st : Nat) (c : _),
+    st < (P.X g).segs.val[ci.val].steps.val.length ∧
+    (P.W g).C ci st = some c ∧ c.pos.val = pc ∧ ∀ l, c.op ≠ .Label l
+
+/-- **The op after a call, as the producer reads it** (N2, beside `PropSite`): it has a step for the check's `CmpRI` at
+`a`, and goes over the `Jcc Eq` after it without one (the fold). -/
+def RetSite (P : WProg World) (g a : Nat) : Prop :=
+  0 < a ∧ StepAt P g a ∧ (∃ l, P.prog.opAt g (a + 1) = some (.Jcc .Eq l)) ∧ ¬ StepAt P g (a + 1)
+
 /-- **The unwinding relation** at step `j` of an `L`-step propagation code. -/
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     (σt : MachEv.State World) : Prop :=
@@ -121,7 +134,7 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     σt.proc.pendingExit = none ∧ MachEv.ctxWord mabi σt .excClass ≠ 0 ∧
     (∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason) ∧
     -- the frames below
-    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
+    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
 
 /-! ## The steps of the code -/
 
@@ -334,7 +347,7 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
     (hrun : σt.outcome = .running) (hpend : σt.proc.pendingExit = none)
     (hcls : MachEv.ctxWord mabi σt .excClass ≠ 0)
     (hexc : ∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hfunc : σt'.func = σt.func) (hfrs : σt'.frames = σt.frames) (hout : σt'.outcome = σt.outcome)
     (hp : σt'.proc = σt.proc) (hm : σt'.m.mem = σt.m.mem)
     (hh : σt'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg)
@@ -451,7 +464,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
     obtain ⟨rfl, hr⟩ := ret_step hs hopR
     rcases hr with ⟨fr, rest, m', hfrs, hpost, rfl⟩ | ⟨hfrs, rfl⟩
     · -- into the caller's propagation code
-      obtain ⟨L', hL', ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp, himm⟩ :=
+      obtain ⟨L', hL', ⟨ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp, himm⟩, -⟩ :=
         hfr fr (by rw [hfrs]; exact List.mem_cons_self ..)
       obtain ⟨_, hkeep, hmem, hpcm, _⟩ := hpost
       have hpos' : 0 < pcs'.length := hpc'.1

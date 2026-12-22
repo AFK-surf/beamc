@@ -20,9 +20,11 @@ approved (12-20 23:41):
   code (`Jmp propagate`): `unwW L 0`.
 * **E-bif** (`unwW_entry_bif`): a BIF row that raises (`RowSem.bifDirect`) records the exception
   (`ExcOf`) and returns the non-value; its events `tr` are what the source owes (`preOf`).
+* **E-bif through the packed resolver** (`unwW_entry_applyMfa`, RAISE-RESOLVER): the same, with `0` returned; the code's
+  `MovRI` loads the non-value.
 
 What is left as hypotheses: N1 (no handler, CC_COVER + the src walk), N2 (every caller frame a
-`PropSite`, T11 fold), N4 (the class immediate and the reason word, the cut step's `raise_ok`),
+`PropSite` and `RetSite`, T11 fold), N4 (the class immediate and the reason word, the cut step's `raise_ok`),
 N5 (the BIF's source outcome, EVENT-STEP's `u1raised` layer), and the trace word's denotation
 (`Abi.traceRepr`, R-RT-Raise).
 -/
@@ -113,7 +115,7 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hsem : row.sem = .raise) (hres : row.resumes = .next) (hcol : row.collects = false)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (hbuf : row.TouchesBuf mabi σt.m → MachEv.XExtraSep mabi P.prog σt)
@@ -157,7 +159,7 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hsem : row.sem = .bifDirect) (hres : row.resumes = .next)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (hz : mabi.excClassOf 0 = none)
@@ -192,6 +194,65 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
   refine ⟨e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
     ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
+    ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
+  rw [hp0] at hl
+  exact absurd hl (hj0 l)
+
+/-- **E-bif through the packed resolver** (RAISE-RESOLVER): an `ApplyMfa` row (packed) whose call is an F0 builtin
+(`hb`, of the producer's `f0_builtin` check) that raises `e` records the exception and returns `0`, not the non-value;
+it lands the target at step 0 of the code after it, whose check compares with `0` (`hc0`) and whose `MovRI` loads the
+non-value (`hload`). The same for a call and a tail call: both run the resolver's `CmpRI` and `Jcc` first. The source
+as in `unwW_entry_bif`. -/
+theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
+    {σs : State World} {σt σt' : MachEv.State World} {tr : Trace}
+    {ops : List mach.MachOp} {pcs : List Nat}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (hops : P.prog.funcs[σt.func]? = some ops) (hpc : PropCode P.arch P.prog σt.func ops pcs)
+    (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = 0)
+    (hload : Loads ops pcs 0)
+    (hpend : σt.proc.pendingExit = none)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hsem : row.sem = .applyMfa (.packed unpack) exportOf) (hres : row.resumes = .next)
+    (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
+    (hz : mabi.excClassOf 0 = none)
+    (hrs : MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt')
+    (hb : ∀ modAtom funAtom arity, unpack (P.arch.arg σt.m 1) = some (modAtom, funAtom, arity) →
+      arity < mabi.xMax ∧ F0Builtin (P.prog.atomName modAtom) (P.prog.atomName funAtom) arity)
+    (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome)
+      (w₁ : World),
+      unpack (P.arch.arg σt.m 1) = some (modAtom, funAtom, arity) →
+      MachEv.ArgsRepr (MachEv.heapView P.arch P.prog σt)
+        ((List.range arity).map (fun i => MachEv.xWord mabi σt i)) vals →
+      P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) modAtom funAtom vals =
+        (outcome, w₁, tr) →
+      ∃ e trs, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
+    σt'.m.regs P.arch.retReg = 0 ∧ ∃ e trs,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
+      unwW P mabi pcs.length 0 σs σt' := by
+  have hpend' := hk _ _ _ _ hrs (by rw [hsem]; nofun) hpend
+  have hpos : 0 < pcs.length := hpc.1
+  obtain ⟨hR, hout, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
+  rw [hres] at hR
+  obtain ⟨hpc', hfunc, hfrs, -, -⟩ := hR
+  rw [hsem] at hS
+  simp only [MachEv.RowSem.holds] at hS
+  obtain ⟨modAtom, funAtom, arity, hkey, hS⟩ := hS
+  obtain ⟨ha, hf0⟩ := hb _ _ _ hkey
+  simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0] at hS
+  obtain ⟨-, -, vals, outcome, hargs, hstep, hout'⟩ := hS
+  obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
+  obtain ⟨hret, hexc⟩ := hout'
+  have hp0 := pcs_zero hpos h0
+  have hcls : MachEv.ctxWord mabi σt' .excClass ≠ 0 := fun h => by
+    have h1 := hexc.1
+    rw [h, hz] at h1
+    cases h1
+  refine ⟨hret, e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+    by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
+    ⟨.inr hload, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
   exact absurd hl (hj0 l)

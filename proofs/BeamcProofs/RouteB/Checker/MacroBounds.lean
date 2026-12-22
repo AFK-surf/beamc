@@ -57,11 +57,9 @@ abbrev opOf (P : WProg World) (s : MachEv.State World) : Option mach.MachOp :=
   P.prog.opAt s.func s.m.pc
 
 /-- **The state is at a producer call**: some step of some segment of its function was pushed by a
-call at its op, and the op is no `Label`. -/
+call at its op, and the op is no `Label` (`CutUnwind.StepAt`). -/
 def Produced (P : WProg World) (s : MachEv.State World) : Prop :=
-  s.func < P.nfun ∧ ∃ (ci : Usize) (hs : ci.val < (P.X s.func).segs.val.length) (st : Nat) (c : _),
-    st < (P.X s.func).segs.val[ci.val].steps.val.length ∧
-    (P.W s.func).C ci st = some c ∧ c.pos.val = s.m.pc ∧ ∀ l, c.op ≠ .Label l
+  StepAt P s.func s.m.pc
 
 /-- **The state is at a cut point of its function.** -/
 def AtCut (P : WProg World) (s : MachEv.State World) : Prop :=
