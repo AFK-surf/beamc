@@ -299,7 +299,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
       certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ')
     -- PW-VAL (`RetWord.pwVal_of`)
-    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) x, Pend psT x → ¬ Pend ps' x → ValAt ar x d.val →
+    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) (x : Std.U32), Pend psT x.val → ¬ Pend ps' x.val →
+      ValAt ar x.val d.val → (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ x ∈ bar.results.val) →
       pw.val d.val = σ'.frame.regs (slot X.entry d)) :
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
@@ -325,7 +326,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ := barrier_epochs R gcG ht (iter_running hi) hs hpc hsg hi hte
   obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
   obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
-  obtain ⟨hlen', res, hbar, -, pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
+  obtain ⟨hlen', res, hbar, hbar', pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
     obtain ⟨a, p, w, k, l⟩ := z
     have := (blk_cont hstep).1
@@ -409,7 +410,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       refine ⟨v, hlt, by omega, ?_, ?_, hregs⟩
       · rw [denote.eq_def, hA1]
         show Es.val d.val = some v
-        rw [hEs, pwVal d r.val l3 l3n l3v, hregs]
+        rw [hEs, pwVal d r l3 l3n l3v ⟨_, hbar', by rw [hr]; exact List.mem_singleton_self _⟩, hregs]
         simp [BeamcProofs.Spec.FullMachine.RegFile.write]
       · unfold laneOf
         rw [hA1]

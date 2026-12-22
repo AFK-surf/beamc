@@ -97,7 +97,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
         certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ')
-    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) x, Pend psT x → ¬ Pend ps' x → ValAt ar x d.val →
+    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) (x : Std.U32), Pend psT x.val → ¬ Pend ps' x.val →
+      ValAt ar x.val d.val → (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ x ∈ bar.results.val) →
       pw.val d.val = σ'.frame.regs (slot X.entry d)) :
     SrcPart X c σ' pi ci ar0 w0 ps' vn pw st2.epoch.val rv' := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
