@@ -289,7 +289,6 @@ theorem get_record_field_external_decoded
     (args : ins.args.val = [failArg, srcArg, .LiteralRef i, fieldArg, dstArg])
     (below : ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg)
     (xNarrow : site.state.lay.nx.val ≤ 1024)
-    (plain : ∀ r isY ty, dstArg ≠ .TypedReg r isY ty)
     (notTry : ∀ label : U32, failArg = .Label label → label ≠ 0#u32 → LabelNotTry site label)
     {l : List FullBeam.Instr} (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some l)
     {first : FullBeam.Instr} (head : l.head? = some first)
@@ -306,8 +305,8 @@ theorem get_record_field_external_decoded
   subst head
   obtain rfl := image_fixed image rfl rfl
   have opcode : ins.opcode = 191#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
-    dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
+  obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
+    dst_of_register dDec xNarrow (below dstArg (by simp [args]))
   obtain ⟨x, value⟩ := read_one fetched moves
   have inRange := argInRange_of_registerBelow (below srcArg (by simp [args]))
   have argR : Slice.index_usize ins.args.deref 2#usize = ok (.LiteralRef i) := arg_at (by simp [args])
@@ -326,12 +325,12 @@ theorem get_record_field_external_decoded
   obtain ⟨label, rfl, failCase⟩ := failTarget_cases flDec
   have argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label) := arg_at (by simp [args])
   have argS : Slice.index_usize ins.args.deref 1#usize = ok srcArg := arg_at (by simp [args])
-  have argD : Slice.index_usize ins.args.deref 4#usize = ok dst.operand := arg_at (by simp [args])
+  have argD : Slice.index_usize ins.args.deref 4#usize = ok dstArg := arg_at (by simp [args])
   rcases failCase with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
   · exact LiftRecordFamily.record_field_raise_site setting codeFits site uncaught stopAt within found
-      opcode argF argS argD linked inRange srcDec value dstRange aliasFree named fetched nextPc process moves
+      opcode argF argS argD names linked inRange srcDec value dstRange aliasFree named fetched nextPc process moves
   · exact LiftRecordFamily.record_field_jump_site edgeArgsRead setting codeFits site stopAt within found
-      opcode nonzero (notTry label rfl nonzero) argF argS argD linked inRange srcDec value dstRange aliasFree
+      opcode nonzero (notTry label rfl nonzero) argF argS argD names linked inRange srcDec value dstRange aliasFree
       named failPc fetched nextPc process moves
 
 /-- **A `{M, N}` `put_record` (189) creation, from its decoding.** The source resolves another module's
@@ -355,7 +354,6 @@ theorem put_record_external_decoded
     (args : ins.args.val = [failArg, .LiteralRef i, .Nil, dstArg, .Unsigned hint, .List fields])
     (below : ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg)
     (xNarrow : site.state.lay.nx.val ≤ 1024)
-    (plain : ∀ r isY ty, dstArg ≠ .TypedReg r isY ty)
     (notTry : ∀ label : U32, failArg = .Label label → label ≠ 0#u32 → LabelNotTry site label)
     {l : List FullBeam.Instr} (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some l)
     {first : FullBeam.Instr} (head : l.head? = some first)
@@ -381,8 +379,8 @@ theorem put_record_external_decoded
         rw [Frontend.Context.createExternal, if_neg own]] at image
       exact image
   have opcode : ins.opcode = 189#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
-    dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
+  obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
+    dst_of_register dDec xNarrow (below dstArg (by simp [args]))
   obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨sources, keyOf, evenLen, idxsLen⟩ :=
     put_record_fields site linked covered hp hk hv srcsRead
@@ -398,7 +396,7 @@ theorem put_record_external_decoded
     rfl
   exact LiftRecordFamily.put_record_create_prim_site edgeArgsRead setting codeFits site uncaught stopAt within
     found opcode (notTry label rfl) (arg_at (by simp [args])) (arg_at (x := .LiteralRef i) (by simp [args]))
-    (arg_at (by simp [args])) (arg_at (x := dst.operand) (by simp [args])) (arg_at (x := .List fields) (by simp [args]))
+    (arg_at (by simp [args])) (arg_at (x := dstArg) (by simp [args])) names (arg_at (x := .List fields) (by simp [args]))
     sources keyOf evenLen idxsLen (fun a mem => argInRange_of_item (itemsBelow a mem)) linked srcsRead dstRange
     aliasFree primOf failOf fetched
     (fun p q => LiftRecordFamily.create_record_reprocess runtime _ _ _ _ _ _ p q)

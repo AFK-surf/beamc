@@ -432,7 +432,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (notTry : destLabel ≠ 0#u32 → LabelNotTry site destLabel) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN)
+    (notTry : destLabel ≠ 0#u32 → LabelNotTry site destLabel) -- `LABEL-NOT-TRY`: `site_label_not_try`
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))

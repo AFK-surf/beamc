@@ -519,7 +519,7 @@ theorem xNarrow_of_narrow {World : Type} {runtime : BeamcProofs.Spec.Runtime Wor
   refine LayoutNarrow.placement_nx_le site (by rw [readyFi]; exact arity) ?_
   intro j ins _ _ atJ
   have := narrowM ins (List.mem_of_getElem? atJ)
-  exact ⟨this.1, this.2.1⟩
+  exact ⟨fun a member => .of_below (this.1 a member), this.2.1⟩
 
 /-- **`srcPlain` / `dstPlain` at a placement** (`check_narrow`, `first_wide_register_module`): no
 `move` of the placed module names a typed register. -/
