@@ -12,10 +12,11 @@ use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
-    OP_BS_MATCH, OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
-    OP_MOVE, OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
+    OP_BIF0, OP_BIF1, OP_BIF2, OP_BIF3, OP_BS_MATCH, OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO,
+    OP_GC_BIF1, OP_GC_BIF2, OP_GC_BIF3, OP_INT_CODE_END, OP_IS_TAGGED_TUPLE, OP_JUMP, OP_LABEL, OP_LINE,
+    OP_MOVE, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
 };
-use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
+use crate::beam::{BeamArg, BeamModule, BeamProgram, ImportEntry, NativeRecordDef};
 use crate::CompileError;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -2731,7 +2732,9 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no module's atom table names an atom twice (`U1`);
 /// - every module's tables pass `tables_narrow`: no lambda (`FunT`), native record declarations
 ///   (`Recs`), atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
-///   no two modules have the same name.
+///   no two modules have the same name;
+/// - the import of every BIF instruction (`bif0`-`bif3`, `gc_bif1`-`gc_bif3`) is a BIF and not
+///   `erlang:apply` (`first_foreign_bif_module`, `BIF-IMPORT`).
 pub fn check_narrow(
     prog: &BeamProgram,
     lifted: &SsaProgram,
@@ -2777,9 +2780,87 @@ pub fn check_narrow(
     if p < lifted.literals.len() {
         return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build"));
     }
+    let b = first_foreign_bif_module(prog);
+    if b < prog.modules.len() {
+        return Err(lerr("bif instruction whose import is not a BIF in the certified build"));
+    }
     Ok(())
 }
 
+
+/// Whether import `im` of `m` is a BIF (`resolves_to_bif`) and not `erlang:apply`, which the
+/// runtime expands itself.
+fn import_is_bif(m: &BeamModule, im: &ImportEntry) -> bool {
+    let module = im.mod_atom as usize;
+    let function = im.fun_atom as usize;
+    if module < m.atoms.len() && function < m.atoms.len() {
+        if m.atoms[module] == "erlang" && m.atoms[function] == "apply" {
+            false
+        } else {
+            resolves_to_bif(&m.atoms[module], &m.atoms[function], im.arity)
+        }
+    } else {
+        false
+    }
+}
+
+/// Whether operand `pos` of `ins` names an import of `m` that is a BIF (`import_is_bif`).
+fn bif_operand_narrow(m: &BeamModule, ins: &crate::beam::BeamInstr, pos: usize) -> bool {
+    if pos < ins.args.len() {
+        match ins.args[pos] {
+            BeamArg::Unsigned(i) => {
+                if i < m.imports.len() as u64 {
+                    import_is_bif(m, &m.imports[i as usize])
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// The import a BIF instruction names is a BIF (`BIF-IMPORT`). The validator compares only the
+/// arity, and the lifter emits `CallBif` for any import; OTP's loader refuses such a module
+/// (`import %d not a BIF`), so no module it loads is refused here.
+fn bif_import_narrow(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
+    let op = ins.opcode;
+    if op == OP_BIF0 {
+        bif_operand_narrow(m, ins, 0)
+    } else if op == OP_BIF1 || op == OP_BIF2 || op == OP_BIF3 {
+        bif_operand_narrow(m, ins, 1)
+    } else if op == OP_GC_BIF1 || op == OP_GC_BIF2 || op == OP_GC_BIF3 {
+        bif_operand_narrow(m, ins, 2)
+    } else {
+        true
+    }
+}
+
+/// Every instruction of `m` is `bif_import_narrow`.
+fn module_bif_imports_narrow(m: &BeamModule) -> bool {
+    let mut ok = true;
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= bif_import_narrow(m, &m.code[j]);
+        j += 1;
+    }
+    ok
+}
+
+/// Index of the first module outside `module_bif_imports_narrow` (`len` if none).
+fn first_foreign_bif_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !module_bif_imports_narrow(&prog.modules[i]) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
 
 /// `check_narrow`'s checks attributed to the module and the function they fail in: a
 /// measurement (`beamc-bench`'s `b2-census`, reading (b2)), not a gate and not trusted: no build
@@ -2830,6 +2911,8 @@ pub const NARROW_FN_REGS: u8 = 8;
 /// beyond `u32` (`tagged_arity_narrow`), or a label naming a try landing other than from `try` /
 /// `jump`, a `try` naming a non-landing, a `try_case` opening none (`module_labels_not_try`).
 pub const NARROW_FN_LITERAL: u8 = 16;
+/// A BIF instruction of the function whose import is not a BIF (`first_foreign_bif_module`).
+pub const NARROW_FN_BIF: u8 = 32;
 
 /// Whether some literal of `m`'s literal table is outside `record_free` / `literal_shapes`
 /// (the table half of `module_literals_keys_narrow`; an undecodable literal passes, as there).
@@ -2915,6 +2998,9 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 }
                 if !literal_instr_narrow(&landing, code, k) {
                     kb |= NARROW_FN_LITERAL;
+                }
+                if !bif_import_narrow(m, &code[k]) {
+                    kb |= NARROW_FN_BIF;
                 }
                 if kb != 0 {
                     if r < out.len() {
@@ -3329,6 +3415,53 @@ mod register_window_tests {
         assert!(registers_narrow(&bsm(BeamArg::YReg(0))));
         assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 2, is_y: false, type_idx: 0 })));
         assert!(!registers_narrow(&bsm(BeamArg::TypedReg { reg: 0, is_y: true, type_idx: 0 })));
+    }
+
+    /// `BIF-IMPORT`: each of the 7 BIF opcodes must name a BIF other than `erlang:apply`. An import of
+    /// the program's own export, which the validator accepts (it compares the arity alone), is refused.
+    #[test]
+    fn bif_imports_that_are_not_bifs_are_refused() {
+        let atoms = ["mine", "f", "erlang", "self", "hd", "+", "binary_part", "apply"];
+        let mut m = crate::beam::decode_module(include_bytes!("../../../../tests/fixtures/f0/f0.beam")).expect("decodes");
+        m.atoms = atoms.iter().map(|a| String::from(*a)).collect();
+        // Imports 0..=3: `mine:f/0..3`; 4..=7: a BIF of each arity; 8, 9: `erlang:apply/2,3`; 10: an
+        // atom past the table.
+        let im = |mod_atom: u32, fun_atom: u32, arity: u32| ImportEntry { mod_atom, fun_atom, arity };
+        m.imports = alloc::vec![
+            im(0, 1, 0), im(0, 1, 1), im(0, 1, 2), im(0, 1, 3),
+            im(2, 3, 0), im(2, 4, 1), im(2, 5, 2), im(2, 6, 3),
+            im(2, 7, 2), im(2, 7, 3), im(2, 99, 1),
+        ];
+        let call = |op: u16, import: BeamArg| {
+            let gc = op == OP_GC_BIF1 || op == OP_GC_BIF2 || op == OP_GC_BIF3;
+            let args = if op == OP_BIF0 {
+                alloc::vec![import, BeamArg::XReg(0)]
+            } else if gc {
+                alloc::vec![BeamArg::Label(0), BeamArg::Unsigned(1), import, BeamArg::XReg(0), BeamArg::XReg(0)]
+            } else {
+                alloc::vec![BeamArg::Label(0), import, BeamArg::XReg(0), BeamArg::XReg(0)]
+            };
+            BeamInstr { opcode: op, args }
+        };
+        let arities = [(OP_BIF0, 0), (OP_BIF1, 1), (OP_BIF2, 2), (OP_BIF3, 3), (OP_GC_BIF1, 1), (OP_GC_BIF2, 2), (OP_GC_BIF3, 3)];
+        let alone = |ins: BeamInstr| {
+            let mut one = m.clone();
+            one.code = alloc::vec![ins];
+            first_foreign_bif_module(&BeamProgram { modules: alloc::vec![one] }) == 1
+        };
+        for (op, arity) in arities {
+            assert!(alone(call(op, BeamArg::Unsigned(4 + arity))), "opcode {op} of a BIF");
+            assert!(!alone(call(op, BeamArg::Unsigned(arity))), "opcode {op} of the program's own export");
+            assert!(!alone(call(op, BeamArg::Unsigned(10))), "opcode {op} of an atom past the table");
+            assert!(!alone(call(op, BeamArg::Unsigned(11))), "opcode {op} of an import past the table");
+            assert!(!alone(call(op, BeamArg::XReg(4))), "opcode {op} without an import");
+            assert!(!alone(BeamInstr { opcode: op, args: alloc::vec![] }), "opcode {op} without operands");
+        }
+        for (op, import) in [(OP_BIF2, 8), (OP_GC_BIF2, 8), (OP_BIF3, 9), (OP_GC_BIF3, 9)] {
+            assert!(!alone(call(op, BeamArg::Unsigned(import))), "opcode {op} of erlang:apply");
+        }
+        // Any other opcode passes, whatever its operands.
+        assert!(alone(BeamInstr { opcode: OP_MOVE, args: alloc::vec![BeamArg::Unsigned(0), BeamArg::XReg(0)] }));
     }
 
     /// Select keys outside small integers and atoms, and native record literals, are refused.

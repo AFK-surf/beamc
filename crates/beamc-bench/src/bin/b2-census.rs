@@ -32,7 +32,7 @@ use beamc_bench::headline::{selected_program, Verdict};
 use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, take_reflection_chunks, BeamArg, BeamProgram};
 use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::ssa::{
-    narrow_report, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_LITERAL, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS,
+    narrow_report, NARROW_FN_BIF, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_LITERAL, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS,
     NARROW_MOD_CODE, NARROW_MOD_CODE_LEN, NARROW_MOD_LITERALS, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
 };
 use beamc_core::Target;
@@ -91,12 +91,13 @@ const MOD_NAMES: [(u8, &str); 7] = [
 /// Bit of the lifted function's refused call / constant (`NarrowReport::lifted`), above the
 /// `NARROW_FN_*` bits.
 const FN_REFUSED: u8 = 128;
-const FN_NAMES: [(u8, &str); 6] = [
+const FN_NAMES: [(u8, &str); 7] = [
     (NARROW_FN_INSTR, "narrow:instr"),
     (NARROW_FN_FALLTHROUGH, "narrow:fallthrough"),
     (NARROW_FN_RANGE, "narrow:range"),
     (NARROW_FN_REGS, "narrow:registers"),
     (NARROW_FN_LITERAL, "narrow:literal_keys_or_try_labels"),
+    (NARROW_FN_BIF, "narrow:bif_import"),
     (FN_REFUSED, "narrow:refused_call_or_constant"),
 ];
 
