@@ -104,8 +104,8 @@ pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 pub const ERR_REG_ROLE: u16 = 25;
 /// Op 0 is a `Label` that is no cut. The entry's cut is at op 0, so a jump back there would leave
 /// the machine at a cut point the walk goes over (CUT-LABELS). Merging a tail that starts at op 0
-/// of a frameless function makes one (`peephole.rs` `shared_tail_label`). 26 is taken on `main`.
-pub const ERR_ENTRY_LABEL: u16 = 27;
+/// of a frameless function makes one (`peephole.rs` `shared_tail_label`).
+pub const ERR_ENTRY_LABEL: u16 = 28;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
