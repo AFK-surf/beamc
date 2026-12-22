@@ -13,6 +13,7 @@ head, evs = lines[0], lines[1:]
 atoms = ["?"] * (1 + max(int(k) for k in head["atoms"]))
 for k, v in head["atoms"].items():
     atoms[int(k)] = v
+atoms.append("call_on_load_function")  # erlang:call_on_load_function/1, a builtin outside ADMITTED
 EXC_ERROR = head["excError"]
 
 
@@ -27,10 +28,18 @@ for e in evs:
             FUNTAB["rows"][(fe["code"], fe["num_free"])] = (fe["module"] >> 6, fe["name"] >> 6, fe["index"])
 
 
-def run(events, funtab=FUNTAB):
+# The image's export rows for the recorded run (check.export_map): one per export event answered with a
+# compiled entry, at that address
+CODE_START = 0x555555600000
+EXPORT_ROWS = [[e["pre"]["fun_in"]["fun"]["m"] >> 6, e["pre"]["fun_in"]["fun"]["f"] >> 6, e["pre"]["fun_in"]["a2"],
+                e["post"]["fun_out"]["rax"] - CODE_START] for e in evs if e["name"] == "export"]
+EXPORTS = check.export_map(EXPORT_ROWS, CODE_START)
+
+
+def run(events, funtab=FUNTAB, exports=EXPORTS):
     stats, fails, ids = collections.Counter(), [], {}
     for e in events:
-        check.fun_check(e, stats, lambda cl, msg: fails.append(cl), atoms, ids, EXC_ERROR, funtab)
+        check.fun_check(e, stats, lambda cl, msg: fails.append(cl), atoms, ids, EXC_ERROR, funtab, exports)
     return stats, fails
 
 
@@ -43,7 +52,7 @@ stats, fails = run(evs)
 if fails:
     errors.append("recorded events fail: %r" % fails)
 for key in ("c16-checked", "funidx-checked", "c17-local", "c17-badarity", "c17-badfun", "c17-export-entry",
-            "c17-export-builtin", "c17-export-badarity", "c17-export-undef"):
+            "c17-export-addr", "c17-none-undef", "c17-export-builtin", "c17-export-badarity", "c17-export-undef"):
     if not any(k[1] == key and n > 0 for k, n in stats.items()):
         errors.append("recorded events: no %s" % key)
 if any(k[1] in ("fun-undecided", "c16-module-undecided", "fun-regions-incomplete", "funidx-undecided") for k in stats):
@@ -65,6 +74,15 @@ def region_lo(e, r):
 MUTATIONS = [
     # (name, event, alteration, the clause that must turn red)
     ("capture swapped", "makefun3", lambda e: fo(e)["fun"]["caps"].reverse(), "C16 makeFun captures"),
+    ("cell off its word", "makefun3", lambda e: fo(e)["fun"].__setitem__("cell", fo(e)["fun"]["cell"] + 4), "C16 makeFun cell"),
+    ("descriptor in the constant area", "makefun3",
+     lambda e: fo(e).__setitem__("lit", {"ro": [fo(e)["fun"]["entry"]["addr"] + 32, fo(e)["fun"]["entry"]["addr"] + 64]}),
+     "C16 OffSeparated constant area"),
+    ("descriptor in the constant area (apply)", "local3",
+     lambda e: fo(e).__setitem__("lit", {"storage": [fi(e)["fun"]["entry"]["addr"] - 8, fi(e)["fun"]["entry"]["addr"] + 8]}),
+     "C17 OffSeparated constant area"),
+    # the export's own symbol (gdb's dotted alias, no arity) at another address than its row
+    ("export entry of another arity", "export", lambda e: fo(e).__setitem__("rax", fo(e)["rax"] + 0x40), "C17 applyFun export entry address"),
     ("header capture count", "makefun3", lambda e: fo(e)["fun"].__setitem__("header_arity", 3), "C16 makeFun cell"),
     ("FunEntry arity", "makefun3", lambda e: fo(e)["fun"]["entry"].__setitem__("arity", 9), "C16 makeFun FunEntry"),
     ("FunEntry code", "makefun1", lambda e: fo(e)["fun"]["entry"].__setitem__("code", 0), "C16 makeFun FunEntry"),
@@ -150,6 +168,27 @@ st, _ = run(copy.deepcopy(evs), None)
 if not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-checked")]:
     errors.append("no table not counted undecided: %r" % dict(st))
 
+# the image's export table: a row with another address, or none, is red; without the table or the code
+# start the entry is undecided (check.py OBSERVED: run.sh red), never passed
+(XM, XF, XA, XE), = EXPORT_ROWS
+EXPORT_ALTERATIONS = [
+    ("export row other entry", [[XM, XF, XA, XE + 0x40]], CODE_START, "C17 applyFun export entry address"),
+    ("export row of another arity only", [[XM, XF, XA + 1, XE]], CODE_START, "C17 applyFun exportOf none"),
+    ("no export row", [], CODE_START, "C17 applyFun exportOf none"),
+    ("no code start", EXPORT_ROWS, None, None),
+    ("no export table", None, CODE_START, None),
+]
+for name, rows, start, clause in EXPORT_ALTERATIONS:
+    st, f = run(copy.deepcopy(evs), exports=check.export_map(rows, start))
+    ok = clause in f if clause else not f and st[("rt.ApplyFun", "c17-export-addr-undecided")] == 1 and not st[("rt.ApplyFun", "c17-export-addr")]
+    if not ok:
+        errors.append("%s: fails %r, stats %r" % (name, f, dict(st)))
+# a listed export answered undef is counted apart from a missing one
+ex = by("export_undef", evs)["pre"]["fun_in"]
+st, f = run(copy.deepcopy(evs), exports=check.export_map(EXPORT_ROWS + [[ex["fun"]["m"] >> 6, ex["fun"]["f"] >> 6, ex["a2"], 0x40]], CODE_START))
+if f or st[("rt.ApplyFun", "c17-export-listed-undef")] != 1 or st[("rt.ApplyFun", "c17-none-undef")]:
+    errors.append("listed export answered undef: fails %r, stats %r" % (f, dict(st)))
+
 # the export arm's not-covered / count-only cases: each counted under its own key, none red
 COUNTED = [
     ("export cell with arity word 300", "export", lambda e: fi(e)["fun"].__setitem__("arity_word", (300 << 4) | 0xF),
@@ -157,7 +196,7 @@ COUNTED = [
     ("admitted builtin raising", "export_builtin",
      lambda e: (fo(e).__setitem__("rax", 0), fo(e).__setitem__("excClass", 1)), "c17-export-builtin-raised"),
     ("builtin outside ADMITTED", "export_builtin",
-     lambda e: fi(e)["fun"].__setitem__("f", (50 << 6) | 0x0B), "c17-export-nonadmitted-builtin-row-not-covered"),
+     lambda e: fi(e)["fun"].__setitem__("f", (len(atoms) - 1) << 6 | 0x0B), "c17-export-nonadmitted-builtin-row-not-covered"),
 ]
 for name, ev, alter, key in COUNTED:
     events = copy.deepcopy(evs)
@@ -203,5 +242,5 @@ for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 9
 
 for e in errors:
     print("FAIL", e)
-print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(COUNTED) + 7, "ok" if not errors else "%d failed" % len(errors)))
+print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 8, "ok" if not errors else "%d failed" % len(errors)))
 sys.exit(1 if errors else 0)

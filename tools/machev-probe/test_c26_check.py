@@ -97,7 +97,8 @@ if f or st[("rt.ApplyMfa", "c26-export-apply-row-not-covered")] != 1:
     errors.append("erlang:apply/3: fails %r, stats %r" % (f, dict(st)))
 
 
-EXPORTS = {(A["sfrows"], A["reverse"], 1)}
+# the image's export rows with the run's code start (check.export_map): sfrows:reverse/1 at 0x401000
+EXPORTS = check.export_map([[A["sfrows"], A["reverse"], 1, 0x1000]], 0x400000)
 
 
 def packed(arity, rax, cls, reason, m="sfrows", f="nothing_here", exports=EXPORTS, rax_sym=None):
@@ -130,6 +131,7 @@ for name, args, kw, clause in (
         ("packed export returning its entry of another arity", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx__sfrows__reverse__2"}, "C26 applyMfaPacked export entry"),
         ("packed export through beamc_xret", (1, 0x402000, 0, 0), {"f": "reverse", "rax_sym": "beamc_xret"}, "C26 applyMfaPacked export entry"),
         ("packed export answered badarg", (1, 0, EXC_ERROR, atom("badarg")), {"f": "reverse"}, "C26 applyMfaPacked export entry"),
+        ("packed export's own symbol at another address", (1, 0x401040, 0, 0), {"f": "reverse", "rax_sym": "beamx.sfrows.reverse"}, "C26 applyMfaPacked export entry address"),
         ("packed missing export returning an entry", (1, 0x401000, 0, 0), {"rax_sym": "beamx__sfrows__id__1"}, "C26 applyMfaPacked exportOf none"),
         ("packed past xMax returning", (300, 0x401000, 0, 0), {}, "C26 applyMfaPacked undef past xMax"),
         ("packed past xMax answered badarg", (256, 0, EXC_ERROR, atom("badarg")), {}, "C26 applyMfaPacked undef past xMax"),
@@ -148,6 +150,21 @@ st, f = packed(1, 0, EXC_THROW, atom("badarg"), m="erlang", f="get_module_info")
 if f or sum(st.values()):
     errors.append("packed admitted builtin raise: fails %r, stats %r" % (f, dict(st)))
 
+# C26 terms, the export's own row: its address passes, another address under the same dotted alias
+# (gdb's names have no arity) is red; no row or no code start is undecided, never passed
+LISTS = [[A["lists"], A["reverse"], 1, 0x1000]]
+for name, exports, rax, key, red in (
+        ("own address", check.export_map(LISTS, 0x400000), 0x401000, "c26-export-addr", []),
+        ("another arity's address", check.export_map(LISTS, 0x400000), 0x401040, "c26-export-addr", ["C26 applyMfa terms export entry address"]),
+        ("the table has another address", check.export_map([[*LISTS[0][:3], 0x1040]], 0x400000), 0x401000, "c26-export-addr",
+         ["C26 applyMfa terms export entry address"]),
+        ("no code start", check.export_map(LISTS, None), 0x401000, "c26-export-addr-undecided", []),
+        ("no table", None, 0x401000, "c26-export-addr-undecided", [])):
+    e = copy.deepcopy(CASES["export"]); fo(e).update(rax=rax, rax_sym="beamx.lists.reverse")
+    st, f = run_terms(e, exports)
+    if f != red or st[("rt.ApplyMfa", key)] != 1:
+        errors.append("terms export, %s: fails %r, stats %r" % (name, f, dict(st)))
+
 # C26 terms with the export table: a missing export answered with an entry is red, its undef counted
 st, f = run_terms(copy.deepcopy(CASES["undef"]), EXPORTS)
 if f or st[("rt.ApplyMfa", "c26-none-undef")] != 1:
@@ -164,4 +181,4 @@ for e in errors:
     print("test_c26_check: " + e)
 if errors:
     sys.exit(1)
-print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 14, len(MUTATIONS) + 14))
+print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 15, len(MUTATIONS) + 17))

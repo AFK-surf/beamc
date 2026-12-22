@@ -1,8 +1,8 @@
 """The probed executable's global counters (beamrt::atom::TABLE, pterm RETIRED_GEN, ets NEXT_TID;
 addresses relative to beamc_code_start), its static atom table (MFA names), for C11 / rt-rows, and
-the MFAs of its export table (`beamc_export_table`, encode/mod.rs: a u32 count, a u32 tag, then
-rows {module atom, function atom, arity, ...}, plain or compact), as globals.json's "exports":
-C17 / C26 decide `exportOf = none` with it.
+the rows of its export table (`beamc_export_table`, encode/mod.rs: a u32 count, a u32 tag, then the
+rows, plain or compact), as globals.json's "exports": [module atom, function atom, arity, x-entry
+offset from `beamc_code_start`]. C17 / C26 decide `exportOf` with it, exporttab.py checks it.
 usage: globals.py EXE GLOBALS_JSON ATOMS_BIN   (run.sh, xxrun.sh)"""
 import json, subprocess, sys
 exe, gout, aout = sys.argv[1:]
@@ -35,7 +35,8 @@ def read(addr, size):
     return None
 if etab:
     # the rows as beamrt reads them (program.rs `register` / `compact_export_rows`; the same parse
-    # as beamc-driver/tests/f0_compiled_data.rs `export_rows`): plain 24-byte rows, or with
+    # as beamc-driver/tests/f0_compiled_data.rs `export_rows`): plain 24-byte rows `CodeExportEntry`
+    # {u32 mod_atom, fun_atom, arity, code, cabi, xentry}, or with
     # CODE_EXPORT_COMPACT_ENTRIES (extra bit 2) a CompactExportHeader {u32 module_count, u32
     # reserved}, the module directory {u32 mod_atom, u32 first}, then 8-byte rows
     # {u32 fun_atom << 8 | arity, u32 xentry}, module i owning rows first_i..first_{i+1}, stored
@@ -46,10 +47,14 @@ if etab:
     rows, why = None, None
     if count is None:
         why = "header unreadable"
+    elif extra != 1 and extra & (1 << 31) == 0:
+        # neither CODE_OFFSET_TABLE nor CODE_EXPORT_REFLECTION: `register` reads rows of another
+        # layout (`ExportTableEntry`, absolute addresses)
+        why = "no code-offset table"
     elif extra & (1 << 2) == 0:
         t = read(etab, 8 + 24 * count)
         if t is not None and len(t) == 8 + 24 * count:
-            rows = [list(struct.unpack_from("<III", t, 8 + 24 * k)) for k in range(count)]
+            rows = [[*struct.unpack_from("<III", t, 8 + 24 * k), struct.unpack_from("<I", t, 28 + 24 * k)[0]] for k in range(count)]
     else:
         nmod, reserved = struct.unpack_from("<II", h, 8)
         base = 16 + 8 * nmod
@@ -83,8 +88,8 @@ if etab:
             for k in range(count):
                 while mi + 1 < nmod and d[mi + 1][1] <= k:
                     mi += 1
-                key = struct.unpack_from("<I", ent, 8 * k)[0]
-                rows.append([d[mi][0], key >> 8, key & 0xFF])
+                key, xentry = struct.unpack_from("<II", ent, 8 * k)
+                rows.append([d[mi][0], key >> 8, key & 0xFF, xentry])
     # fail closed: a table this parse does not read in full leaves "exports" out (undecided)
     if rows is not None:
         g["exports"] = rows

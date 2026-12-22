@@ -103,7 +103,7 @@ Scope clauses used below (not gaps of a row, recorded once):
 | `rt MakeFun` — osBody(collects, mayExit, liveX 0), `.makeFun` (R-RT-MakeFun, Front B) | closure returned | yes | yes | `exports.rs` `make_fun_impl` → `heap::make_fun_from_x` (`HDR_FUN` cell: header `1 + nfree`, `FunEntry` pointer, captures from `x_regs[0..nfree)`); `fun_entry` interns the descriptor from `program::local_fun` (module, `new_index` = FunT index, `Prog.funIndexAt`); result `FullRepr.closure` in `retReg`. Never raises (`mach.rs` `sel_make_fun`) | — |
 | | x-entry not a lambda (`funcAt` / `funIndexAt` none) | **no** | **no** | `local_fun` miss: `fun_owner`, index 0 | out of the certified set: `MakeFun` names a lifted lambda (`CoreToFullSsa` `closureEntries`, `MAKE-FUN-LINK`); `ProgOfImage.funIndexAt` binds `Prog.funIndexAt` to the object's lambda table (`Image.funIndexOf`: the linked row's `new_index` at the x-entry, what `program::local_fun` returns), as `ProgOfImage.csrMask` binds the saved CSRs; that `new_index` is the lift's FunT index by `check_linked_indices` (`Finished.LinkedRowsChecked`). The row witness and the remote closure stay on `FUNINDEX-OF-IMAGE` |
 | | exit while allocating | S2 | S2 | `mayExit` | — |
-| `rt ApplyFun` — osBody(collects, mayExit, writes exc*, bufWrites every word, liveX = `Arity` [#1949]), `.applyFun` (R-RT-ApplyFun, Front B) | local closure, arity matches: x-entry returned, captures in `x_regs[arity..]` | yes | yes | `exports.rs` `resolve_fun_impl` → `resolve_local_fun` (`fe.arity == arity`, `set_x(arity + i, free_i)`, returns `fe.code()`); the success path neither allocates nor collects, so the arguments and captures still represent their values in the view after the call (as `applyMfa`'s export branch; for the C2 facts audit to confirm). Known gap, to close when `MakeFun` / `ApplyFun` are admitted: an arity-matching closure whose `fe.code() == 0` (an ETF-decoded lambda with no code in the image) raises `badfun` / `undef` natively (`exports.rs:1873-1885`), but the row's success arm needs `∃ f, funIndexAt f = some index`, so the model has no successor there (unreachable today: neither `MakeFun` nor `binary_to_term` is admitted in certified builds; B on #1999) | — |
+| `rt ApplyFun` — osBody(collects, mayExit, writes exc*, bufWrites every word, liveX = `Arity` [#1949]), `.applyFun` (R-RT-ApplyFun, Front B) | local closure, arity matches: x-entry returned, captures in `x_regs[arity..]` | yes | yes | `exports.rs` `resolve_fun_impl` → `resolve_local_fun` (`fe.arity == arity`, `set_x(arity + i, free_i)`, returns `fe.code()`); the success path neither allocates nor collects, so the arguments and captures still represent their values in the view after the call (as `applyMfa`'s export branch; confirmed by the facts audit below). Known gap, to close when `MakeFun` / `ApplyFun` are admitted: an arity-matching closure whose `fe.code() == 0` (an ETF-decoded lambda with no code in the image) raises `badfun` / `undef` natively (`exports.rs:1873-1885`), but the row's success arm needs `∃ f, funIndexAt f = some index`, so the model has no successor there (unreachable today: neither `MakeFun` nor `binary_to_term` is admitted in certified builds; B on #1999) | — |
 | | wrong arity (`badarity`) / not a closure (`badfun`) | yes | yes | `badarity` (`{badarity, {Fun, Args}}`) / `resolve_call` badfun; `retReg := 0`, `ExcOf` | — |
 | | export fun (`HDR_EXPORT`, `FullRepr.exportFun`), arity matches: `M:F/A` through `resolveMfa` — admitted builtin (result in `x0`, `beamc_xret`, or `0` + exception), else the export's x-entry (arguments kept as `FullRepr`), else `undef` | yes | yes | native (x86-64 / AArch64): `beamrt_apply_fun_thunk` reads the three words and tail-jumps to `beamrt_apply_mfa_thunk` (`asm_ctx.rs:3516-3576`, `:3635-3651`): fast MFA cache, else `resolve_mfa_impl` (`collect_at_call`, `exports.rs:1558-1584`) → `resolve_call`'s MFA loop (`:1622-1750`: NIF `:1637`, `is_apply` `:1650`, `on_load` `:1668-1723`, builtin / export / `Missing` → `undef` `:1748`); `resolveMfa` is that loop's one definition (`applyMfa` takes it over with #1773). Builtin before export holds for `bif_first` names (`:698-727`), which every F0 builtin is | — |
 | | export fun, wrong arity (`badarity`) | yes | yes | the thunk falls to `resolve_fun_impl` → `resolve_call` `CallTarget::Fun`, `exports.rs:1616` `badarity(p, fun, arity)`: `{badarity, {Fun, Args}}`, `retReg := 0`, `ExcOf`, no event, the world unchanged | — |
@@ -187,3 +187,39 @@ or a certified image never goes (`certified::gate_on_load_hooks`). Every other r
 `liveX 0` and its x registers written. The tripwire `abiTable_collect_xWrites` (`Sim/MachEv.lean`,
 replacing `abiTable_collect_liveX0`) checks that a collecting row writing an x register `i > 0`
 has `liveX = 0`.
+
+## C2 facts audit of `MakeFun` / `ApplyFun` (K2, `U-RT-FUN-ROWS`)
+
+Each clause of `RowSem.makeFun` / `applyFun` against both paths of its thunk (`asm_ctx.rs`
+`beamrt_make_fun_thunk` / `beamrt_apply_fun_thunk` on the process stack, x86-64 and AArch64;
+`exports.rs` `make_fun_impl` / `resolve_call` on the OS stack), read on `1a428065`. No clause is
+contradicted inside the row's `pre`; what the runtime does outside it, and what no probe reads, is
+listed below. C16 / C17 / C26: `tools/machev-probe/README.md`; `rt_calls`: `crates/beamrt/src/rt_calls/tests.rs`.
+
+| Clause | Runtime | Evidence |
+|---|---|---|
+| `makeFun`: the cell is `FullRepr.closure`: header `1 + nfree` / `HDR_FUN`, descriptor, captures `x0..x(nfree-1)` in order | fast path (`nfree <= 16`, room in the young heap, descriptor cached under the same x-entry, arity and count) and `heap::make_fun_from_x` write the same words; past `x15` the captures come from `x_extra` | C16, both sides of `x15` |
+| `makeFun`: descriptor words (code +0, module +8, arity +24, num_free +28, index +32), `code != 0` | `intern_fun_entry` fills them from `program::local_fun`; both caches compare code, arity and count before use | C16, C16 image index |
+| `makeFun`: `arity < 2^32`, `nfree <= 256` | `make_fun_impl` truncates the arity to `u32` and clamps `nfree` to 256, and returns | outside the row; the `pre` has both; `nfree > 256` counted |
+| `makeFun`: `funIndexAt f = some index` | a miss of `(x-entry, nfree)` interns index 0 and returns | outside the row; the `pre` is KNOWN INCOMPLETE until `funFreeAt`; C16 image index red on a miss |
+| `makeFun`: collects, may exit | neither path collects (a full heap spills into a fragment): the row allows more than the runtime does | C10 / C21 |
+| `applyFun`: not a fun, then arity, then arguments + captures past 256 (`badfun`, `badarity`, `system_limit`) | the same order in `resolve_call` / `resolve_local_fun`; the fast path leaves each of them to it | C17, `rt_calls` `apply_fun_does_nothing_else` |
+| `applyFun`: a closure of that arity: captures to `x[Arity..)` in order, arguments kept, the descriptor's code returned | fast path when `nfree <= 16` and `arity + nfree <= 16`, else `set_x`; neither allocates nor collects | C17 (registers, heap top, collection count) |
+| `applyFun`: an export fun of that arity is `resolveMfa` | the fast path tail-jumps into `beamrt_apply_mfa_thunk` with the cell's atoms; nothing of the cell is read after it, so the collection there needs no root for it | C17 export arm |
+| `resolveMfa`: `exportOf` is the image's export table | `Exports::lookup` asks the `dynamic` table first; it is filled only by `register_export` (its callers are tests; linked C code could call `beamrt_register_export`) and by an image without code offsets, so a beamc image answers from its own rows; per-scheduler caches are dropped with `EXPORT_GENERATION` | `exporttab.py`: every row; C17 / C26 export entry address: every answer |
+| `OffSeparated` of the descriptor | a leaked `Box`, never freed or written | C16 / C17: young, old, stack, ctx, literal areas |
+| no event, the world unchanged | as `rt_calls` compares it | `rt_calls` `make_fun_does_nothing_else`, `apply_fun_does_nothing_else` |
+
+Not covered: (a) `erlang:apply/2,3`, an installed NIF, a builtin outside `ADMITTED`, a descriptor
+with code 0 (the cells above); (b) a pending `nif_call` / `apply_resume` answers before the
+arguments are read (`resolve_call`): the row does not name that state; both are set only when a
+builtin blocks and taken when the same call is retried, by reading, no probe; (c) exactly 256
+arguments and captures, and 257: `rt_calls` has 300, erlc emits at most 255 (a case in `rt_calls`: owner RC); (d) the AArch64 fast
+paths: C16 / C17 run on x86-64, AArch64 has `rt_calls` only;
+(e) the image index clause on an image with compact export rows (sfxx, an OTP boot: every closure
+`funidx-undecided`; sfrows decides all of them).
+
+Measured (CI run 51175696026, x86-64): `exporttab.py` sfrows 21 rows, sfxx 5,140, each its own
+function's x-entry and no exported x-entry without a row; entries returned against their row: sfrows
+2, sfxx 243 (`ApplyFun` 40, `ApplyMfa` 124, packed 79), none wrong, none undecided; descriptors apart
+from the literal areas: 88 on sfrows.
