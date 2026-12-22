@@ -40,11 +40,13 @@ def Leads (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :
 
 /-- **The machine came to `k` by a walk step that is not the arriving path's `End Edge`**: back from a stub, a
 resolver's call done, or past an op the producer pushed a step for, other than a `Jmp` (its step to a cut is the
-`End Edge`), a tail jump or a call that entered its callee. -/
+`End Edge`), a tail jump or a call that entered its callee; or a callee returned, also by the `TailJmpInd` of its tail
+resolver, whose call pushed its steps at the resolver (P4). -/
 def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
-  StubBack P st k ∨ AfterWindow P st k ∨ ∃ i, k = i + 1 ∧ Produced P (st i) ∧
+  StubBack P st k ∨ AfterWindow P st k ∨ (∃ i, k = i + 1 ∧ Produced P (st i) ∧
     (∀ l, opOf P (st i) ≠ some (.Jmp l)) ∧ (∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) ∧
-    (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
+    (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
+  ∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length
 
 open Classical in
 /-- The empty steps of the next call. -/
@@ -73,7 +75,7 @@ theorem cutB {P : WProg World} {st : Nat → MachEv.State World} (x : Nat × Nat
 theorem arr_zero (P : WProg World) (st : Nat → MachEv.State World) : arr P st 0 = 0 := by
   unfold arr
   rw [if_neg]
-  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨i, -, h | ⟨h, -⟩⟩ | ⟨i, h, -⟩⟩ <;> omega
+  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨i, -, h | ⟨h, -⟩⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
 
 /-- `Followed.cut0`, for a run that starts at a cut point (`MacroBounds.cut_zero`). -/
 theorem cut0 {P : WProg World} {st : Nat → MachEv.State World} (h : Cut P st 0) : CutAt P st (0, 0) :=
@@ -95,9 +97,11 @@ theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} 
     (hw : ¬ AfterWindow P st (i + 1)) (hf : (st i).frames.length < (st (i + 1)).frames.length) :
     arr P st (i + 1) = 0 := by
   refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩⟩
   · exact hs h
   · exact hw h
+  · obtain rfl : i' = i := by omega
+    omega
   · obtain rfl : i' = i := by omega
     omega
 
@@ -106,11 +110,14 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
     (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1)) (hop : opOf P (st i) = some (.Jmp l)) :
     arr P st (i + 1) = 0 := by
   refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩⟩
   · exact hs h
   · exact hw h
   · obtain rfl : i' = i := by omega
     exact hj l hop
+  · obtain rfl : i' = i := by omega
+    obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
+    simp [EndOp] at he
 
 /-- **`FollowedAt`** of a run followed at these boundaries and cut points. -/
 theorem followedAt {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
