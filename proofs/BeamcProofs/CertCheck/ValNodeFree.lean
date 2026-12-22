@@ -14,14 +14,14 @@ collection:
   holds a value node;
 * `not_unbLane`: `unbLane` is false once an unboxed value node exists (with no live node, the lanes
   are free);
-* `gcMach_fixes`: `GcMach` makes the collection keep the word of every value node a register holds,
+* `gcMach_fixes`: `GcMach` (stated here: the machine half over every coherent environment) makes the collection keep the word of every value node a register holds,
   which a moving collection does not.
 
 * `zone_fixes`: `GcSite.move`'s zone clause, asked of every coherent environment, puts each term
   word's **old** address in the new heap zone (`relocW` moves a node only in the `Term` lane).
 
 These are why `GcMachPin`, `GcPremPin`, `GcSite.move`, `termRoots` and `unbLane` ask only about the
-walk's own value map (`E.valNode = vn`). `GcMach` / `GcPrem` remain while `StepPrem.gc` takes them.
+walk's own value map (`E.valNode = vn`); `StepPrem.gc` takes `GcPremPin`.
 -/
 
 namespace BeamcProofs.CertCheck.ValNodeFree
@@ -97,6 +97,17 @@ theorem not_unbLane (h : Coh Zn R ar st E ρ φ) {ub : Nat → Bool} {i : Nat} {
 theorem i64_inj {a b : BitVec 64} (h : Int64.ofInt a.toInt = Int64.ofInt b.toInt) : a = b := by
   have := congrArg Int64.toBitVec h
   simpa [Int64.toBitVec_ofInt] using this
+
+/-- **The refuted form of `GcMachPin`**, for every coherent valuation of the base. The walk asked it
+until EFF-ENV-FIXED; kept only for `gcMach_fixes`. -/
+def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice opt_verify.seg.Loc) (ar1 : Arena)
+    (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
+  Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
+    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
 
 /-- **`GcMach` keeps the word of every value node a register holds**: with the other hypotheses of
 `GcMach` met by one valuation, a register of the collected state holding a value node `x` holds

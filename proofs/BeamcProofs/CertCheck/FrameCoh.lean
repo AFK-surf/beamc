@@ -113,7 +113,7 @@ theorem cohAtP_iterPin (hP : FrameStable P) {s : opt_verify.seg.Segment} {choice
     {x x' : BeamcProofs.RouteB.Checker.Walk.WState} {stp : opt_verify.seg.SymStep}
     (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices x x') {spR ctxR : Nat}
     (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R (pinned R R' spR ctxR) hv hv' ma pin pin'
-      lits s x x' stp P) (fa : Facts x'.1)
+      vn lits s x x' stp P) (fa : Facts x'.1)
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena x.1)
         (alloc.vec.Vec.deref stp.writes).val →
       BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm R x.2.1)

@@ -19,7 +19,7 @@ Registers keep their nodes, so the valuation, the environment and the pins are u
 * `cohAt_newEpochCarry`: the new epoch keeps `CohAt` (its entry memory the path's prophecy
   `ma (e + 1) = R'.mem`, `MEMAT-PROPHECY`; the carried writes hold there; the region facts are the
   old ones, the young heap gone);
-* `cohAtP_bifcmp`: one iteration at a `B_BIFCMP` step keeps `CohAtP P` (`StepPrem.bifcmp`).
+* `cohAtP_bifcmp`: one iteration at a `B_BIFCMP` step keeps `CohAtP P`.
   `cohAt_bifcmp` is its `P := True` case, whose `eff` cannot hold at a real step (EFF-ENV-FIXED,
   `BifCmpEffEnv.eff_termCmp_false`): use `cohAtP_bifcmp` at `Walk.WalkEnv`, which fixes
   `E.termCmpWord`.
@@ -491,7 +491,7 @@ theorem cohAtP_regs {P : WEnv → Prop} {R1 R2 : Reads} {ar : Arena} {st : MStat
       hc.noOvf, hc.small, hc.mem8, hc.region⟩, rest⟩
 
 set_option maxHeartbeats 3000000 in
-/-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`** (the walk's `StepPrem.bifcmp`).
+/-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`**.
 The arguments' resolution is a `Chain`; the writes (`cret`, the clobbers, the flags) are a write
 step from the reads before the call `R` to `callReads ws R R'` (`eff`, E2's step effect at the
 state the resolution leaves), then to `R'` on the registers the state names (`regs1`: the call keeps

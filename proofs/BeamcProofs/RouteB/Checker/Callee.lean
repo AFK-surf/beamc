@@ -918,7 +918,7 @@ machine separated; `preEn` takes the first):
 * `entry` (LV StartOb at the entry cut + `CallPost`): the call edge starts the callee's walk and
   has kept everything (the edge writes only the return address below SP);
 * `pre` (LV `CutWalk`): the callee's walk at its own call sites meets `Pre`;
-* `own` (LV `CutWalk` step, V2 `cohAt_gcStep` (#1689, not on main), P3 `GcMach`, C2): a callee edge that is no call and
+* `own` (LV `CutWalk` step, V2 / P3 `cohAtP_applyGc_pin` with `GcMachPin`, C2): a callee edge that is no call and
   does not move the frames keeps the walk and what is kept so far;
 * `call` (P1 rule 6 at the callee's own call sites; `CallGeo` above): an inner call's `CallBack`,
   stack bound and outcome keep them;
