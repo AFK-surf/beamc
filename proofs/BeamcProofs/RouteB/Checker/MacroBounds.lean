@@ -53,7 +53,8 @@ def AtCut (P : WProg World) (s : MachEv.State World) : Prop :=
     s.m.pc = cutPc (P.X s.func) c
 
 /-- **The state takes a `Jcc` into the cold stub `sb`** (`segprod.rs` `stub_at`, T6). -/
-def TakesStub (P : WProg World) (s : MachEv.State World) (sb : _) : Prop :=
+def TakesStub (P : WProg World) (s : MachEv.State World)
+    (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
   ∃ c l, opOf P s = some (.Jcc c l) ∧ s.m.condition c = some true ∧
     BeamcCore.CertCheck.mach_verify.segprod.stub_at (P.W s.func).p0 (P.W s.func).mf l = ok (some sb)
 
