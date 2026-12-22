@@ -170,6 +170,7 @@ struct Row {
     key: String,
     world: bool,
     mailbox: bool,
+    collects: bool,
     suspends: bool,
     may_exit: bool,
 }
@@ -192,6 +193,7 @@ fn lean_rows() -> Vec<Row> {
             key: before[0].split('.').next_back().unwrap().to_owned(),
             world: before[2].contains("fpWorld"),
             mailbox: before[2].contains("fpMailbox"),
+            collects: bool(before[3]),
             suspends: bool(after[2]),
             may_exit: bool(after[1]),
         }
@@ -225,7 +227,19 @@ fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &
         assert!(if receive { row.mailbox } else { row.world }, "{key} has no such footprint: {item}");
     }
     let waiting = p.shared().inbound.pending();
+    // The young heap, from its start to the top the call finds.
+    let heap = |p: &Process, top: usize| {
+        let start = p.heap.young.start() as usize;
+        // SAFETY: allocated words of the running process's heap.
+        (start, unsafe { core::slice::from_raw_parts(start as *const u64, (top - start) / 8) }.to_vec())
+    };
+    let top = p.ctx.heap_top as usize;
+    let young = heap(p, top);
     let (result, seen) = observe_naming(p, |p| call(p, thunk, args));
+    if !row.collects {
+        assert!(p.ctx.heap_top as usize >= top);
+        assert!(heap(p, top) == young, "{key} collects nothing and changed the young heap");
+    }
     for item in &seen.changed {
         if !changed.contains(item) {
             println!("{item}: {:?} -> {:?}", seen.before.0.get(item), seen.after.0.get(item));
@@ -245,6 +259,43 @@ fn raised(p: &mut Process) -> (u64, String) {
     p.ctx.exc_trace = Eterm::NIL.0;
     p.raw_trace.clear();
     exception
+}
+
+/// `call` compares every word of the caller's stack and every callee-saved register: a routine that writes
+/// the word given, and one that changes the last of the registers, are noticed, each as itself.
+#[test]
+fn a_call_that_does_not_keep_is_noticed() {
+    #[unsafe(naked)]
+    unsafe extern "C" fn writes() {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!("mov [rsi], rdx", "ret");
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("str x2, [x1]", "ret");
+    }
+    #[unsafe(naked)]
+    unsafe extern "C" fn clobbers() {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!("mov r12, rsi", "ret");
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("mov x25, x1", "ret");
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join("proofs/BeamcProofs/Sim/MachEv.lean");
+    let text = std::fs::read_to_string(path).unwrap();
+    let arch = if cfg!(target_arch = "x86_64") { "def Arch.x86 : Arch where" } else { "def Arch.a64 : Arch where" };
+    let csrs = text.split_once(arch).unwrap().1.split_once("csrs := [").unwrap().1.split_once(']').unwrap().0;
+    assert_eq!(csrs, if cfg!(target_arch = "x86_64") { "3, 5, 12" } else { "19, 20, 21, 22, 23, 24, 25" });
+    in_a_process_alone("rt_calls::tests::a_call_that_does_not_keep_is_noticed", |p| {
+        for word in [&callers_frame()[0], &callers_frame()[511]] {
+            let was = word.load(Ordering::SeqCst);
+            let (_, broken) = call_and_compare(p, writes as *const (), [word.as_ptr() as u64, was, 0]);
+            assert_eq!(broken, [""; 0]);
+            let (_, broken) = call_and_compare(p, writes as *const (), [word.as_ptr() as u64, was + 1, 0]);
+            assert_eq!(broken, [format!("stack word {:p}", word.as_ptr())]);
+            word.store(was, Ordering::SeqCst);
+        }
+        let (_, broken) = call_and_compare(p, clobbers as *const (), [1, 0, 0]);
+        assert_eq!(broken, [format!("callee-saved register {}", N_KEPT - 1)]);
+    });
 }
 
 /// `RowSem.raise`: with a class it records the exception, with class 0 it keeps the pending one.
@@ -458,6 +509,9 @@ fn receiving_does_nothing_else() {
                 assert_eq!(show(Eterm(taken)), "{2}");
                 scan(p, 0, 0);
                 assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [Eterm::small(1)]);
+                // With no message looked at there is none to take, and no event.
+                assert_eq!(quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[], &[]), abi::TERM_THE_NON_VALUE);
+                scan(p, 0, 0);
             }
         }
         // Going on to the next message leaves the timer to end the wait it was set for.
@@ -824,6 +878,10 @@ fn send_sends_and_does_nothing_else() {
         let dead = Eterm::from_pid(u64::MAX >> 10);
         assert_eq!(quiet(p, "Send", send, [dead.0, message.0, 0], &[sent()], &[]), message.0);
         assert_eq!(quiet(p, "Send", send, [Eterm::OK.0, message.0, 0], &[], &[]), abi::TERM_THE_NON_VALUE);
+        // The trace is raw: where the call was made, in `call_thunk`, and no frame of compiled code above.
+        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+        let [at] = p.raw_trace[..] else { panic!("{:x?}", p.raw_trace) };
+        assert!((1..400).contains(&at.wrapping_sub(call_thunk as *const () as usize)), "{at:#x}");
         assert_eq!(raised(p), (abi::EXC_ERROR, "badarg".into()));
         let received = scheduler::lookup(other.pid_id()).unwrap();
         clear_signals(p);

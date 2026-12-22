@@ -383,7 +383,46 @@ pub(crate) fn observe<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> 
 /// and stored back, `args` in the argument registers after `ctx`. The first argument is in the frame
 /// register of the grow thunk too.
 pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
-    unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) }
+    let (result, broken) = call_and_compare(p, thunk, args);
+    assert!(broken.is_empty(), "the call changed its caller's {broken:?}");
+    result
+}
+
+/// [`call`], and what the caller did not get back as it was.
+fn call_and_compare(p: &mut Process, thunk: *const (), args: [u64; 3]) -> (u64, Vec<String>) {
+    let result = unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) };
+    (result, std::mem::take(&mut *BROKEN.lock().unwrap()))
+}
+
+/// What the callee-saved registers hold in a call (`Arch.csrs`: rbx, rbp, r12; x19 to x25): terms, since
+/// a compiled caller keeps terms there.
+pub(crate) const KEPT: [u64; 7] = [0x111f, 0x222f, 0x333f, 0x444f, 0x555f, 0x666f, 0x777f];
+pub(crate) const N_KEPT: usize = if cfg!(target_arch = "x86_64") { 3 } else { 7 };
+
+/// The process's stack from the frame of `call_thunk` up, as a call found it.
+static STACK: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// What the last call did not leave to its caller as it was.
+static BROKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The words from `sp` to the top of the stack `ctx`'s process runs on.
+unsafe fn stack_above(ctx: *mut ProcessCtx, sp: *const u64) -> &'static [u64] {
+    let top = unsafe { crate::process::from_ctx(ctx) }.stack_hi();
+    unsafe { core::slice::from_raw_parts(sp, (top - sp as usize) / 8) }
+}
+
+unsafe extern "C" fn before_call(ctx: *mut ProcessCtx, sp: *const u64) {
+    *STACK.lock().unwrap() = unsafe { stack_above(ctx, sp) }.to_vec();
+}
+
+/// `RowSat.13` and `.14.else` for a caller that no stack map speaks of: no call, collecting or not, may
+/// change a word of its stack or one of its callee-saved registers.
+unsafe extern "C" fn after_call(ctx: *mut ProcessCtx, sp: *const u64, regs: *const [u64; N_KEPT]) {
+    let (regs, after) = unsafe { (*regs, stack_above(ctx, sp)) };
+    let before = std::mem::take(&mut *STACK.lock().unwrap());
+    let mut broken = Vec::new();
+    broken.extend((0..N_KEPT).filter(|&i| regs[i] != KEPT[i]).map(|i| format!("callee-saved register {i}")));
+    broken.extend((0..after.len()).filter(|&i| before.get(i) != Some(&after[i])).map(|i| format!("stack word {:p}", &after[i])));
+    *BROKEN.lock().unwrap() = broken;
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -391,6 +430,11 @@ pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
 unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64) -> u64 {
     core::arch::naked_asm!(
         "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15",
+        "push rdi", "push rsi", "push rdx", "push rcx", "push r8",
+        "lea rsi, [rsp + 40]",
+        "call {before}",
+        "pop r8", "pop rcx", "pop rdx", "pop rsi", "pop rdi",
+        "mov ebx, {k0}", "mov ebp, {k1}", "mov r12d, {k2}",
         "mov r15, rdi",
         "mov r13, [r15 + {heap}]",
         "mov r14, [r15 + {reds}]",
@@ -400,10 +444,19 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
         "call rax",
         "mov [r15 + {heap}], r13",
         "mov [r15 + {reds}], r14",
+        "push rax", "push rax", "push r12", "push rbp", "push rbx",
+        "mov rdi, r15", "lea rsi, [rsp + 40]", "mov rdx, rsp",
+        "call {after}",
+        "add rsp, 32", "pop rax",
         "pop r15", "pop r14", "pop r13", "pop r12", "pop rbp", "pop rbx",
         "ret",
         heap = const abi::CTX_OFF_HEAP_TOP,
         reds = const abi::CTX_OFF_REDS_LEFT,
+        before = sym before_call,
+        after = sym after_call,
+        k0 = const KEPT[0],
+        k1 = const KEPT[1],
+        k2 = const KEPT[2],
     )
 }
 
@@ -413,6 +466,12 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
     core::arch::naked_asm!(
         "stp x19, x20, [sp, #-96]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
         "stp x25, x26, [sp, #48]", "stp x27, x28, [sp, #64]", "stp x29, x30, [sp, #80]",
+        "stp x0, x1, [sp, #-48]!", "stp x2, x3, [sp, #16]", "str x4, [sp, #32]",
+        "add x1, sp, #48",
+        "bl {before}",
+        "ldr x4, [sp, #32]", "ldp x2, x3, [sp, #16]", "ldp x0, x1, [sp], #48",
+        "mov x19, #{k0}", "mov x20, #{k1}", "mov x21, #{k2}", "mov x22, #{k3}", "mov x23, #{k4}",
+        "mov x24, #{k5}", "mov x25, #{k6}",
         "mov x28, x0",
         "ldr x26, [x28, #{heap}]",
         "ldr x27, [x28, #{reds}]",
@@ -422,11 +481,25 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
         "blr x16",
         "str x26, [x28, #{heap}]",
         "str x27, [x28, #{reds}]",
+        "stp x19, x20, [sp, #-64]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
+        "stp x25, x0, [sp, #48]",
+        "mov x0, x28", "add x1, sp, #64", "mov x2, sp",
+        "bl {after}",
+        "ldr x0, [sp, #56]", "add sp, sp, #64",
         "ldp x21, x22, [sp, #16]", "ldp x23, x24, [sp, #32]", "ldp x25, x26, [sp, #48]",
         "ldp x27, x28, [sp, #64]", "ldp x29, x30, [sp, #80]", "ldp x19, x20, [sp], #96",
         "ret",
         heap = const abi::CTX_OFF_HEAP_TOP,
         reds = const abi::CTX_OFF_REDS_LEFT,
+        before = sym before_call,
+        after = sym after_call,
+        k0 = const KEPT[0],
+        k1 = const KEPT[1],
+        k2 = const KEPT[2],
+        k3 = const KEPT[3],
+        k4 = const KEPT[4],
+        k5 = const KEPT[5],
+        k6 = const KEPT[6],
     )
 }
 
