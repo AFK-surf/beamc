@@ -390,7 +390,7 @@ def runMatch (names : Array String) (cmds : List String) (args : List FullVal) :
 
 `inlineBif <name>` evaluates `inlineBifOutcome`, the reference outcome of an inline BIF
 (`Opt/FullPassSound/Fold/InlineBifOutcome.lean`), instead of a primitive; `+`, `-` and `*` evaluate
-`arithBifOutcome` (`Spec/PureBif.lean`). -/
+`arithBifOutcome`, `map_size`, `is_map_key`, `round`, `ceil` and `floor` `typedBifOutcome` (`Spec/PureBif.lean`). -/
 
 def inlineBif : String → M BeamcCore.Opt.ssa.InlineBif
   | "element" => return .Element | "tuple_size" => return .TupleSize
@@ -402,11 +402,17 @@ def inlineBif : String → M BeamcCore.Opt.ssa.InlineBif
   | "bsl" => return .Bsl | "bsr" => return .Bsr | "bnot" => return .Bnot
   | n => throw s!"unknown inline BIF {n}"
 
-/-- The outcome of a call that is a value: an inline BIF, or `erlang:'+'/2`, `'-'/2`, `'*'/2`. -/
+/-- The outcome of a call that is a value: an inline BIF, `erlang:'+'/2`, `'-'/2`, `'*'/2`, or a call of
+`pureTyped`. -/
 def pureCall (args : List FullVal) : String → M BifOutcome
   | "+" => return arithBifOutcome .add args
   | "-" => return arithBifOutcome .sub args
   | "*" => return arithBifOutcome .mul args
+  | "map_size" => return typedBifOutcome .mapSize args
+  | "is_map_key" => return typedBifOutcome .isMapKey args
+  | "round" => return typedBifOutcome .round args
+  | "ceil" => return typedBifOutcome .ceil args
+  | "floor" => return typedBifOutcome .floor args
   | n => return BeamcProofs.Opt.FullPassSound.Fold.inlineBifOutcome (← inlineBif n) args
 
 /-- The bit length of `a > 0`, by binary search on `>>>` (GMP shifts: `Nat.log2` and decimal

@@ -599,6 +599,14 @@ theorem Runtime.callBif_arith {runtime : Runtime World} {process : Process World
   unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
   rw [Runtime.bifArgs_of_none (pureBif_of_pureArith h), pureOutcome_of_pureArith h]
 
+/-- `map_size/1`, `is_map_key/2`, `round/1`, `ceil/1`, `floor/1` are values: no event, the process unchanged. -/
+theorem Runtime.callBif_typed {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {typed : TypedBif}
+    (h : pureTyped runtime.atomNames modAtom funAtom args.length = some typed) :
+    runtime.callBif process callerMod modAtom funAtom args = (typedBifOutcome typed args, process, []) := by
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
+  rw [Runtime.bifArgs_of_none (not_pure_of_pureTyped h).1, pureOutcome_of_pureTyped h]
+
 theorem Runtime.callBif_oracle {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal}
     (h : pureOutcome runtime.atomNames modAtom funAtom args = none) :

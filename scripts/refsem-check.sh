@@ -10,7 +10,7 @@
 #           the Lean build of BeamcProofs.DiffFuzz.BeamRunner.
 #   bif     beamrt against the reference BIF outcomes, in beamc-compiled programs (bifrt.py; with and
 #           without the optimizer, each request as a non-tail call, a tail call and through
-#           erlang:apply/3): inlinebif.sh --beamrt, the 16 inline BIFs and + - * against their reference outcomes
+#           erlang:apply/3): inlinebif.sh --beamrt, the 16 inline BIFs, + - * and map_size, is_map_key, round, ceil, floor against their reference outcomes
 #           (it closed U-INLINE-BIF-OUTCOME), and every request the module part's BIF oracle answered
 #           (corpus/bif_answers.txt, plus the answers a module run in REFSEM_OUT added) against the
 #           oracle's answer; the recorded OTP answers of the world oracles' cases (oracle-world.sh,

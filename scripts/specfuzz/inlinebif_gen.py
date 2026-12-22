@@ -1,4 +1,5 @@
-"""Cases for spec_fuzz `inlineBif`: the bif_answers.txt answers of the 16 inline BIFs and of + - * plus
+"""Cases for spec_fuzz `inlineBif`: the bif_answers.txt answers of the 16 inline BIFs, of + - * and
+of map_size, is_map_key, round, ceil, floor plus
 success and error edge cases, each evaluated by OTP (ibev.erl).
 usage: inlinebif_gen.py <bif_answers.txt> <OTP root> <out dir>  (writes cases.tsv, expect.tsv)"""
 import sys, os, subprocess, glob
@@ -9,7 +10,8 @@ if vers != ['29.1.2']:
     print(f"{ERL}: OTP_VERSION is {vers or 'missing'}, need 29.1.2", file=sys.stderr); sys.exit(2)
 os.makedirs(OUT, exist_ok=True); os.chdir(OUT)
 ARITY = {'element':2,'tuple_size':1,'hd':1,'tl':1,'byte_size':1,'bit_size':1,'trunc':1,
-         'rem':2,'div':2,'band':2,'bor':2,'bxor':2,'bsl':2,'bsr':2,'bnot':1,'+':2,'-':2,'*':2}
+         'rem':2,'div':2,'band':2,'bor':2,'bxor':2,'bsl':2,'bsr':2,'bnot':1,'+':2,'-':2,'*':2,
+         'map_size':1,'is_map_key':2,'round':1,'ceil':1,'floor':1}
 cases = []   # (name, argtext, expected)
 for l in open(ANS):
     if l.startswith('#') or not l.strip(): continue
@@ -55,6 +57,22 @@ for op in ['band','bor','bxor','bsl','bsr','div','rem']:
     for o in others: gen += [(op, ['1', o]), (op, [o, '1'])]
 for op in ['bnot','tuple_size','hd','tl','byte_size','bit_size','trunc','sqrt']:
     gen += [(op, [v]) for v in vals]
+# round / ceil / floor: halves, the neighbours of a half and of an integer, the 2^52 .. 2^53 range where the
+# fraction bits run out, the fixnum and 64-bit limits, subnormals and the largest double; both signs.
+halves = ['0.5','0.49999999999999994','0.5000000000000001','1.5','2.5','0.9999999999999999','1.0000000000000002',
+          '4503599627370495.5','4503599627370496.0','4503599627370497.0','2251799813685247.75','2251799813685248.5',
+          '9007199254740991.0','9007199254740992.0','576460752303423487.0','576460752303423488.0',
+          '9223372036854774784.0','9223372036854775808.0','18446744073709551616.0','5.0e-324','2.2250738585072014e-308',
+          '2.225073858507201e-308','1.7976931348623157e308','123456789.5','1.0e22']
+maps = ['#{}','#{a=>1}','#{1=>a}','#{1.0=>a}','#{1=>a,1.0=>b}','#{[]=>x,{}=>y}','#{{a,[1]}=>1,<<1:3>>=>2}',
+        '#{#{a=>1}=>b}','#{0.0=>p}','#{-0.0=>n}','#{0.0=>p,-0.0=>n}','#{%d=>big}' % 2**200,
+        '#{' + ','.join('%d=>%d' % (i, i) for i in range(40)) + '}']
+keys = ['a','b','1','1.0','0.0','-0.0','0','39','40','[]','{}','{a,[1]}','{a,[1.0]}','<<1:3>>','<<1:4>>','#{a=>1}',
+        '#{a=>1.0}', str(2**200), str(2**200 + 1)]
+for op in ['round','ceil','floor']:
+    gen += [(op, [v]) for v in vals + halves + ['-' + h for h in halves] + ['#{}']]
+gen += [('map_size', [v]) for v in vals + maps]
+gen += [('is_map_key', [k, m]) for k in keys for m in maps + others]
 for i in ['0','1','2','3','4','-1',str(2**64),'1.0','a']:
     for t in ['{}','{a}','{a,b,c}','{1,{2},[3]}','[a]','foo','<<1>>']:
         gen.append(('element', [i, t]))

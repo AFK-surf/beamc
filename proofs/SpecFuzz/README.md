@@ -74,6 +74,10 @@ The same run covers `erlang:'+'/2`, `'-'/2` and `'*'/2` as calls, against `arith
 float operands, non-finite results, integers without a double, wrong operands, and the size limit from both
 sides (`2^4194240 - 1` is the largest integer; the term `P<k>:<d>` is `2^k + d`).
 
+It covers `map_size/1`, `is_map_key/2`, `round/1`, `ceil/1` and `floor/1` too, against `typedBifOutcome` (same
+file): halves and their neighbours, doubles past 2^52, subnormals and the largest double in both signs; maps with
+keys that differ only in type or in the sign of zero, compound keys, a 40-key map, and operands that are no map.
+
 ## beamrt's BIFs
 
 `scripts/specfuzz/bifrt.py` answers BIF requests on beamrt: a beamc-compiled program (`bifrt.erl`)
