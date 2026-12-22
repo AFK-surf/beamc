@@ -435,7 +435,7 @@ impl HeapParts {
             .into_iter()
             .filter_map(|object| crate::binary::root_rc_binary(Eterm::make_boxed(object)))
             .map(|rc| unsafe {
-                let (data, len) = ((*rc).data(), (*rc).len());
+                let (data, len) = ((*rc).data(), (*rc).published());
                 (rc as usize, data as usize, core::slice::from_raw_parts(data, len).to_vec())
             })
             .collect();
@@ -476,7 +476,8 @@ impl HeapParts {
     }
 
     /// `Separated`, `OffSeparated`, `BinsSeparated`: the young heap up to its limit, the stack with the
-    /// overflow registers below it, `ctx`, and all of these lie apart; and the heap top is where it can be.
+    /// overflow registers below it, `ctx`, the literal areas and all of these lie apart; and the heap top is
+    /// where it can be.
     fn overlaps(&self, p: &Process) -> Vec<String> {
         let (young, top, limit) = (p.heap.young.start() as usize, p.ctx.heap_top as usize, p.ctx.heap_limit() as usize);
         let ctx = &p.ctx as *const ProcessCtx as usize;
@@ -486,6 +487,7 @@ impl HeapParts {
             ("ctx", ctx, ctx + core::mem::size_of::<ProcessCtx>()),
         ];
         ranges.extend(self.words.iter().map(|(what, start, words)| (*what, *start, start + 8 * words.len())));
+        ranges.extend(heap::literal_areas().into_iter().map(|(start, end)| ("a literal area", start, end)));
         for (rc, data, bytes) in &self.binaries {
             ranges.push(("the header of a binary", *rc, rc + 40));
             ranges.push(("the bytes of a binary", *data, data + bytes.len()));
