@@ -158,7 +158,7 @@ theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : WordStable P) (R :
     (hprev : sts (j - 1) = st) (hcur : sts j = st') :
     CohAtP P Zn' (Rs j) hv' cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
   cohAtP_finishBarrier_ncW hP R (Rs j) h c fa sia nc
-    (memOpen_finishBarrier_nc mono hj hpos hprev hcur (finishBarrier_nc_epoch h c nc))
+    (memOpen_finishBarrier mono hj hpos hprev hcur (finishBarrier_epoch h c))
     regsOld freshOne termsRes region vle pairRepr
 
 end BeamcProofs.CertCheck.FinishBarrierOpen
