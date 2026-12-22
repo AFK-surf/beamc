@@ -8,7 +8,7 @@ import BeamcProofs.Top.NativePrefixWireX86
 /-!
 # The x86-64 conclusion of a certified run at `instX86` (owner K2)
 
-`nativeMachEvConcl_x86_certified`: `NativeMachEvConcl` for a run whose `finish_checked` (certified
+`nativeMachEvConcl_x86_certified`: `NativeMachEvConclAt` under the first hop's guard `GuardHopLC`, for a run whose `finish_checked` (certified
 build) wrote `final`, with the instance `instX86` over the validated encoding `out` / `w` / step
 addresses `steps` that `finish_checked_ok` reads off it, and the image `img = Image.ofProgram final`.
 The instance is `InstanceOf` by `instX86Layout_of_finish`; the engine's inputs are named, each with
@@ -38,7 +38,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
 open BeamcProofs.Top
 
-/-- **The x86-64 conclusion of a certified run.** -/
+/-- **The x86-64 conclusion of a certified run**, under the first hop's own guard `GuardHopLC` (the
+headline's `GuardLC` gives it, `GuardHopLC.of_guardLC`; a CUT run has `GuardHopLC` only). -/
 theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {st : Stages}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
@@ -126,8 +127,9 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         model.runtime s0)
     (litSees : LitSees st
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
-      st (Image.ofProgram final) obj bootRet literals := by
+    NativeMachEvConclAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
+      st (Image.ofProgram final) obj bootRet literals
+      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
   have bifKeys : directBifKey obj = directBifKeyOf st.mach.atom_table.val := by
     obtain ⟨a, b, e, hm⟩ :=
       Orch.verify_encoded_layout_meta st.mach out w _ (certified_layout_same _ _ _ _ hv)
@@ -174,7 +176,6 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have outer := PrefixX86.nativeMachEvConcl_prefix (dataAddr := model.link.dataAddr) (relocs := (Image.ofProgram final).relocs)
     hextra inner
   rw [← hpad, ← hrel] at outer
-  -- the headline's guard gives the first hop's
-  exact outer.mono fun _ _ h => GuardHopLC.of_guardLC h
+  exact outer
 
 end BeamcProofs.Top.General
