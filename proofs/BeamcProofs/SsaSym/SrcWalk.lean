@@ -5196,7 +5196,7 @@ theorem clone_valid (v : alloc.vec.Vec ssa.ValId) :
   rw [copied, Std.bind_ok]
 
 /-- `src_term` on a `TailCallBif` ending in `Exit ts`: the paired barrier of the call returned one
-result symbol `r`, and `ts` returns it. -/
+result symbol `r`, `ts` returns it, and the called name is one of the walk's BIF keys. -/
 theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
@@ -5204,7 +5204,9 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args) :
     ∃ ar1 imm, ∃ (res : alloc.vec.Vec U32) (r : U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
-        ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] := by
+        ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+        (ma, fa, alloc.vec.Vec.len args) = ok true := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
   obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
@@ -5225,6 +5227,8 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   cases c2 : b2
   · exact absurd (iteB_f c2 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
   replace h6 := iteB_t c2 h6
+  have hkey : BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+      (ma, fa, alloc.vec.Vec.len args) = ok true := by rw [← c2]; exact hb2
   bindv h6 as i1 with hi1
   bindv h6 as imm with himm
   bindv h6 as i2 with hi2
@@ -5248,7 +5252,7 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have hlen : res.val.length = 1 := by
         have := congrArg (fun x : Usize => x.val) c4
         simpa [alloc.vec.Vec.len] using this
-      refine ⟨ar1, imm1, res, res.val[0], hpb, ?_, ?_⟩
+      refine ⟨ar1, imm1, res, res.val[0], hpb, ?_, ?_, hkey⟩
       · apply List.ext_getElem (by simp [hlen])
         intro n h1 h2
         have : n = 0 := by simp at h2; omega
@@ -5258,46 +5262,91 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         simp [absTermSym, this, alloc.vec.Vec.new]
     · exact absurd (iteP_f c4 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
 
-/-- **Rule 8, the tail BIF exit** (`TailCallBif`): the BIF's semantics is rule 6's
-(`Rule6.barrier_result_agree`, P1), taken here as `bifp` for the `.returned` outcome, for a
-name that is not `erlang:apply/2,3` (`notApply`: the source unwraps those, `invokeExport`); the row
-charges one reduction, runs the BIF, and returns its value, which the paired result symbol
-denotes. -/
+/-- The operands of a `TailCallBif` are read where the source is not stuck. -/
+theorem tail_bif_reads (runtime : Runtime World) (code : Program)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link} {s : State World}
+    {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
+    (lowered : termExt f base entry (.TailCallBif ma fa args) link = some t)
+    (nostuck : execTerm runtime code s t ≠ .stuck) :
+    ∃ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+      vs.length = (alloc.vec.Vec.len args).val := by
+  simp only [termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at lowered
+  subst lowered
+  cases hrd : (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) with
+  | none => exact absurd (by simp only [execTerm, hrd]) nostuck
+  | some vs => exact ⟨vs, rfl, by simpa [alloc.vec.Vec.len] using (mapM_get hrd).1⟩
+
+/-- **The step of a `TailCallBif`, whatever the BIF answers**: one reduction is charged, the BIF
+runs, and the source returns its value or raises its exception from the process it left. A BIF has
+no third outcome (`BifOutcome`). The name is a builtin of the export table and not
+`erlang:apply/2,3`, which the source unwraps (`invokeExport`); the checker accepts no tail
+`erlang:apply` (`CertCheck/TailBifKey.lean`). -/
+theorem tail_bif_exec (runtime : Runtime World) (code : Program)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link} {s : State World}
+    {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId} {vs : List FullVal}
+    {outcome : BifOutcome} {process : Process World} {trace : Trace}
+    (lowered : termExt f base entry (.TailCallBif ma fa args) link = some t)
+    (hrd : (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs)
+    (hexp : code.exports ma.val fa.val vs.length = .builtin)
+    (notApply : runtime.isApply ma.val fa.val vs.length = false)
+    (hcb : runtime.callBif (s.charge runtime 1).2.process s.currentModule ma.val fa.val vs =
+      (outcome, process, trace)) :
+    execTerm runtime code s t =
+      ((match outcome with
+        | .returned v => returnValue { (s.charge runtime 1).2 with process } v
+        | .raised exc => State.raise { (s.charge runtime 1).2 with process } exc).prepend
+          trace).prepend (s.charge runtime 1).1 := by
+  simp only [termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at lowered
+  subst lowered
+  simp only [execTerm, hrd, callExt, invokeExport, notApply, Bool.false_eq_true,
+    ↓reduceIte, invokeResolved, hexp]
+  rw [show s.charge runtime 1 = ((s.charge runtime 1).1, (s.charge runtime 1).2) from rfl]
+  simp only [show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, hcb]
+  cases outcome <;> rfl
+
+/-- **Rule 8, the tail BIF exit, a returned value** (`tail_bif_exec`): the walk's exit returns the
+paired result symbol `r`, the source the BIF's value. What `r` stands for is the pairing's: it is
+not a value of `f`, so the src environment says nothing of it. -/
 theorem src_exit_bif (runtime : Runtime World) (code : Program)
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
-    {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {E : Env} {s : State World}
-    {blk : ssa.SsaBlock} {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
+    {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {s : State World}
+    {blk : ssa.SsaBlock} {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId} {vs : List FullVal}
+    {v : FullVal} {process : Process World} {trace : Trace}
     (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args)
     (lowered : termExt f base entry blk.term link = some t)
     (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
-    (hexp : ∀ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
-      code.exports ma.val fa.val vs.length = .builtin)
-    (notApply : ∀ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
-      runtime.isApply ma.val fa.val vs.length = false)
-    (bifp : ∀ ar1 imm (res : alloc.vec.Vec U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
-        ok (some res, ar', ps', w') → (h1 : res.val.length = 1) →
-      ∃ vs v process trace,
-        (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
-        runtime.callBif (s.charge runtime 1).2.process s.currentModule ma.val fa.val vs =
-          (.returned v, process, trace) ∧
-        denote (absArena ar') E (res.val[0]'(by omega)).val = some v) :
-    ∃ r v process trace, absTermSym ts = .ret [r] ∧ denote (absArena ar') E r = some v ∧
+    (hrd : (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs)
+    (hexp : code.exports ma.val fa.val vs.length = .builtin)
+    (notApply : runtime.isApply ma.val fa.val vs.length = false)
+    (hcb : runtime.callBif (s.charge runtime 1).2.process s.currentModule ma.val fa.val vs =
+      (.returned v, process, trace)) :
+    (∃ r : U32, absTermSym ts = .ret [r.val]) ∧
       execTerm runtime code s t =
         ((returnValue { (s.charge runtime 1).2 with process } v).prepend trace).prepend
           (s.charge runtime 1).1 := by
   rw [hbif] at lowered
-  simp only [termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at lowered
-  subst lowered
-  obtain ⟨ar1, imm, res, r, hpb, hres, hts⟩ := src_term_bif term hb hbif
-  obtain ⟨vs, v, process, trace, hrd, hcb, hd⟩ := bifp ar1 imm res hpb (by simp [hres])
-  refine ⟨r.val, v, process, trace, hts, by simpa [hres] using hd, ?_⟩
-  simp only [execTerm, hrd, callExt, invokeExport, notApply vs hrd, Bool.false_eq_true,
-    ↓reduceIte, invokeResolved, hexp vs hrd]
-  rw [show s.charge runtime 1 = ((s.charge runtime 1).1, (s.charge runtime 1).2) from rfl]
-  simp only [show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, hcb]
-  rfl
+  obtain ⟨-, -, -, r, -, -, hts, -⟩ := src_term_bif term hb hbif
+  exact ⟨⟨r, hts⟩, tail_bif_exec runtime code lowered hrd hexp notApply hcb⟩
+
+/-- **Rule 8, the tail BIF exit, a raise** (TAIL-BIF-RAISE): the source raises the BIF's exception
+in the function's own frame, after the BIF's events. The walk's exit symbol (`Return [r]`) describes the
+returned case only, so nothing is said of it here. -/
+theorem src_exit_bif_raise (runtime : Runtime World) (code : Program)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link} {s : State World}
+    {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId} {vs : List FullVal}
+    {exc : Exception} {process : Process World} {trace : Trace}
+    (lowered : termExt f base entry (.TailCallBif ma fa args) link = some t)
+    (hrd : (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs)
+    (hexp : code.exports ma.val fa.val vs.length = .builtin)
+    (notApply : runtime.isApply ma.val fa.val vs.length = false)
+    (hcb : runtime.callBif (s.charge runtime 1).2.process s.currentModule ma.val fa.val vs =
+      (.raised exc, process, trace)) :
+    execTerm runtime code s t =
+      ((State.raise { (s.charge runtime 1).2 with process } exc).prepend trace).prepend
+        (s.charge runtime 1).1 :=
+  tail_bif_exec runtime code lowered hrd hexp notApply hcb
 
 theorem exit_shape {t : ssa.SsaTerm} {ops : Slice U32} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
     (h : BeamcCore.CertCheck.ssa_sym.ssa.term_sym t ops = ok ts)
