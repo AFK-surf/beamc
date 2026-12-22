@@ -14,12 +14,10 @@ of `FrameCert`'s fields: `fits`, `frame8`, `noSave0` (x86-64, the only target `p
 
 Left as premises:
 * `slots`, the StackMap slots below the save area: the producer does not bound a root slot
-  (`gc_roots`), and the checker reads an unknown word as a `Load`, so nothing on the cut route
-  refuses a slot past the frame until `cert::check_func_struct` runs there (CUT-STRUCT-UNCHECKED, #1933,
-  reason 70);
+  (`gc_roots`), and the checker reads an unknown word as a `Load`; `cert::check_func_struct` refuses a
+  slot past the frame on the cut route (CUT-STRUCT-UNCHECKED, #1933, reason 70);
 * `regs`, a register root is a CSR its function saves: the selection's mask covers every location it uses,
-  but no check on main compares a `PhysReg` root with the mask; reason 115 does (`cert::reg_roots_saved`, V1b,
-  with #1933).
+  and reason 115 compares each `PhysReg` root with the mask (`cert::reg_roots_saved`, #1933).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
