@@ -632,7 +632,7 @@ structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift c
   /-- `RECORD-SHAPES`: every record instruction is one of the covered forms (no `{M, N}` literal id). -/
   shapes : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val,
     (ins.opcode.val = 181 ∨ ins.opcode.val = 188 ∨ ins.opcode.val = 189 ∨ ins.opcode.val = 191) → RecordShape ins
-  /-- `RECORD-DST-PLAIN`: the destinations are plain X / Y registers. -/
+  /-- `DST-PLAIN`: the destinations are plain X / Y registers. -/
   plain : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, ∀ r isY ty, .TypedReg r isY ty ∉ recordDsts ins
   /-- `RECORD-LAYOUT` at this program's placements. -/
   layouts : ∀ {s t : Frame} (site : FramePlacement core s t), RecordLayoutLinked site

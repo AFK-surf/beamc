@@ -12,8 +12,9 @@ import BeamcProofs.Top.LiftFloatFamilySites
   `move` of an empty bitstring, which a `move` (64) can also lower to, so the statement names the placed
   opcode.
 
-Both take the shared G3b rows `BitInputs` and, of the program, `BitProgram`. They cover the continuing
-steps; the stop cases are G5.
+Both take the shared G3b rows `BitInputs`. `bit_family_sites` also asks for a `BitProgram` and a clean
+entry; `init_writable_sites` asks for neither, only for the placement and the same process on both sides.
+They cover the continuing steps; the stop cases are G5.
 -/
 
 namespace BeamcProofs.Top.LiftBitFamilySites
