@@ -1,0 +1,96 @@
+import BeamcProofs.RouteB.Checker.MacroWindow
+import BeamcProofs.RouteB.Checker.CutUnwindEntry
+
+/-!
+# Where a run ends (MACRO-FACTS 3, CUT-P-ENDS; LV)
+
+A running state ends only by a pending exit (`Ends.exited`), and a certified run has none: the boot
+state has none (`BootEnteredCore.noExit`), and a row step back into compiled code keeps it so
+(`CutUnwindEntry.RowKeepsNoExit`, N3), `RecvPeek` aside, which no admitted row is (`noPeek`). So
+* no run ends at a running state (`not_ends_running`): `CutWhole.EndsAtRunningW` holds with nothing
+  to match (`endsAtRunning_of`, `running`: the related states run);
+* a run that ends has just ended its activation (`step_returned`), and that is a boundary: no run
+  ends between two (`endsIn_of`, MACRO-FACTS 3).
+-/
+
+namespace BeamcProofs.RouteB.Checker.MacroEnds
+
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeRuns
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MacroFacts
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowKeepsNoExit)
+open BeamcProofs.CertCheck.CutWalk (EndOp)
+open BeamcProofs.Top
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+
+variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
+
+/-- **A step keeps `pendingExit = none`.** -/
+theorem noPending_step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
+    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) {s s' : MachEv.State World} {tr : Trace}
+    (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') (hp : s.proc.pendingExit = none) :
+    s'.proc.pendingExit = none := by
+  cases h with
+  | rtCall _ _ _ hrow => exact keep _ _ _ _ hrow (noPeek _) hp
+  | _ => exact hp
+
+/-- **A run from a state with no pending exit has none.** -/
+theorem noPending_run (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
+    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) (h0 : s0.proc.pendingExit = none)
+    (τ : Traj (edgeW P mabi) s0) : ∀ j, InLen τ.len j → (τ.st j).proc.pendingExit = none
+  | 0, _ => by rw [τ.start]; exact h0
+  | j + 1, hin => noPending_step keep noPeek (τ.step j hin)
+      (noPending_run keep noPeek h0 τ j (hin.le (Nat.le_succ j)))
+
+/-- **A running state with no pending exit does not end.** -/
+theorem not_ends_running {s : MachEv.State World} (hr : s.outcome = .running)
+    (hp : s.proc.pendingExit = none) {output : Trace} {final : Final} :
+    ¬ MachEv.Ends P.arch mabi P.prog P.tbl s output final := by
+  intro h
+  cases h with
+  | exited _ _ _ _ hx =>
+    obtain ⟨r, hr', -⟩ := hx
+    rw [hp] at hr'; cases hr'
+  | _ => simp_all
+
+/-- **A step into a returned state is the op that ends the activation.** -/
+theorem step_returned {s s' : MachEv.State World} {tr : Trace} {w : BitVec 64}
+    (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') (hw : s'.outcome = .returned w) :
+    AtEnd P s := by
+  cases h with
+  | retTop _ hop _ _ => exact ⟨_, hop, trivial⟩
+  | xretTop _ hop _ _ _ => exact ⟨_, hop, trivial⟩
+  | rtCall _ _ _ hrow =>
+    exfalso
+    unfold MachEv.RowSat at hrow
+    obtain ⟨-, hrun, -⟩ := hrow
+    rw [hrun] at hw; cases hw
+  | _ => exfalso; simp_all
+
+/-- **MACRO-FACTS 3**: no run ends strictly between two boundaries. -/
+theorem endsIn_of (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
+    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) (h0 : s0.proc.pendingExit = none)
+    {τ : Traj (edgeW P mabi) s0} {j : Nat} (hj : 0 < j) (hin : InLen τ.len j)
+    (hB : ¬ B P τ.st j) {output : Trace} {final : Final} :
+    ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final := by
+  intro he
+  obtain ⟨i, rfl⟩ : ∃ i, j = i + 1 := ⟨j - 1, by omega⟩
+  cases ho : (τ.st (i + 1)).outcome with
+  | running => exact not_ends_running ho (noPending_run keep noPeek h0 τ _ hin) he
+  | returned w => exact hB (b_of_end (step_returned (τ.step i hin) ho))
+  | fault => cases he <;> simp_all
+
+/-- **CUT-P-ENDS' running half** (`EndsAtRunningW`): a related state that is no exit runs
+(`running`), and a running state of the run does not end. -/
+theorem endsAtRunning_of {R : WRun P mabi}
+    {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+    (running : ∀ x σs k, RelI (wholeChecked P mabi R Stack) x σs k → x ≠ .exit →
+      (R.T.st k.1).outcome = .running ∧ (R.T.st k.1).proc.pendingExit = none) :
+    EndsAtRunningW P mabi R Stack := by
+  intro x σs k output final hx hne he
+  obtain ⟨hr, hp⟩ := running x σs k hx hne
+  exact absurd he (not_ends_running hr hp)
+
+end BeamcProofs.RouteB.Checker.MacroEnds
