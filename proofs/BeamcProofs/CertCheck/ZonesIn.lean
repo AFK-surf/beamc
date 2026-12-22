@@ -63,7 +63,7 @@ theorem zonesIn_zonesOf {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
 /-- Every word the machine's heap view reads lies in the heap zone of the machine's zones, when the zone reaches
 the heap register: below it in the young generation, or a word of the off-heap / constant area. -/
 theorem heapView_heapZ {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {top : Nat}
-    (hreg : (s.m.regs arch.heapReg).toNat ≤ top) {a : Nat} {x : BitVec 64}
+    (hreg : (s.m.regs arch.heapReg).toNat ≤ top) {a : Nat} {x : UInt64}
     (h : (heapView arch prog s).stable a = some x) : heapZ abi prog s top a 8 := by
   refine ⟨by omega, ?_⟩
   simp only [heapView] at h
