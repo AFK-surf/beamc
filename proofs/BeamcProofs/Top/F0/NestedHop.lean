@@ -426,7 +426,7 @@ theorem nested_hop_f0 :
     show (iF0.tbl Unit).calleeAt iF0.prog 1 m7.pc = _
     rw [F.pc]; exact callee7
   have running : s7.outcome = .running := rfl
-  obtain ⟨⟨guard, -⟩, chainHere, -, inm⟩ := hg rel7
+  obtain ⟨⟨guard, -⟩, chainHere, -, inm, -⟩ := hg rel7
   have csok := guard.1 _ hc
   have hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV iF0.prog (iF0.tbl Unit) := by
     rw [tbl_eq]; exact progOfImage_r Unit

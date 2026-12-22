@@ -1664,9 +1664,10 @@ stack, `ctx`, the old generation and the binaries (`Separated` with `youngLo ≤
 `InMem`), and `x_regs[0]` represents `[{ok, <<"x">>}]` (`NestedResult.gmiCells_repr`). -/
 theorem thunkReturn_live :
     General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
-  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx hlo hhi _guard inmem _pend _env _al chain enter
-  exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
+  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx _lim hlo hhi _guard inmem _pend _env _al chain enter
+  obtain ⟨hr, hn, he, hl⟩ := live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) inmem enter
+  exact ⟨hr, hn, he, hl, fun h => nomatch h.1⟩
 
 /-- The packed MFA of `erlang:get_module_info/1` (`m | f << 16 | arity << 32`, atoms 25 and 34). -/
 def gmiKey : BitVec 64 := BitVec.ofNat 64 (25 + 34 * 65536 + 4294967296)

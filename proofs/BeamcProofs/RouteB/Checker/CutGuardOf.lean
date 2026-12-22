@@ -215,6 +215,8 @@ structure OpFacts (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
     CallSiteOk Arch.x86 abi prog (tbl.row c) c s
   step : CanStep Arch.x86 abi prog tbl s
   landing : LandingVal Arch.x86 abi prog s
+  /-- The stack limit above the guard, which THUNK-RETURN asks at a call. -/
+  limit : LimitOk abi s
   pre : s.outcome = .running → ∀ c, tbl.calleeAt prog s.func s.m.pc = some c →
     (tbl.row c).sem.pre Arch.x86 abi prog s
   writes : s.outcome = .running → OffSeparated abi prog s → BinsSeparated abi s → XExtraSep abi prog s →
@@ -305,7 +307,7 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
     exact h
   intro t reach
   have F := facts t reach
-  refine ⟨⟨⟨F.site, ?_, ?_, F.step, noDense_of_afterExit F.tail⟩, F.landing⟩, ?_, ?_, mem reach⟩
+  refine ⟨⟨⟨F.site, ?_, ?_, F.step, noDense_of_afterExit F.tail⟩, F.landing⟩, ?_, ?_, mem reach, F.limit⟩
   · -- `StoreKept`
     by_cases run : t.outcome = .running
     · exact store reach run

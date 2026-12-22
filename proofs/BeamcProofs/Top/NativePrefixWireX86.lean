@@ -38,10 +38,10 @@ theorem ThunkReturnX86.of_prefix {code pad : List Std.U8} {relocs extra : List R
       costs mabi prog tbl sym scratch rows) :
     ThunkReturnX86 code relocs dataAddr abi runtime (x86RedsBackend code) costs mabi prog tbl sym scratch
       rows := by
-  intro c off hrel t ms1 hpc running hc csok pre sep ctx lo hi guard inm pend env al chain enter
+  intro c off hrel t ms1 hpc running hc csok pre sep ctx lim lo hi guard inm pend env al chain enter
   obtain ⟨r, hr, hr'⟩ := hrel
-  obtain ⟨steps, noRet, ends, live⟩ :=
-    h c off ⟨r, List.mem_append_left _ hr, hr'⟩ t ms1 hpc running hc csok pre sep ctx lo hi guard inm
+  obtain ⟨steps, noRet, ends, live, grow⟩ :=
+    h c off ⟨r, List.mem_append_left _ hr, hr'⟩ t ms1 hpc running hc csok pre sep ctx lim lo hi guard inm
       pend env al chain enter
   have past : (code ++ pad).length ≤ t.pc := by rw [hpc]; unfold externPc; omega
   have site : PrefixX86.SiteNext code costs t.pc := fun _ _ bs i hb hd => by
@@ -50,7 +50,7 @@ theorem ThunkReturnX86.of_prefix {code pad : List Std.U8} {relocs extra : List R
       (x86RedsBackend (code ++ pad)) costs ⟨t, ms1.proc.world⟩ o v ↔
       X86Edge code relocs dataAddr abi runtime (x86RedsBackend code) costs ⟨t, ms1.proc.world⟩ o v :=
     PrefixX86.eventEdge_prefix_iff hextra (Or.inr past) site
-  refine ⟨fun out v e => steps out v (same.mpr e), noRet, ends, ?_⟩
+  refine ⟨fun out v e => steps out v (same.mpr e), noRet, ends, ?_, grow⟩
   rcases live with ⟨out, v, e⟩ | fin | stop
   · exact Or.inl ⟨out, v, same.mp e⟩
   · exact Or.inr (Or.inl fin)

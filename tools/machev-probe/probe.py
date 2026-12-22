@@ -1289,6 +1289,7 @@ def x_values(ctx_hex, n, ctx_addr=None):
         return None if w is None else value(w)
     return [x(i) for i in range(n)]
 
+ret_misses = collections.Counter()
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -1300,8 +1301,16 @@ class Ret(gdb.Breakpoint):
             ERR.write('ret %x\n' % self.addr + traceback.format_exc()); ERR.flush()
             return False
     def _stop(self):
-        s = snap()
         lst = pending.get(self.addr, [])
+        # the return address of a prologue's grow call is the prologue's own continuation, which
+        # every later call of that function passes: pair by r15 / rsp (two register reads) before
+        # the full snapshot, else deep recursion (sfrows:stack_exit_rows/0) costs a snapshot per call
+        fr = gdb.selected_frame()
+        r15, rsp = int(fr.read_register("r15")) & MASK, int(fr.read_register("rsp")) & MASK
+        if not any(p[2] == r15 and (p[3] == rsp or p[1] in SPEC_ROWS) for p in lst):
+            ret_misses[self.addr] += 1
+            return False
+        s = snap()
         for i, (eid, sym, r15, rsp, pre) in enumerate(lst):
             # a Spec row that suspended (BifMul's trap) may come back on another stack position;
             # a process has at most one Spec call in flight, so its ctx alone pairs it
@@ -1816,6 +1825,8 @@ while True:
         ERR.write('continue: %s\n' % e); break
     if not inf.is_valid() or inf.pid == 0 or not inf.threads():
         break
+# return breakpoints hit with nothing to pair (the prologue continuation of a grow call)
+OUT.write(json.dumps({"meta_ret_misses": {where(a): n for a, n in ret_misses.most_common(8)}}) + "\n")
 # unmatched entries (no return seen: exit, restart, or process never resumed)
 OUT.write(json.dumps({"c10abandoned": abandoned[0] + len(restores)}) + "\n")
 for ra, lst in pending.items():
