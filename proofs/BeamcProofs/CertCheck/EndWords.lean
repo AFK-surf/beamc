@@ -1,0 +1,366 @@
+import BeamcProofs.CertCheck.PathExit
+import BeamcProofs.CertCheck.NoNewValue
+import BeamcProofs.CertCheck.HeapRegFrom
+import BeamcProofs.CertCheck.ApplyGcMem
+import BeamcProofs.CertCheck.WalkGcStep
+import BeamcProofs.RouteB.Checker.SideOf
+import BeamcProofs.RouteB.Checker.AllocWord
+import BeamcProofs.RouteB.Checker.WexpandRows
+
+/-!
+# The words of a path's end (CUT-P-ENDS; LV)
+
+At the target step that raises the walk's `End` the end checks (`exit_ok`, `raise_ok`) compare word nodes in the arena
+the src walk ends in. This file gives those nodes their words at the machine state the walk stands at:
+
+* `src_end_st`: the src walk starts from the target walk's state once `path` has read the heap register (`EndRead`),
+  and no value node is interned up to there;
+* `src_walk_held`: the src walk keeps what `path` handed it (`Held`);
+* `coh_end_st`: the walk's coherence, moved through the end's operands and that read;
+* `end_val`: one valuation of the end checks' arena, with what `ExitWords.exit_ok_sound` / `raise_ok_sound` ask
+  (`EndVal`), `AllocWordSound` included.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.CutWalk
+
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.Walk (Facts CohAtP FrameStable Pinned chain_resolveEnd)
+open BeamcProofs.CertCheck.Extend (NoNewVal)
+open BeamcProofs.CertCheck.WalkRecord (rtg_rest rtg_of_walkRun end_stuck)
+open BeamcProofs.CertCheck.YoungBelowHeap0
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites RegHolds)
+open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
+open BeamcProofs.RouteB.Cut.Word
+open BeamcProofs.RouteB.Cut.Wexpand (WexpandSideAt LitsIn SrcFreshNone)
+open BeamcProofs.RouteB.Checker.ExitWords (AllocWordSound WSide)
+open BeamcProofs.SsaSym (Env EnvTyped valLane denote)
+open BeamcProofs.SsaSym.W
+open BeamcProofs.SsaSym.Ext (absArena Log Held)
+
+variable {World : Type}
+
+/-! ## The state the src walk starts from -/
+
+/-- **`path`'s read of the heap register** at the target walk's last state `(ar, st)`: the src walk's start arena
+`arS0`, the state `st4` after the read, and the record's heap words and room. -/
+structure EndRead (hreg : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+    (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P) :
+    Prop where
+  read : (arS0 = ar ∧ st4 = st) ∨
+    certcheck_mach.reg_get ar st hreg = ok (psS0.heap, arS0, st4)
+  heap : psS0.heap0 ≠ ssa_sym.sym.NONE → hreg ≠ ssa_sym.sym.NONE ∧ psS0.heap0 = st4.heap0 ∧
+    psS0.room = st4.room ∧ st4.room > 0#i64 ∧ RegHolds st4 hreg.val psS0.heap.val
+
+/-- The read moves the state by a `SStep`. -/
+theorem EndRead.step {hreg : Std.U32} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st4 : certcheck_mach.MState} {psS0 : certcheck_mach.path_check.P} (h : EndRead hreg ar st arS0 st4 psS0) :
+    BeamcProofs.CertCheck.SubstState.SStep (ar, st) (arS0, st4) := by
+  rcases h.read with ⟨rfl, rfl⟩ | h
+  · exact BeamcProofs.CertCheck.SubstState.sstep_refl _
+  · exact BeamcProofs.CertCheck.WalkGcStep.sstep_regGet h
+
+theorem endRead_of {hreg : Std.U32} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st4 st5 st6 : certcheck_mach.MState} {psS0 : certcheck_mach.path_check.P}
+    (h1 : (if hreg = ssa_sym.sym.NONE then Result.ok (ar, st, ssa_sym.sym.NONE)
+      else do
+        let (i8, ar8, st5) ← certcheck_mach.reg_get ar st hreg
+        Result.ok (ar8, st5, i8)) = Result.ok (arS0, st4, psS0.heap))
+    (h2 : (if hreg = ssa_sym.sym.NONE then Result.ok (st4, ssa_sym.sym.NONE)
+      else do
+        let i7 ← if st4.room <= 0#i64 then Result.ok ssa_sym.sym.NONE else Result.ok st4.heap0
+        Result.ok (st4, i7)) = Result.ok (st5, psS0.heap0))
+    (h3 : (if psS0.heap0 = ssa_sym.sym.NONE then Result.ok (st5, 0#i64) else Result.ok (st5, st5.room)) =
+      Result.ok (st6, psS0.room)) : EndRead hreg ar st arS0 st4 psS0 := by
+  by_cases hn : hreg = ssa_sym.sym.NONE
+  · rw [if_pos hn] at h1 h2
+    have e1 := Result.ok_injective h1
+    have e2 := Result.ok_injective h2
+    simp only [Prod.mk.injEq] at e1 e2
+    exact ⟨.inl ⟨e1.1.symm, e1.2.1.symm⟩, fun h => absurd e2.2.symm h⟩
+  rw [if_neg hn] at h1 h2
+  obtain ⟨⟨i8, ar8, st8⟩, hg, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  have e1 := Result.ok_injective h1
+  simp only [Prod.mk.injEq] at e1
+  obtain ⟨rfl, rfl, e1⟩ := e1
+  subst e1
+  refine ⟨.inr hg, fun h => ?_⟩
+  obtain ⟨i7, h7, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+  have e2 := Result.ok_injective h2
+  simp only [Prod.mk.injEq] at e2
+  obtain ⟨rfl, e2⟩ := e2
+  rw [if_neg h] at h3
+  have e3 := Result.ok_injective h3
+  simp only [Prod.mk.injEq] at e3
+  by_cases hr : st8.room <= 0#i64
+  · rw [if_pos hr] at h7
+    exact absurd (e2.symm.trans (Result.ok_injective h7).symm) h
+  rw [if_neg hr] at h7
+  refine ⟨hn, e2.symm.trans (Result.ok_injective h7).symm, e3.2.symm, ?_,
+    (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).2⟩
+  have : ¬ (st8.room.val ≤ (0#i64 : Std.I64).val) := hr
+  show (0#i64 : Std.I64).val < st8.room.val
+  omega
+
+/-- **The src walk starts where the target walk stopped**: `SrcStart`'s arena and record are the target walk's last
+state once `path` has read the heap register, with its epoch and writes; and the target step that raises the `End`
+interns no value node. -/
+theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsg : ci.val < X.segs.val.length) {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e, false)) :
+    ∃ st4, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧ psS0.epoch = st.epoch ∧ psS0.mem.val = st.mem.val ∧
+      y.1.nodes.val <+: ar.nodes.val ∧ NoNewVal (wArena y.1) (wArena ar) := by
+  have prey : y.1.nodes.val <+: ar.nodes.val :=
+    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
+      (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  unfold TgtAt at ht
+  obtain ⟨_, hpx, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨_, hpx', _, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur',
+    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
+    -, hh2, hrm, rfl, rfl⟩ := hs
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
+  obtain rfl := AliveRun.det hal hal'
+  rw [hpr] at hpr'
+  simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
+  obtain ⟨rfl, rfl⟩ := hpr'
+  rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
+  have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck
+  rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
+  swap
+  · exact absurd h (end_stuck d)
+  simp only [Prod.mk.injEq] at h
+  obtain ⟨⟨rfl, rfl, -⟩, rfl⟩ := h
+  have g0 := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
+  exact ⟨st4, endRead_of hh1 hh2 hrm, rfl, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hmem, prey,
+    (BeamcProofs.CertCheck.NoNewValue.path_loop1_noNew R hloop).2.right
+      (BeamcProofs.CertCheck.Coh.wArena_prefix g0).length_le⟩
+
+/-- **The src walk keeps what `path` handed it.** -/
+theorem src_walk_held {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {fo : certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
+    (nb : ∀ e, fo ≠ .Bad e) : Held ps' = Held ps := by
+  by_cases he : pc.f_blocks.val = []
+  · rw [src_walk_empty_ps h he]
+  · obtain ⟨bi, going, ch, -⟩ := src_walk_trace h nb he
+    exact (walk_cursors ch nb).1
+
+/-! ## The walk's coherence at the end -/
+
+/-- **Coherence at the src walk's start.** Resolving the end's operands and reading the heap register keep the walk's
+coherence: neither interns a value node, and a register read again is a new `Fresh` node or the one held. -/
+theorem coh_end_st (R : Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st4 : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s ch y (ar, st, cur, .End stp e, false))
+    {hreg : Std.U32} {psS0 : certcheck_mach.path_check.P} (er : EndRead hreg ar st arS0 st4 psS0)
+    (fa : Facts arS0) (nn : NoNewVal (wArena y.1) (wArena ar))
+    {P : WEnv → Prop} (hP : FrameStable P) {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
+    (coh : CohAtP P Zn R hv cm ma vn npin lits (y.1, y.2.1)) :
+    CohAtP P Zn R hv cm ma vn npin lits (ar, st) ∧ CohAtP P Zn R hv cm ma vn npin lits (arS0, st4) ∧
+      BeamcProofs.CertCheck.Coh.Step (y.1, y.2.1) (arS0, st4) := by
+  have ss := er.step
+  have faA : Facts ar := BeamcProofs.CertCheck.Walk.facts_back ss.1 fa
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ary, sty, cury, evy, ry⟩ := y
+  simp only at hr coh nn ⊢
+  subst hr
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+  obtain ⟨-, -, -, e0, -, hres⟩ := BeamcProofs.CertCheck.CutEndLabel.body_end hi rfl
+  have c := chain_resolveEnd (lits := lits) R hres
+  have c1 := c.2.2 faA nn hP coh
+  refine ⟨c1, ?_, BeamcProofs.CertCheck.Coh.step_trans _ _ _ c.1 ss.1⟩
+  rcases er.read with ⟨rfl, rfl⟩ | hg
+  · exact c1
+  refine BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP R ss c1 fa ?_
+  rcases (BeamcProofs.CertCheck.RegFile.reg_get_spec c1.1.1 hg).2 with ⟨rfl, -, -⟩ | ⟨hf, -, -, -⟩
+  · exact BeamcProofs.CertCheck.NoNewValue.noNewVal_refl _
+  obtain ⟨-, hnodes⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hf fa.2.2.1
+  intro i w hl hw
+  unfold wArena at hl hw
+  rw [List.length_map] at hl
+  rw [hnodes, List.map_append, List.getElem?_append_right (by simpa using hl)] at hw
+  simp only [List.length_map, List.map_cons, List.map_nil] at hw
+  rw [List.getElem?_singleton] at hw
+  split at hw
+  · cases hw; rfl
+  · cases hw
+
+/-! ## The end checks' valuation -/
+
+/-- `alloc_word` gives no word in an epoch without an allocation base, heap register or room. -/
+theorem alloc_word_heap0 {ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {v d w : Std.U32} {work work1 : Std.U64}
+    (run : certcheck_mach.path_check.alloc_word ar ps v d work = ok (w, a1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) : ps.heap0 ≠ ssa_sym.sym.NONE := by
+  have none_of : ∀ {b : BeamcCore.Opt.ssa_sym.sym.Arena} {c : Std.U64},
+      ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, work1) → False :=
+    fun h => ne (by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.1.symm)
+  intro h3
+  unfold certcheck_mach.path_check.alloc_word at run
+  by_cases h1 : d > 8#u32
+  · rw [if_pos h1] at run; exact none_of run
+  rw [if_neg h1] at run
+  by_cases h2 : ps.heap = ssa_sym.sym.NONE
+  · rw [if_pos h2] at run; exact none_of run
+  rw [if_neg h2, if_pos h3] at run
+  exact none_of run
+
+/-- **What the end checks' words mean** at a path's end: a valuation `(E, ρ)` of the arena `arF` they were made in,
+with the src walk's last record `psE`, at the machine's reads `RT` and heap view `hv`. `st4` is the target walk's
+state the registers are read in. -/
+structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (RT : Reads)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (npin : Nat → Option (BitVec 64)) (entryCsr : Nat → BitVec 64)
+    (st4 : certcheck_mach.MState) (arF : BeamcCore.Opt.ssa_sym.sym.Arena) (psE : certcheck_mach.path_check.P)
+    (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
+  pv : PathVal (wArena arF) E ρ
+  hep : E.epoch = psE.epoch.val
+  vsem : ValSem X.f Es arF E
+  lt : LitsTrue ρ psE.lits
+  vle : E.view.Le hv
+  ws : WSide WexpandSideAt X.f Es E ρ arF psE psE.epoch
+  regs : ∀ r x, RegHolds st4 r x → RT.reg r = ρ x
+  csr : ∀ k, E.csr k = some (entryCsr k)
+  pins : ∀ x w, npin x = some w → ρ x = w
+  mem : ∃ M, ma psE.epoch.val = some M ∧ RT.mem = applyWrites ρ M psE.mem.val
+  asound : AllocWordSound Es E psE ρ arF hv
+
+/-- **The end checks' valuation.** `coh` is the walk's coherence at the src walk's start (`coh_end_st`). Of the
+machine it asks that the heap view reads memory from `yl` up to the heap register (`stab`) and that the register is
+word aligned (`al8`); of the walk's state, where the heap register is (`HeapRegFrom`) and the epoch's allocation zone
+(`AllocAbove`). -/
+theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
+    {arS0 arF : BeamcCore.Opt.ssa_sym.sym.Arena} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st4 : certcheck_mach.MState} {psT psS0 psE : certcheck_mach.path_check.P}
+    (er : EndRead X.abi.heap_reg ar st arS0 st4 psS0) (hepS : psS0.epoch = st.epoch)
+    (hmem : psS0.mem.val = st.mem.val) (hlog : Log psS0 = Log psT) (held : Held psE = Held psS0)
+    {entryCsr : Nat → BitVec 64} {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin : Nat → Option (BitVec 64)}
+    (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (arS0, st4)) (fa0 : Facts arS0)
+    (pre : arS0.nodes.val <+: arF.nodes.val) (fF : EndFacts X.f arF) (lin : LitsIn X.linked arF)
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
+        ((wArena arS0)[u.val]?.any isValueNode) = true → E.live u.val)
+    (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
+      ∀ u ∈ alv.val, u.val < arS0.nodes.val.length)
+    (csrE : ∀ E, P E → ∀ k, E.csr k = some (entryCsr k))
+    (envT : EnvTyped X.f Es) (src : SrcFreshNone Es) (link : ValLinkV arS0 arF vn Es)
+    {yl : Nat} (hH : HeapRegFrom ar st) (hA : AllocAbove Zn yl st) (hhr : st.heap_reg = X.abi.heap_reg)
+    (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
+    (stab : ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
+      hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a) :
+    ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ := by
+  have hs := er.step.1
+  have hl : Log psE = Log psT := (congrArg Prod.fst held).trans hlog
+  simp only [Held, Prod.mk.injEq] at held
+  obtain ⟨-, hepE, hmemE, hheap, hheap0, hroom⟩ := held
+  simp only [Log, Prod.mk.injEq] at hl
+  have e4 : st4.epoch = st.epoch := hs.2.2.2.2.1
+  have m4 : st4.mem = st.mem := hs.2.2.2.1
+  have ep : psE.epoch = st.epoch := hepE.trans hepS
+  have mp : psE.mem.val = st4.mem.val := by rw [hmemE, hmem, m4]
+  obtain ⟨srt, bm, rb, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, ema, evn, pn, hP⟩ := coh
+  obtain ⟨hE, es, hlv⟩ := side E hP
+  obtain ⟨kids, -⟩ := finPre_of_facts fa0 _ (List.prefix_refl _)
+  obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr'⟩ :=
+    coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
+      (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
+      (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
+      (fun p hp => ll p hp arS0 ⟨List.prefix_refl _, id⟩ fa0.2.2.1 fa0.2.2.2.1 fa0.1) lb es
+      (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
+  have regs : ∀ r x, RegHolds st4 r x → RT.reg r = ρ' x := fun r x h => by
+    rw [old x (srt.2.1 r x h)]; exact hc.hm.regs r x h
+  have memw : ∀ M, applyWrites ρ' M psE.mem.val = applyWrites ρ M st4.mem.val := fun M => by
+    rw [mp]
+    exact BeamcProofs.CertCheck.SegStep.applyWrites_congr _ M
+      fun e he => ⟨old _ (bm e he).1, old _ (bm e he).2⟩
+  have ale : ∀ q : Std.U32, certcheck_mach.path_check.alive_at psE q =
+      certcheck_mach.path_check.alive_at psT q := fun q => alive_at_congr hl.2.2.2.2 q
+  have lts : psE.lits = psT.lits := hl.2.1
+  have vle' : E'.view.Le hv := by rw [view']; exact vw
+  have ltE : LitsTrue ρ' psE.lits := by rw [lts]; exact fun p hp => (one p hp).1
+  have hepE' : E'.epoch = psE.epoch.val := by rw [ep]; exact hep'
+  have ws : WSide WexpandSideAt X.f Es E' ρ' arF psE psE.epoch := by
+    refine ⟨wf', fun alv ha => ?_⟩
+    rw [ale, ep] at ha
+    have dv : (alloc.vec.Vec.deref alv).val = alv.val := by
+      show (Slice.from alv.val alv.property).val = alv.val
+      rw [Slice.from_val]
+    refine ⟨?_, fun u hu => (al' alv ha u (dv ▸ hu)).1⟩
+    refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' lin src hepE' ?_ _
+    rw [lts]; exact fun p hp => (one p hp).2.2.2
+  obtain ⟨M, hM, hMr⟩ := hc.hm.mem
+  have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
+  have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
+  refine ⟨E', ρ', pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
+    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_⟩
+  · obtain ⟨h1, h2⟩ := pn x w h
+    rw [old x h1]; exact h2
+  intro a a1 v w work work1 run ne fr x hx
+  have h0 : psS0.heap0 ≠ ssa_sym.sym.NONE := by rw [← hheap0]; exact alloc_word_heap0 run ne
+  obtain ⟨hn, e0, er4, rpos, hold⟩ := er.heap h0
+  have rs := hs.2.2.2.2.2
+  have hH4 : HeapRegFrom arS0 st4 := heapRegFrom_step (a := (ar, st)) (b := (arS0, st4)) hs srt.1 hH
+  have hA4 : AllocAbove Zn yl st4 := by
+    have sa : SameAlloc st st4 := sameAlloc_of_step (a := (ar, st)) (b := (arS0, st4)) hs
+    exact allocAbove_keep hA sa.1 sa.2.1
+  have hr4 : st4.heap_reg = X.abi.heap_reg := by
+    rw [← hhr]; exact rs.2.2.2.2.2.2.2.2.2.2.2
+  rw [e0] at h0
+  have hold' : RegHolds st4 st4.heap_reg.val psS0.heap.val := by rw [hr4]; exact hold
+  have hn' : st4.heap_reg ≠ ssa_sym.sym.NONE := by rw [hr4]; exact hn
+  have low := youngBelow_of_region hc.region hA4 h0 rpos
+  have mid := heap0_le_of_heapRegFrom hc.pv hc.region hA4 hH4 h0 rpos hn' hold'
+  have m8 := heap0_mod8_of_heapRegFrom hc.pv hH4 h0 rpos hn' hold'
+  have ehp : ρ' psE.heap.val = ρ psS0.heap.val := by rw [hheap]; exact old _ (srt.2.1 _ _ hold)
+  have eh0 : ρ' psE.heap0.val = ρ st4.heap0.val := by
+    rw [hheap0, e0]
+    exact old _ (rb.1 rpos)
+  have hreg : (RT.reg X.abi.heap_reg.val) = ρ psS0.heap.val := hc.hm.regs _ _ hold
+  have C : BeamcProofs.RouteB.Checker.AllocWord.Ctx WexpandSideAt X.f Es E' ρ' arF psE hv M := {
+    wsound := BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm
+    nov := fF.1.2.2.1
+    bd := by
+      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+      have := fF.2.1; omega
+    pv := pv'
+    hep := hepE'
+    vsem := vs
+    lt := ltE
+    ws := ws
+    vle := vle'
+    mem8 := fun x hx => hc.mem8 x (by rw [← mp]; exact hx)
+    hroom := by
+      rw [hroom, er4]
+      have := (room_le_of_heapRegFrom hH4).2
+      omega
+    hle := by rw [ehp, eh0]; exact mid
+    halign := by rw [eh0, ← m8, ← hreg]; exact al8 hn
+    hreg := fun a h1 h2 => by
+      rw [eh0] at h1
+      rw [ehp, ← hreg] at h2
+      rw [stab a (le_trans low h1) h2, hMr'] }
+  exact BeamcProofs.RouteB.Checker.AllocWord.AllocWordSoundThm C a a1 v w work work1 run ne fr x hx
+
+end BeamcProofs.CertCheck.CutWalk
