@@ -1,4 +1,6 @@
+import BeamcProofs.RouteB.Checker.EmptyArr
 import BeamcProofs.RouteB.Checker.EmptySel
+import BeamcProofs.RouteB.Checker.NoTrapRun
 
 /-!
 # The walk's place after a macro step (EMPTY-STEPS; LV)
@@ -10,6 +12,9 @@ call's first, or a later one of the same call (`EmptyInner.next_step`), and then
   (`leads_call`), so its empty step is counted in `EmptySteps.E k` and taken (`lead_gone`);
 * a `Jcc`'s `End Edge` is met with the machine at the cut the edge leads to: after the taken branch (`edge_branch`) or
   back from the cold stub (`edge_stub`).
+
+At `(k', 0)` a path that goes on is at no cut point (`notCut_macro`, `notCut_ret`): the step it made to one leaves its
+`End Edge` as an empty step there (`EmptySteps.arr`).
 
 After a call with its return the step left is a `Barrier`, whose call pushed no other step (`emptyPos_barrier`).
 
@@ -36,6 +41,7 @@ open BeamcProofs.RouteB.Checker.EmptySel
 open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.EventTgt (kind_at rt_answer)
 open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.WalkPos
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
@@ -138,6 +144,27 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
   · rw [hst] at h
     cases Result.ok_injective h
 
+/-- **The step of a jump's call is an `End`**: the producer goes over a `Jmp` to no cut, and refuses a `TailJmpInd` that
+is no resolver's. -/
+theorem jump_end (ne : NoErr (W.C ci)) {n : Nat} {a : SymStep} (ha : steps[n]? = some a) (hc : W.C ci n = some c)
+    (h : (∃ l, c.op = .Jmp l) ∨ (∃ g, c.op = .TailJmpFunc g) ∨ ∃ r, c.op = .TailJmpInd r) : a.kind = .End := by
+  have e := c.eq
+  have np : ¬ PairOp c.op := by
+    rintro (⟨_, _, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩) <;>
+      rcases h with ⟨_, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h1.symm.trans h2
+  have nst : ∀ k ws, c.r ≠ .Ok (.Step k ws) := by
+    intro k ws hr
+    rw [hr] at e
+    rcases h with ⟨l, h⟩ | ⟨g, h⟩ | ⟨r, h⟩ <;> rw [h] at e
+    · obtain ⟨-, -, ⟨h, -⟩ | ⟨_, h, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_jmp e <;> cases h
+    · exact absurd (BeamcProofs.RouteB.E2.one_op_tailJmpFunc e).1 (by simp)
+    · unfold mach_verify.segprod.one_op at e
+      simp at e
+  obtain ⟨lo, b, hb, same⟩ := pushed_step I nst ha hc
+  have h1 := same.1
+  rw [isEnd_skel ((one_op_ie np c.eq).new n b lo hb).2] at h1
+  exact kind_of_skel h1 fun _ _ _ e => by cases e
+
 end Producer
 
 /-! ## The walk -/
@@ -237,7 +264,7 @@ theorem leads_call (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (
     (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) :
     Leads P τ.st τ.len k := by
   obtain ⟨i, hki, hik, -, hsi, hri, hgo⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin
-    (fun h => notB_of_passed R hlt h hB) R hf ha lc.not_label (fun f hf => by
+    (fun h => notB_of_passed R hlt h hB) R hf ha lc.not_label (R.out hf T.code ha fun f hf => by
       rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hf] at h; cases h))
   have hfi : (τ.st i).func = g := by rw [hsi]; exact hf
   have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
@@ -345,7 +372,7 @@ theorem emptyPos_macro
         (τ.st k).m.condition cond = some b → b = decide (ch = 0))
     (back : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) cond l sb y,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → y.2.2.1.step.val = n → (P.W g).C ci n = some cl →
-        n ≠ cl.pB.steps.val.length → cl.op = .Jcc cond l →
+        n ≠ cl.pB.steps.val.length → (∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y) → cl.op = .Jcc cond l →
         mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
           AtBack P (τ.st k') sb ∧ (τ.st k').func = g) :
     EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π' (i + 1) (k', 0) := by
@@ -360,14 +387,145 @@ theorem emptyPos_macro
         hstep hc).2
   refine emptyPos_arrive hI same T.noErr sf gone ?_
   intro pi ci ar0 w0 tr hr hs y ch v a cl hpc hstep ha hc hc' lt es hb
+  have hI' : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
+      (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := T.inv ci hs
+  have nE : ∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y := by
+    intro d he
+    obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr
+    obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hl)
+    have h3 := edge_end hI' h1 he.1 hc
+    rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
+    · exact h2 h3
+    · rw [h3] at h2
+      cases h2
   have hat := edge_atCut h0 hz thunk hg F T CL hlt hin hB nB R hs hpc ha hc hc' lt es
     (fun cd t e hk => (hb cd t e hk).2)
     (fun cd t e cond l b hk hop => arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop)
     (fun cond l sb hop hst => back ci _ cl cond l sb y hpc rfl hc (gone pi ci ar0 w0 tr hr y ch hpc hstep cl hc
       (.inr (.inr (.inr ⟨cond, l, sb, hop, by
         obtain ⟨-, _, _, _, -, I, -⟩ := hpc
-        exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) hop hst)
+        exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
   exact ⟨arr P τ.st k', ⟨hat, stubB hat⟩, rfl⟩
+
+omit hB nB in
+/-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
+theorem reach_op (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (hf : (τ.st k).func = g)
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (nl : ∀ l, c.op ≠ .Label l) {d : I64}
+    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) :
+    ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := by
+  have go : ¬ InRes P τ.st k → ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := fun out => by
+    obtain ⟨i, h1, h2, -, h3, -⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin stop R hf ha nl out
+    exact ⟨i, h1, h2, h3⟩
+  by_cases hx : ∃ f, c.op = .FrameExit f
+  swap
+  · exact go (R.out hf T.code ha fun f h => hx ⟨f, h⟩)
+  have a' := ha
+  generalize hy : c.entry = y at a'
+  generalize hz' : ((τ.st k).m.pc, d) = z at a'
+  cases a' with
+  | refl =>
+    have hpi : (τ.st k).m.pc = c.pos.val := by
+      rw [← hy] at hz'
+      exact congrArg Prod.fst hz'
+    exact ⟨k, Nat.le_refl k, hlt, by rw [← hpi]; rfl⟩
+  | goto c' hx' hr _ _ _ _ =>
+    subst hx'
+    refine go (R.res c'.op ?_ (goto_notExit c' hr))
+    have e : (τ.st k).m.pc = c'.pos.val := congrArg Prod.fst hz'
+    unfold opOf MachEv.Prog.opAt
+    rw [hf, T.code, e]
+    exact c'.atOp
+
+include hg F in
+/-- **A path that goes on over a macro step is at no cut point**: the step it made to one, no `End`, leaves its
+`End Edge` as an empty step there, so the cut point is `(k', 1)`. `fr`: no callee was entered (its entry is a cut point,
+`(k', 0)`). Named premises: `np` (UNW-BOUNDARY), `win` (a cut's `Label` is none of a resolver's ops) and `tail`
+(a tail resolver's `FrameExit` comes to its `TailJmpInd`, TAIL-LAND's `bnd`). -/
+theorem notCut_macro
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
+    (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+    {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
+    (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
+    (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
+      (P.W g).C ci y.2.2.1.step.val = some cl → ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
+  rintro ⟨hcut, h1⟩
+  have na : ¬ Arrived P τ.st k' := fun h => by
+    have h2 : (0 : Nat) = arr P τ.st k' := h1
+    rw [arr_one hcut np h] at h2
+    cases h2
+  obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
+  obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI (⟨hcc, hA, ht, by omega,
+    fun j hj => (hch j (by omega)).trans (same j hj)⟩ : InvPath (P.X g) c π i pi ci ar0 w0 tr)
+  obtain ⟨hf, hs, cl, d, -, I, hc, pos, -⟩ := hpc
+  have hf0 := hf.trans F.func
+  obtain ⟨_, _, r⟩ := ht
+  obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hl⟩
+  obtain ⟨a, ha, h2⟩ := armRun_succ r hstep h'
+  have nE : a.kind ≠ .End := by
+    rcases h2 with ⟨h2, -⟩ | ⟨cd, t, e, hk, -⟩
+    · exact h2
+    · rw [hk]; simp
+  have nl : ∀ l, cl.op ≠ .Label l := fun l h => nE (label_end I ha h hc)
+  have nj := fun h => nE (jump_end I (T.noErr ci hs) ha hc h)
+  have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
+    rcases pos with ⟨h, -⟩ | h | h
+    · exact h
+    · exact (tail ci cl d y h hc hcut.1).elim
+    · exact (nE (edge_end I ha h.1 hc)).elim
+  obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0 nl ha0
+  have hfj : (τ.st j).func = g := by rw [hsj]; exact hf0
+  have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl
+  have hopj : opOf P (τ.st j) = some cl.op := call_opAt cl (by rw [hfj]; exact T.code) hpj
+  have hpr : Produced P (τ.st j) := by
+    unfold Produced
+    rw [hfj]
+    exact ⟨hg, ci, hs, _, cl, I.lt hc, hc, hpj.symm, nl⟩
+  -- the positions between are no boundary
+  have no : NoTrapRun.NoB P τ.st j (k' - 1) := fun m a b => nB m (by omega) (by omega)
+  by_cases hst : InStub P τ.st (j + 1)
+  · -- back from the cold stub
+    have hne : j + 1 ≠ k' := fun h => hcut.2 (h ▸ hst)
+    obtain ⟨i0, sb, hi0, hat, nobk⟩ := NoTrapRun.stub_stays hst (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
+    have hb : AtBack P (τ.st k') sb := by
+      by_contra hb
+      refine hcut.2 ⟨i0, sb, by omega, hat, fun m a b => ?_⟩
+      rcases Nat.lt_or_eq_of_le b with h | rfl
+      · exact nobk m a (by omega)
+      · exact hb
+    exact na (.inl ⟨i0, sb, by omega, hat, hb, fun m a b => nobk m a (by omega)⟩)
+  by_cases hw : InWindow P τ.st (j + 1)
+  · -- past a resolver's call
+    have hne : j + 1 ≠ k' := fun h => win (h ▸ hw)
+    obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
+    refine na (.inr (.inl ⟨i0, rs, ?_⟩))
+    by_contra hx
+    refine win ⟨i0, by omega, ?_, rs, fun ht => ?_⟩
+    · by_contra h
+      exact hx (.inl (by omega))
+    · have := h5 ht
+      by_contra h
+      exact hx (.inr ⟨by omega, ht⟩)
+  -- just past the op
+  have hk' : k' = j + 1 := by
+    rcases Nat.lt_or_ge (j + 1) k' with h | h
+    · exact (nB _ (by omega) h (b_of_produced hpr hst hw)).elim
+    · omega
+  subst hk'
+  refine na (.inr (.inr (.inl ⟨j, rfl, hpr, fun l h => ?_, fun g' h => ?_, fun r h => ?_, ?_⟩)))
+  · exact nj (.inl ⟨l, Option.some.inj (hopj.symm.trans h)⟩)
+  · exact nj (.inr (.inl ⟨g', Option.some.inj (hopj.symm.trans h)⟩))
+  · exact nj (.inr (.inr ⟨r, Option.some.inj (hopj.symm.trans h)⟩))
+  · rw [hsj]
+    exact fr
+
+omit h0 hz thunk T CL hlt hin hB nB R in
+/-- **Where a callee returned before a cut's `Label` the path is at no cut point yet.** -/
+theorem notCut_ret {i : Nat} (he : AtEnd P (τ.st i)) (hf : (τ.st (i + 1)).frames.length < (τ.st i).frames.length)
+    (np : ¬ InProp P τ.st (i + 1)) : ¬ CutAt P τ.st (i + 1, 0) := by
+  rintro ⟨hc, h⟩
+  have h2 : (0 : Nat) = arr P τ.st (i + 1) := h
+  rw [arr_ret hc np he hf] at h2
+  cases h2
 
 end Run
 

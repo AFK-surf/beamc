@@ -713,12 +713,12 @@ theorem reach_call {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (R : BranchRun P τ.st k) (hf : (τ.st k).func = g)
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
-    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    (nl : ∀ l, c.op ≠ .Label l) (out : ¬ InRes P τ.st k) :
     ∃ i, k ≤ i ∧ i < k' ∧ d = c.sp ∧ τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧
       ∀ m, k ≤ m → m < i → Passed P τ.st m := by
   rcases run_absorbed h0 hz thunk T CL (k0 := k) hin ha
       (fun l h => nl l (Option.some.inj (c.atOp.symm.trans h)))
-      k (Nat.le_refl k) hle (fun m h1 h2 => by omega) (R.out hf T.code ha nx) (fun _ => R.unw) hf rfl with
+      k (Nat.le_refl k) hle (fun m h1 h2 => by omega) out (fun _ => R.unw) hf rfl with
     ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
   · rcases Nat.lt_or_eq_of_le h2 with h | h
     · exact ⟨i, h1, h, h3, h4, h5, h6⟩
@@ -743,7 +743,7 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) ∧ (τ.st i).m.condition cond = some taken := by
   obtain ⟨i, hki, hik', hd, hsi, hri, hgo⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin
     (fun h => notB_of_passed R hlt h hB) R hf0 ha0 (fun l h => by rw [hop] at h; cases h)
-    (fun f h => by rw [hop] at h; cases h)
+    (R.out hf0 T.code ha0 fun f h => by rw [hop] at h; cases h)
   refine ⟨hd, i, ?_⟩
   have hfi : (τ.st i).func = g := by rw [hsi]; exact hf0
   have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
