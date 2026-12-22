@@ -63,6 +63,18 @@ theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g)
   · exact .inl ⟨i, c, hi, hfi, hc, hp⟩
   · exact .inr h
 
+/-- A `Jcc` whose condition is undefined does not step. -/
+theorem jcc_none_stuck {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace}
+    {c : beamc_core.mach.Cond} {l : U32} (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
+    (hop : P.prog.opAt s.func s.m.pc = some (.Jcc c l)) (hc : s.m.condition c = none) : False := by
+  cases h with
+  | localOp _ hops h _ =>
+    simp only [MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] at hop
+    cases h <;> simp_all
+  | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, hop] at hc'
+  | frameNop _ h1 => rcases h1 with h1 | h1 <;> (rw [hop] at h1; cases h1)
+  | _ => simp_all
+
 /-- **`AbsorbedStep` of a followed run**: `Label` and `Jmp` go where the producer goes on; a folded
 check goes on when it is not taken and is an unwinding jump when it is; no other op but a
 resolver's `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
@@ -96,13 +108,7 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     rw [hl] at hop
     cases hcond : (τ.st i).m.condition .Eq with
     | none =>
-      exfalso
-      cases hst with
-      | localOp _ hops h _ =>
-        simp only [MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] at hop
-        cases h <;> simp_all
-      | rtCall _ hc => simp [MachEv.AbiTable.calleeAt, hop] at hc
-      | _ => simp_all
+      exact (jcc_none_stuck hst hop hcond).elim
     | some b =>
       cases b with
       | false =>
@@ -118,7 +124,7 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
 
 /-- **A `CallInd` of `beamc_xret` comes back at the next op** (`indirect` of `absorbedStep_of`, from
 the resolver's result: it returned `beamc_xret`, which is no function entry). -/
-theorem indirect_of_xret {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : Trace} {reg : U8}
+theorem indirect_of_xret {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace} {reg : U8}
     {n : U32} (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
     (hop : opOf P s = some (.CallInd reg n)) (hx : s.m.regs reg.val = P.prog.xret)
     (none : P.prog.funcAt P.prog.xret = none) :
