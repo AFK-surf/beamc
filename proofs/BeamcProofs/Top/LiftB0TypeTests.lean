@@ -23,7 +23,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 open BeamcProofs.Top
 open BeamcProofs.Ssa (bind_eq_ok)
 
-variable {World : Type}
+variable {World : Type} {funIndex : Option CoreToFullSsa.FunIndexTable}
 
 open private unary_guard_dispatch_fields unary_guard_reads guardPrimitive liftUnaryGuard
   extended_guard_dispatch_fields readGuardArg extendGuard twoGuardArgs
@@ -154,7 +154,7 @@ links that test row to the primitive `P` on the subject, `agree` gives `P`'s ans
 theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -174,7 +174,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
       ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
       site.fn.val_types.val[cond.val]? = some .Bool →
       ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-        (CoreToFullSsa.programLink (funIndex := none) core) = some body →
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .primitive P [CoreToFullSsa.operand site.entry.params.val subject]
         [CoreToFullSsa.slot site.entry.params.val cond] none)
     (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
@@ -275,7 +275,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
 theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -365,7 +365,7 @@ and the linked raw-Boolean `test (typeTest T)`, where the extended translation m
 theorem type_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -420,19 +420,18 @@ def guardKind : LiftGuard.TypeGuard → Option ssa.TypeTest
   | .tupleArity _ => none
 
 /-- **A decoded type guard, closed** (`is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57,
-`test_arity` 58; `LiftGuard.SourceGuard`): the source guard's step (`source_type_guard`) and the
+`test_arity` 58; `LiftGuard.SourceGuard`): the source guard's step (`SourceGuard.step`) and the
 linked `guard.primitive` row (`type_guard_instruction`). -/
 theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {link : Frontend.Linkage} {module : beam.BeamModule} {literals : List (Option FullVal)}
-    (projectedSource : LiftGuard.projectSource link module literals = some source)
-    {test : LiftGuard.SourceGuard} (fetched : source.fetch s.frame.point = some (.guard test))
+    {test : LiftGuard.SourceGuard} (castSound : test.guard.CastSound)
+    (fetched : source.fetch s.frame.point = some (.guard test))
     {ins : beam.BeamInstr} {failArg subjectArg : beam.BeamArg} {rest : List beam.BeamArg}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = test.guard.opcode)
@@ -450,12 +449,17 @@ theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
     (failPc : site.context.pc label.val = some test.failure) :
     ∃ width, ContinuingSite runtime source program core s t width := by
-  obtain ⟨passes, agree, sourceStep⟩ :=
-    LiftMixed.source_type_guard runtime source s projectedSource fetched read defined
+  have agree : ∀ (caller : Nat) (proc : Process World), test.guard.primitive.eval runtime caller proc [value] =
+      .values [.bool (test.guard.test value)] proc [] := fun caller proc =>
+    test.guard.target_eval castSound runtime caller proc value defined
+  have sourceStep : LiftGuard.sourceStep runtime source s =
+      if test.guard.test value then .next [] s.advance else jump runtime s test.failure := by
+    rw [LiftGuard.source_fetch_guard runtime source s fetched]
+    simp [LiftGuard.SourceGuard.step, read, defined]
   have opcode' : ins.opcode = LiftLiteral.unaryGuardOpcode (guardKind test.guard) := by
     rw [opcode]; cases test.guard <;> rfl
   refine unary_guard_site site projected unique fits stopAt within found opcode' args
-    linked range decoded read (P := test.guard.primitive) (passes := passes) ?_ agree sourceStep nextPc
+    linked range decoded read (P := test.guard.primitive) (passes := test.guard.test value) ?_ agree sourceStep nextPc
     argsRead setting codeFits labelOf failPc
   intro op cond subject instruction chosen made condType body lowered
   have opIs : op = test.guard.operation := by
@@ -537,7 +541,7 @@ through `guard_arms`. -/
 theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -648,7 +652,7 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have afterHstack : after.hstack = site.state.hstack :=
     hstackAfter.trans (testedHstack.trans grown.fields.2.2.2.2.1)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .primitive (.test .hasMapFields false)
         (operands.val.map (CoreToFullSsa.operand site.entry.params.val))
         [CoreToFullSsa.slot site.entry.params.val cond] none := by
@@ -733,7 +737,7 @@ the arity operand (`read_step` each), emits the raw-Boolean `IsFunctionArity` te
 theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -871,7 +875,7 @@ theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.Source
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .primitive (.test (.typeTest .functionArity) false)
         [CoreToFullSsa.operand site.entry.params.val first, CoreToFullSsa.operand site.entry.params.val second]
         [CoreToFullSsa.slot site.entry.params.val cond] none := by

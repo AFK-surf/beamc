@@ -106,31 +106,36 @@ theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core
     | exact image
     | (cases binary; done)
 
-/-- **A reachable agreeing pair at a primitive that no `bs_match` command lowers to is a frame
-placement or a pending block label**, and nothing is caught there. `CAUGHT-AT-HEAD` rules out a handler landing; the
-later pieces of `loop_rec_end` (a `jump`) and `bs_match` (`MatchPiecePrim`) are other
-instructions. -/
-theorem placed_at_other_exec (piecesDecode : PlacementPieces)
+/-- **A reachable agreeing pair is a frame placement, a pending block label or a later piece of a `bs_match`**,
+and nothing is caught there, unless its instruction is a `jump`, a `try_case` or a `catch_end`.
+`CAUGHT-AT-HEAD` rules out a handler landing; the later piece of `loop_rec_end` is a `jump`. -/
+theorem placed_or_piece (piecesDecode : PlacementPieces)
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
     (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
-    {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
-    (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
-    (notPiece : ¬ MatchPiecePrim op) :
-    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) := by
-  have uncaught : s.frame.caught = none := LiftCaughtAtHead.uncaught_at_exec inv fetched
+    {instruction : LiftGuard.SourceInstruction}
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notJump : ∀ pc, instruction ≠ .reference (.jump pc))
+    (notLanding : ∀ slot, instruction ≠ .reference (.tryCase slot) ∧
+      instruction ≠ .reference (.catchEnd slot)) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+      (Nonempty (MatchPiecePlacement core s.frame t.frame) ∧ ∃ op a w fl,
+        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op)) := by
+  have uncaught : s.frame.caught = none :=
+    LiftCaughtAtHead.uncaught_of_fetch inv fetched notJump notLanding
   refine ⟨uncaught, ?_⟩
   rcases agree.active with placed | landing | label | pieces
   · exact .inl placed
   · obtain ⟨_, _, _, caughtAt, _⟩ := landing
     rw [uncaught] at caughtAt
     cases caughtAt
-  · exact .inr label
-  · exfalso
+  · exact .inr (.inl label)
+  · refine .inr (.inr ?_)
     rcases pieces with @⟨sourceStart, targetStart, bytecode, label, jumpTo, site, found, opcode, args,
       target, sourceEq, _⟩ | piece
-    · obtain ⟨ins, lowered, insAt, lowerRun, _, each⟩ :=
+    · exfalso
+      obtain ⟨ins, lowered, insAt, lowerRun, _, each⟩ :=
         piecesDecode runtime core real lifted folded ⟨sourceStart, s.stack, s.process⟩
           ⟨targetStart, t.stack, t.process⟩ setting site
       rw [found] at insAt
@@ -144,13 +149,31 @@ theorem placed_at_other_exec (piecesDecode : PlacementPieces)
       obtain ⟨other, fetchedNext, image⟩ := each 1 (.reference (.jump jumpTo)) rfl
       rw [sourceEq] at fetched
       obtain rfl := Option.some.inj (fetched.symm.trans fetchedNext)
-      cases image
+      exact notJump jumpTo image
     · obtain ⟨fail, c, _, lowered, other, _, _, lowerRun, fetchedPiece, image⟩ :=
         piece.source_command piecesDecode setting
       obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
       obtain ⟨op', _, _, _, rfl, matchPiece⟩ := bsMatchPiece_binary lowerRun
-      cases image_binary matchPiece.binary image
-      exact notPiece matchPiece
+      exact ⟨⟨piece⟩, op', _, _, _, image_binary matchPiece.binary image, matchPiece⟩
+
+/-- **A reachable agreeing pair at a primitive that no `bs_match` command lowers to is a frame
+placement or a pending block label**, and nothing is caught there (`placed_or_piece`). -/
+theorem placed_at_other_exec (piecesDecode : PlacementPieces)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
+    (notPiece : ¬ MatchPiecePrim op) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) := by
+  obtain ⟨uncaught, placed | label | ⟨-, op', _, _, _, same, piece⟩⟩ :=
+    placed_or_piece piecesDecode setting inv agree fetched (fun _ same => by cases same)
+      (fun _ => ⟨fun same => (by cases same), fun same => (by cases same)⟩)
+  · exact ⟨uncaught, .inl placed⟩
+  · exact ⟨uncaught, .inr label⟩
+  · cases same
+    exact absurd piece notPiece
 
 /-- `placed_at_other_exec` outside the `binary` family. -/
 theorem placed_at_exec (piecesDecode : PlacementPieces)

@@ -3,9 +3,9 @@ import BeamcProofs.Top.LiftHopGeneric
 
 /-! # Which opcodes start with a primitive of a G4 group
 
-`lowered_origin`: in the reference front end, a lowering that starts with a float primitive comes from
-96–102, with a `record` primitive from 181, 188, 189 or 191, with a UTF or float bit read from 118 or
-138–143, and with `tupleSet` from 67 (`Origin`). So a condition on those opcodes' operands is a condition on the bytecode, not on
+`lowered_origin`: in the reference front end, a lowering that starts with a primitive of the families `arith`,
+`binary` or `record` comes from the opcodes `Origin` names, and some primitives of those families (the
+optimizer's) start none. So a condition on those opcodes' operands is a condition on the bytecode, not on
 placements. One walk over the front end serves them all.
 -/
 
@@ -17,13 +17,38 @@ open BeamcProofs
 
 set_option maxHeartbeats 2000000
 
-/-- The opcodes a primitive can come from; `True` for the primitives no caller asks about. -/
+/-- The opcodes a primitive can come from: `False` for a primitive no lowering starts with, `True` for the
+primitives no caller asks about. -/
 def Origin (op : Nat) : Prim → Prop
   | .floatBox | .floatLoad | .floatFromTerm | .floatNegate | .floatArith _ => 96 ≤ op ∧ op ≤ 102
   | .putRecord .. | .updateRecord .. | .getRecordElements .. | .getRecordField .. | .updateNativeRecord ..
   | .createRecord .. | .createRecordPending .. => op = 181 ∨ op = 188 ∨ op = 189 ∨ op = 191
   | .bsGetUtf .. | .bsGetFloat .. => op = 118 ∨ (138 ≤ op ∧ op ≤ 143)
   | .tupleSet .. => op = 67
+  | .move => op = 17 ∨ op = 64 ∨ op = 133 ∨ op = 170 ∨ op = 182
+  | .add | .sub | .mul => op = 11 ∨ op = 125
+  | .makeTuple => op = 164
+  | .tupleGet .. => op = 66
+  | .consHead => op = 162
+  | .consTail => op = 163
+  | .requireExact => op = 43
+  | .requireComparison .. => (39 ≤ op ∧ op ≤ 42) ∨ op = 44
+  | .typeTest .. => (45 ≤ op ∧ op ≤ 47) ∨ (49 ≤ op ∧ op ≤ 51) ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
+      op = 115 ∨ op = 129 ∨ op = 159 ∨ op = 186 ∨ op = 187 ∨ op = 190
+  | .bsStartMatch => op = 166 ∨ op = 170
+  | .bsGetInteger .. => op = 117
+  | .bsGetBinary .. | .bsGetBinaryAll .. => op = 119
+  | .bsSkip .. => op = 120
+  | .bsEnsure .. => op = 121 ∨ op = 131
+  | .bsMatchBits .. => op = 132
+  | .bsGetTail => op = 165
+  | .bsGetPosition => op = 167
+  | .bsSetPosition => op = 168
+  | .bsCreateBin .. => op = 177
+  | .callBitstringSize .. => op = 10 ∨ op = 124
+  | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
+  | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
+  | .bsEnsureAtLeast .. | .bsTestTail .. => False
   | _ => True
 
 /-- `Origin` of a reference instruction. -/
@@ -54,7 +79,7 @@ theorem traced_orElse {op : Nat} {a b : Option FullBeam.Instr} (ha : Traced op a
   | some x => exact ha i (by simpa using e)
 
 open private arguments arithmetic callExt callLocal lowerBits lowerStructured typeTest lowerFrameAndTypes
-  floatOp lowerFloat lowerBitsExtra lowerRecords lowerComparison lowerNifStart lowerSingle
+  floatOp lowerFloat lowerBitsExtra lowerRecords comparison lowerComparison lowerNifStart lowerSingle
   from BeamcProofs.Frontend.DecodeInstructions
 
 /-- The origin of a known instruction under a known opcode. -/
@@ -77,32 +102,42 @@ local macro "trace" : tactic => `(tactic|
     | (dsimp only))
 
 theorem traced_typeTest (op : Nat) (ctx : Frontend.Context) (test : TypeTest) (fail : beam.BeamArg)
-    (args : List beam.BeamArg) : Traced op (typeTest ctx test fail args) := by
+    (args : List beam.BeamArg) (origin : Origin op (.typeTest test)) :
+    Traced op (typeTest ctx test fail args) := by
   unfold typeTest
-  trace
+  exact traced_bind fun _ => traced_bind fun _ => traced_pure origin
 
-theorem arithmetic_origin {op : Nat} {m f : String} {p : Prim} (h : arithmetic m f = some p) : Origin op p := by
+theorem arithmetic_origin {op : Nat} {m f : String} {p : Prim} (two : op = 11 ∨ op = 125)
+    (h : arithmetic m f = some p) : Origin op p := by
   unfold arithmetic at h
   split at h
   · cases h
-  · split at h <;> first | (cases h; exact trivial) | cases h
+  · split at h <;> first | (cases h; exact two) | cases h
 
 theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) (i : U64)
-    (args : List beam.BeamArg) (dst : beam.BeamArg) : Traced op (Frontend.lowerBif ctx fail i args dst) := by
+    (args : List beam.BeamArg) (dst : beam.BeamArg) (one : args.length = 1 → op = 10 ∨ op = 124)
+    (two : args.length = 2 → op = 11 ∨ op = 125) : Traced op (Frontend.lowerBif ctx fail i args dst) := by
   unfold Frontend.lowerBif
   refine traced_bind fun e => ?_
   obtain ⟨modAtom, funAtom, arity⟩ := e
   dsimp only
   split
   · exact traced_none
+  rename_i same
+  have length : args.length = arity := Decidable.of_not_not same
   refine traced_bind fun modName => traced_bind fun funName => traced_bind fun srcs =>
     traced_bind fun d => traced_pure ?_
   show Origin op _
   split
-  · cases h : arithmetic modName funName with
+  · rename_i isTwo
+    cases h : arithmetic modName funName with
     | none => exact trivial
-    | some p => exact arithmetic_origin h
-  · split <;> exact trivial
+    | some p => exact arithmetic_origin (two (length.trans isTwo)) h
+  · split
+    · rename_i sized
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at sized
+      exact one (length.trans sized.1.1)
+    · exact trivial
 
 theorem traced_callExt (op : Nat) (ctx : Frontend.Context) (a i : U64) (mode : CallMode) :
     Traced op (callExt ctx a i mode) := by
@@ -118,10 +153,23 @@ theorem traced_lowerNifStart (op : Nat) (ctx : Frontend.Context) (pc : Nat) : Tr
   unfold lowerNifStart
   trace
 
+theorem comparison_range {op : Nat} {k : Comparison} (h : comparison op = some k) :
+    (39 ≤ op ∧ op ≤ 42) ∨ op = 44 := by
+  unfold comparison at h
+  split at h <;> first | omega | cases h
+
 theorem traced_lowerComparison (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
     Traced op (lowerComparison ctx op args) := by
   unfold lowerComparison
-  trace
+  split
+  · intro i e
+    obtain ⟨k, kind, e⟩ := Option.bind_eq_some_iff.mp e
+    have range := comparison_range kind
+    have rest : Traced op (some i) := by
+      rw [← e]
+      exact traced_bind fun _ => traced_bind fun _ => traced_bind fun _ => traced_pure range
+    exact rest i rfl
+  · exact traced_none
 
 theorem traced_lowerBits (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
     Traced op (lowerBits ctx op args) := by
@@ -162,7 +210,7 @@ theorem traced_lowerFrameAndTypes (ctx : Frontend.Context) (op : Nat) (args : Li
   unfold lowerFrameAndTypes
   repeat' first
     | exact traced_none
-    | exact traced_typeTest _ _ _ _ _
+    | (refine traced_typeTest _ _ _ _ _ ?_; origin_leaf; done)
     | (refine traced_pure ?_; origin_leaf; done)
     | (refine traced_some ?_; origin_leaf; done)
     | (refine traced_bind fun _ => ?_)
@@ -196,7 +244,7 @@ theorem traced_lowerSingle (ctx : Frontend.Context) (pc op : Nat) (args : List b
   all_goals
     repeat' first
       | exact traced_none
-      | exact traced_lowerBif _ _ _ _ _ _
+      | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp)
       | exact traced_callExt _ _ _ _ _
       | exact traced_callLocal _ _ _ _ _
       | exact traced_lowerNifStart _ _ _
@@ -226,7 +274,8 @@ theorem lowered_origin {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr
     obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
     obtain rfl := Option.some.inj low
     obtain rfl := Option.some.inj head
-    exact trivial
+    simp only [InstrOrigin, Origin]
+    omega
   · obtain ⟨i, single, rfl⟩ := Option.map_eq_some_iff.mp low
     obtain rfl := Option.some.inj head
     exact traced_lowerSingle ctx pc _ _ i single
