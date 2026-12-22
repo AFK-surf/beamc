@@ -141,6 +141,7 @@ open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroFacts
+open BeamcProofs.Top
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 
