@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftTestOpcodes
 import BeamcProofs.Top.LiftDataOpcodes
+import BeamcProofs.Top.LiftArithOpcodes
 import BeamcProofs.Top.LiftBitFamilySites
 
 /-! # What is left of the families `arith` and `binary` (G4)
@@ -96,9 +97,9 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## What is left -/
 
-/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125), `is_float` (46) and the moves
-of the match-context instructions (170, 182). -/
-def arithOpen : List Nat := [11, 46, 125, 170, 182]
+/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125) and the `resume` form of
+`bs_start_match4` (170). -/
+def arithOpen : List Nat := [11, 125, 170]
 
 /-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip
 reads (117, 119, 120), the tail and string tests (121, 131, 132), the match-context instructions (165–168, 170)
@@ -122,6 +123,10 @@ theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : F
     by_cases unary : op = 45 ∨ op = 47 ∨ op = 49 ∨ op = 50 ∨ op = 51 ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
         op = 129 ∨ op = 186
     · exact LiftTestOpcodes.unary_test_opcodes unary
+    by_cases float_test : op = 46
+    · exact float_test ▸ LiftTestOpcodes.float_test_opcode
+    by_cases entry : op = 182
+    · exact entry ▸ LiftArithOpcodes.match_entry_opcode
     have others : op = 17 ∨ op = 64 ∨ op = 65 ∨ op = 66 ∨ op = 69 ∨ op = 162 ∨ op = 163 ∨ op = 164 ∨ op = 169 ∨
         op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
     rcases others with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl

@@ -86,8 +86,8 @@ theorem tuple_get_decoded {ctx : Frontend.Context} {pc : Nat} {args : List beam.
     | _ => cases at_
   | [], at_ => cases at_
   | [_], at_ => cases at_
-  | [_, _], at_ => cases at_
-  | _ :: _ :: _ :: _ :: _, at_ => cases at_
+  | [_, u], at_ => cases u <;> cases at_
+  | _ :: u :: _ :: _ :: _, at_ => cases u <;> cases at_
 
 /-- `get_hd` (162) and `get_tl` (163). -/
 theorem cons_get_decoded {ctx : Frontend.Context} {pc : Nat} {args : List beam.BeamArg} {i : FullBeam.Instr}
@@ -122,7 +122,7 @@ theorem make_tuple_decoded {ctx : Frontend.Context} {pc : Nat} {args : List beam
     | _ => cases at_
   | [], at_ => cases at_
   | [_], at_ => cases at_
-  | _ :: _ :: _ :: _, at_ => cases at_
+  | _ :: l :: _ :: _, at_ => cases l <;> cases at_
 
 /-- `put_list` (69). -/
 theorem make_cons_decoded {ctx : Frontend.Context} {ins : beam.BeamInstr} {data : LiftGuard.SourceData}
@@ -271,7 +271,8 @@ theorem tuple_get_opcode : OpcodeSites .arith 66 := by
   obtain rfl : index = offset := Result.ok_injective offsetAt
   have fieldIs := LiftB0Tuples.cast_index small
   obtain ⟨fields, v, tuple, selected⟩ := LiftB0Tuples.tupleGet_ran (p.fetched.trans (congrArg some same)) moves
-  exact ⟨none, .placed p.site (one_row_site p single (data := .tupleElement value (UScalar.cast .U32 index) id)
+  exact ⟨none, .placed p.site (one_row_site p single (srcs := [src])
+    (data := .tupleElement value (UScalar.cast .U32 index) id)
     (opcode_is p rfl) dispatch (LiftReadPrefix.read_mono read p.site.active) fresh rfl emit write rfl dstDec
     (by rw [args]; simp) (by rw [same]; simp only [LiftData.Instruction.source, fieldIs])
     (.tupleElement (by rw [fieldIs]; exact selected)) (by simp [tuple])
@@ -326,7 +327,7 @@ theorem make_tuple_opcode : OpcodeSites .arith 164 := by
   rw [LiftB0Tuple.list_of_list] at elemsAt
   obtain rfl := Result.ok_injective elemsAt
   obtain rfl : row = .MakeTuple id vs false := by
-    unfold BeamcCore.Lift.ssa.lift.make_tuple_instr at made
+    unfold ssa.lift.make_tuple_instr at made
     exact (Result.ok_injective made).symm
   have mono : LiftReadPrefix.Mono p.site.current p.site.state readState := by
     have loop := read

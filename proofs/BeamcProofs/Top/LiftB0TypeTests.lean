@@ -8,7 +8,8 @@ and the tuple-arity test (`liftUnaryGuard`: opcodes 45–58, 77, 114, 129, 156, 
 * `unary_guard_site`: the general site, over the linked test primitive `P` and its answer;
 * the families: `type_guard_site` (the decoded guards `is_atom`, `is_nil`, `is_nonempty_list`,
   `is_tuple`, `test_arity`, `LiftGuard.SourceGuard`), `type_test_site` (the reference `typeTest`
-  instructions `is_integer`, `is_list`, `is_binary`, …, linked as the raw-Boolean `test`) and
+  instructions `is_integer`, `is_list`, `is_binary`, …, linked as the raw-Boolean `test`),
+  `float_test_site` (`is_float`, linked as a reference primitive) and
   `is_map_site` (`is_map`, source `hasMapFields`). No `F0Only`, no opcode allowlist. -/
 
 namespace BeamcProofs.Top.LiftB0TypeTests
@@ -175,8 +176,8 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
       site.fn.val_types.val[cond.val]? = some .Bool →
       ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
         (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
-      body = .primitive P [CoreToFullSsa.operand site.entry.params.val subject]
-        [CoreToFullSsa.slot site.entry.params.val cond] none)
+      LiftSsaExt.PrimitiveBlock P [CoreToFullSsa.operand site.entry.params.val subject]
+        [CoreToFullSsa.slot site.entry.params.val cond] none body)
     (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
     (sourceStep : LiftGuard.sourceStep runtime source s =
       if passes then .next [] s.advance else jump runtime s failure)
@@ -313,7 +314,8 @@ theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     | extended tables code =>
       simp only [LiftSsaExt.Program.lowerInstr] at lowered
       rw [LiftB0Test.is_map_body made condType] at lowered
-      exact (Option.some.inj lowered).symm
+      rw [← Option.some.inj lowered]
+      exact .extended _ _ _ _
   · intro caller proc
     cases value <;> rfl
 
@@ -409,7 +411,74 @@ theorem type_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
     rw [type_test_body tested made condType] at lowered
-    exact (Option.some.inj lowered).symm
+    rw [← Option.some.inj lowered]
+    exact .extended _ _ _ _
+
+/-- The linked row of `is_float`: a reference primitive with the raw Boolean result. -/
+theorem float_test_body {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond subject : ssa.ValId}
+    {instruction : ssa.SsaInstr} {body : LiftSsaExt.Block}
+    (made : ssa.lift.result_primitive cond (.TypeTest .Float) (LiftGuard.singletonArgument subject) none =
+      ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool)
+    (lowered : program.lowerInstr names f base entry instruction link = some body) :
+    body = .reference (.prim ⟨.isFloat false, [CoreToFullSsa.operand entry subject],
+      [CoreToFullSsa.slot entry cond], none⟩) := by
+  have row := LiftControl.float_test_projection f base entry link cond subject _ instruction made
+    (singletonArgument_values subject)
+  have raw : CoreToFullSsa.boxedFor f [cond] = false := by simp [CoreToFullSsa.boxedFor, condType]
+  rw [raw] at row
+  obtain ⟨dsts, rfl, _⟩ := LiftControl.result_primitive_spec made
+  rw [LiftSsaExt.Program.lower_reference row rfl] at lowered
+  exact (Option.some.inj lowered).symm
+
+/-- `is_float`'s reference primitive answers as the source's test. -/
+theorem float_test_eval (runtime : Runtime World) (caller : Nat) (process : Process World) {value : FullVal}
+    {passes : Bool} (checked : BeamcProofs.Spec.TypeTest.float.check [value] = some passes) :
+    (LiftSsaExt.Primitive.reference (.isFloat false)).eval runtime caller process [value] =
+      .values [.bool passes] process [] := by
+  cases value <;> cases passes <;> first
+    | rfl
+    | (exfalso; simp [BeamcProofs.Spec.TypeTest.check, FullVal.typeTestOperand,
+        BeamcProofs.Spec.TypeTest.nonTermAnswer] at checked)
+
+/-- **`is_float` (46), closed**: the source's `typeTest float` and the linked reference row. -/
+theorem float_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {failArg subjectArg : beam.BeamArg}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 46#u16) (args : ins.args.val = [failArg, subjectArg])
+    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (range : LiftReadPrefix.ArgInRange site.state subjectArg)
+    {src : FullBeam.Src} {value : FullVal} {passes : Bool} {failure : Nat}
+    (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some value)
+    (fetched : source.fetch s.frame.point =
+      some (.reference (.exec (.typeTest .float) [src] [] (some failure))))
+    (checked : BeamcProofs.Spec.TypeTest.float.check [value] = some passes)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
+    (failPc : site.context.pc label.val = some failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  refine unary_guard_site site projected unique fits stopAt within (kind := some .Float) found opcode args
+    linked range decoded read (P := .reference (.isFloat false)) (passes := passes) ?_
+    (fun caller proc => float_test_eval runtime caller proc checked)
+    (type_test_source_step runtime source s fetched read checked) nextPc argsRead setting codeFits labelOf failPc
+  intro op cond subject instruction chosen made condType body lowered
+  have opIs : op = .TypeTest .Float := by
+    simp [guardPrimitive] at chosen
+    exact chosen.symm
+  subst opIs
+  rw [float_test_body made condType lowered]
+  exact .reference _ _ _ _
 
 /-- The lifter's test kind of a decoded type guard. -/
 def guardKind : LiftGuard.TypeGuard → Option ssa.TypeTest
@@ -485,7 +554,8 @@ theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
     rw [LiftGuard.type_guard_instruction made condType] at lowered
-    exact (Option.some.inj lowered).symm
+    rw [← Option.some.inj lowered]
+    exact .extended _ _ _ _
 
 /-! ### L7: `has_map_fields` (157) -/
 
@@ -674,7 +744,8 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc keysRun keysDone keysKept
     grown.types.length_le condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
-    lowers targetRead (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
+    (LiftB0Arms.extended_row lowers) targetRead
+    (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
     (LiftB0Test.map_fields_source_step runtime source s fetched (src := .reg r.val) read keyValues)
 
 /-! ### `is_function2` (115) -/
@@ -900,7 +971,7 @@ theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.Source
     (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc (leftRun.append rightRun) rightDone
     readKept (firstMono.types.trans secondMono.types).length_le condNum appended noEdge closedAt contVal
-    moved contAt contEmpty afterRegs afterHstack lowers targetRead eval
+    moved contAt contEmpty afterRegs afterHstack (LiftB0Arms.extended_row lowers) targetRead eval
     (function_arity_source_step runtime source s fetched fValue nValue checked)
 
 end BeamcProofs.Top.LiftB0TypeTests
