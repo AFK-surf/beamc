@@ -112,7 +112,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
         (npin : Nat → Option (BitVec 64)),
         BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
           (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm 0#usize) (ma 0#usize) vn npin
-          lits (fun k => σt.m.regs k) (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms (y.1, y.2.1) ∧
+          psT.lits (fun k => σt.m.regs k) (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms (y.1, y.2.1) ∧
         ∃ arS0 psS0 wS0, SrcStart (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 arS0 psS0 wS0 ∧
           ∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
             (Es : BeamcProofs.SsaSym.Env),

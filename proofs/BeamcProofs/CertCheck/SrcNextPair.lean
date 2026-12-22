@@ -586,14 +586,16 @@ theorem bind_params_bar {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : S
   obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
   exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).2
 
-theorem bind_params_bars {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
-    (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) : q.bars = p.bars := by
-  obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
-  exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).1
+theorem bind_params_log {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
+    (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) :
+    BeamcProofs.SsaSym.Ext.Log q = BeamcProofs.SsaSym.Ext.Log p := by
+  obtain ⟨-, -, -, -, hl, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
+  simp only [Prod.mk.injEq] at hq ⊢
+  exact ⟨hq.2.2.1, hl, hq.1, hq.2.1⟩
 
-/-- The barriers are kept and the two pairing cursors stay equal. -/
+/-- The target's log is kept and the two pairing cursors stay equal. -/
 def Sync2 (p q : certcheck_mach.path_check.P) : Prop :=
-  q.bars = p.bars ∧ (p.next_bar.val = p.next_pair.val → q.next_bar.val = q.next_pair.val)
+  BeamcProofs.SsaSym.Ext.Log q = BeamcProofs.SsaSym.Ext.Log p ∧ (p.next_bar.val = p.next_pair.val → q.next_bar.val = q.next_pair.val)
 
 theorem Sync2.trans {p q r : certcheck_mach.path_check.P} (h : Sync2 p q) (h' : Sync2 q r) : Sync2 p r :=
   ⟨h'.1.trans h.1, fun e => h'.2 (h.2 e)⟩
@@ -637,7 +639,7 @@ theorem rows_cursors {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
       · subst e2; exact absurd rfl (nb _)
       · exact absurd (blk_cont h2).2.1 (by simp)
 
-/-- **The two cursors stay equal along the src walk**, and it keeps the barriers. -/
+/-- **The two cursors stay equal along the src walk**, and it keeps the target's log. -/
 theorem walk_cursors {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
     (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) : Sync2 x.2.1 xe.2.1 := by
   induction ch using Relation.ReflTransGen.head_induction_on with
@@ -665,7 +667,7 @@ theorem walk_cursors {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBod
         · exact cursors_step (q := ps3) ⟨h3, .inr ⟨h1, h2⟩⟩
     refine h2.trans ?_
     rcases after with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
-    · exact ⟨bind_params_bars hbp, fun e => by
+    · exact ⟨bind_params_log hbp, fun e => by
         show ps1.next_bar.val = ps1.next_pair.val
         rw [bind_params_bar hbp, bind_params_pair hbp]; exact e⟩
     · exact ⟨rfl, id⟩
