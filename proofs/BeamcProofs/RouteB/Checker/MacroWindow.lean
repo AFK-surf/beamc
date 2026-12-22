@@ -283,4 +283,74 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       exact .inr hr
   · exact .inl (b_of_produced (called i c hin out hc loud) out' hw)
 
+theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
+    runEvents ev n = runEvents ev' n
+  | 0, _ => by rw [runEvents_zero, runEvents_zero]
+  | n + 1, h => by
+    rw [runEvents_succ, runEvents_succ, runEvents_congr n fun k hk => h k (by omega),
+      h n (Nat.lt_succ_self n)]
+
+/-- A run cut at `j` and continued by one step. -/
+theorem extend {T : Type} {edge : T → Trace → T → Prop} {a t : T} (τ : Traj edge a) {j : Nat}
+    (hin : InLen τ.len j) {tr : Trace} (e : edge (τ.st j) tr t) :
+    ∃ τ' : Traj edge a, τ'.len = some (j + 1) ∧ (∀ k, k ≤ j → τ'.st k = τ.st k) ∧
+      (∀ k, k < j → τ'.ev k = τ.ev k) ∧ τ'.ev j = tr := by
+  refine ⟨{ st := fun k => if k ≤ j then τ.st k else t
+            ev := fun k => if k < j then τ.ev k else tr
+            len := some (j + 1)
+            start := by simp [τ.start]
+            step := fun k hk => ?_ }, rfl, fun k hk => by simp [hk], fun k hk => by simp [hk],
+    by simp⟩
+  have hk' : k + 1 ≤ j + 1 := hk _ rfl
+  rcases Nat.lt_or_ge k j with h | h
+  · simp only [show k ≤ j by omega, show k + 1 ≤ j by omega, h, if_true]
+    exact τ.step k (hin.le (by omega))
+  · obtain rfl : k = j := by omega
+    simpa using e
+
+/-- A step at no runtime call emits nothing. -/
+theorem silent_off {s s' : MachEv.State World} {tr : Trace}
+    (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
+    (off : P.tbl.calleeAt P.prog s.func s.m.pc = none) : tr = [] := by
+  cases h with
+  | rtCall _ hc => rw [off] at hc; cases hc
+  | _ => rfl
+
+/-- **MACRO-FACTS 5** (`Settles`): from inside a resolver's call some run reaches its end, silently.
+`can`: a running state at no runtime call steps (the guard's `CanStep`, CUT-P-GUARD). -/
+theorem settles_of {σ0 : State World} (hP : ProducerOf P)
+    {F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ} (hF : ∀ τ, FollowedAt (F τ))
+    (can : ∀ (τ : Traj (edgeW P mabi) s0) j, InLen τ.len j →
+      MachEv.CanStep P.arch mabi P.prog P.tbl (τ.st j)) : Settles F := by
+  have go : ∀ d (τ : Traj (edgeW P mabi) s0) (i j : Nat), i < j → j + d = i + 4 →
+      InLen τ.len j → Resolved P τ.st i →
+      ∃ τ' : Traj (edgeW P mabi) s0, InLen τ'.len (i + 4) ∧ Resolved P τ'.st i ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ'.ev (i + 4)) =
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ.ev j) := by
+    intro d
+    induction d with
+    | zero =>
+      intro τ i j _ hj hin hr
+      obtain rfl : j = i + 4 := by omega
+      exact ⟨τ, hin, hr, rfl⟩
+    | succ d ih =>
+      intro τ i j hij hj hin hr
+      obtain ⟨run, off⟩ := window_state hP hin ⟨i, hij, by omega, hr⟩
+      obtain ⟨tr, t, e⟩ := can τ j hin run off P.runtime
+      have quiet := silent_off e off
+      subst quiet
+      obtain ⟨τ1, hlen, hst, hev, hj1⟩ := extend τ hin e
+      have hr1 : Resolved P τ1.st i := by
+        refine ⟨?_, ?_⟩
+        · rw [hst i (by omega)]; exact hr.1
+        · rw [hst (i + 1) (by omega)]; exact hr.2
+      obtain ⟨τ2, h1, h2, h3⟩ := ih τ1 i (j + 1) (by omega) (by omega)
+        (by rw [hlen]; intro n hn; cases hn; exact Nat.le_refl _) hr1
+      refine ⟨τ2, h1, h2, h3.trans ?_⟩
+      rw [runEvents_succ, hj1, List.append_nil, runEvents_congr j hev]
+  intro τ j hin hw
+  obtain ⟨i, hij, hj4, hr⟩ := hw
+  obtain ⟨τ', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
+  exact ⟨τ', i + 4, h1, b_of_afterWindow (hF τ') h2, h3⟩
+
 end BeamcProofs.RouteB.Checker.MacroWindow
