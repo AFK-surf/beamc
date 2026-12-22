@@ -37,6 +37,7 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
         if let Some(code) = crate::wasm::exit_status() {
             return StepResult::exited(code);
         }
+        crate::ets::pterm::reap(); // (as `run_loop` does)
         if runtime.user_processes.load(Ordering::Relaxed) == 0 {
             // The program ended normally: what its processes queued at busy host ports, and
             // the closes queued behind it, are sent first (each step sends at least one), as a
