@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftTestOpcodes
+import BeamcProofs.Top.LiftDataOpcodes
 import BeamcProofs.Top.LiftBitFamilySites
 
 /-! # What is left of the families `arith` and `binary` (G4)
@@ -95,9 +96,9 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## What is left -/
 
-/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125), `move` and the moves of other
-instructions (17, 64, 170, 182), `is_float` (46), the cons and tuple data (65, 66, 69, 162–164) and `swap` (169). -/
-def arithOpen : List Nat := [11, 17, 46, 64, 65, 66, 69, 125, 162, 163, 164, 169, 170, 182]
+/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125), `is_float` (46) and the moves
+of the match-context instructions (170, 182). -/
+def arithOpen : List Nat := [11, 46, 125, 170, 182]
 
 /-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip
 reads (117, 119, 120), the tail and string tests (121, 131, 132), the match-context instructions (165–168, 170)
@@ -121,8 +122,18 @@ theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : F
     by_cases unary : op = 45 ∨ op = 47 ∨ op = 49 ∨ op = 50 ∨ op = 51 ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
         op = 129 ∨ op = 186
     · exact LiftTestOpcodes.unary_test_opcodes unary
-    have others : op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
-    rcases others with rfl | rfl | rfl | rfl | rfl | rfl
+    have others : op = 17 ∨ op = 64 ∨ op = 65 ∨ op = 66 ∨ op = 69 ∨ op = 162 ∨ op = 163 ∨ op = 164 ∨ op = 169 ∨
+        op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
+    rcases others with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact LiftDataOpcodes.init_opcode
+    · exact LiftDataOpcodes.move_opcode
+    · exact LiftDataOpcodes.split_cons_opcode
+    · exact LiftDataOpcodes.tuple_get_opcode
+    · exact LiftDataOpcodes.make_cons_opcode
+    · exact LiftDataOpcodes.cons_get_opcode true
+    · exact LiftDataOpcodes.cons_get_opcode false
+    · exact LiftDataOpcodes.make_tuple_opcode
+    · exact LiftDataOpcodes.swap_opcode
     · exact tuple_set_opcode
     · exact LiftTestOpcodes.function_arity_opcode
     · exact init_writable_opcode
