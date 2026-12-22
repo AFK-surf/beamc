@@ -211,6 +211,20 @@ theorem retVn_start (hbr : ps.bar_res = br)
   unfold retVn
   rw [ite_eq_right (startRead_notPend hbr hpr nov i h), ite_eq_left h]
 
+/-- The start's value map names nodes of its arena only. -/
+theorem retVn_in (hbr : ps.bar_res = br)
+    (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
+    (nov : ar4.overflow = false) {vn} {i : Nat} {x} (h : retVn pw ps ar3 ar4 rd vn i = some x) :
+    i < ar4.nodes.val.length := by
+  unfold retVn at h
+  by_cases hp : Pend ps i
+  · obtain ⟨k, h1, -⟩ := pend_leaf hbr hpr nov hp
+    exact (List.getElem?_eq_some_iff.mp h1).1
+  · rw [ite_eq_right hp] at h
+    by_cases hr : StartRead rd ar3 i
+    · exact Nat.lt_of_lt_of_le hr.1 (PairedVal.paired_results_fresh hpr).1.1.length_le
+    · rw [ite_eq_right hr] at h; cases h
+
 /-- **`PendVal` at the start.** -/
 theorem pendVal_ret (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))

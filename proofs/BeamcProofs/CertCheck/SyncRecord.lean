@@ -91,18 +91,20 @@ theorem row_fr {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody f px
     · exact Fr.refl _
     · exact termFr _ _ _ _ _ _ _ _ _ _ _ ht
 
-/-- **The src walk's record at a sync point** where the accepted walk still has a barrier to pair. -/
-theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+/-- **The src walk's record at a sync point** where the accepted walk has a src block, or still
+has a barrier to pair. -/
+theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
     {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
-    (more : psS.next_pair.val < psS0.bars.val.length)
+    (more : ∀ hpc : pi.val < X.cert.cut.paths.val.length, (X.cert.cut.paths.val[pi.val]).f_blocks.val = [] →
+      psS.next_pair.val < psS0.bars.val.length)
     (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
     ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
-      psS.next_bar.val = psS.next_pair.val := by
+      psS.next_bar.val = psS.next_pair.val ∧ arS0.overflow = false := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have nb : ∀ e, fo ≠ .Bad e := by
@@ -117,6 +119,7 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     have hp := src_walk_empty_ps hwalk he
     subst hp
     have : psE.next_bar.val = psE.bars.val.length := by rw [hbar]; rfl
+    have := more hpc he
     omega
   · have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
       intro he
@@ -142,7 +145,26 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     have okS := arOK_down frE finE
     have hsyn := pB.1.trans pS.1
     exact ⟨okS, BeamcProofs.SsaSym.Ext.ext_prefix ((pB.2.trans pS.2).2 okS.1 (by have := okS.2.1; omega)),
-      hsyn.1, hsyn.2 h0⟩
+      hsyn.1, hsyn.2 h0, by
+        cases hov : arS0'.overflow
+        · rfl
+        · have := (pB.2.trans pS.2).1 hov
+          rw [okS.1] at this; cases this⟩
+
+/-- **The src walk's record at a sync point** where the accepted walk still has a barrier to pair. -/
+theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
+    {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
+    (h0 : psS0.next_bar.val = psS0.next_pair.val)
+    (more : psS.next_pair.val < psS0.bars.val.length)
+    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+    ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
+      psS.next_bar.val = psS.next_pair.val :=
+  let ⟨h1, h2, h3, h4, _⟩ := src_sync_facts_of hA hs sy h0 (fun _ _ => more) fin
+  ⟨h1, h2, h3, h4⟩
 
 /-! ## The target walk's side -/
 
@@ -230,6 +252,90 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
   | End _ e => simp only at h; rw [← Result.ok_injective h]
   | Bad x => simp only at h; rw [← Result.ok_injective h]
 
+/-- `tgt_event` keeps the src walk's step counter. -/
+theorem tgt_event_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
+    {ev : certcheck_mach.Ev} {r}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
+    r.2.2.2.1.step = ps.step := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  cases ev with
+  | Barrier step op imm args =>
+    simp only at h
+    peel_bind h as i
+    peel_bind h as ss
+    peel_bind h as nres
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
+    have k : i4 = ps.step := by
+      unfold certcheck_mach.path_check.tgt_event_loop0 at h0
+      refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+        (fun r => r.2.2.2.2.2.2.2.2.2.1 = ps.step) (fun _ _ _ _ => trivial) ?_ _ _ trivial h0
+      rintro ⟨v, k⟩ y - step
+      unfold certcheck_mach.path_check.tgt_event_loop0.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · peel_bind step as ⟨i1, v1⟩
+        change (Std.bind _ _) = _ at step
+        peel_bind step
+        peel_bind step
+        simp at step
+      · rw [← ControlFlow.done.inj (Result.ok_injective step)]
+    subst k
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
+    change (Std.bind _ _) = _ at h
+    peel_bind h as terms
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨b, ar2, st1, cur1⟩
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h
+      peel_bind h
+      peel_bind h as b1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h as l1
+        peel_bind h as v11
+        peel_bind h as now
+        peel_bind h as v12
+        peel_bind h as v13
+        rw [← Result.ok_injective h]
+      · peel_bind h as now
+        peel_bind h as now1
+        peel_bind h as v11
+        peel_bind h as v12
+        rw [← Result.ok_injective h]
+    · rw [← Result.ok_injective h]
+  | Branch step cond taken =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    rw [← Result.ok_injective h]
+  | Fails step fails failed =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [← Result.ok_injective h]
+  | Gc _ =>
+    peel_bind h
+    peel_bind h
+    peel_bind h as l
+    peel_bind h as b
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v1
+    rw [← Result.ok_injective h]
+  | End _ e => simp only at h; rw [← Result.ok_injective h]
+  | Bad x => simp only at h; rw [← Result.ok_injective h]
+
 theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
@@ -238,6 +344,15 @@ theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   | refl => rfl
   | iter _ _ ih => exact ih
   | event _ ht ih => exact (tgt_event_nextBar ht).trans ih
+
+theorem WalkRun.srcStep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    (h : WalkRun s choices x0 ps0 n y ps) : ps.step = ps0.step := by
+  induction h with
+  | refl => rfl
+  | iter _ _ ih => exact ih
+  | event _ ht ih => exact (tgt_event_step ht).trans ih
 
 /-- **The rest of the path's target walk**: from the walk's state `y` (index `i`) to its `End`, whose
 record is the src walk's log. The record at `y` is well formed for `y`'s epoch (`RecOk`). -/

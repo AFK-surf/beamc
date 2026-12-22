@@ -259,8 +259,10 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (by rw [krd]; simp [startP, alloc.vec.Vec.deref]) (envDenote_unbound e0 hq)
   · -- the link: a value node of the walk's start is a preamble node (`hvn`), whose meaning the
     -- contract gives on `ar3` (`hlink`), or a pending result
-    refine BeamcProofs.CertCheck.PendFreeStart.valLink_ret rfl hpr hov4 pre
-      (g45.1.trans (heapRead_prefix hh1)) fun i t v hi hv => ?_
+    refine ⟨BeamcProofs.CertCheck.PendFreeStart.valLink_ret rfl hpr hov4 pre
+      (g45.1.trans (heapRead_prefix hh1)) fun i t v hi hv => ?_, fun i x hx =>
+        Nat.lt_of_lt_of_le (BeamcProofs.CertCheck.PendFreeStart.retVn_in rfl hpr hov4 hx)
+          (g45.1.trans (heapRead_prefix hh1)).length_le⟩
     rw [hval] at hv
     exact hlink i t v hi hv
   · exact (BeamcProofs.CertCheck.PendFreeStart.pendVal_ret rfl hpr hov4).of_push

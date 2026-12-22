@@ -36,7 +36,7 @@ def Binds (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (vs : List 
 /-- What a paired row binds: the barrier's results to its definitions; a `Send`'s to its message. -/
 inductive BarBinds (f : ssa.SsaFunction) (ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (ins : ssa.SsaInstr) (defs : List ssa.ValId) (r : List U32) (ar3 ar' : ssa_sym.sym.Arena) : Prop
-  | results : Binds ps1 ps' defs r → ar' = ar3 → BarBinds f ps1 ps' ins defs r ar3 ar'
+  | results : (∀ a b c d, ins ≠ .Send a b c d) → Binds ps1 ps' defs r → ar' = ar3 → BarBinds f ps1 ps' ins defs r ar3 ar'
   | send {dst dest msg reds v} : ins = .Send dst dest msg reds →
       BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar3 f ps1 msg = ok (v, ar') →
       ar'.overflow = false → v ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
@@ -151,7 +151,7 @@ theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.
 /-- The row tail, when it consumes a pair. -/
 theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
-    {args : alloc.vec.Vec U32} {w w' : U64}
+    {args : alloc.vec.Vec U32} {w w' : U64} (ns : ∀ a b c d, ins ≠ .Send a b c d)
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args false w = ok (.Next, ar', ps', w'))
     (pair : ps'.next_pair ≠ ps.next_pair) :
     BeamcCore.CertCheck.certcheck_mach.path_check.edge_into_handler f ins = ok false ∧ ∃ s3 ar2,
@@ -210,7 +210,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .results (row_loop0_binds hl) rfl⟩
+    exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop0_binds hl) rfl⟩
   · -- Effect
     rename_i hk
     replace h := iteB_f (c := false) rfl h
@@ -227,7 +227,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .results (row_loop1_binds hl) rfl⟩
+    exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop1_binds hl) rfl⟩
   · -- Marker
     exfalso
     replace h := iteB_f (c := false) rfl h
@@ -368,8 +368,8 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨hk, hhk, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
     cases hkb : hk
     · exact absurd (iteB_f hkb h8) bad_ne
-    · exact srcTail_barrier (iteB_t hkb h8) pair
+    · exact srcTail_barrier (by intros; simp) (iteB_t hkb h8) pair
   case Send => exact srcTailSend_barrier rfl h7 pair
-  all_goals exact srcTail_barrier h7 pair
+  all_goals exact srcTail_barrier (by intros; simp) h7 pair
 
 end BeamcProofs.SsaSym.Ext

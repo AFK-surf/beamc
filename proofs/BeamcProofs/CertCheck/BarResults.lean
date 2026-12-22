@@ -247,7 +247,8 @@ theorem bar_row_leaves {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.
     {sb : BeamcCore.Opt.ssa.SsaBlock} {ins : BeamcCore.Opt.ssa.SsaInstr}
     (hsb : f.blocks.val[b.val]? = some sb) (hins : sb.instrs.val[k.val]? = some ins) (hk : Keyed ins)
     (len : (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins).length = bar.results.val.length) :
-    Leaves arE (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins) bar.results.val := by
+    Leaves arE (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins) bar.results.val ∧
+      ∃ e ∈ br.val, e.1 = bar.step ∧ bar.results.val = e.2.val := by
   obtain ⟨T1, T2⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_rows hpr
   obtain ⟨e, he, h1, h2⟩ := hres (T2 n bar.step ss b k sb ins hp hrow hsb hins hk)
   obtain ⟨i, ss', b', k', p1, p2, sb', ins', q1, q2, -, q4⟩ := T1 e he
@@ -274,7 +275,9 @@ theorem bar_row_leaves {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.
   obtain ⟨rfl, rfl⟩ := er
   rw [hsb] at q1; cases q1
   rw [hins] at q2; cases q2
-  rw [h2 (q4.1.trans len)]
+  have h3 := h2 (q4.1.trans len)
+  refine ⟨?_, e, he, h1, h3⟩
+  rw [h3]
   exact q4.mono g
 
 end BeamcProofs.CertCheck.CutWalk

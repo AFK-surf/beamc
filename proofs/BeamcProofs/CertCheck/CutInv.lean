@@ -138,6 +138,22 @@ def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
   ∀ i t v, i < arT.nodes.val.length → vn i = some (t, v) →
     denote (absArena arS) Es i = some v
 
+/-- The value nodes `vn` gives a meaning are nodes of `ar`. -/
+def VnIn (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
+  ∀ i x, vn i = some x → i < ar.nodes.val.length
+
+/-- Over a longer src arena the link stays: `vn` names no new node. -/
+theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {Es : Env}
+    (pre : ar.nodes.val <+: ar'.nodes.val) (hin : VnIn ar vn) (h : ValLinkV ar ar vn Es) :
+    ValLinkV ar' ar' vn Es ∧ VnIn ar' vn := by
+  have pa : absArena ar <+: absArena ar' := BeamcProofs.RouteB.Cut.Word.absArena_pre pre
+  refine ⟨fun i t v _ hv => ?_, fun i x hv => Nat.lt_of_lt_of_le (hin i x hv) pre.length_le⟩
+  have hi := hin i _ hv
+  rw [denote_prefix Es pa i (by simpa [absArena] using hi)]
+  exact h i t v hi hv
+
 /-- **The producer's calls** (SEGPROD, P4; reviewer B P1 on #1989, 12-19 18:00): the machine
 function the producer read and, per segment, the call that pushed each step (`SegprodTrace.Inv`'s
 `C`, from `produce_link`). A static prophecy fixed by the caller like `E` / `cm` / `ma`: `Inv`
@@ -199,7 +215,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-      ValLinkV arS arS vn Es ∧
+      (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
