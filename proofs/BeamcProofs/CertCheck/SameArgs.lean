@@ -5,6 +5,7 @@ import BeamcProofs.CertCheck.BifCmpEff
 import BeamcProofs.SsaSym.Typed
 import BeamcProofs.RouteB.E2.Barrier
 import BeamcProofs.CertCheck.SegprodSound
+import BeamcProofs.CertCheck.XregWrites
 
 /-!
 # The source's arguments are what the machine's argument words represent (SAME-REQUEST; LV)
@@ -217,6 +218,40 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
 
 end
+
+open BeamcProofs.RouteB.Checker.Rule6Args (pair_barrier_args) in
+open BeamcProofs.SsaSym (NONE TypedOps EnvTyped AllTy) in
+open BeamcProofs.SsaSym.Ext (absArena EnvDenote DefDominates) in
+/-- **`same`, from the walk's acceptance of the pair**: the source's values of the row's operands are what the words
+`argWord` represent. `words`: the barrier's argument nodes hold them (`bifDirect_words`, `resolver_words`); `ty`: the
+operands are `Term`s (`callBif_types`, `tailBif_types`); `tyA`: the walk's arena is typed (SRC-TYPED). -/
+theorem same_of_pair {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {work work' : Std.U64} {res : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key work = ok (some res, ar', ps', work'))
+    (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : ∀ u ∈ key.2.2.val, DefDominates f u pos)
+    (envT : EnvTyped f V) (tyA : TypedOps f (absArena ar')) (ty : AllTy f key.2.2.val .Term)
+    {bar : certcheck_mach.path_check.Bar} (hbar : ps.bars.val[ps.next_bar.val]? = some bar)
+    {alive : alloc.vec.Vec Std.U32} {ls : certcheck_word.Lits}
+    (hal : certcheck_mach.path_check.alive_at ps bar.epoch = ok alive)
+    (hls : certcheck_mach.path_check.lits_at ps bar.epoch = ok ls) {Ew : WEnv} {ρ : Nat → BitVec 64}
+    (sound : WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alive) bar.epoch)
+    (live : ∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) {vs : List FullVal}
+    (reads : (key.2.2.val.map (operand entry)).mapM (Operand.read regs) = some vs) {argWord : Nat → BitVec 64}
+    (words : ∀ j (hj : j < bar.args.val.length), ρ bar.args.val[j].val = argWord j) :
+    ArgsRepr Ew.view ((List.range bar.args.val.length).map argWord) vs := by
+  obtain ⟨-, -, -, -, bar1, hb1, -, -, -, hden⟩ := pair_barrier_args h nov bd env dom
+  obtain rfl := Option.some.inj (hb1.symm.trans hbar)
+  obtain ⟨bar2, hb2, runs⟩ := pair_barrier_runs h
+  obtain rfl := Option.some.inj (hb2.symm.trans hbar)
+  refine same_of_args (hden alive ls hal hls) sound live reads (lanes_of_types envT ty (fun u hu x hx => ?_) reads) words
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
+  obtain ⟨i, den, lane⟩ := argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj (dom _ hu)
+  exact ⟨_, i, tyA, den.trans hx, lane⟩
 
 /-! ## `words` -/
 
@@ -467,5 +502,37 @@ theorem bifDirect_words {arch : BeamcProofs.Sim.MachEv.Arch} {p : mach_verify.se
   show Writes _ _ _ _ (arch.arg m (2 + j))
   rw [e]
   exact wr
+
+/-! ## `words` at the packed resolver -/
+
+open BeamcProofs.CertCheck.SegprodSound (xreg_words_writes)
+open BeamcProofs.CertCheck.CutArgLoc (ctxOffXRegs)
+open BeamcProofs.Sim.MachEv (Abi xWord xWord_lt ctxWord)
+
+/-- **`words` at the packed resolver** (tail or not): argument node `j` of the barrier holds x register `j`, the
+`argWord` of `BifReturn.resolve_back`. `xr` / `off`: the ABI has the 16 context x registers at the compiled offsets
+(`CutArgLoc.ctxOffXRegs`, both by `rfl` at `abiReal`). -/
+theorem resolver_words {World : Type} {mabi : Abi} {s : BeamcProofs.Sim.MachEv.State World} (xr : 16 ≤ mabi.xRegs)
+    (off : ∀ i < 16, mabi.ctxOff (.xReg i) = ctxOffXRegs + 8 * i) {arP arP' : Arena} {n : Std.U32}
+    {xs : alloc.vec.Vec Std.U32} (hx : mach_verify.segprod.xreg_words arP n = ok (.Ok xs, arP'))
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena} {st st' : certcheck_mach.MState}
+    {args : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref xs) = ok (args, ar', st'))
+    (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) (wf : WFC ar')
+    (pre : arP'.nodes.val <+: ar'.nodes.val) (no : arP'.overflow = false)
+    (sm : ar'.nodes.val.length ≤ 4294967295) {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn (Reads.ofState s.m) ar' st' E ρ φ) (hctx : E.ctx = s.proc.ctxAddr) :
+    ∀ j (hj : j < args.val.length), ρ args.val[j].val = xWord mabi s j := by
+  obtain ⟨hlen, hn, wr⟩ := xreg_words_writes hx
+  refine words_of (Reads.ofState s.m) h ne hc (argWord := fun j => xWord mabi s j) fun j hj => ?_
+  have hj' : j < xs.val.length := by simpa [alloc.vec.Vec.deref] using hj
+  have j16 : j < 16 := by omega
+  have w := wr E ρ ar' ⟨wf, sm, hc.pv⟩ pre no s.m j hj'
+  have e : xWord mabi s j = s.m.mem.readSized (E.ctx + BitVec.ofNat 64 (ctxOffXRegs + 8 * j)) 8 := by
+    rw [xWord_lt (Nat.lt_of_lt_of_le j16 xr), hctx, ← off j j16]
+    rfl
+  show Writes _ _ _ _ (xWord mabi s j)
+  rw [e]
+  simpa [alloc.vec.Vec.deref] using w
 
 end BeamcProofs.CertCheck.SameArgs
