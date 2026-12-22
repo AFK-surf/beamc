@@ -1830,7 +1830,7 @@ theorem run_tasks_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
   · have e := Result.ok_injective h2
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
-    exact ⟨C, IC, fun _ h => by cases h, enC, rsC⟩
+    exact ⟨C, IC, fun _ h => (by cases h), enC, rsC⟩
   · have e := Result.ok_injective h2
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
