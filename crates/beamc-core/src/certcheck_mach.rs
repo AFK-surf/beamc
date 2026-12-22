@@ -4691,6 +4691,11 @@ mod path_check {
     /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
     /// (CUT-NO-LITERAL-LEA).
     pub const CUT_LITERAL_LEA: u8 = 73;
+    /// Refusal code of `check_program_cut` when the function fails the structural checks the
+    /// strict route makes (`mach_verify::cert::check_func_struct`: parameter count, labels, frame
+    /// parity and size, CSR mask, roots in the frame, frame depth, pinned registers, jump
+    /// distance, register classes; CUT-STRUCT-UNCHECKED): the native step reads them.
+    pub const CUT_STRUCT: u8 = 74;
     /// Refusal code of `check_program_cut` when the program header is not the lowered program's:
     /// a selected function's id or arity is not its source function's (the strict route's reason
     /// 52), or the program has `CUT_MAX_FUNCS` functions or more.
@@ -4760,7 +4765,7 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
+    /// `CUT_LITERAL_LEA` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
     /// `CUT_EXPORT_ARITY`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
@@ -4896,6 +4901,10 @@ mod path_check {
         }
         if !crate::mach_verify::cert::no_literal_lea(mf) {
             return CUT_LITERAL_LEA;
+        }
+        match crate::mach_verify::cert::check_func_struct(low, fi, target, mf) {
+            Ok(()) => {}
+            Err(_) => return CUT_STRUCT,
         }
         let cert = &certs[fi];
         let mut ar = Arena::new();
