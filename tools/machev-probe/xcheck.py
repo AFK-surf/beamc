@@ -130,7 +130,8 @@ if "--expect-starts" in sys.argv:
         print("starts: the arguments of %d entries were not read" % len(unknown))
         sys.exit(1)
 if "--expect-calls" in sys.argv:
-    # ExportBoot.nonempty: a start for every arity up to maxEntryArgs, and the state is one of `entered`
+    # ExportBoot.nonempty: a start for every arity up to maxEntryArgs, and the state is one of `entered`. That the
+    # arguments are the ones given is not seen here: the program compares them, and the scripts read its answer
     mod = sys.argv[sys.argv.index("--expect-calls") + 1]
     wrong = []
     for n in range(256):
@@ -140,7 +141,7 @@ if "--expect-calls" in sys.argv:
             wrong.append("a%d entered %d times%s" % (n, len(rs), "".join(", with %s arguments via %s" % (r["arity"], r["caller"]) for r in rs)))
         elif rs[0].get("mbox_len") != 0 or not all(v is True for v in rs[0]["checks"].values()):
             wrong.append("a%d: mailbox %s, not held: %s" % (n, rs[0].get("mbox_len"), ", ".join(c for c, v in rs[0]["checks"].items() if v is not True)))
-    print("- calls of the boot promise (%s:a0/0 .. a255/255): entered as promised %d of 256" % (mod, 256 - len(wrong)))
+    print("- calls of the boot promise (%s:a0/0 .. a255/255): entered as promised %d of 256 (the values are the program's to compare)" % (mod, 256 - len(wrong)))
     if wrong:
         print("## calls: %s" % "; ".join(wrong[:5]))
         sys.exit(4)

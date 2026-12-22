@@ -426,7 +426,7 @@ program has no fallback `apply` row (`LiftHopGeneric.F0NoApply real` for a `real
 is `st.core`), under any FunT index table. -/
 theorem CompileSpec.f0NoApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ funIndex external lifted, LiftSsaExt.program st.core external funIndex = some lifted →
       ∀ point modOp funOp operands mode,
         ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode :=

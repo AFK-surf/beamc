@@ -11,13 +11,12 @@ and proves it from two stage interfaces, `CutObligations`:
 
 * `front` (`Stmt.openCut`, `CUT-FRONT`, V5): every stage obligation of a CUT run but the backend composition,
   i.e. what `openObligations_general` gives a certified run, at `cutMode`. Every one of those stages
-  except the selection is meant to be the same in both modes, and is but for one gap today
-  (**`CUT-LIFT-SHADOW`**, fixed in #1979): the lifter's `export_shadowed_mode` tests
-  `mode == CERTIFIED_BUILD`, which `cutMode` fails, so a CUT build keeps a program's own exports of
-  `prim_inet:send/2,3` and `code:ensure_loaded/1`, which the reference semantics drops; `Stmt.openCut`
-  is not provable for such a program until then. Where a certified-run proof reads the
-  strict checker's acceptance (`sel_header`, `exportArity_of_compileSpec`, `selId_of_compileSpec`:
-  the export rows' arity and the selected functions' ids), the CUT run reads `cutChecked` instead.
+  except the selection does the same in both modes: `CompileSpec`'s fields but `strictChecked` /
+  `cutChecked` read the mode only through `CertMode`'s tests, which `cutMode` passes
+  (`Top/CutFront.lean`; for the lifter's `export_shadowed_mode`, `cutMode_lifts`). The one front-end
+  fact a certified-run proof reads from the strict checker's acceptance, the selected function's
+  header (`ImageFuns.sel_header`), the CUT run reads from `cutChecked`'s header check (`CutHeader`).
+  Proved: `openCut_all` (`Top/CutFront.lean`).
 * `compose` (`Stmt.composeCut`): `Stmt.compose` at a CUT run, the whole `BackendSim`. On the
   certified build `compose_all` composes two hops, and **neither is reusable as is**:
   - **`CUT-NATIVE`** (the native hop, `Stmt.nativeMachEv` at a CUT run): `Stmt.nativeMachEv`
@@ -29,10 +28,10 @@ and proves it from two stage interfaces, `CutObligations`:
   - **`CUT-COMPOSE`** (LV, the selection hop): `machSim_run` (the F0 narrow hop) replaced by Route B's
     function-level soundness, which takes `CompileSpec.cutChecked` (#1663, on main;
     each of its open premises a named row of `SCOPE-CUTSWITCH`).
-  `check_narrow` reads only `certified mode`, so a CUT build refuses the programs a certified one
-  refuses; what it lifts differs in the export rows of `CUT-LIFT-SHADOW` above.
+  `front` does not widen the front end: `check_narrow` reads only `certified mode`, and the lifter's
+  output is the certified build's (`LiftExportShadowed.lift_program_mode_certified`).
 
-Neither field is proved yet, and `Stmt.endToEnd` (the pinned headline) does not mention this file.
+`front` is proved (`openCut_all`, `Top/CutFront.lean`); `compose` is not yet, and `Stmt.endToEnd` (the pinned headline) does not mention this file.
 `SCOPE-CUTSWITCH` closes when `CutObligations` is proved (`endToEndCut_all`), V1b's `CUT-STRUCT-UNCHECKED`
 is closed (`check_function_cut` refuses on failure, no structural premise left), `Stmt.endToEnd` takes
 `Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image
@@ -120,10 +119,11 @@ theorem CertifiedRunCut.cutChecked {prod : Production} {raw : List (Slice Std.U8
   exact ⟨_, spec, spec.cutChecked certified_cutMode cutSwitch_cutMode⟩
 
 /-- **The CUT backend composition** (`CUT-NATIVE` + `CUT-COMPOSE`, owner LV): `Stmt.compose` at a CUT
-run. The certified build's `compose_all` composes `nativeMachEv_all` with the F0 narrow hop
-`machSim_run`; neither applies to a CUT run as is: the native hop is re-proved over `CertifiedRunCut`
+run, without its `LitSeesOfRun` premise: the prover derives that fact from the run itself
+(`litSees_of_spec`, `Top/LitSees.lean`, holds at any certified mode), so this asks more, not less. The certified
+build's `compose_all` composes `nativeMachEv_all` with the F0 narrow hop `machSim_run`; neither applies to a CUT run as is: the native hop is re-proved over `CertifiedRunCut`
 (`CUT-NATIVE`), and the selection hop is Route B's function-level soundness from
-`CertifiedRunCut.cutChecked` (`CUT-COMPOSE`, LV's Draft #1663). -/
+`CertifiedRunCut.cutChecked` (`CUT-COMPOSE`, #1663). -/
 def Stmt.composeCut : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)

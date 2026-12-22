@@ -73,6 +73,12 @@ theorem one_op_raise {k : Std.U32}
       ∃ i, p'.ends.val = p.ends.val ++ [(i, .Raise cls rsn)] := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
+  -- `raise_leaves`: the raise goes on to the propagation block (`ERR_RAISE_TAIL`)
+  obtain ⟨rt, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  swap
+  · simp at h
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨c1, hc1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h

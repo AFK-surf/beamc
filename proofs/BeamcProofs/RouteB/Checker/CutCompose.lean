@@ -221,10 +221,12 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
   /-- [open LV] rule 10: exits matched up to stack traces (L1 `E2/Glue` `ret_word` /
   `tailJmpFunc_words`; P2 `src_exit_rows`). -/
   ends : accepted → EndsOb arch abi prog tbl runtime code C
-  /-- [open G7] rule 12: boot. `machBoot_wiring` is on main (`Top/MachSimBoot.lean`); `start_sound`
-  (G7 since 12-16, was B3) remains. Close 12-20 12:00 UTC. `BootOb` quantifies over every function
-  of `cert`, so a per-function instance (`cutChecked X …`) meets it only with `cert` restricted to
-  `X`'s function (BOOT-FCLINK), not with the whole program's `cert`. -/
+  /-- [proved CutWholeBoot.bootOb_whole | needs CUT-P-BOOT, COMPOSE-CUT-TRACE] rule 12: boot. Proved
+  for the whole-program instance on a run (`CutWholeBoot.BootObW`, from every function's boot
+  `BootX`; at `X_g` on x86-64 `Top/CutWholeBootOf.bootX_cutCtxOf`). The per-run instances
+  give no `BootOb` on `machSem`: the bridge reaches `MachSimAtBoot` by HOP-OF-RUNS, which reads the boot
+  as `CutWholeRuns.Followed.start` and not this field; a per-function instance (`cutChecked X …`) meets `BootOb` only with
+  `cert` restricted to `X`'s function. -/
   boot : accepted → BootOb arch abi prog tbl runtime code cert C
   /-- [open LV] liveness `dead`: rule 4 coverage + `MachEv` per-step totality on checked
   instructions; a guard failure paired with the src failing at the same point. -/

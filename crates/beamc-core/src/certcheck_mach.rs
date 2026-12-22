@@ -1469,8 +1469,12 @@ fn loc_in(ls: &[Loc], l: &Loc) -> bool {
 
 /// A one-sided GC step: the epoch boundary (`gc_boundary`) with `kept` as the saved locations,
 /// then the flags become fresh, a new epoch starts holding the carried frame slots, and (with a
-/// heap register and `room > 0`) the new allocation region. `false` when the boundary refuses.
+/// heap register and `room > 0`) the new allocation region. `false` when a callee-saved register's
+/// home does not hold its entry word (`csr_homes_ok`), or the boundary refuses.
 pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32, entered: bool) -> bool {
+    if !csr_homes_ok(ar, st, entered) {
+        return false;
+    }
     let saved = with_csrs(kept);
     let carry = match gc_boundary(ar, st, roots, &saved, entered) {
         Some(c) => c,
@@ -1925,7 +1929,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                 }
                 StepKind::Barrier { op, imm, args, .. } => {
-                    if *op == crate::mach_verify::segprod::B_BIFCMP {
+                    if barrier_is_boundary(*op) {
                         // A target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the runtime's
                         // comparison runs on the scheduler's OS stack and may write the process
                         // context (`MachEv.osBodyRow`), but does not collect. Its writes (`cret` the
@@ -2017,19 +2021,56 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
     ev
 }
 
+/// The runtime-entry row a target-only barrier stands for (BIFCMP-ROW-TRUSTED (a)): `B_BIFCMP`
+/// is the call `CallRt BifCmp`, row `NativeThunk::BifCmp` of `RT_ENTRIES` (its checked mirror
+/// `MachEv.entryOf (.rt .BifCmp)`). Every other barrier pairs with a source event and has none
+/// here. The checker reads its facts from this row, not from the barrier's code.
+pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::table::RtEntry> {
+    if op == crate::mach_verify::segprod::B_BIFCMP {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifCmp)
+    } else {
+        None
+    }
+}
+
+/// Does row `e` describe a target-only, non-collecting epoch boundary (BIFCMP-ROW-TRUSTED 1-3,
+/// read from the row)? Its kind is `SpecSign` (`RowSem.termCmp`: a function of the operands and
+/// the raw memory, no trace event and the world unchanged), it does not collect, suspend, write
+/// the heap or leave through a pending exit, and its source footprint is empty. Every row
+/// `MachEv.osBodyRow` builds writes no frame slot (`writtenSlots = []`, R-RT-OSBODY), so such a
+/// row keeps the frame (NONCOLLECT-FRAME-CARRY) and moves no value (BIFCMP-EPOCH-CARRY).
+fn row_is_boundary(e: crate::mach_verify::linear::table::RtEntry) -> bool {
+    if e.kind != crate::mach_verify::linear::table::RtKind::SpecSign {
+        return false;
+    }
+    if e.collects || e.suspends || e.may_exit || e.writes_heap {
+        return false;
+    }
+    e.footprint == 0
+}
+
+/// Is barrier `op` a target-only, non-collecting epoch boundary: no source event pairs with it,
+/// no value moves, the frame is kept? Read from its runtime row (`barrier_rt_row`,
+/// `row_is_boundary`); a barrier with no row, or whose row says otherwise, is not (fail-closed:
+/// it then needs a paired source event). Today only `B_BIFCMP` (R-RT-BifCmp).
+pub fn barrier_is_boundary(op: u32) -> bool {
+    match barrier_rt_row(op) {
+        Some(e) => row_is_boundary(e),
+        None => false,
+    }
+}
+
 /// The barriers whose runtime row neither collects nor writes a frame slot
-/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY). Today only
-/// `B_BIFCMP` (R-RT-BifCmp). Keyed by the barrier today (BIFCMP-ROW-TRUSTED 2): this is the place
-/// to switch to the row (`osBodyRow { collects = false, writtenSlots = [] }`) once it is in the tree
-/// (NONCOLLECT-FRAME-CARRY).
+/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY), read from the
+/// row (`barrier_is_boundary`, BIFCMP-ROW-TRUSTED 2). Today only `B_BIFCMP` (R-RT-BifCmp).
 pub fn barrier_keeps_frame(op: u32) -> bool {
-    !barrier_collects(op) && op == crate::mach_verify::segprod::B_BIFCMP
+    barrier_is_boundary(op)
 }
 
 /// NONCOLLECT-FRAME-CARRY: the stack writes a barrier that keeps the frame (`barrier_keeps_frame`)
 /// carries into its new epoch as entry-memory facts (`mem_facts`). A write is carried when its
 /// address is `SpEntry`-based, in the stack region (`region_of`), at or above the stack pointer at
-/// the call (`args[3]`, `SpEntry + sp`) and below `SpEntry + 8`, and no later write of the epoch
+/// the call (`args[3]`, `SpEntry + sp`), at an 8-aligned offset, and below `SpEntry + 8`, and no later write of the epoch
 /// may overlap it (`disjoint_in`, region-aware). Writes to the process context, the heap or below the stack pointer
 /// are dropped, as is everything for any other barrier.
 pub fn noncollect_frame_carry(ar: &Arena, st: &MState, op: u32, args: &[u32]) -> Vec<(u32, u8, u32)> {
@@ -2076,6 +2117,12 @@ fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk
     if k < sk {
         return false;
     }
+    // CarryAligned (#2105, P1 12-21): only an 8-aligned offset from `SpEntry` is carried, the
+    // words BifCmp's row keeps (`bifCmp_stack_kept`: aligned stack words); compiled frame slots
+    // are aligned, so this drops nothing the producer emits (fail-closed otherwise).
+    if k % 8 != 0 {
+        return false;
+    }
     if k.saturating_add(w as i64) > 8 {
         return false;
     }
@@ -2092,9 +2139,13 @@ fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk
 /// compiled function (T7), a BIF reached through the `CallBifDirect` thunk (the thunk itself
 /// collects, `collect_wanted_at_call`) or through apply, an indirect call, a send. Without the
 /// runtime-entry table (K2's `RT_ENTRIES`) nothing is known not to collect, so every barrier
-/// does (fail-closed); a barrier that does not collect must carry no roots.
+/// does (fail-closed); a barrier that does not collect must carry no roots. A barrier with a
+/// runtime row (`barrier_rt_row`) collects as its row says (BIFCMP-ROW-TRUSTED 1).
 pub fn barrier_collects(op: u32) -> bool {
-    op != crate::mach_verify::segprod::B_BIFCMP
+    match barrier_rt_row(op) {
+        Some(e) => e.collects,
+        None => true,
+    }
 }
 
 /// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
@@ -2111,8 +2162,12 @@ pub fn barrier_gc_step(
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                let saved = unwritten_regs(st, ws);
-                gc_boundary(ar, st, roots, &saved, true)
+                if csr_homes_ok(ar, st, true) {
+                    let saved = unwritten_regs(st, ws);
+                    gc_boundary(ar, st, roots, &saved, true)
+                } else {
+                    None
+                }
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -2269,6 +2324,60 @@ pub fn csr_home_slot(st: &MState, r: u32, entered: bool) -> u32 {
         }
     }
     out
+}
+
+/// The node the state holds register `r` at, `NONE` when the path never bound it (`reg_get` without
+/// the fresh binding).
+fn reg_bound(st: &MState, r: u32) -> u32 {
+    let mut out = NONE;
+    let mut i = 0;
+    while i < st.regs.len() {
+        if st.regs[i].0 == r {
+            out = st.regs[i].1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The node the state's writes hold the 8-byte word at `addr` at: the last write of that word, `NONE`
+/// when none is known or a later write may alias it (`mem_read` without the read of the entry memory).
+fn slot_bound(ar: &Arena, st: &MState, addr: u32) -> u32 {
+    let mut i = st.mem.len();
+    let mut out = NONE;
+    let mut done = false;
+    while i > 0 && !done {
+        i -= 1;
+        let (a, w, v) = st.mem[i];
+        if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == 8 {
+            out = v;
+            done = true;
+        } else if i >= st.mem_facts && !disjoint_in(ar, st, a, w, addr, 8) {
+            done = true;
+        }
+    }
+    out
+}
+
+/// **CSR-HOMES**: at a collection every callee-saved register `r` of the target has its entry word
+/// `Csr(r)` in its home (`csr_home_slot`: its save slot inside a frame that saves it, else `Reg r`). The
+/// caller may keep a root there, which the collector moves in that home: a home holding any other
+/// word would hand it a wrong root, and a home the path knows nothing of would keep a stale fact
+/// about the caller's word across the move. Only looks up (it binds nothing); unknown is refused.
+pub fn csr_homes_ok(ar: &Arena, st: &MState, entered: bool) -> bool {
+    let csrs = crate::mach::X86_CSR;
+    let mut ok = true;
+    let mut i = 0;
+    while i < csrs.len() {
+        let r = csrs[i] as u32;
+        let a = csr_home_slot(st, r, entered);
+        let v = if a == NONE { reg_bound(st, r) } else { slot_bound(ar, st, a) };
+        if v == NONE || csr_leaf(ar, v) != r {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
 }
 
 /// A register `l` holding the leaf `Csr(r)` ("the caller's CSR `r` word", which the collector
@@ -2463,6 +2572,34 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
 mod tests {
     use super::*;
     use crate::opt_verify::seg::{SymStep, Write};
+
+    /// Every callee-saved register of the target at its entry word, as a function entry binds them
+    /// (`csr_homes_ok` wants each in its home at a collection).
+    fn bind_csrs(ar: &mut Arena, st: &mut MState) {
+        for r in crate::mach::X86_CSR {
+            let c = ar.intern(Node::Csr(r));
+            reg_set(st, r as u32, c);
+        }
+    }
+
+    /// `super::apply_gc` where every callee-saved register the test does not place is at its entry
+    /// word, and one it uses for something else is saved by the frame (its slot has the word).
+    fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32, entered: bool) -> bool {
+        let sp = ar.intern(Node::SpEntry);
+        for r in crate::mach::X86_CSR {
+            let c = ar.intern(Node::Csr(r));
+            let held = reg_bound(st, r as u32);
+            if held == NONE {
+                reg_set(st, r as u32, c);
+            } else if held != c {
+                let k = ar.imm((-1024 - 8 * r as i64) as u64);
+                let home = ar.add(sp, k, false);
+                st.csr_homes.push((r as u32, home));
+                st.mem.push((home, 8, c));
+            }
+        }
+        super::apply_gc(ar, st, roots, kept, room, entered)
+    }
 
     /// BAR-RES-HELD: a barrier's value goes only to a register, and no register twice.
     #[test]
@@ -2692,6 +2829,46 @@ mod tests {
         assert!(noncollect_frame_carry(&ar, &st, bif, &[r, r, r]).is_empty());
         assert!(barrier_keeps_frame(bif));
         assert!(!barrier_keeps_frame(crate::mach_verify::segprod::B_SEND));
+        // CarryAligned: a frame write at an offset that is not 8-aligned is not carried.
+        let s4 = at(&mut ar, sp, -4);
+        let v7 = ar.val(8);
+        st.mem = alloc::vec![(s16, 8, v1), (s4, 4, v7)];
+        let kept = noncollect_frame_carry(&ar, &st, bif, &[r, r, r, sp_call]);
+        assert_eq!(kept, alloc::vec![(s16, 8, v1)]);
+    }
+
+    /// BIFCMP-ROW-TRUSTED (a): the boundary facts come from BifCmp's `RT_ENTRIES` row, not from
+    /// the barrier's code. A row that collects, suspends, may exit, writes the heap, has a
+    /// footprint or is not `SpecSign` is no boundary, and the barrier then collects as its row says.
+    #[test]
+    fn boundary_facts_come_from_the_runtime_row() {
+        use crate::mach_verify::linear::table::RtKind;
+        let bif = crate::mach_verify::segprod::B_BIFCMP;
+        let row = barrier_rt_row(bif).expect("B_BIFCMP has the BifCmp row");
+        assert_eq!(row.key, crate::abi_names::native_thunk::NativeThunk::BifCmp);
+        assert!(row_is_boundary(row));
+        assert!(barrier_is_boundary(bif) && !barrier_collects(bif));
+        assert!(barrier_rt_row(crate::mach_verify::segprod::B_SEND).is_none());
+        assert!(!barrier_is_boundary(crate::mach_verify::segprod::B_SEND));
+        assert!(barrier_collects(crate::mach_verify::segprod::B_SEND));
+        let mut r = row;
+        r.collects = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.suspends = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.may_exit = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.writes_heap = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.footprint = 1;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.kind = RtKind::Resolver;
+        assert!(!row_is_boundary(r));
     }
 
     #[test]
@@ -3460,6 +3637,7 @@ mod tests {
         };
         let mut st = MState::new();
         st.terms.push(v);
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, v);
         st.mem.push((root, 8, v));
         st.mem.push((other, 8, w));
@@ -3491,6 +3669,7 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
         };
         let mut st2 = MState::new();
+        bind_csrs(&mut ar, &mut st2);
         reg_set(&mut st2, 0, v);
         let mut cur2 = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
@@ -3757,6 +3936,7 @@ mod tests {
         };
         let mut st = MState::new();
         st.epoch = 1;
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 13, old);
         reg_set(&mut st, 14, small);
         reg_set(&mut st, 15, old);
@@ -3882,11 +4062,10 @@ mod tests {
     }
 
     /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.
-    /// Inside the frame the slot stays the home whatever it holds, so `Reg r` is not: its `Csr(r)`
-    /// becomes fresh, and the slot, not holding `Csr(r)`, carries nothing (the CSR fact is lost on
-    /// both, fail-closed). Reading the home off the slot's content let `Reg 3` keep `Csr(3)`.
+    /// Inside the frame the slot stays the home whatever it holds, so `Reg r` is not: the collection
+    /// is refused (`csr_homes_ok`). Reading the home off the slot's content let `Reg 3` keep `Csr(3)`.
     #[test]
-    fn an_overwritten_save_slot_keeps_no_csr_fact() {
+    fn an_overwritten_save_slot_refuses_the_collection() {
         let mut ar = Arena::new();
         let c3 = ar.intern(Node::Csr(3));
         let other = ar.imm(7);
@@ -3895,10 +4074,9 @@ mod tests {
         let slot = st.csr_homes[0].1;
         reg_set(&mut st, 3, c3);
         st.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st.clone(), &[], &[], 0, true));
         st.mem.push((slot, 8, other));
-        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
-        assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
-        assert_ne!(mem_read(&mut ar, &st, slot, 8), c3);
+        assert!(!apply_gc(&mut ar, &mut st, &[], &[], 0, true));
     }
 
     /// The stack-growth collection (outside the frame): `Reg r` is the home even when the save
@@ -3971,6 +4149,13 @@ mod tests {
         };
         let mut st = MState::new();
         st.terms.push(v);
+        bind_csrs(&mut ar, &mut st);
+        // `r12` is saved by the frame, so its register may hold anything; its slot has its word.
+        let km8 = ar.imm((-8i64) as u64);
+        let home = ar.add(sp, km8, false);
+        let c12 = ar.intern(Node::Csr(12));
+        st.csr_homes.push((12, home));
+        st.mem.push((home, 8, c12));
         reg_set(&mut st, 12, interior);
         reg_set(&mut st, 13, v);
         reg_set(&mut st, 14, slot);
@@ -3998,6 +4183,7 @@ mod tests {
         };
         let a = ar.val(1);
         let mut st = MState::new();
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, a);
         st.mem.push((a, 8, a));
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -4027,6 +4213,7 @@ mod tests {
         };
         let a = ar.val(1);
         let mut st = MState::new();
+        bind_csrs(&mut ar, &mut st);
         reg_set(&mut st, 0, a);
         st.tags.push((a, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((a, 3));
@@ -4040,7 +4227,9 @@ mod tests {
         assert_eq!(st.terms, alloc::vec![res]);
         assert_eq!(st.flags, NONE);
         assert_eq!(st.epoch_regs, st.regs);
-        assert_eq!(st.regs, alloc::vec![(0, res)]);
+        let csrs: Vec<(u32, u32)> = crate::mach::X86_CSR.iter().map(|r| (*r as u32, ar.intern(Node::Csr(*r)))).collect();
+        assert_eq!(st.regs[0], (0, res));
+        assert_eq!(st.regs[1..], csrs[..]);
     }
 }
 
@@ -4604,6 +4793,11 @@ mod path_check {
     /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
     /// (CUT-NO-LITERAL-LEA).
     pub const CUT_LITERAL_LEA: u8 = 73;
+    /// Refusal code of `check_program_cut` when the function fails the structural checks the
+    /// strict route makes (`mach_verify::cert::check_func_struct`: parameter count, labels, frame
+    /// parity and size, CSR mask, roots in the frame, frame depth, pinned registers, jump
+    /// distance, register classes; CUT-STRUCT-UNCHECKED): the native step reads them.
+    pub const CUT_STRUCT: u8 = 74;
     /// Refusal code of `check_program_cut` when the program header is not the lowered program's:
     /// a selected function's id or arity is not its source function's (the strict route's reason
     /// 52), or the program has `CUT_MAX_FUNCS` functions or more.
@@ -4673,7 +4867,7 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
+    /// `CUT_LITERAL_LEA` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
     /// `CUT_EXPORT_ARITY`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
@@ -4809,6 +5003,10 @@ mod path_check {
         }
         if !crate::mach_verify::cert::no_literal_lea(mf) {
             return CUT_LITERAL_LEA;
+        }
+        match crate::mach_verify::cert::check_func_struct(low, fi, target, mf) {
+            Ok(()) => {}
+            Err(_) => return CUT_STRUCT,
         }
         let cert = &certs[fi];
         let mut ar = Arena::new();
@@ -5223,7 +5421,14 @@ mod path_check {
                     return CC_SYNC;
                 }
                 return match end {
-                    Some(e) => raise_ok(ar, &ps, class, reason, &e, work),
+                    Some(e) => {
+                        let c = raise_ok(ar, &ps, class, reason, &e, work);
+                        if c == VALID {
+                            csr_raise_ok(ar, &st)
+                        } else {
+                            c
+                        }
+                    }
                     None => CC_END,
                 };
             }
@@ -5904,13 +6109,13 @@ mod path_check {
         }
     }
 
-    /// Is step `i` of `seg` the `B_BIFCMP` boundary (non-collecting, BIFCMP-FLOAT-NOT-BARRIER)?
+    /// Is step `i` of `seg` a target-only, non-collecting boundary (`barrier_is_boundary`: `B_BIFCMP`, BIFCMP-FLOAT-NOT-BARRIER)?
     fn bifcmp_step(seg: &Segment, i: u32) -> bool {
         if (i as usize) >= seg.steps.len() {
             return false;
         }
         match &seg.steps[i as usize].kind {
-            StepKind::Barrier { op, .. } => *op == crate::mach_verify::segprod::B_BIFCMP,
+            StepKind::Barrier { op, .. } => barrier_is_boundary(*op),
             _ => false,
         }
     }
@@ -7364,6 +7569,18 @@ mod path_check {
         }
     }
 
+    /// At a `Raise` every callee-saved register's entry word is in its home (`csr_homes_ok`). The
+    /// runtime call is inside the frame: the propagation code after it (`FrameExit; Ret`) reloads the
+    /// saved registers from their slots and hands the others back as they are, so the caller
+    /// finds its words as at a return (C1). `CC_END` otherwise.
+    fn csr_raise_ok(ar: &Arena, st: &MState) -> u8 {
+        if csr_homes_ok(ar, st, true) {
+            VALID
+        } else {
+            CC_END
+        }
+    }
+
     /// C1: at a `Return` / `TailCall` exit every callee-saved register `r` holds its entry word
     /// `Csr(r)` (the caller's walk keeps a CSR across the call barrier as saved, so the callee
     /// must hand it back unchanged). The CSRs are the target's, `mach::X86_CSR` (the single
@@ -8056,6 +8273,59 @@ mod path_check {
                 paths: alloc::vec![px(Vec::new())],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// A `Raise` needs every callee-saved register's word in its home: `rbx` written and not
+        /// saved is refused, saved first it passes, and an overwritten save slot is refused.
+        #[test]
+        fn a_raise_needs_csr_homes() {
+            let run = |saved: bool, clobber_reg: bool, clobber_slot: bool| -> u8 {
+                let mut ar = Arena::new();
+                let mut seg = raise_seg(&mut ar, 1, 0);
+                let sp = ar.intern(Node::SpEntry);
+                let km8 = ar.imm((-8i64) as u64);
+                let slot = Loc::Mem { addr: ar.add(sp, km8, false), width: 8 };
+                let rbx = ar.intern(in_reg(3));
+                let k = ar.imm(7);
+                let mut pre: Vec<Write> = Vec::new();
+                if saved {
+                    pre.push(Write { loc: slot.clone(), val: rbx });
+                }
+                if clobber_reg {
+                    pre.push(Write { loc: Loc::Reg(3), val: k });
+                }
+                if clobber_slot {
+                    pre.push(Write { loc: slot, val: k });
+                }
+                let n = pre.len() as u32;
+                let mut steps: Vec<SymStep> = Vec::new();
+                for (i, w) in pre.into_iter().enumerate() {
+                    steps.push(st(StepKind::Float, alloc::vec![w], i as u32 + 1));
+                }
+                for mut s in seg.steps {
+                    if s.next != NONE {
+                        s.next += n;
+                    }
+                    steps.push(s);
+                }
+                seg.steps = steps;
+                seg.ends[0].0 += n;
+                let abi = Abi {
+                    arg_locs: alloc::vec![MachLoc::Reg(0)],
+                    names: Vec::new(),
+                    heap_reg: NONE,
+                    stack_lo: 64,
+                    stack_hi: 64,
+                    csr_slots: if saved { alloc::vec![(3, -8)] } else { Vec::new() },
+                    reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64),
+                };
+                let f = raise_fn();
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &raise_cert(), &abi)
+            };
+            assert_eq!(run(false, false, false), VALID);
+            assert_eq!(run(false, true, false), CC_END);
+            assert_eq!(run(true, true, false), VALID);
+            assert_eq!(run(true, true, true), CC_END);
         }
 
         #[test]

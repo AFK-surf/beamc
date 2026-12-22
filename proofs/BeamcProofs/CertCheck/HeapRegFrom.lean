@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.HeapBump
 import BeamcProofs.CertCheck.MemLeaf
 import BeamcProofs.CertCheck.ApplyGcSpec
 import BeamcProofs.CertCheck.WalkGcStep
+import BeamcProofs.CertCheck.BarrierRow
 
 /-!
 # `HeapRegFrom`: the heap register lies at or above the epoch's allocation base (`YOUNG-BELOW-HEAP0`)
@@ -585,7 +586,14 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
             try dsimp only at hbg
             obtain ⟨b, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
             split at hbg
-            · obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+            · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+              split at hbg
+              swap
+              · have e := Result.ok_injective hbg
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl⟩ := e
+                rfl
+              obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
               rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
                   (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
                 ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
@@ -792,6 +800,9 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP`: the writes, then `new_epoch`
       obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

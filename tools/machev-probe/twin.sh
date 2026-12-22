@@ -18,7 +18,7 @@
 # measured", never a weaker reading. The literal areas are decoded from program.o by the checker's
 # own decoder (beamc-bench obj-lit-areas), and linkdata.py runs on the twin image.
 #
-# usage: tools/machev-probe/twin.sh [hello88|f0|twinlit]   (from the repository root; needs clang,
+# usage: tools/machev-probe/twin.sh [hello88|f0|twinlit|twinbif]   (from the repository root; needs clang,
 #        ld.lld, gdb, erl / erlc, nm, readelf)
 # Also C30 (U-RT-SEPARATED-LITERALS): probe.py on the twin image keeps the literal areas apart from
 # the process's regions and proc.off at the first beamrt_call_xentry and at every probed return.
@@ -81,6 +81,7 @@ sys.exit(0 if same and d["ro"] and d["storage"] else 1)
 PY
 otp=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
 [ -d "$otp/lib" ] || die "no OTP root ($otp)"
+entry=any # the builtin thunk C35 must see called
 case "$prog" in
   hello88)
     erlc -o "$out/wd" "$root/scripts/headline/programs/hello.erl" || die "erlc"
@@ -94,7 +95,9 @@ case "$prog" in
   f0) ins=("$root/tests/fixtures/f0/f0.beam"); args=(--entry f0:f/0);;
   # lead's ruling (b) 12-19 23:52: the certified rows close on twinlit, a program the certified
   # build accepts that holds pointer literals (ConstLiteral, #2003)
-  twinlit) erlc -o "$out/wd" "$here/twinlit.erl" || die "erlc"; ins=("$out/wd/twinlit.beam"); args=(--entry twinlit:main/0);;
+  # twinlit's builtin call is packed; twinbif's goes through the direct thunk (C35)
+  twinlit|twinbif) erlc -o "$out/wd" "$here/$prog.erl" || die "erlc"; ins=("$out/wd/$prog.beam"); args=(--entry "$prog:main/0")
+    entry=packed; [ "$prog" = twinbif ] && entry=direct;;
   *) die "unknown program $prog";;
 esac
 for f in "${ins[@]}"; do [ -f "$f" ] || die "missing input $f"; done
@@ -145,8 +148,9 @@ case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkrest.py did not compare
 (cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
   PROBE_LITAREAS="$out/areas.json" PROBE_CERT_IMAGE=1 gdb -q -batch -ex "symbol-file $out/cap/symfile" -x "$here/probe.py" --args "$out/twin.exe" > "$out/c30-gdb.log" 2>&1)
 grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }
-python3 "$here/check.py" "$here/rows.json" "$out/c30-events.jsonl" --litareas > "$out/c30-check.txt" 2>&1
-grep -E '^- C30|C30 not observed|C30 GATE' "$out/c30-check.txt" | sed 's/^/#TWIN /'
-grep -q "C30 not observed" "$out/c30-check.txt" && exit 2
-grep -q "C30 GATE" "$out/c30-check.txt" && exit 3
+python3 "$here/globals.py" "$out/cap/symfile" "$out/c30-globals.json" "$out/c30-atoms.bin" || die "the image's atom table was not read"
+python3 "$here/check.py" "$here/rows.json" "$out/c30-events.jsonl" --litareas --atoms "$out/c30-atoms.bin" --certified-image "$entry" > "$out/c30-check.txt" 2>&1
+grep -E '^- C3[05]|C3[05] not observed|C3[05] GATE' "$out/c30-check.txt" | sed 's/^/#TWIN /'
+grep -q "C3[05] not observed" "$out/c30-check.txt" && exit 2
+grep -q "C3[05] GATE" "$out/c30-check.txt" && exit 3
 exit $status

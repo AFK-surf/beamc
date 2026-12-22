@@ -88,13 +88,13 @@ private theorem entries_ne_zero {out : BeamcCore.Verify.encode.CompiledProgram} 
 /-- **The image entry is the x-entry of the callee the linker selects.** -/
 theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) {m f a x : Nat}
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) {m f a x : Nat}
     (found : img.entries m f a = some x) :
     ∃ callee, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
       ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
-  have coreExports := machCoreExports prod raw target witness st img run
+  have coreExports := machCoreExports prod raw target witness st img bm run
   obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
-  rw [certified_certifiedMode] at finished
+  rw [CertMode.certified (mode := bm)] at finished
   have nz := entries_ne_zero found
   obtain ⟨g, hg, hat, hx, -⟩ :=
     FinishExports.exports_of_finish prod.ends eR st.mach target out e1 finished rfl m f a x found
@@ -138,7 +138,7 @@ theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : T
 run's own `lift_program`, `lift_prepare` and projection instead of a `Setting`). -/
 theorem importResolvesExport_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) {link : Frontend.Linkage}
     (linkNames : link.names = st.core.atom_table.val)
     (exact : LiftVisibleExports.BifFirstExactN link link.names)
     {source : LiftGuard.SourceProgram} (sourceOf : SourceProgramOf link st.beam source)
@@ -147,8 +147,8 @@ theorem importResolvesExport_run {prod : Production} {raw : List (Slice Std.U8)}
     {m f a : Nat} {callee : ssa.FuncId} (selected : (programLink (funIndex := none) st.core).exportId m f a = some callee) :
     ∃ spc tpc, ImportResolvesExport st.core source lifted m f a callee spc tpc := by
   have notBuiltin :=
-    exportsNotBuiltin_narrow coreIdsUnique prod raw target witness st img link run linkNames exact
-  have unique := coreIdsUnique prod raw target witness st img run
+    exportsNotBuiltin_narrow coreIdsUnique prod raw target witness st img link bm run linkNames exact
+  have unique := coreIdsUnique prod raw target witness st img bm run
   obtain ⟨eR, extra, e1, compiled, -, -⟩ := run
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   obtain ⟨g, _, gAt, gid, gMod, gFun, _⟩ :=
@@ -156,7 +156,7 @@ theorem importResolvesExport_run {prod : Production} {raw : List (Slice Std.U8)}
   obtain ⟨tpc, calleeAt⟩ := Opt.Extracted.CoreToFullSsa.programLink_callee_of_function gAt gid
   obtain ⟨-, -, entry⟩ := programLink_callee_parts calleeAt
   rw [gMod] at entry
-  obtain ⟨spc, sourceExport⟩ := core_export_source labelsUniqueF0 compiled.lifted prepares
+  obtain ⟨spc, sourceExport⟩ := core_export_source labelsUniqueF0 compiled.liftedCertified prepares
     (decoded_of_compiled compiled) projects linkNames unique selected (notBuiltin _ _ _ _ selected)
   exact ⟨spc, tpc, selected, ⟨g, calleeAt, gMod, gFun⟩, sourceExport,
     lifted_exports_of_some links selected entry⟩
@@ -164,7 +164,7 @@ theorem importResolvesExport_run {prod : Production} {raw : List (Slice Std.U8)}
 /-- A source export as a function has an image entry (narrow BOOT-ENTRY's argument, per name). -/
 theorem entry_of_source_export {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) {link : Frontend.Linkage}
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) {link : Frontend.Linkage}
     (linkNames : link.names = st.core.atom_table.val)
     (exactTable : LiftVisibleExports.BifFirstExactN link link.names)
     {source : LiftGuard.SourceProgram} (sourceOf : SourceProgramOf link st.beam source)
@@ -176,7 +176,7 @@ theorem entry_of_source_export {prod : Production} {raw : List (Slice Std.U8)} {
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have run' := run
   obtain ⟨eR, extra, e1, compiled, extraRun, finished⟩ := run'
-  have shown := sourceExportsVisible prod raw target witness st img link run linkNames bifTable source
+  have shown := sourceExportsVisible prod raw target witness st img link bm run linkNames bifTable source
     sourceOf _ _ _ _ exported
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   rw [LiftSourceNames.canonical_exports] at exported
@@ -190,11 +190,11 @@ theorem entry_of_source_export {prod : Production} {raw : List (Slice Std.U8)} {
     exact planProg
   rw [planProg] at mBAt
   have decoded := decoded_of_compiled compiled
-  obtain ⟨row, member, hm, hn, ha⟩ := export_core_row labelsUniqueF0 compiled.lifted prepares decoded
-    projects linkNames (coreIdsUnique prod raw target witness st img run) mBAt mcAt eMem named
+  obtain ⟨row, member, hm, hn, ha⟩ := export_core_row labelsUniqueF0 compiled.liftedCertified prepares decoded
+    projects linkNames (coreIdsUnique prod raw target witness st img bm run) mBAt mcAt eMem named
     (fun q h1 h2 h3 => shown q (h1.trans mcAtom) h2 (h3.trans arity))
-  rw [← machCoreExports prod raw target witness st img run] at member
-  obtain ⟨x, found⟩ := machExportsImaged prod raw target witness st img run row member
+  rw [← machCoreExports prod raw target witness st img bm run] at member
+  obtain ⟨x, found⟩ := machExportsImaged prod raw target witness st img bm run row member
   rw [hm, mcAtom, hn, ha, arity] at found
   exact ⟨x, found⟩
 

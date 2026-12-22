@@ -786,6 +786,13 @@ theorem ks_applyGc (P : Nat → Prop) (R : Reads) {ar arF : Arena} {st stF : MSt
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (b, arF, stF)) :
     KS P (ar, st) (arF, stF) := by
   unfold certcheck_mach.apply_gc at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl⟩ := e
+    exact ks_refl P _
   obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨o, ar3, st3⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have k0 := ks_gcBoundary P R hg
@@ -972,7 +979,14 @@ theorem ks_barrierGcStep (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st'
     try dsimp only at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
-    · obtain ⟨saved, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact ks_refl P _
+      obtain ⟨saved, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact ks_gcBoundary P R h
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h <;>
@@ -1147,6 +1161,9 @@ theorem iter_ks (P : Nat → Prop) (R : Reads) (s : opt_verify.seg.Segment) (cho
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` (main): resolve, refuse a bitmap base, apply the writes, carry the frame, new epoch
       obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

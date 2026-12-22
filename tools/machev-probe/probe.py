@@ -1507,6 +1507,9 @@ class Entry(gdb.Breakpoint):
                 return False
             # beamrt_bif_*(ctx, a, b): the operands are C arguments 1, 2
             s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
+        if self.callee == "rt.Send":
+            # beamrt_send_thunk(ctx, dest, msg)
+            s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rsi", "rdx"))]
         if self.callee in RECV_ROWS:
             s["mq"] = mq_state(s["regs"]["r15"])
         if self.callee == "rt.RecvWait":

@@ -1,0 +1,108 @@
+# The programs of `scripts/stage-diff.py`, one a line: fixtures, and OTP 29.1.2 modules as `otp:<module>`. Chosen for the
+# code of beamc-core they add (`stage-cover.py --each`); each takes Lean about a minute or less, the cut check (`--cut`) a few.
+# The certified build's stages on decoded, lifted and lowered programs made from seeds. First, as they take longest.
+--ssa 557 tests/fixtures/stage/nr2.beam
+--ssa 155 tests/fixtures/stage/nr2.beam
+--ssa 82,133,656,1085,650,2893 tests/fixtures/stage/nr2.beam
+--ssa 13945,14426,565,654,162,164,166 tests/fixtures/stage/nr2.beam
+--ssa 3,1757,1761,400,408,2933,509 tests/fixtures/stage/nr2.beam
+--ssa 6 tests/fixtures/stage/cv_lit_b.beam
+--ssa 2 tests/fixtures/stage/cv_narrow_sel.beam
+# Fixtures and OTP modules.
+--cut tests/fixtures/f0/f0.beam
+crates/beamc-core/tests/fixtures/features_zlib.beam
+--cut crates/beamc-core/tests/fixtures/shapes.beam
+tests/fixtures/twinlit/twinlit.beam
+--cut crates/beamc-core/tests/fixtures/lambdas.beam
+crates/beamc-driver/tests/popular_apps_fixtures/eunit/pa_eunit.beam
+crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_bs_select.beam
+crates/beamc-driver/tests/t10a_fixtures/wide_ops.beam
+--cut otp:asn1ct_table
+crates/beamc-driver/tests/e2e_fixtures/e2e_bs_get_all.beam
+crates/beamc-driver/tests/e2e_fixtures/l4h/gleam@dict.beam
+--cut crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_json_decode.beam
+--cut otp:error_handler
+crates/beamc-driver/tests/e2e_fixtures/static_nif_app/ebin/beamc_bundle_nif.beam
+otp:xmerl_otpsgml
+crates/beamc-driver/tests/e2e_fixtures/e2e_nrec_a.beam
+otp:prim_tty_sighandler
+crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_bifs.beam
+otp:inets_service
+crates/beamc-driver/tests/e2e_fixtures/e2e_wide_bs.beam
+crates/beamc-driver/tests/e2e_fixtures/init_arguments/init.beam
+otp:format_lib_supp
+crates/beamc-driver/tests/e2e_fixtures/e2e_raw_dense_switch.beam
+crates/beamc-driver/tests/clbg_fixtures/knucleotide.beam
+crates/beamc-driver/tests/float_fixtures/float_seg.beam
+otp:sasl
+crates/beamc-driver/tests/e2e_fixtures/code_registry/code.beam
+crates/beamc-driver/tests/popular_apps_fixtures/otp/math.beam
+otp:records
+crates/beamc-driver/tests/p0_fixtures/repro_short_float.beam
+crates/beamc-core/tests/fixtures/on_load_code.beam
+otp:mnesia_late_loader
+crates/beamc-driver/tests/e2e_fixtures/l4h/gleam@int.beam
+tests/fixtures/f0/f0.beam tests/fixtures/f0lit/f0lit.beam tests/fixtures/twinlit/twinlit.beam crates/beamc-driver/tests/popular_apps_fixtures/otp/math.beam
+--cut crates/beamc-driver/tests/e2e_fixtures/e2e_crash.beam
+--cut otp:megaco_flex_scanner
+# The tables of direct builtins and the inflater, objects with the startup glue, the packed tables of a larger object.
+--tables
+--glued tests/fixtures/f0/f0.beam
+--glued tests/fixtures/stage/cv_rec.beam
+--object otp:error_handler
+--object tests/fixtures/stage/cv_calls.beam
+# One module for each kind of row, and modules changed at random (`stage-fuzz`) that run code nothing above does. Those are not
+# named `.beam`: `opt_cut_sim` requires of every `.beam` in the repository that the optimizer accepts it.
+tests/fixtures/stage/changed_a00019.changed
+tests/fixtures/stage/changed_a00068.changed
+tests/fixtures/stage/changed_a00072.changed
+tests/fixtures/stage/changed_b00138.changed
+tests/fixtures/stage/changed_b00141.changed
+tests/fixtures/stage/changed_b00195.changed
+tests/fixtures/stage/changed_b00226.changed
+tests/fixtures/stage/changed_c00343.changed
+tests/fixtures/stage/changed_d00006.changed
+tests/fixtures/stage/cv_bin.beam
+tests/fixtures/stage/cv_fun.beam
+tests/fixtures/stage/cv_fun_d.beam
+tests/fixtures/stage/cv_lit.beam
+tests/fixtures/stage/cv_lit_a.beam
+tests/fixtures/stage/cv_lit_b.beam
+tests/fixtures/stage/cv_map.beam
+tests/fixtures/stage/cv_num.beam
+tests/fixtures/stage/cv_num_i.beam
+tests/fixtures/stage/cv_rec.beam
+tests/fixtures/stage/cv_sel.beam
+tests/fixtures/stage/cv_sel_e.beam
+tests/fixtures/stage/cv_send.beam
+tests/fixtures/stage/nr.beam
+tests/fixtures/stage/nr2.beam
+tests/fixtures/stage/cv_litmap.beam
+tests/fixtures/stage/cv_scan_mid.beam
+tests/fixtures/stage/cv_byte.beam
+tests/fixtures/stage/cv_scan_dis.beam
+tests/fixtures/stage/cv_scan_om.beam
+tests/fixtures/stage/cv_keys.beam
+tests/fixtures/native_rec.beam
+# cv_attr.erl, with one chunk replaced by a form that OTP does not write now: attributes, literals deflated or not, a native record, Latin-1 atoms.
+tests/fixtures/stage/cx_attr.beam
+tests/fixtures/stage/cx_stored.beam
+tests/fixtures/stage/cx_stored_bad.beam
+tests/fixtures/stage/cx_record.beam
+tests/fixtures/stage/cx_etf_bad.beam
+tests/fixtures/stage/cx_atom_latin1.beam
+# The strict check and the encoding validator on changed programs and images.
+--seeds 400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,419,420,421,422,423,424 tests/fixtures/stage/cv_lit_b.beam
+--seeds 125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149 tests/fixtures/stage/cv_fun_d.beam
+--seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24 tests/fixtures/stage/cv_sel_e.beam
+--seeds 675,676,677,678,679,680,681,682,683,684,685,686,687,688,689,690,691,692,693,694,695,696,697,698,699 tests/fixtures/f0/f0.beam
+--seeds 150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174 tests/fixtures/f0/f0.beam
+--seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24 tests/fixtures/stage/cv_rec.beam
+--seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24 tests/fixtures/stage/cv_sel.beam
+--seeds 0,1000934 tests/fixtures/f0/f0.beam
+--seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24 tests/fixtures/stage/cv_cons.beam
+# The encoding validator without the certified build's restrictions: jump tables, primitive descriptors, stack growth.
+--plain 0 tests/fixtures/f0/f0.beam
+--plain 0,1,3,11 tests/fixtures/stage/cv_table.beam
+--plain 0 tests/fixtures/native_rec.beam
+--plain 0 tests/fixtures/stage/cv_grow.beam

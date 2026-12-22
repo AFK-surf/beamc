@@ -355,6 +355,36 @@ def pid_check(e, stats, add_fail):
     if a != b:
         add_fail("C27 RowSat pid", "Process id %#x at the entry, %#x at the return" % (a, b))
 
+def pending(h):
+    """Whether `Process.pending_exit` holds one, by its bytes in hex (None: not read). `PendingExit` is
+    #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte decides; the payload bytes of
+    None are whatever the field last held."""
+    return None if h is None else h[:2] != "00"
+
+def exit_check(e, xc, add_fail):
+    """A1 (RowSat's per-row exit clause): a call of any row but RecvPeek that was entered with no pending
+    exit and returns to compiled code returns with none. RecvPeek, which the clause leaves out, is counted (A2)."""
+    c, pre, post = e["callee"], pending(e["pre"].get("pe")), e["post"]
+    if c == "rt.RecvPeek":
+        if post is not None and pending(post.get("pe")):
+            xc[(c, "returned-pending")] += 1
+    elif pre:
+        xc[(c, "entered-pending")] += 1
+    elif pre is None or (post is not None and pending(post.get("pe")) is None):
+        xc[(c, "unread")] += 1
+    elif post is None:
+        xc[(c, "ended-in-call")] += 1
+    elif pending(post["pe"]):
+        xc[(c, "failed")] += 1
+        add_fail("A1 exit pending at the return", "%s: no pending exit at the entry, %s at the return" % (c, post["pe"]))
+    else:
+        xc[(c, "checked")] += 1
+
+def exit_blind(xc, want):
+    """What keeps A1 from being observed: a row of `want` with no return compared, or a call not read."""
+    return (["no return of %s" % c for c in sorted(want) if not xc[(c, "checked")] + xc[(c, "failed")]] +
+            ["%s unread %d" % (c, n) for (c, k), n in sorted(xc.items()) if k == "unread" and n])
+
 def stack_check(e, stats, add_fail):
     """C33 (RowSat's `s'.stackTop = s.stackTop` and `s'.stackLo = s.stackLo`, U-RT-CALLS): the
     bounds of the process's stack, Process.stack_hi and Process.stack_lo + 8 * CTX_X_EXTRA_COUNT
@@ -879,10 +909,22 @@ def bif_args_check(e, mfa, admitted, n_cargs, allows, stats, fail):
         stats[(c, "c9-args-undecided" if admitted or not slash else "c9-args-unread-not-admitted")] += 1
         return
     stats[(c, "c9-args" if admitted else "c9-args-not-admitted")] += 1
+    args_repr(args, mfa, allows, fail)
+
+def args_repr(args, what, allows, fail):
     for j, d in enumerate(args):
         bad = sorted({k[0] for k in d["kinds"] if not allows(k[0], k[1], d["kinds"])})
         if bad:
-            fail("C9 args FullRepr", "%s: argument %d without a FullRepr: %s" % (mfa, j, ", ".join(bad)))
+            fail("C9 args FullRepr", "%s: argument %d without a FullRepr: %s" % (what, j, ", ".join(bad)))
+
+def send_args_check(e, allows, stats, fail):
+    """C9 on `beamrt_send_thunk(ctx, dest, msg)` (`RowSem.send.1` / `.2`): both words have a FullRepr at the call."""
+    args = e["pre"].get("args") or []
+    if len(args) != 2 or any(d is None or d.get("truncated") for d in args):
+        stats[(e["callee"], "c9-send-undecided")] += 1
+        return
+    stats[(e["callee"], "c9-send")] += 1
+    args_repr(args, "send", allows, fail)
 
 def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports=None):
     """C26 (U-RT-APPLYMFA-TERMS (2)): `RowSem.applyMfa .terms` on a call of
@@ -981,6 +1023,37 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
         # neither a builtin (every index above) nor an export: only error:undef is the runtime's answer
         fail("C26 applyMfaPacked exportOf none", "%s has no export row and is no builtin, returned %s, reason %#x (not 0 with error:undef)"
              % (mfa, rs or hex(rax), reason))
+
+def entry_check(e, sem, word, stats, fail, dbif, admitted, atoms, certified):
+    """C35 (`RowSem.bifDirect.1` / `.3`, `resolveMfa.2`): what compiled code hands the two builtin thunks.
+    `word` is the call's key or packed MFA. On any image a direct key's id is a row of direct_bif.rs and
+    its module atom is that row's module (`prog.bifOfKey`). On a certified image (`--certified-image`) the
+    builtin is admitted (`F0Builtin`), and no `erlang:apply/2,3` reaches the resolver; other images hold
+    neither, so there both are only counted. Without the atom table a call is undecided."""
+    c = e["callee"]
+    if sem == "bifDirect":
+        key = word & 0xFFFFFFFF
+        mfa, mod = dbif.get(key >> 20), key & 0xFFFFF
+        if mfa is None:
+            fail("C35 GATE direct key", "id %d is no row of direct_bif.rs" % (key >> 20))
+            return
+        if not atoms:
+            stats[(c, "c35-undecided")] += 1
+            return
+        if mod >= len(atoms) or atoms[mod] != mfa.split(":")[0]:
+            fail("C35 GATE direct key", "%s with the module atom %s" % (mfa, atoms[mod] if mod < len(atoms) else mod))
+        bad = mfa not in admitted
+    else:
+        m, f, n = word & 0xFFFF, (word >> 16) & 0xFFFF, (word >> 32) & 0xFFFF
+        if not atoms or m >= len(atoms) or f >= len(atoms):
+            stats[(c, "c35-undecided")] += 1
+            return
+        mfa = "%s:%s/%d" % (atoms[m], atoms[f], n)
+        bad = mfa in ("erlang:apply/2", "erlang:apply/3")
+    stats[(c, "c35")] += 1
+    if bad and certified:
+        fail("C35 GATE certified call", "%s: %s" % (mfa, "not admitted" if sem == "bifDirect" else "at the resolver"))
+    stats[(c, "c35-outside")] += bad
 
 MQ_NIL, NON_VALUE = 0xFFFFFFFF, 0x13
 C34_FIRST = {}  # case -> the first event that shows it
@@ -1518,15 +1591,15 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
 # may cite say "not observed" themselves (SELF); C2 / C4 / C5 are counted by FRAME, C25's calls by xxrun.sh.
-SELF = frozenset("B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
+SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
 OBSERVED = {
     "C6": (("c6",), ()),
-    "C9": (("c9-args", "c9-checked"), ("c9-args-undecided", "c9-undecided")),
+    "C9": (("c9-args", "c9-checked", "c9-send"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided")),
     "C16": (("c16-checked",), ("c16-module-undecided", "c16-caps-undecided")),
     "C17": (("c17-checked",), ("fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
     "C20": (("c20",), ("c20-undecided",)),
@@ -1537,6 +1610,7 @@ OBSERVED = {
                                               "c26-packed-export-args-undecided")),
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
+    "C35": (("c35",), ("c35-undecided",)),
 }
 
 def not_observed(stats, counted=True):
@@ -1896,6 +1970,8 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e)
+            if e["callee"] == "rt.Send" and fr is not None:
+                send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
                 recv_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                            (atoms.index("infinity") << 6) | 0x0B if atoms and "infinity" in atoms else None)
@@ -1939,6 +2015,8 @@ def main():
             mfa_of(e, row, a)[0] != "error_handler:undefined_function/3"
         xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
         xx_check(e, stats, fail, mfa_of(e, row, a)[0] if row["sem"] == "applyMfa" else None)
+        if row["sem"] in ("bifDirect", "applyMfa"):
+            entry_check(e, row["sem"], a[args[1]], stats, fail, dbif, admitted, atoms, "--certified-image" in sys.argv)
         if row["sem"] == "applyMfa":
             c26_packed_check(e, a[args[1]], b[ret], cw(cb, "excClass"), cw(cb, "excReason"), stats, fail, atoms, exc_err, exports)
         gcroom_check(e, stats, fail)
@@ -2285,6 +2363,7 @@ def main():
             cs("c25-export"), cs("c26-packed-export-entry"), ", ".join("%s %d" % kv for kv in c25u.items())))
     print("- C9 arguments of direct calls: every argument's FullRepr judged at %d calls of admitted builtins (undecided %d) and %d of others (not read %d)" % (
         cs("c9-args"), cs("c9-args-undecided"), cs("c9-args-not-admitted"), cs("c9-args-unread-not-admitted")))
+    print("- C9 arguments of rt.Send: destination and message judged at %d calls (undecided %d)" % (cs("c9-send"), cs("c9-send-undecided")))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
@@ -2387,6 +2466,16 @@ def main():
         blind = not_observed(stats, "--entity-rows" in sys.argv)
         if blind:
             print("GATED not observed: probe error (%s)" % "; ".join(blind))
+    c35 = lambda k: stats[("thunk.bifDirect", k)] + stats[("thunk.applyMfaPacked", k)]
+    print("- C35 builtin entries: direct %d, packed %d; undecided %d; %s %d; failures %d" % (
+        stats[("thunk.bifDirect", "c35")], stats[("thunk.applyMfaPacked", "c35")], c35("c35-undecided"),
+        "not as a certified image has them (red)" if "--certified-image" in sys.argv else "not as a certified image would have them (counted)",
+        c35("c35-outside"), sum(len(v) for k, v in fails.items() if k[1].startswith("C35"))))
+    if "--certified-image" in sys.argv:  # its value: the thunk the program is there to call, or `any`
+        want = sys.argv[sys.argv.index("--certified-image") + 1]
+        seen = c35("c35") if want == "any" else stats[({"direct": "thunk.bifDirect", "packed": "thunk.applyMfaPacked"}[want], "c35")]
+        if not seen or c35("c35-undecided"):
+            print("C35 not observed: probe error (%s entry: decided %d; undecided %d)" % (want, seen, c35("c35-undecided")))
     # C34 (the receive rows): sfrecv (`--recv-rows`) must reach every case of C34_NEED, none undecided
     print("- C34 receive rows (queue moved as MailboxW's operation, result): %s; undecided %d, failures %d" % (
         ", ".join("%s %d" % (r[3:], stats[(r, "c34")]) for r in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait")),
@@ -2560,35 +2649,13 @@ def main():
     # `suspend_process`) and can return to compiled code with an exit pending; the probe checks
     # every call, so a corpus that reaches it turns A1 red, as it should. A2, observed only:
     # RecvPeek's fast path may return with an exit pending (`asm_ctx.rs`; not a certified row).
-    # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
-    # decides; the payload bytes of None are whatever the field last held
-    def pending(h):
-        return None if h is None else h[:2] != "00"
-    # and (RowSat.17 holds for every row) the other rows the probe sees: bifDirect (the admitted
-    # builtins fetch nothing; a trapping one goes through the scheduler as above), GcAlloc and
-    # MakeFun (allocate / collect, fetch nothing), ApplyFun (a local closure's entry or an export
-    # resolved through the ApplyMfa helper)
-    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked", "thunk.bifDirect", "rt.GcAlloc", "rt.MakeFun", "rt.ApplyFun")
+    # bifDirect: the admitted builtins fetch nothing; a trapping one goes through the scheduler as above.
+    # GcAlloc and MakeFun allocate / collect and fetch nothing; ApplyFun enters a local closure or an
+    # export resolved through the ApplyMfa helper; the other rows: `exit_check`.
+    EXIT_ROWS = sorted((set(R) | set(others)) - {"rt.RecvPeek"})
     xc = collections.Counter()
     for e in evs:
-        c = e["callee"]
-        pre = pending(e["pre"].get("pe"))
-        if c in EXIT_ROWS:
-            if pre is None:
-                xc[(c, "unread")] += 1
-            elif pre:
-                xc[(c, "entered-pending")] += 1
-            elif e["post"] is None:
-                xc[(c, "ended-in-call")] += 1
-            elif pending(e["post"].get("pe")) is None:
-                xc[(c, "unread")] += 1
-            elif pending(e["post"]["pe"]):
-                fails[("exit", "A1 exit pending at the return")].append(
-                    (e["id"], e.get("site", ""), "%s: no pending exit at the entry, %s at the return" % (c, e["post"]["pe"])))
-            else:
-                xc[(c, "checked")] += 1
-        elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
-            xc[(c, "returned-pending")] += 1
+        exit_check(e, xc, lambda cl, msg: fails[("exit", cl)].append((e["id"], e.get("site", ""), msg)))
     # the kill samples A1 relies on: an exit fetch_signals set during a call of the row (C12's
     # record: the process's last runtime entry is the row's thunk) and the process's last call
     # event is of that row and did not return (the process ended inside it)
@@ -2603,7 +2670,7 @@ def main():
             last_ev[pid] = e
     for cs in c12_sets:
         e = last_ev.get(cs.get("pid"))
-        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
+        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY.get(e["callee"], ()) and e["post"] is None:
             xc[(e["callee"], "killed-in-call")] += 1
     # the counter is live: the run's fetch_signals calls (the largest per-process count seen)
     fmax = collections.Counter()
@@ -2627,6 +2694,10 @@ def main():
               ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
                          (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
                sum(v for (c, k), v in xc.items() if k == "returned-pending")))
+    # sfrows (`--entity-rows`) returns from every row but RecvNext, sfrecv (`--recv-rows`) from the receive rows
+    blind = exit_blind(xc, want - {"rt.RecvPeek"}) if want else []
+    if blind:
+        print("A1 not observed: probe error (%s)" % "; ".join(blind))
     for k in sorted(k for k in fails if k[0] == "exit"):
         print("## exit / %s: %d" % (k[1], len(fails[k])))
         for eid, site, msg in fails[k][:maxp]:

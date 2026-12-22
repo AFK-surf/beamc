@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SegStep
 import BeamcProofs.CertCheck.LiveWalk
 import BeamcProofs.CertCheck.TermCmpCoh
+import BeamcProofs.CertCheck.BarrierRow
 
 /-!
 # The walk of a segment (rule 5): moves that only substitute
@@ -1141,6 +1142,9 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP`: a target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER), the premise `bifcmp`
       rename_i hop
@@ -1335,6 +1339,9 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP`: BITMAP-PROVENANCE on its arguments (`resolve_all`: the arena grows), the
       -- writes (the arena grows), then `new_epoch` (no arena change)
