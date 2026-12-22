@@ -196,7 +196,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room },
-    BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi) (startP env rd lits bf br tr al) ar4 Es,
+    BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi) (startP env rd lits bf br tr al') ar4 Es,
     ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
     hsafe⟩
@@ -214,7 +214,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       rw [kenv]
       exact hnone
     exact BeamcProofs.CertCheck.PendFreeStart.envDenote_ret rfl hpr hov4 hq
-      (by simp only; rw [krd]; rfl) (envDenote_unbound e0 hq)
+      (by rw [krd]; rfl) (envDenote_unbound e0 hq)
   · -- the link: a value node of the walk's start is a preamble node (`hvn`), whose meaning the
     -- contract gives on `ar3` (`hlink`), or a pending result
     refine BeamcProofs.CertCheck.PendFreeStart.valLink_ret rfl hpr hov4 pre
