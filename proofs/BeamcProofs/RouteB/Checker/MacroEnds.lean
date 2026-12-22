@@ -117,9 +117,8 @@ theorem rowKeepsNoExit_abiTable {arch : MachEv.Arch} {prog : MachEv.Prog} {runti
   exact exits hs hp
 
 open MacroWindow in
-/-- **MACRO-FACTS of a followed run**, from what is left of them: the walk's position (`called`,
-`toCall`), the cold stubs (`stubQuiet`, `back`; G7) and the producer's link to the program
-(`ProducerOf`). -/
+/-- **MACRO-FACTS of a followed run**, from the walk's position (`called`, `later`; `MacroRun.macroFacts_followed`),
+the cold stubs (`stubQuiet`; G7) and the producer's link to the program (`ProducerOf`). -/
 theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
@@ -131,17 +130,12 @@ theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.Thunk
     (called : ∀ i c, InLen τ.len (i + 1) → ¬ InStub P τ.st i →
       P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → ¬ MacroEmit.QuietCallee c →
       Produced P (τ.st i))
-    (toCall : τ.len = none → ∀ k, B P τ.st k → ComesTo P τ.st k)
-    (back : τ.len = none → ∀ i sb, AtStub P (τ.st i) sb → ∃ j, i < j ∧ AtBack P (τ.st j) sb) :
+    (later : τ.len = none → ∀ k, ∃ k', k < k' ∧ B P τ.st k') :
     MacroFacts F where
   followed := hF
   later := fun hinf k => by
     rw [hF.bounds]
-    exact later_of (cut_sub (by
-      obtain ⟨arr, he⟩ := hF.cuts
-      have := F.cut0
-      rw [he] at this
-      exact this.1)) (toCall hinf) (back hinf) k
+    exact later hinf k
   emit := fun i hin ne => by
     rw [hF.bounds]
     exact emit_of htbl hP stubQuiet called hin ne

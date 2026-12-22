@@ -1,4 +1,4 @@
-import BeamcProofs.RouteB.Checker.NoTrapRun
+import BeamcProofs.RouteB.Checker.RunPos
 import BeamcProofs.RouteB.Checker.MacroEnds
 import BeamcProofs.CertCheck.NoTrap
 import BeamcProofs.CertCheck.SrcToNext
@@ -13,7 +13,9 @@ import BeamcProofs.CertCheck.SrcToNext
   and has one node per value, both from the path's end arena (`EndFacts`);
 * `onWalk_or_prop`: where the whole program's `Inv` holds on a listed piece, the per-function `InvBody` holds at such
   a walk state (`OnWalk`), or the target is in a propagation code (`unw`);
-* `noTrap_run` / `noTrap_followed`: no state of a followed run is at a `Trap`, up to a running position `n`.
+* `atB_run` / `atB_followed`: so at every boundary up to a running position `n`; `pos_followed`: where the machine is
+  at every position up to `n` (`RunPos.Pos`, for MACRO-FACTS);
+* `noTrap_followed`: no state of a followed run is at a `Trap`, up to a running position `n`.
 
 The relation is read after the boundary's empty steps, at `(k, E k)`: before them it can still be the arriving path's,
 whose current step is the cut `Label` the machine is at (`moved`, EMPTY-STEPS).
@@ -36,6 +38,7 @@ open BeamcProofs.RouteB.Checker.CutPathsOf
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.NoTrapRun
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
+open BeamcProofs.RouteB.Checker.RunPos (OnProp Pos run_pos)
 open BeamcProofs.SsaSym (Env EnvTyped)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -210,16 +213,16 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
       F.lits F.stat,
     fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, tail⟩⟩
 
-/-- **DEAD-NO-TRAP on a run the whole-program instance follows**, up to a running position `n`. Named premises:
-`absorbed`, `tail` (MACRO-FACTS), `moved` (EMPTY-STEPS), `unwB` (UNW-BOUNDARY), `stub` (T6). -/
-theorem noTrap_run {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+/-- **At every boundary of a run the whole-program instance follows**, up to a running position `n`: a walk position,
+or an op of a propagation code. Named premises: `absorbed`, `tail` (MACRO-FACTS), `moved` (EMPTY-STEPS), `unwB`
+(UNW-BOUNDARY). -/
+theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
     (ob : CutDepth.ObligationsD (wholeChecked P mabi R Stack) (wdepthT R) (oweW P))
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
     (lastNoCall : ∀ g p, p ∈ P.paths g →
       (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
-    (h0 : B P R.T.st 0) {n : Nat}
-    (rel : ∀ k, k ≤ n → B P R.T.st k → ∃ x σ, RelI (wholeChecked P mabi R Stack) x σ (k, 0))
+    {n : Nat} (rel : ∀ k, k ≤ n → B P R.T.st k → ∃ x σ, RelI (wholeChecked P mabi R Stack) x σ (k, 0))
     (run : ∀ k, k ≤ n → (R.T.st k).outcome = .running)
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
     (unwB : ∀ L j σs k, k < n → P.unw L j σs (R.T.st k) → B P R.T.st (k + 1))
@@ -227,24 +230,23 @@ theorem noTrap_run {R : WRun P mabi} {Stack : List (Kont World) → State World 
     (moved : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
     (tail : ∀ k, k < n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
-      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y → B P R.T.st (k + 1))
-    (stub : ∀ j, j ≤ n → InStub P R.T.st j → NoTrap P (R.T.st j))
-    (window : ∀ j, j ≤ n → InWindow P R.T.st j → NoTrap P (R.T.st j)) :
-    ∀ j, j ≤ n → NoTrap P (R.T.st j) := by
-  refine no_trap_run h0 (fun k hk hb => ?_) stub window
+      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y → B P R.T.st (k + 1)) :
+    ∀ k, k ≤ n → B P R.T.st k →
+      AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
+  intro k hk hb
   obtain ⟨x, σ, hx⟩ := rel k hk hb
   obtain ⟨x', σ', hx'⟩ := rel_full ob (run k hk) (R.E k) 0 (Nat.zero_add _) hx
   have key : ∀ {c : Nat} {π : Nat → Nat} {i : Nat},
       (wholeChecked P mabi R Stack).Inv c π i σ' (k, R.E k) →
       (∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p c π i) →
-      AtWalk P R.T.st n k ∨ AtProp P R.T.st n k := by
+      AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
     intro c π i hI hex
     rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hu⟩
     · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h)
         (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht))
     · refine .inr ⟨?_, fun hlt => unwB L j σ1 k hlt hu⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
-      exact noTrap_of_prop hf hcode hj hp
+      exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
   cases x' with
   | exit =>
     have h : WExit P mabi R σ' (k, R.E k) := hx'
@@ -254,45 +256,89 @@ theorem noTrap_run {R : WRun P mabi} {Stack : List (Kont World) → State World 
     exact key (hI _) hex
   | inPath c π i => exact key hx'.1 hx'.2
 
-/-- **DEAD-NO-TRAP of a followed run** (`noTrap_run` at `Followed`). -/
-theorem noTrap_followed {s0 : MachEv.State World} {σ0 : State World} {τ : Traj (edgeW P mabi) s0}
+variable {s0 : MachEv.State World} {σ0 : State World}
+
+/-- **What a followed run owes at its boundaries up to `n`** (named premises of `atB_followed`). -/
+structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (n : Nat) : Prop where
+  /-- UNW-BOUNDARY. -/
+  unwB : ∀ L j σs k, k < n → P.unw L j σs (τ.st k) → B P τ.st (k + 1)
+  /-- MACRO-FACTS (`WalkReach.absorbedAt_of`). -/
+  absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i
+  /-- EMPTY-STEPS. -/
+  moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l
+  /-- MACRO-FACTS. -/
+  tail : ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (τ.st k) d y → B P τ.st (k + 1)
+
+/-- A run's state that steps is running. -/
+theorem running_of_step {τ : Traj (edgeW P mabi) s0} {k : Nat} (h : InLen τ.len (k + 1)) :
+    (τ.st k).outcome = .running := by
+  have key : ∀ {a : MachEv.State World} {e b}, edgeW P mabi a e b → a.outcome = .running := by
+    intro a e b h
+    cases h <;> assumption
+  exact key (τ.step k h)
+
+/-- Position `0` is a boundary of a followed run. -/
+theorem b_zero {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (hF : MacroFacts.FollowedAt F) :
+    B P τ.st 0 := by
+  have h := (F.cutB (0, 0) F.cut0).1
+  rw [hF.bounds] at h
+  exact h
+
+/-- **`atB_run` of a followed run.** -/
+theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (hF : MacroFacts.FollowedAt F)
+    (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
+    (lastNoCall : ∀ g p, p ∈ P.paths g →
+      (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
+    (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
+    {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (h : BoundaryOwes F n) :
+    ∀ k, k ≤ n → B P τ.st k → AtWalk P τ.st n k ∨ (OnProp P (τ.st k) ∧ (k < n → B P τ.st (k + 1))) := by
+  have runs : ∀ k, k ≤ n → (τ.st k).outcome = .running := by
+    intro k hk
+    rcases Nat.lt_or_eq_of_le hk with h | rfl
+    · exact running_of_step (hin.le h)
+    · exact run
+  intro k hk hb
+  rcases atB_run (P := withProph P F.cm F.ma F.pw)
+    (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) (Stack := F.Stack) F.obl.obl
+    (fun g hg => (fn g hg).withProph _ _ _) len lastNoCall
+    (fun k hk hb => by
+      obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
+        F.boundaries.settled k (by rw [hF.bounds]; exact hb) (hin.le hk)
+      exact ⟨x, σ, hx⟩)
+    runs unw h.unwB h.absorbed h.moved h.tail k hk hb with hw | hp
+  · exact .inl ⟨hw.walk⟩
+  · exact .inr hp
+
+/-- **Where a followed run is at every position up to a running one.** -/
+theorem pos_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (hF : MacroFacts.FollowedAt F)
+    (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
+    (lastNoCall : ∀ g p, p ∈ P.paths g →
+      (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
+    (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
+    {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (h : BoundaryOwes F n) :
+    ∀ j, j ≤ n → Pos P τ.st j :=
+  run_pos (b_zero hF) (atB_followed F hF fn len lastNoCall unw hin run h)
+
+/-- **DEAD-NO-TRAP of a followed run**, up to a running position `n`. `stub`: T6. -/
+theorem noTrap_followed {τ : Traj (edgeW P mabi) s0}
     (F : Followed P mabi σ0 τ) (hF : MacroFacts.FollowedAt F) (hP : MacroWindow.ProducerOf P)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
     (lastNoCall : ∀ g p, p ∈ P.paths g →
       (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
-    {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running)
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
-    (unwB : ∀ L j σs k, k < n → P.unw L j σs (τ.st k) → B P τ.st (k + 1))
-    (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i)
-    (moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
-      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
-      ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
-    (tail : ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
-      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
-      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (τ.st k) d y → B P τ.st (k + 1))
+    {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (h : BoundaryOwes F n)
     (stub : ∀ j, j ≤ n → InStub P τ.st j → NoTrap P (τ.st j)) :
-    ∀ j, j ≤ n → NoTrap P (τ.st j) := by
-  have runs : ∀ k, k ≤ n → (τ.st k).outcome = .running := by
-    intro k hk
-    rcases Nat.lt_or_eq_of_le hk with h | rfl
-    · have s := τ.step k (hin.le h)
-      have key : ∀ {a : MachEv.State World} {e b}, edgeW P mabi a e b → a.outcome = .running := by
-        intro a e b h
-        cases h <;> assumption
-      exact key s
-    · exact run
-  have hB : ∀ k, B P τ.st k → F.B k := fun k h => by rw [hF.bounds]; exact h
-  have h0 : B P τ.st 0 := by
-    have h := (F.cutB (0, 0) F.cut0).1
-    rw [hF.bounds] at h
-    exact h
-  exact noTrap_run (P := withProph P F.cm F.ma F.pw)
-    (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) (Stack := F.Stack) F.obl.obl
-    (fun g hg => (fn g hg).withProph _ _ _) len lastNoCall h0
-    (fun k hk hb => by
-      obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ := F.boundaries.settled k (hB k hb) (hin.le hk)
-      exact ⟨x, σ, hx⟩)
-    runs unw unwB absorbed moved tail stub (fun j hj hw => noTrap_window hP (hin.le hj) hw)
+    ∀ j, j ≤ n → NoTrap P (τ.st j) :=
+  no_trap_run (b_zero hF)
+    (fun k hk hb => (atB_followed F hF fn len lastNoCall unw hin run h k hk hb).imp_right
+      fun ⟨⟨_, _, _, hj, hf, hc, hp⟩, hn⟩ => ⟨noTrap_of_prop hf hc hj hp, hn⟩)
+    stub (fun j hj hw => noTrap_window hP (hin.le hj) hw)
 
 end BeamcProofs.RouteB.Checker.WalkPos

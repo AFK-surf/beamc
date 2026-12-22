@@ -367,7 +367,7 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
   obtain ⟨τ', k', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
   exact ⟨τ', k', h1, by rw [(hF τ').bounds]; exact .inr (.inr (.inl h2)), h3⟩
 
-/-- **What a walk boundary comes to** (`toCall`): over the ops the producer absorbs, the run comes to
+/-- **What a walk boundary comes to**: over the ops the producer absorbs, the run comes to
 a producer call, to the end of its activation, to an unwinding jump, or goes on in propagation
 code. -/
 def ComesTo (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
@@ -400,18 +400,30 @@ theorem next_boundary {st : Nat → MachEv.State World}
       ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩)))⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩
 
-/-- **MACRO-FACTS 1**: a run has a boundary after every position, given that from each boundary it
-comes to a call (`toCall`, the walk's position) and comes back from each stub (`back`, G7). -/
-theorem later_of {st : Nat → MachEv.State World} (h0 : B P st 0)
-    (toCall : ∀ k, B P st k → ComesTo P st k)
-    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) :
-    ∀ k, ∃ k', k < k' ∧ B P st k'
-  | 0 => next_boundary back (toCall 0 h0)
-  | k + 1 => by
-    obtain ⟨k', hk, hB⟩ := later_of h0 toCall back k
-    rcases Nat.lt_or_ge (k + 1) k' with h | h
-    · exact ⟨k', h, hB⟩
-    · obtain rfl : k' = k + 1 := by omega
-      exact next_boundary back (toCall _ hB)
+/-- The last boundary at or before a position. -/
+theorem last_boundary {st : Nat → MachEv.State World} (h0 : B P st 0) :
+    ∀ j, ∃ k, k ≤ j ∧ B P st k ∧ ∀ m, k < m → m ≤ j → ¬ B P st m := by
+  intro j
+  induction j with
+  | zero => exact ⟨0, Nat.le_refl 0, h0, fun m h1 h2 => by omega⟩
+  | succ j ih =>
+    by_cases h : B P st (j + 1)
+    · exact ⟨j + 1, Nat.le_refl _, h, fun m h1 h2 => by omega⟩
+    · obtain ⟨k, hk, hb, no⟩ := ih
+      refine ⟨k, by omega, hb, fun m h1 h2 => ?_⟩
+      rcases Nat.lt_or_ge j m with h' | h'
+      · obtain rfl : m = j + 1 := by omega
+        exact h
+      · exact no m h1 h'
+
+/-- **MACRO-FACTS 1**: a run has a boundary after every position, given one after every boundary. -/
+theorem later_all {st : Nat → MachEv.State World} (h0 : B P st 0)
+    (next : ∀ k, B P st k → ∃ k', k < k' ∧ B P st k') : ∀ j, ∃ k', j < k' ∧ B P st k' := by
+  intro j
+  obtain ⟨k, -, hb, no⟩ := last_boundary h0 j
+  obtain ⟨k', h1, h2⟩ := next k hb
+  exact ⟨k', by
+    by_contra hc
+    exact no k' h1 (by omega) h2, h2⟩
 
 end BeamcProofs.RouteB.Checker.MacroWindow

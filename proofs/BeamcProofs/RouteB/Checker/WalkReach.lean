@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.MidStateJcc
 import BeamcProofs.CertCheck.SegprodGoto
 
 /-!
-# A run comes to the walk's current call (MACRO-FACTS' `toCall`; LV)
+# A run comes to the walk's current call (MACRO-FACTS' `later`; LV)
 
 At a walk boundary the machine's op reaches the call of the walk's current step over ops the
 producer absorbs (`TgtPc`, `Absorb`). `reach_call` follows the run along them: it comes to that
@@ -186,10 +186,10 @@ the path that starts there). -/
 theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.nfun)
     (hg : (P.X g).func = g) (step : AbsorbedStep P st g)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
-    (cutLabel : ∀ ci j c l, ci.val < (P.X g).segs.val.length → (P.W g).C ci j = some c → c.op = .Label l →
-      ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)
     {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
+    (cutLabel : ∀ c l, (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Label l →
+      ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)
     (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (st k).m.pc = c.pos.val →
       ∀ l, c.op ≠ .Label l)
     -- in a tail resolver's exit the next state is a boundary: past the `FrameExit`, `AfterWindow` at `i + 4`;
@@ -210,7 +210,7 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       by_cases hin : InStub P st i
       · obtain ⟨k', h1, h2⟩ := later_of_inStub back hin
         exact ⟨k', by omega, h2⟩
-      · obtain ⟨e, he, hpe⟩ := cutLabel _ _ c l hs hc hl
+      · obtain ⟨e, he, hpe⟩ := cutLabel c l hc hl
         refine ⟨i, by omega, .inl ⟨?_, hin⟩⟩
         unfold AtCut
         rw [hfi]

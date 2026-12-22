@@ -129,21 +129,13 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
       · exact .inl ⟨_, h⟩
       · exact .inr ⟨_, h⟩
 
-/-- The last boundary at or before a position. -/
-theorem last_boundary {st : Nat → MachEv.State World} (h0 : B P st 0) :
-    ∀ j, ∃ k, k ≤ j ∧ B P st k ∧ NoB P st k j := by
-  intro j
-  induction j with
-  | zero => exact ⟨0, Nat.le_refl 0, h0, fun m h1 h2 => by omega⟩
-  | succ j ih =>
-    by_cases h : B P st (j + 1)
-    · exact ⟨j + 1, Nat.le_refl _, h, fun m h1 h2 => by omega⟩
-    · obtain ⟨k, hk, hb, no⟩ := ih
-      refine ⟨k, by omega, hb, fun m h1 h2 => ?_⟩
-      rcases Nat.lt_or_ge j m with h' | h'
-      · obtain rfl : m = j + 1 := by omega
-        exact h
-      · exact no m h1 h'
+/-- **From a walk boundary of an infinite run to a later boundary** (`WalkReach.later_of_tgtPc`). -/
+theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk P st (k + 1) k)
+    (step : ∀ g, g < P.nfun → AbsorbedStep P st g)
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) : ∃ k', k < k' ∧ B P st k' := by
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, tail⟩⟩ := h
+  exact later_of_tgtPc hlt hg (step g hlt) back ht cutLabel moved
+    fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation
 code whose step ends at a boundary (UNW-BOUNDARY). -/
@@ -173,7 +165,11 @@ theorem noCall_of_prop {s : MachEv.State World} (h : OnProp P s) :
       exact ho
     unfold MachEv.AbiTable.calleeAt
     rw [hop]
-    cases op <;> simp_all
+    cases op with
+    | CallRt a b => exact absurd rfl (h1 a b)
+    | GrowStack a => exact absurd rfl (h2 a)
+    | CallFunc a b => exact absurd rfl (h3 a b)
+    | _ => first | rfl | simp
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · have hs := steps j h
     generalize pcs[j + 1] = q at hs
