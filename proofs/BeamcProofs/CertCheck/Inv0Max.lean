@@ -120,7 +120,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   · -- at the start no barrier has passed
     exfalso
     unfold TgtAt at ht
-    obtain ⟨-, -, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
     obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
     simp [startP, alloc.vec.Vec.new] at hpos
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩

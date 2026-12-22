@@ -25,8 +25,9 @@ open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.SsaSym (Env EnvTyped valLane valType valTypeCode)
-open BeamcProofs.SsaSym.Ext (absArena)
+open BeamcProofs.SsaSym.Ext (absArena ResVia Quiet AtBarrier)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot blockPc)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -85,17 +86,18 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
         ok (.Exit ts, ar', ps1, w') →
       ps1.next_pair.val = z.2.1.next_pair.val + 1 → z.2.1.next_pair.val = psT.bars.val.length →
-      BeamcProofs.SsaSym.Ext.ResSteps X.runtime X.code σs tr1 σ1 →
+      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es bu.val z.2.2.2.1.val z.1 z.2.1 σ1 →
       ValLinkV z.1 z.1 vn Es → PendVal pw z.1 psT vn Es →
       SrcLeft X c σ' pi arS0 psS0 wS0 ps' vn pw st2.epoch.val rv')
     (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ1 : State World)
-      (tr1 : BeamcProofs.Spec.Trace), BeamcProofs.SsaSym.Ext.ResSteps X.runtime X.code σs tr1 σ1 →
+      (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
-      ∀ ins, sb.instrs.val[z.2.2.2.1.val]? = some ins → SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
+      ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
+        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
     SrcPart X c σ' pi ci ar0 w0 ps' vn pw st2.epoch.val rv' := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hep : st.epoch = y.2.1.epoch := by
@@ -145,5 +147,24 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     (typed arS0 psS0 wS0 hs) sendT S h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hsb)
     (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))
+
+/-- **One landing serves every path** (`sil_det`, P2): the paths of one machine state may pair the barrier
+through different certificates, but their silent source runs stop in the same state `σ1`. So
+`srcPart_barrier`'s `land` follows from how the call returns at `σ1`. -/
+theorem land_of_one {X : CutCtx World} {pw : Rets} {σs σ1 σ' : State World} {tr : BeamcProofs.Spec.Trace}
+    (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1) (stop : AtBarrier X.f X.base σ1)
+    (back : ∀ (b' k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins key, X.f.blocks.val[b']? = some sb →
+      sb.instrs.val[k]? = some ins → certcheck_mach.path_check.barrier_key ins = ok (some key) →
+      σ1.frame.point.pc = blockPc X.f X.base b' + k → SrcRet X.runtime X.code X.entry pw ins σ1 σ')
+    {n : Nat} : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ2 : State World)
+      (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ2 →
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
+      SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ2 →
+      X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = n →
+      ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
+        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ2 σ' := by
+  intro Es b' sb z σ2 tr1 run2 _ at2 hsb _ ins key hins hkey
+  obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey)
+  exact back b' _ sb ins key hsb hins hkey at2.pc
 
 end BeamcProofs.CertCheck.CutWalk

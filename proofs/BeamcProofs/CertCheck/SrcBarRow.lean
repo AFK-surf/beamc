@@ -276,8 +276,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (own : ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
         bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d))
-    (ret : ∀ ins, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-      SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
+    (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
+      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
@@ -328,7 +328,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       (fun e => by rw [e] at hq; omega)
   rw [h2.hbu, h2.hsb] at hb
   cases hb
-  have retI := ret ins hins
+  have retI := ret ins key hins hkey
   have hsb := h2.hsb
   -- the pair
   obtain ⟨bar0, hb0, hrr, henv, hread⟩ := pair_barrier_shape hpb

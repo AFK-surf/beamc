@@ -22,7 +22,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Extend (NoNewVal)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.SsaSym (Env)
-open BeamcProofs.SsaSym.Ext (ResSteps)
+open BeamcProofs.SsaSym.Ext (ResSteps ResVia Quiet)
 open BeamcProofs.Spec FullMachine
 
 set_option maxHeartbeats 3000000 in
@@ -262,7 +262,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
       RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
       PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
       z.2.1.next_pair.val = psT.bars.val.length ∧
-      ResSteps X.runtime X.code σs tr σ1 ∧
+      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
       CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st) ∧
@@ -274,7 +274,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
   obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link eps
     fin typed
   obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
-  obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_sound S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
+  obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
   exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh', sil_fr h3⟩
 
 end BeamcProofs.CertCheck.CutWalk

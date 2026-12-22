@@ -37,6 +37,7 @@ open BeamcProofs.RouteB.Checker.MachInv
 
 variable {World : Type}
 
+open Classical in
 /-- **A collecting `Barrier` event keeps `InvBody`**: the node pins dropped except on the still
 pending paired results (`PendPinned`, P1's `keepPend`). -/
 theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
@@ -74,7 +75,6 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
-  open Classical in
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (npin x).or (fz x) else none,
     cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _) bgc R _ h
