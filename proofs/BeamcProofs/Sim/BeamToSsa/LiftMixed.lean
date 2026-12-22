@@ -1929,7 +1929,7 @@ theorem paired_sync_bif {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
     show runtime.bifStep t.process.world t.currentModule m f args = _
     rw [← sameModule, worldEq, invoked]
 
-/-- The events of a BIF call are those of an export call: none for a pure-BIF table MFA, its
+/-- The events of a BIF call are those of an export call: none for a `pureOutcome` MFA, its
 `evBif` otherwise. -/
 theorem exportCallEvents_of_bifStep {runtime : Runtime World} {w w' : World} {caller m f : Nat}
     {values : List FullVal} {outcome : BifOutcome} {bifTrace : Trace}

@@ -90,8 +90,8 @@ theorem FullVal.ApplyFree.not_legacy {names : Nat → String} {v : FullVal}
 
 /-! ## The pure-BIF table keeps `ApplyFree`
 
-`Runtime.bifStep` evaluates a `pureBif` MFA as `inlineBifOutcome`, without the oracle and without
-an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
+`Runtime.bifStep` evaluates a pure MFA as `inlineBifOutcome` or `arithBifOutcome`, without the oracle and
+without an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
 float or an exception of an atom. -/
 
 section PureBif
@@ -174,17 +174,50 @@ theorem inlineBifOutcome_applyFree (intrinsic : ssa.InlineBif) {args : List Full
          · exact intOutcome_applyFree _
          · exact bifError_applyFree _)
 
-/-- **A builtin call keeps `ApplyFree`** when it is a pure-table MFA (no event) or the trusted
+theorem arithBifOutcome_applyFree (op : I64Op) (args : List FullVal) :
+    (arithBifOutcome op args).ApplyFree names := by
+  unfold arithBifOutcome
+  split
+  · rename_i a b
+    cases h : mixedArithmetic op.floatOp op.eval a b with
+    | none => exact bifError_applyFree _
+    | some v =>
+      unfold mixedArithmetic at h
+      split at h
+      · cases h
+        simp only [arithClass]
+        split
+        · rename_i heq
+          split at heq <;> cases heq
+          exact .int _
+        · rename_i heq
+          split at heq <;> cases heq
+          exact bifError_applyFree _
+      · obtain ⟨⟨bits, rfl⟩, -⟩ := mixedFloat_some h
+        exact .floatBits _
+  · exact bifError_applyFree _
+
+theorem pureOutcome_applyFree {table : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    {outcome : BifOutcome} (h : ∀ a ∈ args, a.ApplyFree names)
+    (pure : pureOutcome table modAtom funAtom args = some outcome) : outcome.ApplyFree names := by
+  unfold pureOutcome at pure
+  split at pure
+  · cases pure; exact inlineBifOutcome_applyFree _ h
+  · obtain ⟨op, -, rfl⟩ := Option.map_eq_some_iff.mp pure
+    exact arithBifOutcome_applyFree op args
+
+/-- **A builtin call keeps `ApplyFree`** when it is a pure MFA (no event) or the trusted
 clause covers it. The trace says which: an oracle call emits its `evBif` (`bifStep_trace_of`). -/
 theorem bifStep_applyFree {World : Type} {runtime : Runtime World}
     (hbif : AdmittedBifsApplyFree runtime names) {world : World} {callerMod modAtom funAtom : Nat}
     {args : List FullVal} (h : ∀ a ∈ args, a.ApplyFree names)
-    (admitted : (pureBif runtime.atomNames modAtom funAtom args.length).isNone →
+    (admitted : (pureOutcome runtime.atomNames modAtom funAtom args).isNone →
       (names modAtom, names funAtom, args.length) ∈ applyFreeBasis) :
     (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names := by
   unfold Runtime.bifStep
   split
-  · exact inlineBifOutcome_applyFree _ h
+  · rename_i hp
+    exact pureOutcome_applyFree h hp
   · rename_i hn
     have := hbif world callerMod modAtom funAtom args (admitted (by simp [hn])) h
     unfold Runtime.bifStep at this

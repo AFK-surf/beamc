@@ -55,7 +55,7 @@ theorem runtimeArrive_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
-    cases hp : pureBif runtimeArrive.atomNames modAtom funAtom args.length <;> rfl
+    cases hp : pureOutcome runtimeArrive.atomNames modAtom funAtom args <;> rfl
 
 /-- `s0` starts with no reductions left: the first `RedsCheck` takes the `cold_yield` path. -/
 theorem s0_reds : s0.m.regs Arch.x86.redsReg = 0 := rfl

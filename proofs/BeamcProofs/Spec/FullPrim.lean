@@ -11,15 +11,6 @@ set_option maxHeartbeats 2000000
 
 namespace BeamcProofs.Spec
 
-inductive I64Op where
-  | add | sub | mul
-  deriving Repr
-
-def I64Op.eval : I64Op → Int → Int → Int
-  | .add => (· + ·)
-  | .sub => (· - ·)
-  | .mul => (· * ·)
-
 inductive CallRep where
   | term | i64 | f64
   deriving Repr
@@ -193,18 +184,6 @@ def TypeTest.check : TypeTest → List FullVal → Option Bool
     | .functionArity, _ => none
     | _, _ => some false
   | _, _ => none
--- F-B: float group (OTP 29.1.2 `fadd`/`fsub`/`fmul`/`fdiv`).
-/-- Binary operations on float registers. -/
-inductive FloatOp where
-  | add | sub | mul | div
-  deriving Repr, DecidableEq
-
-def FloatOp.bin : FloatOp → beamc_core.mach.FloatBin
-  | .add => .Add
-  | .sub => .Sub
-  | .mul => .Mul
-  | .div => .Div
-
 -- F-B: bitstring group.
 
 /-- The exception of a failed `bs_create_bin`: `system_limit` when the first
@@ -553,52 +532,12 @@ private def divRem (rem raw : Bool) (process : Process World) : List FullVal →
   | _ => .malformed
 
 
-/-- The float branch of mixed arithmetic: both operands convert to doubles. -/
-def mixedFloat (op : FloatOp) (a b : FullVal) : Option FullVal :=
-  match numberDouble a, numberDouble b with
-  | some (some x), some (some y) =>
-    let r := Sim.F64.binWord op.bin (BitVec.ofNat 64 x.toNat) (BitVec.ofNat 64 y.toNat)
-    if Sim.F64.exponent r < 2047 then some (.floatBits (UInt64.ofNat r.toNat)) else none
-  | _, _ => none
-
-/-- OTP 29.1.2 `erts_mixed_plus`, `erts_mixed_minus` and `erts_mixed_times`
-(`erts/emulator/beam/erl_arith.c:358` and following): two integers give an
-integer; when either operand is a float, an integer operand converts as
-`(double) signed_val` or `big_to_double` (failing with `badarith`), the
-operation rounds to nearest even, and a non-finite result is `badarith`.
-Any other operand is `badarith`. -/
-def mixedArithmetic (op : FloatOp) (f : Int → Int → Int) : FullVal → FullVal → Option FullVal
-  | .int a, .int b => some (.int (f a b))
-  | a, b => mixedFloat op a b
-
 theorem mixedArithmetic_float {op : FloatOp} {f : Int → Int → Int} {a b : FullVal}
     (notInts : ¬ ∃ x y, a = .int x ∧ b = .int y) : mixedArithmetic op f a b = mixedFloat op a b := by
   unfold mixedArithmetic
   split
   · exact absurd ⟨_, _, rfl, rfl⟩ notInts
   · rfl
-
-/-- A successful float branch reads two numbers and writes a float. -/
-theorem mixedFloat_some {op : FloatOp} {a b value : FullVal} (h : mixedFloat op a b = some value) :
-    (∃ bits, value = .floatBits bits) ∧ (numberDouble a).isSome ∧ (numberDouble b).isSome := by
-  unfold mixedFloat at h
-  cases ha : numberDouble a with
-  | none => simp [ha] at h
-  | some x =>
-    cases x with
-    | none => simp [ha] at h
-    | some x =>
-      cases hb : numberDouble b with
-      | none => simp [ha, hb] at h
-      | some y =>
-        cases y with
-        | none => simp [ha, hb] at h
-        | some y =>
-          simp only [ha, hb] at h
-          split at h
-          · cases h
-            exact ⟨⟨_, rfl⟩, rfl, rfl⟩
-          · cases h
 
 /-- A non-number operand makes mixed arithmetic fail. -/
 theorem mixedArithmetic_none_of_nonNumber {op : FloatOp} {f : Int → Int → Int} {a b : FullVal}
@@ -613,12 +552,6 @@ theorem mixedArithmetic_none_of_nonNumber {op : FloatOp} {f : Int → Int → In
       cases numberDouble a with
       | none => rfl
       | some x => cases x <;> rfl
-
-/-- The float operation that mixed arithmetic uses for an `I64Op`. -/
-def I64Op.floatOp : I64Op → FloatOp
-  | .add => .add
-  | .sub => .sub
-  | .mul => .mul
 
 theorem mixedFloat_comm {op : FloatOp} (commutative : op = .add ∨ op = .mul) (a b : FullVal) :
     mixedFloat op a b = mixedFloat op b a := by
@@ -742,13 +675,6 @@ theorem intFits_of_fixnum {z : Int} (lo : fixMin ≤ z) (hi : z ≤ fixMax) : in
 theorem arithOutcome_int {process : Process World} {r : Int} (fits : intFits r = true) :
     arithOutcome process (some (.int r)) = .values [.int r] process := by
   simp only [arithOutcome, fits, ite_true]
-
-/-- `arithOutcome` without the process: the result value, or the exception it raises. -/
-def arithClass : Option FullVal → Except Exception FullVal
-  | some (.int r) =>
-    if intFits r then .ok (.int r) else .error ⟨.error, .atom atomSystemLimit, .nil⟩
-  | some value => .ok value
-  | none => .error ⟨.error, .atom atomBadarith, .nil⟩
 
 theorem arithOutcome_eq_class (process : Process World) (r : Option FullVal) :
     arithOutcome process r =
@@ -1502,6 +1428,18 @@ theorem Prim.eval_boxedPrim (runtime : Runtime World) (caller : Nat) (process : 
     Prim.eval runtime caller process op.boxedPrim [a, b] =
       arithOutcome process (mixedArithmetic op.floatOp op.eval a b) := by
   cases op <;> rfl
+
+/-- The primitive and the call (`arithBifOutcome`, `Runtime.callBif_arith`) are the same value: the decoder may
+read `erlang:'+'/2` as `.add`, the lifter may emit `CallBif`. -/
+theorem Prim.eval_boxedPrim_eq_arithBif (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : I64Op) (a b : FullVal) :
+    Prim.eval runtime caller process op.boxedPrim [a, b] =
+      match arithBifOutcome op [a, b] with
+      | .returned value => .values [value] process
+      | .raised exception => .failed exception process := by
+  rw [Prim.eval_boxedPrim, arithOutcome_eq_class]
+  simp only [arithBifOutcome]
+  cases arithClass (mixedArithmetic op.floatOp op.eval a b) <;> rfl
 
 /-- `+ - *` on two integers whose result is an integer term returns that integer. -/
 theorem Prim.eval_boxedPrim_int (runtime : Runtime World) (caller : Nat) (process : Process World)

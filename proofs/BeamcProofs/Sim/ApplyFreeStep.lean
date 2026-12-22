@@ -315,7 +315,7 @@ theorem bifStep_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
     (runtime.bifStep world callerMod m f args).1.ApplyFree names := by
   apply bifStep_applyFree hbif ha
   intro hnone
-  have hn : pureBif runtime.atomNames m f args.length = none := Option.isNone_iff_eq_none.mp hnone
+  have hn : pureOutcome runtime.atomNames m f args = none := Option.isNone_iff_eq_none.mp hnone
   unfold Runtime.bifStep at htr
   simp only [hn] at htr
   exact htr _ (List.mem_singleton_self _)
