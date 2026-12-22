@@ -2678,16 +2678,19 @@ fn callees_ok(ops: &[MachOp], nfuncs: usize) -> bool {
 
 /// Reason 108 at one op, a **scope narrowing** (`SCOPE_REJECT`, CUT-OPS-FLOAT-DIV): the cut route
 /// takes no division and no float arithmetic, whose steps have a side condition the cut checker does
-/// not discharge (the producer refuses them where its walk reaches one).
+/// not discharge, and no `RecvWait`, whose row may stay at its own call and poll again
+/// (`MachEv.Resume.poll`): the run's proof steps past every call. The producer refuses them where its
+/// walk reaches one.
 fn op_supported(op: &MachOp) -> bool {
-    !matches!(
-        op,
-        MachOp::DivRem { .. }
-            | MachOp::FloatBin { .. }
-            | MachOp::FloatSqrt { .. }
-            | MachOp::FloatNeg { .. }
-            | MachOp::FloatToInt { .. }
-    )
+    match op {
+        MachOp::DivRem { .. } => false,
+        MachOp::FloatBin { .. } => false,
+        MachOp::FloatSqrt { .. } => false,
+        MachOp::FloatNeg { .. } => false,
+        MachOp::FloatToInt { .. } => false,
+        MachOp::CallRt { sym, .. } => !matches!(sym, RtSym::RecvWait),
+        _ => true,
+    }
 }
 
 fn ops_supported(ops: &[MachOp]) -> bool {
@@ -4020,6 +4023,12 @@ mod struct_tests {
         let by_id = MachOp::CallFunc { func: yield_id, safepoint: 0 };
         assert_eq!(framed(alloc::vec![MachOp::FrameEnter { frame: 8 }, by_id, MachOp::Trap], 1), Err(107));
         assert_eq!(plain(alloc::vec![MachOp::FloatSqrt { dst: 32, src: 33 }, MachOp::Trap], 0), Err(108));
+        // A `RecvWait` may poll again at its own call; another receive op does not.
+        let recv = |sym| MachOp::CallRt { sym, safepoint: 0 };
+        let wait = recv(crate::mach::RtSym::RecvWait);
+        assert_eq!(framed(alloc::vec![MachOp::FrameEnter { frame: 8 }, wait, MachOp::Trap], 1), Err(108));
+        let peek = recv(crate::mach::RtSym::RecvPeek);
+        assert_eq!(framed(alloc::vec![MachOp::FrameEnter { frame: 8 }, peek, MachOp::Trap], 1), Ok(()));
         assert_eq!(plain(alloc::vec![MachOp::LoadIdx { dst: 0, base: 1, index: 2, size: 4 }, MachOp::Trap], 0), Ok(()));
         assert_eq!(plain(alloc::vec![MachOp::LoadIdx { dst: 0, base: 1, index: 2, size: 3 }, MachOp::Trap], 0), Err(109));
         assert_eq!(plain(alloc::vec![], 0), Err(111));
