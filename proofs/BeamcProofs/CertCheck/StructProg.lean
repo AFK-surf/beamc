@@ -181,6 +181,14 @@ theorem ProgStruct.acc (h : ProgStruct low mach) {g : Nat} (hg : g < mach.functi
   obtain ⟨_, _, hc⟩ := h g hg
   exact structAcc_of_ok hc
 
+/-- The record of function `g`, with its cut-only checks (102 to 115). -/
+theorem ProgStruct.shape (h : ProgStruct low mach) {g : Nat} (hg : g < mach.functions.val.length) :
+    ∃ x : RFx, StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+      BeamcCore.CertCheck.mach_verify.cert.cut_shape_why .LinuxX86_64 (alloc.vec.Vec.len low.functions) x =
+        ok 0#u16 := by
+  obtain ⟨_, _, hc⟩ := h g hg
+  exact structShape_of_ok hc
+
 theorem ProgStruct.acc_some (h : ProgStruct low mach) {g : Nat}
     {f : BeamcCore.Mach.mach.PhysMachFunction} (hf : mach.functions.val[g]? = some f) :
     ∃ x : RFx, StructAcc .LinuxX86_64 f x := by
@@ -385,28 +393,33 @@ theorem ProgStruct.pinnedSafe (h : ProgStruct low mach) (hin : ProgIn mach P) :
   · rcases hm with rfl | rfl <;> simp [Arch.x86] at c
 
 /-- **61 on the program**, for one table: `FrameDepth`, and what it is at each function (its record
-`x` with the checker's first `FrameEnter` `q` and `cold_grow` label `kc`, those of 71 and 72). -/
+`x`, that of the cut-only checks too, with the checker's first `FrameEnter` `q` and `cold_grow` label
+`kc`, those of 102 and 112). -/
 theorem ProgStruct.depth (h : ProgStruct low mach) (hin : ProgIn mach P) :
     ∃ dep : Nat → Nat → Bool, FrameDepth P dep ∧
       (∀ g (hg : g < mach.functions.val.length), ∃ (x : RFx) (q kc : U32),
-        StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+        (StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+          BeamcCore.CertCheck.mach_verify.cert.cut_shape_why .LinuxX86_64 (alloc.vec.Vec.len low.functions) x =
+            ok 0#u16) ∧
         mach_verify.cert.first_frame_enter (alloc.vec.Vec.deref x.mf.ops) = ok q ∧
         mach_verify.cert.grow_label x = ok kc ∧
         ∀ k, dep g k = depthB (absFx x Arch.x86) q.val kc.val k) ∧
       (∀ g k, mach.functions.val.length ≤ g → dep g k = false) := by
   have each : ∀ g, ∃ d : Nat → Bool,
       (∀ (hg : g < mach.functions.val.length), ∃ (x : RFx) (q kc : U32),
-        StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+        (StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+          BeamcCore.CertCheck.mach_verify.cert.cut_shape_why .LinuxX86_64 (alloc.vec.Vec.len low.functions) x =
+            ok 0#u16) ∧
         mach_verify.cert.first_frame_enter (alloc.vec.Vec.deref x.mf.ops) = ok q ∧
         mach_verify.cert.grow_label x = ok kc ∧
         ∀ k, d k = depthB (absFx x Arch.x86) q.val kc.val k) ∧
       (mach.functions.val.length ≤ g → ∀ k, d k = false) := by
     intro g
     rcases Nat.lt_or_ge g mach.functions.val.length with hg | hg
-    · obtain ⟨x, a⟩ := h.acc hg
+    · obtain ⟨x, a, aw⟩ := h.shape hg
       obtain ⟨q, kc, hq, hkc, -⟩ := frame_depth_ok_ok' (arch := Arch.x86) a.depth
       exact ⟨fun k => depthB (absFx x Arch.x86) q.val kc.val k,
-        fun _ => ⟨x, q, kc, a, hq, hkc, fun _ => rfl⟩, fun c => absurd c (by omega)⟩
+        fun _ => ⟨x, q, kc, ⟨a, aw⟩, hq, hkc, fun _ => rfl⟩, fun c => absurd c (by omega)⟩
     · exact ⟨fun _ => false, fun c => absurd c (by omega), fun _ _ => rfl⟩
   choose dep hdep hout using each
   -- function `g`'s ops with what 61 gives of them
@@ -417,7 +430,7 @@ theorem ProgStruct.depth (h : ProgStruct low mach) (hin : ProgIn mach P) :
     have hg := hin.funcs g ops hf
     have e := (hin.mfIn g hg).hops
     rw [hf] at e
-    obtain ⟨x, q, kc, a, hq, hkc, hd⟩ := hdep g hg
+    obtain ⟨x, q, kc, ⟨a, -⟩, hq, hkc, hd⟩ := hdep g hg
     have hops : (absFx x Arch.x86).ops = ops := by
       rw [absFx_ops, a.hmf, Option.some.inj e]
     obtain ⟨q', kc', hq', hkc', hfd⟩ := frame_depth_ok_ok' (arch := Arch.x86) a.depth
@@ -480,7 +493,9 @@ theorem ProgStruct.depth (h : ProgStruct low mach) (hin : ProgIn mach P) :
 /-- The table is down in a function without a frame. -/
 theorem up_of_depth (hin : ProgIn mach P) {dep : Nat → Nat → Bool}
     (hdep : ∀ g (hg : g < mach.functions.val.length), ∃ (x : RFx) (q kc : U32),
-      StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+      (StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
+        BeamcCore.CertCheck.mach_verify.cert.cut_shape_why .LinuxX86_64 (alloc.vec.Vec.len low.functions) x =
+          ok 0#u16) ∧
       mach_verify.cert.first_frame_enter (alloc.vec.Vec.deref x.mf.ops) = ok q ∧
       mach_verify.cert.grow_label x = ok kc ∧
       ∀ k, dep g k = depthB (absFx x Arch.x86) q.val kc.val k)
@@ -488,7 +503,7 @@ theorem up_of_depth (hin : ProgIn mach P) {dep : Nat → Nat → Bool}
     ∀ g k, dep g k = true → P.frameSize g ≠ 0 := by
   intro g k hk
   rcases Nat.lt_or_ge g mach.functions.val.length with hg | hg
-  · obtain ⟨x, q, kc, a, -, -, hd⟩ := hdep g hg
+  · obtain ⟨x, q, kc, ⟨a, -⟩, -, -, hd⟩ := hdep g hg
     rw [hd] at hk
     have hnz := frame_of_depth hk
     have e : (absFx x Arch.x86).frame = x.frame.val := rfl
