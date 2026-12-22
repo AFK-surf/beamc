@@ -449,17 +449,13 @@ theorem bitstringSizeArgs_matchCtx {address : Nat} {ctx : MatchCtx} (process : P
       [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
   simp [bitstringSizeArgs, lookup]
 
-theorem bitstringSizeArgs_idem (process : Process World) (args : List FullVal) :
-    bitstringSizeArgs process (bitstringSizeArgs process args) = bitstringSizeArgs process args := by
-  cases args with
-  | nil => rfl
-  | cons arg rest =>
-    cases rest with
-    | cons _ _ => cases arg <;> rfl
-    | nil =>
-      cases arg <;> try rfl
-      case matchCtx address =>
-        cases live : process.heap[address]? <;> simp [bitstringSizeArgs, live]
+/-- The one argument of a size BIF, a tuple or a bitstring of more than `fixMax` elements or bits. No 64-bit
+address space holds such an object. -/
+def oversized (process : Process World) (args : List FullVal) : Bool :=
+  match bitstringSizeArgs process args with
+  | [.tuple elems] => decide (fixMax < (elems.length : Int))
+  | [.bitstring slice] => decide (fixMax < (slice.bits.length : Int))
+  | _ => false
 
 /-- The arguments a BIF call reads. `erlang:byte_size/1` and `bit_size/1` accept a match context, which
 `erlc` passes them for the rest of a match (`byte_size(Rest)`), and measure its remaining bits; every
@@ -572,24 +568,6 @@ theorem Runtime.callBif_of_bifStep {runtime : Runtime World} {process : Process 
     (h : runtime.bifCall process callerMod modAtom funAtom args = (outcome, world, trace)) :
     runtime.callBif process callerMod modAtom funAtom args = (outcome, { process with world }, trace) := by
   rw [Runtime.callBif_bifStep, h]
-
-/-- The two size BIFs answer a match context as they answer its remaining bits. -/
-theorem Runtime.callBif_sizeArgs {runtime : Runtime World} {process : Process World}
-    {modAtom funAtom : Nat} {args : List FullVal}
-    (size : pureBif runtime.atomNames modAtom funAtom args.length = some .ByteSize ∨
-      pureBif runtime.atomNames modAtom funAtom args.length = some .BitSize) (callerMod : Nat) :
-    runtime.callBif process callerMod modAtom funAtom (bitstringSizeArgs process args) =
-      runtime.callBif process callerMod modAtom funAtom args := by
-  have same : runtime.bifArgs process modAtom funAtom (bitstringSizeArgs process args) =
-      runtime.bifArgs process modAtom funAtom args := by
-    unfold Runtime.bifArgs
-    rw [bitstringSizeArgs_length]
-    rcases size with h | h <;> simp only [h, bitstringSizeArgs_idem]
-  have calls : runtime.bifCall process callerMod modAtom funAtom (bitstringSizeArgs process args) =
-      runtime.bifCall process callerMod modAtom funAtom args := by
-    unfold Runtime.bifCall
-    rw [same]
-  simp only [Runtime.callBif_bifStep, calls]
 
 /-- A BIF call emits nothing (a pure MFA) or its `evBif`. -/
 theorem Runtime.bifStep_trace_of {runtime : Runtime World} {world next : World}

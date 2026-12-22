@@ -96,13 +96,24 @@ theorem PrimCompatible.call_bif {rename : Rename} {runtime : Runtime World}
   rw [calls]
   cases result <;> rfl
 
-theorem PrimCompatible.call_bitstring_size {rename : Rename} {runtime : Runtime World}
+theorem oversized_renamed (rename : Rename) (p : Process World) (args : List FullVal) :
+    oversized (processWith rename worldMap p) (values rename args) = oversized p args := by
+  unfold oversized
+  rw [bitstring_size_args_renamed]
+  rcases bitstringSizeArgs p args with _ | ⟨first, _ | ⟨second, rest⟩⟩
+  · rfl
+  · cases first <;> first | rfl | simp [values, value]
+  · cases first <;> rfl
+
+theorem PrimCompatible.call_size_bif {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World)
     (caller m f : Nat) (args : List FullVal) :
-    PrimCompatible rename runtime caller p args (.callBitstringSize m f) (.callBitstringSize m f) worldMap := by
+    PrimCompatible rename runtime caller p args (.callSizeBif m f) (.callSizeBif m f) worldMap := by
   unfold PrimCompatible
-  rw [Prim.eval_callBitstringSize, Prim.eval_callBitstringSize, bitstring_size_args_renamed]
-  exact PrimCompatible.call_bif compat p caller m f (bitstringSizeArgs p args)
+  rw [Prim.eval_callSizeBif, Prim.eval_callSizeBif, oversized_renamed]
+  split
+  · rfl
+  · exact PrimCompatible.call_bif compat p caller m f args
 
 /-- Sending may expose the destination and message to the environment.
 An allowed send preserves the world correspondence and translates its reply. -/

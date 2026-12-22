@@ -37,10 +37,8 @@ private theorem getCtx_budget (process : Process World) (budget : Nat) (arg : Fu
       (primitiveHelper% getCtx) process arg := by
   cases arg <;> rfl
 
-private theorem size_args_budget (process : Process World) (budget : Nat) (args : List FullVal) :
-    bitstringSizeArgs { process with reds := budget } args = bitstringSizeArgs process args := by
-  unfold bitstringSizeArgs
-  split <;> rfl
+private theorem oversized_budget (process : Process World) (budget : Nat) (args : List FullVal) :
+    oversized { process with reds := budget } args = oversized process args := rfl
 
 private theorem bif_call_budget (runtime : Runtime World) (process : Process World)
     (budget caller modAtom funAtom : Nat) (args : List FullVal) :
@@ -182,11 +180,13 @@ theorem primitive_budget (runtime : Runtime World) (caller : Nat) (process : Pro
     obtain ⟨outcome, world, trace⟩ := response
     cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · rename_i modAtom funAtom
-    simp only [size_args_budget, Runtime.callBif_bifStep, bif_call_budget]
-    generalize call : runtime.bifCall process caller modAtom funAtom (bitstringSizeArgs process args) =
-      response
-    obtain ⟨outcome, world, trace⟩ := response
-    cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
+    rw [oversized_budget]
+    split
+    · rfl
+    · simp only [Runtime.callBif_bifStep, bif_call_budget]
+      generalize call : runtime.bifCall process caller modAtom funAtom args = response
+      obtain ⟨outcome, world, trace⟩ := response
+      cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · exact independent_budget runtime process budget _ args
 
 def withBudget (state : State World) (budget : Nat) : State World :=

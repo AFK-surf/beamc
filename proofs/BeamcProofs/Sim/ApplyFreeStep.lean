@@ -729,9 +729,10 @@ theorem prim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime 
     (op.eval runtime caller process args).ApplyFree names := by
   refine Prim.eval_applyFree runtime caller process op args hop ha hmb ?_
     (fun d m e w hd hm h => hsend _ _ d m e w hd hm h)
-  intro m f args' hcall ha'
-  apply bifCall_ok hbif ha'
-  rcases hcall with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  intro m f hcall
+  apply bifCall_ok hbif ha
+  rcases hcall with rfl | ⟨rfl, fits⟩
+  on_goal 2 => rw [Prim.eval_callSizeBif_eq_callBif fits] at htr
   all_goals
     simp only [Prim.eval, Runtime.callBif_bifStep] at htr
     revert htr
