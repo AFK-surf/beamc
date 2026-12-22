@@ -465,8 +465,8 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
             (barPin ps' npin fz st2 (Reads.ofState σt'.m)))) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  rcases event_cases hte nobad nofail with ⟨a, o, im, as, rfl⟩ | ⟨k, rfl⟩ | ⟨a, cc, t, rfl⟩
-  · obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im as rfl
+  rcases event_cases hte nobad nofail with ⟨a, o, im, xs, rfl⟩ | ⟨k, rfl⟩ | ⟨a, cc, t, rfl⟩
+  · obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im xs rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
     exact invBody_event_barrier bgc gcG hb hi hte fa sia nnv nnv2 tgt src pf al hctx tpc
   · obtain ⟨rfl, tgt⟩ := gc k rfl
