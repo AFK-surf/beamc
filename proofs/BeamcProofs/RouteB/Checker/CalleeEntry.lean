@@ -43,7 +43,7 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
     simp only at ten
     subst ten
     rfl
-  refine ⟨hfr, ?_⟩
+  refine ⟨hfr, KeptSoFar.ofSoFar ?_⟩
   rw [hview]
   have hback : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
