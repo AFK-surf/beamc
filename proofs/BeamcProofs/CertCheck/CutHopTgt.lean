@@ -219,9 +219,13 @@ def StaySel (W : SegCalls) (ci : Std.Usize) (y y' : BeamcProofs.RouteB.Checker.W
 /-- **`Hop.tgt` at an empty step**: the machine stays, the walk's next step has the same call. -/
 theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
     {σt : BeamcProofs.Sim.MachEv.State World} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
-    (ht : TgtPc X W pin ci σt y) (sel : StaySel W ci y y') : TgtPc X W pin ci σt y' := by
+    (ht : TgtPc X W pin ci σt y) (sel : StaySel W ci y y')
+    (nt : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ TailRes W c) : TgtPc X W pin ci σt y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
-  exact ⟨hf, hs, c, d, hops, hinv, sel c hc, ha, hctx, hsp, hen, hun⟩
+  -- a tail resolver's steps are each one machine hop: no empty step stays in its call
+  have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
+  exact ⟨hf, hs, c, d, hops, hinv, sel c hc, ha.imp_right tl, hctx, hsp, hen,
+    hun.imp_right (Or.imp_right tl)⟩
 
 /-- **`Hop.tgt` at a macro step**: the machine lands where the call leaves the walk
 (`CallLand`), and the walk's next call is reached from there (`MoveSel`). -/
@@ -231,8 +235,14 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   obtain ⟨c', e, hc', hx, ha'⟩ := sel c hc
-  obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hc hc' hops hf ha hctx hsp hen hun hx
-  refine ⟨hf', hs, c', e.2, hops, hinv, hc', ?_, hctx', hsp', hen', hun'⟩
+  -- a tail resolver returns `Done`: it has no exit, so no macro step leaves it
+  have ntail : ¬ TailAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
+    simp [SegprodTrace.Call.exit, hr] at hx
+  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry := ha.resolve_right ntail
+  have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
+    hun.imp_right (fun h => h.resolve_right ntail)
+  obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hc hc' hops hf ha0 hctx hsp hen hun0 hx
+  refine ⟨hf', hs, c', e.2, hops, hinv, hc', .inl ?_, hctx', hsp', hen', hun'.imp_right .inl⟩
   rw [hpc']
   exact ha'
 
@@ -283,6 +293,16 @@ theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
   · exact absurd e.symm (diff _ _ hc hc')
   · exact ⟨c', e, hc', hx, ha⟩
 
+/-- **The machine side of a tail resolver's `Float`** (SEGPROD, P4; LV / Fable / B 12-22): the
+walk at a step of a tail resolver call (`TailRes`), the hop is its `FrameExit` (`c.pos + 3` to
+`c.pos + 4`, MACRO-FACTS' tail window: the call stays, the machine moves): the position after it is
+`TgtPc` at the `TailJmpInd`. Named premise (P4, from the `FrameExit` step's landing). -/
+def TailLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
+    (y y' : BeamcProofs.RouteB.Checker.Walk.WState)
+    (σt σt' : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  ∀ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c → TailRes W c →
+    TgtPc X W pin ci σt y → TgtPc X W pin ci σt' y'
+
 /-- **P4's selection for `Hop.tgt`** (`HopSel`'s `tgt` part, with the prophecy `E` true to the walk
 over the producer's table `W`), for a silent step (`y'` running; `Hop.tgt`'s scope): an empty step
 (`e < E k`) meets a walk step whose successor the same call pushed, a macro step (`e = E k`) one
@@ -292,8 +312,11 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
     (T : CutChecked.MTrace X mabi) (E : Nat → Nat) (pin : EntryPin) (ci : Std.Usize)
     (k k' : Nat × Nat) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   y'.2.2.2.2 = true →
-    (k.2 < E k.1 → StaySel W ci y y') ∧
-    (k.2 = E k.1 → MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1))
+    (k.2 < E k.1 → StaySel W ci y y' ∧
+      ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ TailRes W c) ∧
+    (k.2 = E k.1 → (MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1)) ∨
+      ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c) ∧
+        TailLand X W pin ci y y' (T.st k.1) (T.st k'.1)))
 
 /-- **`Hop.tgt` for a hop of `semOfTrace`** from P4's selection: the empty step keeps the machine
 state (`tgtPc_stay`), the macro step lands it (`tgtPc_move`). -/
@@ -306,9 +329,11 @@ theorem hop_tgt {X : CutCtx World} {W : SegCalls} {mabi : BeamcProofs.Sim.MachEv
   intro ht
   unfold CutChecked.MTrace.hop at hop
   rcases hop with ⟨hlt, rfl, -, -⟩ | ⟨heq, -, -⟩
-  · exact tgtPc_stay ht ((sel pin hr).1 hlt)
-  · obtain ⟨ms, land⟩ := (sel pin hr).2 heq
-    exact tgtPc_move ht ms land
+  · obtain ⟨ss, nt⟩ := (sel pin hr).1 hlt
+    exact tgtPc_stay ht ss nt
+  · rcases (sel pin hr).2 heq with ⟨ms, land⟩ | ⟨⟨c, hc, htr⟩, tland⟩
+    · exact tgtPc_move ht ms land
+    · exact tland c hc htr ht
 
 /-- **`Hop.tgt` for a step of the activation** (`astep`, the step of `semOfTrace`): a macro hop
 by `hop_tgt`; a call with its return (`Returns`) is a barrier, a walk event, never a silent step

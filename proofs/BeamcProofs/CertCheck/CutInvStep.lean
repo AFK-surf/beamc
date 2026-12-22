@@ -110,12 +110,13 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
   results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtF_*` step lemmas), not of
-  any record (reviewer B P1 on #1989, round 3). -/
+  any record (reviewer B P1 on #1989, round 3). Both valuations read the machine as the walk does
+  (`seen`: at a tail resolver's `Float` / `End Return`, the result in the return register). -/
   coh : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr
       pin.sp pin.ctx (y.1, y.2.1) →
-    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
+    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState (seen X W ci σt' y').m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr
       pin.sp pin.ctx (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from
