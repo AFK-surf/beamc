@@ -5,12 +5,13 @@ import BeamcCore.Opt.Types
 /-! # The pure-BIF table
 
 The MFAs whose call is not an observable event at any layer (lead's ruling 12-12): `pureBif`
-names them, `inlineBifOutcome` is their meaning. `Runtime.callBif` (`Spec/FullRuntime.lean`)
-consults the table before the oracle: a call of a table MFA does not reach `invokeBif`, leaves
+names them, `inlineBifOutcome` is their meaning; `pureArith` names three more, `erlang:'+'/2`, `'-'/2` and
+`'*'/2`, with `arithBifOutcome`. `Runtime.callBif` (`Spec/FullRuntime.lean`)
+consults both (`pureOutcome`) before the oracle: a call of such an MFA does not reach `invokeBif`, leaves
 the world unchanged and emits no event, so source, FullSsa, MachEv and the native trace all treat
 it as a value.
 
-The set is production's: `Opt/FullPassSound/Fold/PureBifTable.lean` proves `pureBif` equal to the
+The set of `pureBif` is production's: `Opt/FullPassSound/Fold/PureBifTable.lean` proves `pureBif` equal to the
 extracted `opt.fold.inline_bif_of` (`crates/beamc-core/src/opt/fold.rs`), the function `fold_one`
 rewrites `CallBif` to `Prim Bif` with, so the two cannot drift. That the outcomes are OTP 29.1.2's
 is a fixed model clause (`TCB-ORACLE`), checked by `scripts/specfuzz/inlinebif.sh`, and that
@@ -228,6 +229,96 @@ def inlineBifOutcome (intrinsic : ssa.InlineBif) (arguments : List FullVal) : Bi
   | .Bnot => bnotOutcome arguments
 
 
+inductive I64Op where
+  | add | sub | mul
+  deriving Repr
+
+def I64Op.eval : I64Op → Int → Int → Int
+  | .add => (· + ·)
+  | .sub => (· - ·)
+  | .mul => (· * ·)
+
+/-- Binary operations on float registers. -/
+inductive FloatOp where
+  | add | sub | mul | div
+  deriving Repr, DecidableEq
+
+def FloatOp.bin : FloatOp → beamc_core.mach.FloatBin
+  | .add => .Add
+  | .sub => .Sub
+  | .mul => .Mul
+  | .div => .Div
+
+/-- The float branch of mixed arithmetic: both operands convert to doubles. -/
+def mixedFloat (op : FloatOp) (a b : FullVal) : Option FullVal :=
+  match numberDouble a, numberDouble b with
+  | some (some x), some (some y) =>
+    let r := Sim.F64.binWord op.bin (BitVec.ofNat 64 x.toNat) (BitVec.ofNat 64 y.toNat)
+    if Sim.F64.exponent r < 2047 then some (.floatBits (UInt64.ofNat r.toNat)) else none
+  | _, _ => none
+
+/-- OTP 29.1.2 `erts_mixed_plus`, `erts_mixed_minus` and `erts_mixed_times`
+(`erts/emulator/beam/erl_arith.c:358` and following): two integers give an
+integer; when either operand is a float, an integer operand converts as
+`(double) signed_val` or `big_to_double` (failing with `badarith`), the
+operation rounds to nearest even, and a non-finite result is `badarith`.
+Any other operand is `badarith`. -/
+def mixedArithmetic (op : FloatOp) (f : Int → Int → Int) : FullVal → FullVal → Option FullVal
+  | .int a, .int b => some (.int (f a b))
+  | a, b => mixedFloat op a b
+
+/-- A successful float branch reads two numbers and writes a float. -/
+theorem mixedFloat_some {op : FloatOp} {a b value : FullVal} (h : mixedFloat op a b = some value) :
+    (∃ bits, value = .floatBits bits) ∧ (numberDouble a).isSome ∧ (numberDouble b).isSome := by
+  unfold mixedFloat at h
+  cases ha : numberDouble a with
+  | none => simp [ha] at h
+  | some x =>
+    cases x with
+    | none => simp [ha] at h
+    | some x =>
+      cases hb : numberDouble b with
+      | none => simp [ha, hb] at h
+      | some y =>
+        cases y with
+        | none => simp [ha, hb] at h
+        | some y =>
+          simp only [ha, hb] at h
+          split at h
+          · cases h
+            exact ⟨⟨_, rfl⟩, rfl, rfl⟩
+          · cases h
+
+/-- The float operation that mixed arithmetic uses for an `I64Op`. -/
+def I64Op.floatOp : I64Op → FloatOp
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+
+/-- The result of `+ - *` from `mixedArithmetic`: an integer result that is not a term raises `system_limit`, no
+result raises `badarith`. -/
+def arithClass : Option FullVal → Except Exception FullVal
+  | some (.int r) =>
+    if intFits r then .ok (.int r) else .error ⟨.error, .atom atomSystemLimit, .nil⟩
+  | some value => .ok value
+  | none => .error ⟨.error, .atom atomBadarith, .nil⟩
+
+/-! ### `+ - *`
+
+`erlang:'+'/2`, `'-'/2` and `'*'/2`. The source decoder reads a `gc_bif` of one of them as the primitive
+`.add` / `.sub` / `.mul` (`Frontend/DecodeInstructions.lean`), a value with no event, whatever its failure
+label. The lifter does so only outside a `try` / `catch` and without a failure label, and otherwise emits
+`CallBif` (`lift.rs`). So the call must be the same value: `arithBifOutcome`, on the functions
+`Prim.eval` uses for the primitive. -/
+
+/-- `erlang:'+'/2`, `'-'/2` and `'*'/2` are `op` on their two arguments. -/
+def arithBifOutcome (op : I64Op) : List FullVal → BifOutcome
+  | [a, b] =>
+    match arithClass (mixedArithmetic op.floatOp op.eval a b) with
+    | .ok value => .returned value
+    | .error exception => .raised exception
+  | _ => bifError atomBadarith
+
 /-- The arity-1 `erlang` entries of the pure-BIF table. -/
 def pureUnaryByName (funName : String) : Option ssa.InlineBif :=
   if funName = "bnot" then some .Bnot
@@ -268,6 +359,77 @@ def pureBif (names : List String) (modAtom funAtom arity : Nat) : Option ssa.Inl
   match names[modAtom]?, names[funAtom]? with
   | some modName, some funName => pureBifByName modName funName arity
   | _, _ => none
+
+/-- The arithmetic calls by name: `erlang:'+'/2`, `'-'/2`, `'*'/2`. Not entries of `pureBif`, which is the
+optimizer's table (`opt::fold::inline_bif_of`). -/
+def pureArithByName (modName funName : String) (arity : Nat) : Option I64Op :=
+  if modName = "erlang" ∧ arity = 2 then
+    if funName = "+" then some .add
+    else if funName = "-" then some .sub
+    else if funName = "*" then some .mul
+    else none
+  else none
+
+/-- The arithmetic calls on atom ids, read as `pureBif` reads its table. -/
+def pureArith (names : List String) (modAtom funAtom arity : Nat) : Option I64Op :=
+  match names[modAtom]?, names[funAtom]? with
+  | some modName, some funName => pureArithByName modName funName arity
+  | _, _ => none
+
+/-- The outcome of a call that is a value: an MFA of `pureBif` or an arithmetic call. `none`: the call is
+the oracle's. -/
+def pureOutcome (names : List String) (modAtom funAtom : Nat) (args : List FullVal) : Option BifOutcome :=
+  match pureBif names modAtom funAtom args.length with
+  | some intrinsic => some (inlineBifOutcome intrinsic args)
+  | none => (pureArith names modAtom funAtom args.length).map fun op => arithBifOutcome op args
+
+theorem pureOutcome_of_pureBif {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    {intrinsic : ssa.InlineBif} (h : pureBif names modAtom funAtom args.length = some intrinsic) :
+    pureOutcome names modAtom funAtom args = some (inlineBifOutcome intrinsic args) := by
+  simp only [pureOutcome, h]
+
+theorem pureOutcome_eq_none {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    (table : pureBif names modAtom funAtom args.length = none)
+    (arith : pureArith names modAtom funAtom args.length = none) :
+    pureOutcome names modAtom funAtom args = none := by
+  simp only [pureOutcome, table, arith, Option.map_none]
+
+/-- An arithmetic call is not in the optimizer's table, so its outcome is `arithBifOutcome`. -/
+theorem pureOutcome_of_pureArith {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    {op : I64Op} (h : pureArith names modAtom funAtom args.length = some op) :
+    pureOutcome names modAtom funAtom args = some (arithBifOutcome op args) := by
+  have table : pureBif names modAtom funAtom args.length = none := by
+    unfold pureArith at h
+    unfold pureBif
+    cases hm : names[modAtom]? with
+    | none => rfl
+    | some modName =>
+      cases hf : names[funAtom]? with
+      | none => rfl
+      | some funName =>
+        rw [hm, hf] at h
+        simp only [pureArithByName] at h
+        split_ifs at h with erlang plus minus times
+        all_goals
+          obtain ⟨rfl, arity⟩ := erlang
+          subst funName
+          simp [pureBifByName, arity, pureBinaryByName]
+  simp only [pureOutcome, table, h, Option.map_some]
+
+/-- A call of another arity than 2 is no arithmetic call. -/
+theorem pureArith_of_arity {names : List String} {modAtom funAtom arity : Nat} (other : arity ≠ 2) :
+    pureArith names modAtom funAtom arity = none := by
+  unfold pureArith
+  split
+  · simp [pureArithByName, other]
+  · rfl
+
+/-- `load_nif` is no arithmetic call. -/
+theorem pureArith_load_nif {names : List String} {modAtom funAtom arity : Nat}
+    (named : names[funAtom]? = some "load_nif") : pureArith names modAtom funAtom arity = none := by
+  unfold pureArith
+  rw [named]
+  cases names[modAtom]? <;> simp [pureArithByName]
 
 /-- `load_nif` is not in the table, whatever its module and arity. -/
 theorem pureBif_load_nif {names : List String} {modAtom funAtom arity : Nat}

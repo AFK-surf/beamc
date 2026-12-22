@@ -112,7 +112,7 @@ theorem Runtime.arrivalWitness_fetchCommute {pid : EntityId} {commutes : Nat →
   have same : ∀ w, (Runtime.arrivalWitness.bifStep w callerMod modAtom funAtom args).2.1 = w := by
     intro w
     unfold Runtime.bifStep
-    cases hp : pureBif Runtime.arrivalWitness.atomNames modAtom funAtom args.length <;> rfl
+    cases hp : pureOutcome Runtime.arrivalWitness.atomNames modAtom funAtom args <;> rfl
   rw [same, same]
   exact h
 
@@ -137,7 +137,7 @@ theorem Runtime.commuteWitness_fetchCommute {pid : EntityId} {commutes : Nat →
   obtain ⟨k, hk⟩ : ∃ k, ∀ w, (Runtime.commuteWitness.bifStep w callerMod modAtom funAtom args).2.1 =
       (w.1, w.2 + k) := by
     unfold Runtime.bifStep
-    cases hp : pureBif Runtime.commuteWitness.atomNames modAtom funAtom args.length with
+    cases hp : pureOutcome Runtime.commuteWitness.atomNames modAtom funAtom args with
     | some i => exact ⟨0, fun _ => rfl⟩
     | none => exact ⟨1, fun _ => rfl⟩
   rw [hk, hk]

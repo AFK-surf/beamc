@@ -70,6 +70,11 @@ decimal. The check fails (exit 1) on any MISMATCH, counting a missing or unevalu
 and (exit 2) on malformed input or when one of the 16 BIFs lacks an agreeing success case or an
 agreeing error case.
 
+The same run covers `erlang:'+'/2`, `'-'/2` and `'*'/2` as calls, against `arithBifOutcome`
+(`BeamcProofs/Spec/PureBif.lean`): integers around the fixnum, 64-bit and bignum limits, mixed integer and
+float operands, non-finite results, integers without a double, wrong operands, and the size limit from both
+sides (`2^4194240 - 1` is the largest integer; the term `P<k>:<d>` is `2^k + d`).
+
 ## beamrt's BIFs
 
 `scripts/specfuzz/bifrt.py` answers BIF requests on beamrt: a beamc-compiled program (`bifrt.erl`)

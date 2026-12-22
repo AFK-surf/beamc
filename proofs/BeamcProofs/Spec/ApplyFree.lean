@@ -146,8 +146,8 @@ theorem FullVal.ApplyFree.not_legacy {names : Nat → String} {v : FullVal}
 
 /-! ## The pure-BIF table keeps `ApplyFree`
 
-`Runtime.bifStep` evaluates a `pureBif` MFA as `inlineBifOutcome`, without the oracle and without
-an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
+`Runtime.bifStep` evaluates a pure MFA as `inlineBifOutcome` or `arithBifOutcome`, without the oracle and
+without an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
 float or an exception of an atom. -/
 
 section PureBif
@@ -229,6 +229,38 @@ theorem inlineBifOutcome_applyFree (intrinsic : ssa.InlineBif) {args : List Full
       | (unfold bnotOutcome; split
          · exact intOutcome_applyFree _
          · exact bifError_applyFree _)
+
+theorem arithBifOutcome_applyFree (op : I64Op) (args : List FullVal) :
+    (arithBifOutcome op args).ApplyFree names := by
+  unfold arithBifOutcome
+  split
+  · rename_i a b
+    cases h : mixedArithmetic op.floatOp op.eval a b with
+    | none => exact bifError_applyFree _
+    | some v =>
+      unfold mixedArithmetic at h
+      split at h
+      · cases h
+        simp only [arithClass]
+        split
+        · rename_i heq
+          split at heq <;> cases heq
+          exact .int _
+        · rename_i heq
+          split at heq <;> cases heq
+          exact bifError_applyFree _
+      · obtain ⟨⟨bits, rfl⟩, -⟩ := mixedFloat_some h
+        exact .floatBits _
+  · exact bifError_applyFree _
+
+theorem pureOutcome_applyFree {table : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    {outcome : BifOutcome} (h : ∀ a ∈ args, a.ApplyFree names)
+    (pure : pureOutcome table modAtom funAtom args = some outcome) : outcome.ApplyFree names := by
+  unfold pureOutcome at pure
+  split at pure
+  · cases pure; exact inlineBifOutcome_applyFree _ h
+  · obtain ⟨op, -, rfl⟩ := Option.map_eq_some_iff.mp pure
+    exact arithBifOutcome_applyFree op args
 
 end PureBif
 

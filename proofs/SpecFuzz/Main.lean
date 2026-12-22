@@ -103,6 +103,13 @@ partial def term : List Char → M (FullVal × List Char)
     match (String.ofList w).toInt? with
     | some n => return (.int n, rest)
     | none => throw s!"bad integer {String.ofList w}"
+  | 'P' :: cs => do
+    let (k, rest) := span Char.isDigit cs
+    let ':' :: rest := rest | throw "power syntax"
+    let (d, rest) := span (fun c => c == '-' || c.isDigit) rest
+    match (String.ofList k).toNat?, (String.ofList d).toInt? with
+    | some k, some d => return (.int (((2 ^ k : Nat) : Int) + d), rest)
+    | _, _ => throw "bad power"
   | 'F' :: cs => do
     let (w, rest) := span isHex cs
     if w.length ≠ 16 then throw "float needs 16 hex digits"
@@ -382,7 +389,8 @@ def runMatch (names : Array String) (cmds : List String) (args : List FullVal) :
 /-! ## Inline BIFs
 
 `inlineBif <name>` evaluates `inlineBifOutcome`, the reference outcome of an inline BIF
-(`Opt/FullPassSound/Fold/InlineBifOutcome.lean`), instead of a primitive. -/
+(`Opt/FullPassSound/Fold/InlineBifOutcome.lean`), instead of a primitive; `+`, `-` and `*` evaluate
+`arithBifOutcome` (`Spec/PureBif.lean`). -/
 
 def inlineBif : String → M BeamcCore.Opt.ssa.InlineBif
   | "element" => return .Element | "tuple_size" => return .TupleSize
@@ -393,6 +401,13 @@ def inlineBif : String → M BeamcCore.Opt.ssa.InlineBif
   | "band" => return .Band | "bor" => return .Bor | "bxor" => return .Bxor
   | "bsl" => return .Bsl | "bsr" => return .Bsr | "bnot" => return .Bnot
   | n => throw s!"unknown inline BIF {n}"
+
+/-- The outcome of a call that is a value: an inline BIF, or `erlang:'+'/2`, `'-'/2`, `'*'/2`. -/
+def pureCall (args : List FullVal) : String → M BifOutcome
+  | "+" => return arithBifOutcome .add args
+  | "-" => return arithBifOutcome .sub args
+  | "*" => return arithBifOutcome .mul args
+  | n => return BeamcProofs.Opt.FullPassSound.Fold.inlineBifOutcome (← inlineBif n) args
 
 /-- The bit length of `a > 0`, by binary search on `>>>` (GMP shifts: `Nat.log2` and decimal
 rendering are quadratic on the ~4 Mbit results of `bsl`). -/
@@ -430,7 +445,7 @@ def runCase (line : String) : Except String String := do
     match tokens with
     | "bsMatch" :: cmds => runMatch (← get) cmds args
     | ["inlineBif", n] =>
-      let out := BeamcProofs.Opt.FullPassSound.Fold.inlineBifOutcome (← inlineBif n) args
+      let out ← pureCall args n
       return showBifOutcome (← get) out
     | _ =>
       let op ← prim (← get) tokens

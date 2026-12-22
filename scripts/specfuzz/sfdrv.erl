@@ -64,6 +64,13 @@ word(<<>>, _, Acc) -> {Acc, <<>>}.
 
 d(<<$I, R/binary>>) -> {W, R2} = word(R, "-0123456789"), {binary_to_integer(W), R2};
 d(<<$F, R/binary>>) -> {W, R2} = word(R, ?HEX), <<F:64/float>> = <<(binary_to_integer(W, 16)):64>>, {F, R2};
+%% 2^K + D, whose power alone may be past the size limit when D < 0.
+d(<<$P, R/binary>>) ->
+    {K, <<$:, R2/binary>>} = word(R, "0123456789"),
+    {W, R3} = word(R2, "-0123456789"),
+    D = binary_to_integer(W),
+    H = 1 bsl (binary_to_integer(K) - 1),
+    {H + D + H, R3};
 %% Raw CoreSSA registers stand for the BEAM value they box (internal-representation prims).
 d(<<$i, R/binary>>) -> d(<<$I, R/binary>>);
 d(<<$f, R/binary>>) -> d(<<$F, R/binary>>);
