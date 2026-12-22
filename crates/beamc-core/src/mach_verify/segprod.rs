@@ -105,6 +105,9 @@ pub const ERR_REG_ROLE: u16 = 25;
 /// The packed-MFA resolver's tail call to a target that is not an admitted builtin: the model
 /// answers `undef` or the export's entry there, not the source call's BIF (RULES (d)); refused.
 pub const ERR_PACKED_MFA_TAIL: u16 = 26;
+/// A `CallRt Raise` not followed by a `Jmp` to the propagation block: what runs after the
+/// runtime call returns is not the exception's exit.
+pub const ERR_RAISE_TAIL: u16 = 27;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -132,6 +135,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_FRAME => "frame-unpaired",
         ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail-export",
         ERR_PACKED_MFA_TAIL => "packed-mfa-tail-not-admitted",
+        ERR_RAISE_TAIL => "raise-tail",
         ERR_REG_ROLE => "write-outside-reg-roles",
         _ => "op",
     }
@@ -1038,6 +1042,18 @@ fn prop_block(p: &Prod, mf: &PhysMachFunction, l: u32) -> bool {
     state == 3
 }
 
+/// The op after the `CallRt Raise` at `pos` is a `Jmp` to the propagation block (`prop_block`): the
+/// function returns `THE_NON_VALUE` out of its own frame, not a value.
+fn raise_leaves(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 1 >= mf.ops.len() {
+        return false;
+    }
+    match mf.ops[pos + 1] {
+        MachOp::Jmp { label } => prop_block(p, mf, label),
+        _ => false,
+    }
+}
+
 /// **T11 / E2-PPROP**: the `CmpRI cret, k` at `pos - 1` and `Jcc Eq label` at `pos`, right
 /// after a call, is that call's exception check: `k = THE_NON_VALUE` after a direct call,
 /// `call_bif_direct`, the `CallInd` to a resolved MFA or `Send`; `k = 0` after the
@@ -1771,7 +1787,11 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         // T9.
         MachOp::CallRt { sym: RtSym::Raise, .. } => {
-            // C ABI (ctx, class, reason): the exception leaves the function.
+            // C ABI (ctx, class, reason): the exception leaves the function. The runtime call returns
+            // to the next op, which must go on to the propagation block.
+            if !raise_leaves(p, mf, pos) {
+                return Err(ERR_RAISE_TAIL);
+            }
             let class = ar.intern(in_reg(p.ri.args[1] as u32));
             let reason = ar.intern(in_reg(p.ri.args[2] as u32));
             let e = push_end(p, SegEnd::Raise { class, reason })?;
@@ -2558,6 +2578,40 @@ mod tests {
         ok_m.ops.insert(0, MachOp::FrameEnter { frame: 16 });
         let mut ar2 = Arena::new();
         assert!(produce(&mut ar2, &ok_m, Target::LinuxX86_64, 2, &[(0, 1)], &[]).is_ok());
+    }
+
+    /// B 12-22: a `CallRt Raise` returns to the next op, which must be a `Jmp` to the propagation
+    /// block; otherwise the function could return a value where its certificate says it raised.
+    #[test]
+    fn a_raise_goes_on_to_the_propagation_block() {
+        let raise = MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 };
+        let nv = MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE };
+        let exit = MachOp::FrameExit { frame: 16 };
+        let run = |after: Vec<MachOp>, block: Vec<MachOp>| {
+            let mut ops = alloc::vec![MachOp::FrameEnter { frame: 16 }, raise.clone()];
+            ops.extend(after);
+            ops.push(MachOp::Label(1));
+            ops.extend(block);
+            ops.push(MachOp::Label(2));
+            ops.push(MachOp::Trap);
+            let sps = alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }];
+            let mut ar = Arena::new();
+            produce(&mut ar, &mf(ops, 16, 1, sps), Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ())
+        };
+        let jmp = |label: u32| alloc::vec![MachOp::Jmp { label }];
+        let block = || alloc::vec![nv.clone(), exit.clone(), MachOp::Ret];
+        assert_eq!(run(jmp(1), block()), Ok(()));
+        // A value returned after the raise.
+        let ret15 = alloc::vec![MachOp::MovRI { dst: 0, imm: 15 }, exit.clone(), MachOp::Ret];
+        assert_eq!(run(ret15.clone(), block()), Err(ERR_RAISE_TAIL));
+        assert_eq!(run(jmp(1), ret15), Err(ERR_RAISE_TAIL));
+        // Another label, no jump, and one more write of `rax` before the block's code.
+        assert_eq!(run(jmp(2), block()), Err(ERR_RAISE_TAIL));
+        assert_eq!(run(Vec::new(), block()), Err(ERR_RAISE_TAIL));
+        let more = alloc::vec![MachOp::MovRI { dst: 0, imm: 15 }, nv.clone(), exit.clone(), MachOp::Ret];
+        assert_eq!(run(jmp(1), more), Err(ERR_RAISE_TAIL));
+        // The block leaving another frame.
+        assert_eq!(run(jmp(1), alloc::vec![nv.clone(), MachOp::FrameExit { frame: 32 }, MachOp::Ret]), Err(ERR_RAISE_TAIL));
     }
 
     #[test]
