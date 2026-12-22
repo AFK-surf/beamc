@@ -6879,6 +6879,10 @@ mod path_check {
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
                 }
+                // SRC-ROW-AT-DST: each result is this row's own `Val(dst)`, not another row's.
+                if !results_are_dsts(ar, &s.defs, &res) {
+                    return RowOut::Bad(CC_SYNC);
+                }
                 let mut d = 0;
                 while d < s.defs.len() {
                     ps.env[s.defs[d].0 .0 as usize] = res[d];
@@ -6886,6 +6890,28 @@ mod path_check {
                 }
                 RowOut::Next
             }
+        }
+    }
+
+    /// Is each of a paired barrier's results `res` the leaf `Val(dst)` of the row's destination it is
+    /// bound to? The path's start named them from the certificate's pairs (`paired_results`); a
+    /// result of another row, or an unpaired barrier's fresh word, has another meaning and lane.
+    /// `res` has as many entries as `defs`.
+    fn results_are_dsts(ar: &Arena, defs: &[(ValId, u32)], res: &[u32]) -> bool {
+        let mut ok = true;
+        let mut d = 0;
+        while d < defs.len() && ok {
+            ok = is_val_of(ar, res[d], defs[d].0);
+            d += 1;
+        }
+        ok
+    }
+
+    /// Is node `n` the leaf of value `v`? (A helper outside the loop, for Aeneas.)
+    fn is_val_of(ar: &Arena, n: u32, v: ValId) -> bool {
+        match ar.get(n) {
+            Node::Val(u) => u == v.0,
+            _ => false,
         }
     }
 
@@ -8347,6 +8373,22 @@ mod path_check {
             assert_eq!(src_row_at(&f, &through, 1), Some((0, 1)));
             assert_eq!(src_row_at(&f, &through, 2), None);
             assert_eq!(src_row_at(&f, &through, 3), Some((1, 0)));
+        }
+
+        /// SRC-ROW-AT-DST: a row binds only its own `Val(dst)` leaves.
+        #[test]
+        fn a_row_binds_its_own_results_only() {
+            let mut ar = Arena::new();
+            let own = ar.val(4);
+            let other = ar.val(5);
+            let fresh = ar.fresh();
+            let defs = [(ValId(4), NONE)];
+            assert!(results_are_dsts(&ar, &defs, &[own]));
+            assert!(!results_are_dsts(&ar, &defs, &[other]));
+            assert!(!results_are_dsts(&ar, &defs, &[fresh]));
+            assert!(results_are_dsts(&ar, &[(ValId(4), NONE), (ValId(5), NONE)], &[own, other]));
+            assert!(!results_are_dsts(&ar, &[(ValId(4), NONE), (ValId(5), NONE)], &[own, own]));
+            assert!(results_are_dsts(&ar, &[], &[]));
         }
 
         #[test]
