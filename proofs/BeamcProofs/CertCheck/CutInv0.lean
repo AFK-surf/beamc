@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.WalkPrefix
 import BeamcProofs.CertCheck.WalkRecord
 import BeamcProofs.CertCheck.PendFreeStart
 import BeamcProofs.CertCheck.AliveStart
+import BeamcProofs.CertCheck.StartTerms
 
 /-!
 # `Inv` at index 0 (`StartOb`)
@@ -143,10 +144,7 @@ memory holds the off-heap words, and the run's memory of the start's epoch is th
 (the contract names no location twice) and `Inv`'s `Facts` and `ValUniq` the start's alive nodes
 (`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
 state holds each of them.
-`terms`: a base in the start's `st.terms` is the leaf of a `Term`-typed value (`start_term` pushes the leaf of a
-location read in the `Term` lane).
-Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `terms` the start's preamble, `sees` /
-`off` / `mem` the composition. -/
+Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
@@ -154,9 +152,6 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
   off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem
-  terms : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits → ∀ t ∈ y.2.1.terms.val, ∃ u, y.1.nodes.val[t.val]? = some (.Val u) ∧
-      X.f.val_types.val[u.val]? = some .Term
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
 
 /-- **`Inv` at index 0** (`StartOb`). -/
@@ -184,7 +179,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
-  have hst := sd.terms pi ci ar0 w0 y psT lits hci hacc ht
+  have hst := BeamcProofs.CertCheck.StartTerms.terms_tgtAt ht fa.2.2.1
   have hsm := sd.mem pi ci ar0 w0 y psT lits hci hacc ht
   have hls : ∀ hk : ci.val < X.cert.contracts.val.length,
       certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true :=
