@@ -14,6 +14,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.CertCheck.SubstState
+open BeamcProofs.CertCheck.RegFile
 open BeamcProofs.CertCheck.FinishBarrier
 open BeamcProofs.CertCheck.FinishBarrierRun
 
