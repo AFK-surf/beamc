@@ -275,7 +275,8 @@ theorem merge_grows {old : Entries} {entry entry' : Option (alloc.vec.Vec U16)} 
       simp only [ite_true] at run
       obtain ⟨queued, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-      refine ⟨⟨by simp, [block], vec_push pushed, ?_, down'⟩, joined, List.getElem?_set_self inside, incomingDown⟩
+      refine ⟨⟨by simp, [block], vec_push pushed, ?_, down'⟩, joined, List.getElem?_set_self inside,
+        incomingDown⟩
       intro b t atNew
       by_cases here : block.val = b
       · exact .inr ⟨block, List.mem_singleton.mpr rfl, here⟩
