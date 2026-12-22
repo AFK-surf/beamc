@@ -58,14 +58,14 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
-    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r) (heap : HeapStep mabi ms m')
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases local_plan (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
-      running pending hw rel fn layout owned mstep top' facts' start' zone keep heapLimit with
+      running pending hw rel fn layout owned mstep top' facts' start' zone keep heap heapLimit with
     h | matched
   · exact h
   · exact absurd (matched.1.symm.trans rel.match_.1) moves
