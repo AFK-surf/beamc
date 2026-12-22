@@ -1,6 +1,8 @@
 import BeamcProofs.CertCheck.BarRetReg
 import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.EventStep
+import BeamcProofs.RouteB.E2.Barrier
+import BeamcProofs.RouteB.E2.RtRow
 
 /-!
 # The src part of the invariant when a paired call has returned (SRC-RET, PW-VAL, SRC-TAIL-LEFT; LV)
@@ -134,7 +136,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have no2 : ar2.overflow = false := fa2.2.2.1
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
-    rw [hbars]; exact ⟨_, by simp⟩
+    rw [hbars]; exact ⟨_, List.getElem?_concat_length⟩
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
@@ -221,6 +223,28 @@ theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
     exact ⟨v, h1, h2, fun r hr q hq => by rw [held r hr q hq]; exact h3⟩
 
 end
+
+/-- **A direct builtin call's step** gives a value to the call's return register only (`onlyR` below). -/
+theorem onlyRet_bifDirect {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok (.Ok (.Step kind ws), ar')) :
+    BarRetReg.OnlyRets [UScalar.cast .U32 p.ri.cret] ws.val := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, ws', -, -, -, hcc, -, -, e⟩ :=
+    BeamcProofs.RouteB.E2.call_bif_direct_ok h
+  cases e
+  exact BarRetReg.callClobbers_onlyRets hcc
+
+/-- **A runtime query's step** gives a value to the call's return register only. -/
+theorem onlyRet_primQuery {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok (.Step kind ws), ar')) :
+    BarRetReg.OnlyRets [UScalar.cast .U32 p.ri.cret] ws.val := by
+  obtain ⟨-, -, -, -, ws', -, -, hcc, -, e⟩ := BeamcProofs.RouteB.E2.prim_query_call_ok h
+  cases e
+  exact BarRetReg.callClobbers_onlyRets hcc
 
 /-- **`held`, from the call's writes**: a call with one return register `cret` (`onlyR`). -/
 theorem held_of_onlyRet (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar2 arA : BeamcCore.Opt.ssa_sym.sym.Arena}
