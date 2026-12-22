@@ -493,7 +493,9 @@ fn reg_write(p: &Prod, r: u8, v: u32) -> Result<Write, u16> {
 }
 
 /// The registers a segment may read or write on `target` (`certcheck_mach::Abi::reg_roles`, the
-/// checker's `reg_leaves_ok`): the register roles `is_role_reg` admits, and `sp` / `ctx`. One
+/// checker's `reg_leaves_ok`): the register roles `is_role_reg` admits. Not `sp` / `ctx`: a segment
+/// reads them as `SpEntry + d` / `Ctx` (`reg`) and never writes them (`ERR_WRITE_SP_CTX`), so the
+/// walk's register file holds no node in either, and a frame op may move `sp` unseen. One
 /// source with `is_role_reg`: `regs_of(reg_info(target))` copies these fields of `reg_info(target)`.
 pub fn reg_roles(target: Target) -> Vec<u32> {
     let ri = reg_info(target);
@@ -518,8 +520,6 @@ pub fn reg_roles(target: Target) -> Vec<u32> {
     out.push(ri.fs1 as u32);
     out.push(ri.heap as u32);
     out.push(ri.reds as u32);
-    out.push(ri.sp as u32);
-    out.push(ri.ctx as u32);
     out
 }
 

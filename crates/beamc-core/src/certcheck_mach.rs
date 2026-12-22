@@ -4149,7 +4149,7 @@ mod path_check {
         /// `csr_save_slot_offset`; RULES.md). Empty: no CSR is saved.
         pub csr_slots: Vec<(u32, i64)>,
         /// The registers a read leaf may name (trusted ABI data, `segprod::reg_roles`: the
-        /// target's register roles and `sp` / `ctx`), for `reg_leaves_ok` (BAR-NC-KEEP).
+        /// target's register roles, not `sp` / `ctx`), for `reg_leaves_ok` (BAR-NC-KEEP).
         pub reg_roles: Vec<u32>,
     }
 
