@@ -27,12 +27,16 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World}
 
-/-- **One absorbed op's step** along the run `st` in function `g`. -/
-def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g : Nat) : Prop :=
-  ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
+/-- **The absorbed op's step at position `i`** of the run `st`, in function `g`. -/
+def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) : Prop :=
+  ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
     (st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
     ca.pA.steps.val.length = ca.pB.steps.val.length → LP (P.W g).mf ca.pB.label_pos →
     ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i)
+
+/-- **One absorbed op's step** along the run `st` in function `g`. -/
+def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g : Nat) : Prop :=
+  ∀ i, AbsorbedAt P st g i
 
 /-- **Over the absorbed ops the run comes to where they lead**, or to an unwinding jump. -/
 theorem reach_call {st : Nat → MachEv.State World} {g : Nat} (step : AbsorbedStep P st g)
@@ -77,23 +81,23 @@ theorem jcc_none_stuck {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : Bea
   | frameNop _ h1 => rcases h1 with h1 | h1 <;> (rw [hop] at h1; cases h1)
   | _ => simp_all
 
-/-- **`AbsorbedStep` of a followed run**: `Label` and `Jmp` go where the producer goes on; a folded
+/-- **`AbsorbedAt` where the run steps** (a finite run too): `Label` and `Jmp` go where the producer goes on; a folded
 check goes on when it is not taken and is an unwinding jump when it is; no other op but a
 resolver's `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
 next op (each is the last op of a resolver's call, so its target is `beamc_xret`); `folded`: no
 segment pushed a step at a folded check. -/
-theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
+theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
-    (hinf : τ.len = none) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
+    {i : Nat} (hin : BeamcProofs.Top.InLen τ.len (i + 1)) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
-    (indirect : ∀ i reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
+    (indirect : ∀ reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
       (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
-    (folded : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
+    (folded : ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
       (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
       ca.pA.steps.val.length = ca.pB.steps.val.length → ca.op = .Jcc c l → ¬ Produced P (τ.st i)) :
-    AbsorbedStep P τ.st g := by
-  intro i ca q hf hp hr np lp
-  have hst := τ.step i (by rw [hinf]; intro n hn; cases hn)
+    AbsorbedAt P τ.st g i := by
+  intro ca q hf hp hr np lp
+  have hst := τ.step i hin
   have hfn' : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hf]; exact hfn
   have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn' hp
   rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨c, l, hl⟩ | ⟨reg, n, hl⟩
@@ -119,10 +123,23 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         rw [e]
         exact ⟨hf, by simp [MState.adv, hp, hq]⟩
       | true =>
-        exact .inr (.inl ⟨l, hop, folded i ca q _ l hf hp hr np hl, hcond⟩)
+        exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np hl, hcond⟩)
   · rw [hl] at hop
-    obtain ⟨h1, h2⟩ := indirect i reg n hf hop
+    obtain ⟨h1, h2⟩ := indirect reg n hf hop
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
+
+/-- **`AbsorbedStep` of a followed infinite run** (`absorbedAt_of` at every position). -/
+theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
+    {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
+    (hinf : τ.len = none) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
+    (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
+    (indirect : ∀ i reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
+      (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
+    (folded : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
+      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
+      ca.pA.steps.val.length = ca.pB.steps.val.length → ca.op = .Jcc c l → ¬ Produced P (τ.st i)) :
+    AbsorbedStep P τ.st g := fun i =>
+  absorbedAt_of (by rw [hinf]; intro n hn; cases hn) hfn below uniq (indirect i) (folded i)
 
 /-- **A `CallInd` of `beamc_xret` comes back at the next op** (`indirect` of `absorbedStep_of`, from
 the resolver's result: it returned `beamc_xret`, which is no function entry). -/

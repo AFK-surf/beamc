@@ -164,10 +164,12 @@ structure ProducerOf (P : WProg World) : Prop where
   cret : ∀ g, (P.W g).p0.ri.cret.val = P.arch.retReg
   next : (P.tbl.row (.thunk .applyMfaPacked)).resumes = .next
 
-/-- **A state inside a resolver's call** runs, at an op that is no runtime call. -/
-theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
+/-- **A state inside a resolver's call** runs, at one of the ops after the resolver. -/
+theorem window_op (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
     (hin : InLen τ.len j) (hw : InWindow P τ.st j) :
-    (τ.st j).outcome = .running ∧ P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none := by
+    (τ.st j).outcome = .running ∧ ∃ op, P.prog.opAt (τ.st j).func (τ.st j).m.pc = some op ∧
+      ((∃ a v, op = .CmpRI a v) ∨ (∃ c l, op = .Jcc c l) ∨ (∃ r n, op = .CallInd r n) ∨
+        ∃ n, op = .FrameExit n) := by
   obtain ⟨i, hij, hj4, ⟨⟨hcal, q, hq, hshape⟩, hret⟩, -⟩ := hw
   have s0' := τ.step i (hin.le (by omega))
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
@@ -198,7 +200,7 @@ theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
       some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by rw [hfn, hpc, at_, h1]
   rcases Nat.lt_or_ge j (i + 2) with hj | hj
   · obtain rfl : j = i + 1 := by omega
-    exact ⟨hrun, by simp [MachEv.AbiTable.calleeAt, o1]⟩
+    exact ⟨hrun, _, o1, .inl ⟨_, _, rfl⟩⟩
   obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
   have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn
   have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
@@ -208,7 +210,7 @@ theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
     rw [f2, p2, at_, h2]
   rcases Nat.lt_or_ge j (i + 3) with hj | hj
   · obtain rfl : j = i + 2 := by omega
-    exact ⟨r2, by simp [MachEv.AbiTable.calleeAt, o2]⟩
+    exact ⟨r2, _, o2, .inr (.inl ⟨_, _, rfl⟩)⟩
   have hcond : (τ.st (i + 2)).m.condition .Eq = some false := by
     rw [e2]
     simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
@@ -220,8 +222,16 @@ theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
     rw [e3]
     simp only [MState.adv]
     rw [f2, p2, at_, h3]
-  refine ⟨by rw [e3]; exact r2, ?_⟩
-  rcases no3 with ⟨r, n, rfl⟩ | ⟨n, rfl⟩ <;> simp [MachEv.AbiTable.calleeAt, o3]
+  exact ⟨by rw [e3]; exact r2, _, o3, .inr (.inr no3)⟩
+
+/-- **A state inside a resolver's call** runs, at an op that is no runtime call. -/
+theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
+    (hin : InLen τ.len j) (hw : InWindow P τ.st j) :
+    (τ.st j).outcome = .running ∧ P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none := by
+  obtain ⟨hr, op, ho, h⟩ := window_op hP hin hw
+  refine ⟨hr, ?_⟩
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;>
+    simp [MachEv.AbiTable.calleeAt, ho]
 
 /-- **MACRO-FACTS 4**: no run ends inside a resolver's call. -/
 theorem windowEnds_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} {output : Trace}

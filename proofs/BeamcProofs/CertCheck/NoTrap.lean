@@ -108,13 +108,26 @@ theorem trap_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std
       generalize a.kind = k at h2
       cases k <;> simp_all [BeamcProofs.CertCheck.SegprodTrace.skel]
 
+/-- **Where the walk's current call is a `Trap`'s**, the current step is its `End`. -/
+theorem trap_end {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
+    {σt : MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y)
+    {c : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c) (hct : c.op = .Trap) :
+    ∃ (hs : ci.val < X.segs.val.length) (stp : SymStep),
+      X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧
+      stp.kind = .End ∧ c.pA.ends.val = c.pB.ends.val ++ [(y.2.2.1.step, .Unreachable)] := by
+  obtain ⟨-, hs, _, _, -, hI, -, -, -⟩ := h
+  have hlt := hI.lt hc
+  obtain ⟨c', hc', o, -⟩ := hI.get _ _ (List.getElem?_eq_getElem hlt)
+  obtain rfl := Option.some.inj (hc.symm.trans hc')
+  obtain ⟨hk, i, hi, hen⟩ := trap_step hct o
+  obtain rfl : i = y.2.2.1.step := UScalar.eq_of_val_eq hi
+  exact ⟨hs, _, List.getElem?_eq_getElem hlt, hk, hen⟩
+
 /-- **At a `Trap` the walk's current step is its `End`.** -/
 theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
     {σt : MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y)
     (hop : X.prog.opAt σt.func σt.m.pc = some .Trap) :
-    ∃ (hs : ci.val < X.segs.val.length) (c : Call W.mf W.sigs W.atoms) (stp : SymStep),
-      W.C ci y.2.2.1.step.val = some c ∧ X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧
-      stp.kind = .End ∧ c.pA.ends.val = c.pB.ends.val ++ [(y.2.2.1.step, .Unreachable)] := by
+    ∃ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c ∧ c.op = .Trap := by
   obtain ⟨hf, hs, c, d, hfn, hI, hc, ha, -⟩ := h
   have hfn' : X.prog.funcs[σt.func]? = some W.mf.ops.val := by rw [hf]; exact hfn
   have hct : c.op = .Trap := by
@@ -137,12 +150,7 @@ theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
     · exfalso
       rcases BeamcProofs.RouteB.Checker.MidState.tailAt_op hfn' tl with ⟨n, h⟩ | ⟨r, h⟩ <;>
         (rw [hop] at h; cases h)
-  have hlt := hI.lt hc
-  obtain ⟨c', hc', o, -⟩ := hI.get _ _ (List.getElem?_eq_getElem hlt)
-  obtain rfl := Option.some.inj (hc.symm.trans hc')
-  obtain ⟨hk, i, hi, hen⟩ := trap_step hct o
-  obtain rfl : i = y.2.2.1.step := UScalar.eq_of_val_eq hi
-  exact ⟨hs, c, _, hc, List.getElem?_eq_getElem hlt, hk, hen⟩
+  exact ⟨c, hc, hct⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **An iteration at an `End` step whose segment end is `Unreachable`** stops there, or fails. -/
@@ -178,8 +186,9 @@ theorem iter_at_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   · ok_inj h; exact ⟨h.2.2.2.2.symm, .inl ⟨_, h.2.2.2.1.symm⟩⟩
   · ok_inj h; exact ⟨h.2.2.2.2.symm, .inr h.2.2.2.1.symm⟩
 
-/-- **DEAD-NO-TRAP where the walk's invariant holds**: the machine is at no `Trap`. -/
-theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
+/-- **Where the walk's invariant holds its current call is no `Trap`'s.** The machine need not be at that call
+yet: the run may still be on the ops absorbed before it (`RouteB/Checker/NoTrapRun.lean`). -/
+theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
@@ -201,12 +210,12 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
-    X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
-  intro hop
+    ∀ cl, W.C ci y.2.2.1.step.val = some cl → cl.op ≠ .Trap := by
+  intro cl hc hct
   have hpcT : TgtPc X W pin ci σt y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
-  obtain ⟨hs, cl, stp, hc, hst, hk, hen⟩ := trap_current hpcT hop
+  obtain ⟨hs, stp, hst, hk, hen⟩ := trap_end hpcT hc hct
   have he := BeamcProofs.CertCheck.SegEnds.end_of_call (ends hs) hc hen
   -- the accepted walk goes on from here
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, _, hstart, -⟩ := src_walk_end hA
@@ -241,5 +250,36 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       simp only at hz hev
       subst hz hev
       exact no_unreachable R gcG hA ht hpc hsg hi hb fa lk lf termL stat fin typed
+
+/-- **DEAD-NO-TRAP where the walk's invariant holds**: the machine is at no `Trap`. -/
+theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {σs : State World} {σt : MachEv.State World}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts y.1)
+    (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
+      X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
+    (lk : X.LinkOk) (lf : X.LitFacts)
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (MachEv.heapView X.arch X.prog σt) .Term w v → valLane v = .Term)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
+    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
+      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
+  intro hop
+  have hpcT : TgtPc X W pin ci σt y := by
+    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
+    exact h
+  obtain ⟨cl, hc, hct⟩ := trap_current hpcT hop
+  exact no_trap_call R gcG hA ht hy hb fa ends lk lf termL stat fin typed cl hc hct
 
 end BeamcProofs.CertCheck.CutWalk
