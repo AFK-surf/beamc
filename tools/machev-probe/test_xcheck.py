@@ -108,6 +108,22 @@ def main():
             got = xcheck({}, opts=["--expect-starts", "--funtab", f.name], **fields)
             if got != want:
                 print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
+    # the calls of the boot promise: one entry for each arity, all as `entered` has them
+    call = lambda n: {"entry": "beamx.m.a%d" % n, "arity": n, "x": [0x1F] * n, "caller": "beamrt_process_trampoline", "mbox_len": 0,
+                      "sp": 0, "region": [0, 0], "stack_limit": 0, "heap": [0, 0], "checks": dict.fromkeys(HEAP + ("noExit", "stack_exact"), True)}
+    calls = [("every call", lambda rs: rs, 0), ("no call of 255 arguments", lambda rs: rs[:-1], 4), ("no call of none", lambda rs: rs[1:], 4),
+             ("one call twice", lambda rs: rs + [rs[7]], 4), ("an argument short", lambda rs: rs[:20] + [dict(rs[20], arity=19, x=[0x1F] * 19)] + rs[21:], 4),
+             ("a clause failed", lambda rs: [dict(rs[0], checks=dict(rs[0]["checks"], xsep=False))] + rs[1:], 4),
+             ("a clause undecided", lambda rs: [dict(rs[0], checks=dict(rs[0]["checks"], args=None))] + rs[1:], 4),
+             ("a message waiting", lambda rs: [dict(rs[0], mbox_len=1)] + rs[1:], 4),
+             ("another path", lambda rs: [dict(rs[0], caller="boot_entry")] + rs[1:], 4)]
+    for name, change, want in calls:
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in change([call(n) for n in range(256)])))
+            f.flush()
+            got = subprocess.run([sys.executable, os.path.join(HERE, "xcheck.py"), f.name, "--expect-calls", "m"], stdout=subprocess.DEVNULL).returncode
+        if got != want:
+            print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
     # young [0x1000, 0x2000), the buffer [0x8000, 0x8780), the stack [0x8780, 0x9000), ctx at 0xa000
     walk, mem = heap_walk()
     small = 0x1F
@@ -129,7 +145,7 @@ def main():
             print("FAIL %s: %s" % (name, got)); bad += 1
     if bad:
         sys.exit(1)
-    print("test_xcheck: %d exit codes, %d of the global stores, %d of the starts, 7 heap layouts, the %d functions that name call_xentry" % (len(cases), 2 * len(stores), len(starts), len(USERS)))
+    print("test_xcheck: %d exit codes, %d of the global stores, %d of the starts, %d of the calls, 7 heap layouts, the %d functions that name call_xentry" % (len(cases), 2 * len(stores), len(starts), len(calls), len(USERS)))
 
 
 if __name__ == "__main__":

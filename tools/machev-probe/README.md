@@ -149,13 +149,19 @@ Then it builds `xuser.erl` without OTP's boot (entry `xuser:main/0`): its group 
 native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request makes the server enter
 `xuser:chars/1` through `beamrt_call_xentry` from `stdio::user_entry`; `xcheck.py --expect user_entry`
 checks that entry with the same clauses (`U-LOAD-USER-ENTRY`).
+Last it builds the program `xspawn.py` writes, for `ExportBoot.nonempty` (a start exists for every call
+the boot promise covers): functions `xspawn:a0/0` to `xspawn:a255/255` (`maxEntryArgs`), each spawned
+once with arguments of every kind `BootArgsHeap.ArgFits` has. Each process sends back what it was
+entered with, and the program compares that with the values it gave; `xcheck.py --expect-calls` needs
+each function entered exactly once, by a spawn, with that many arguments, an empty mailbox and every
+clause held. Either one failing is red (exit 4), not a report. This is a sample of the promise's values, not all.
 
 **Literal data** (`linkdata.py`, on the same `otpboot.exe`; it closed `LINK-DATA-PROBE`, and it measures
 B3's `LIT-AREA-LOADED`). `xrun.sh` links the image with `ld-map.sh` as `cc` first on `PATH`
 (beamc's own linker choice and arguments, passed through unchanged, plus `-Wl,-Map` and a copy of
 beamc's object as linked) and has the driver write the literal areas as the checker's `lits::decode` reads them
 (`BEAMC_DUMP_LITERAL_AREAS`, at the compiled image before the entry glue). Under gdb, stopped at the
-first `beamrt_call_xentry` (the runtime has started):
+first `beamrt_call_xentry` (the runtime has started; `linkrest-a64.sh` does the same on AArch64):
 - **LINK-DATA** (`TCB-LINK-DATA`, `NativeModel.LinkData`): every `beamc_lit_<n>` of the object is at
   the map's address of its input section (`.rodata`, or `.bss.beamc_literals`) plus its `st_value`
   plus the load bias; the object's `.rodata` bytes are at that address, every 8-byte word no

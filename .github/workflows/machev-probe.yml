@@ -366,6 +366,8 @@ jobs:
             target/machev-probe/fun-events.jsonl
             target/machev-probe/gdb.log
             target/machev-probe/xcheck.txt
+            target/machev-probe/xscheck.txt
+            target/machev-probe/xspawn.out
             target/machev-probe/linkdata.txt
             target/machev-probe/linkdata.json
             target/machev-probe/linkimage.txt

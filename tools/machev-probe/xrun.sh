@@ -66,6 +66,22 @@ ustatus=0
 python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry --expect-tables --expect-starts \
   --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
 cat "$out/xucheck.txt"
+# ExportBoot.nonempty: a program that spawns a function of every arity 0..255 with every kind of
+# argument BootArgs has (xspawn.py); each must be entered, once, in a state of `entered`, and each
+# process sends back the arguments it got, which the program compares with those it gave
+python3 "$here/xspawn.py" "$out/xwd"
+erlc -o "$out/xwd" "$out/xwd/xspawn.erl"
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xspawn:main/0 \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/xspawn.exe" "$out/xwd/xspawn.beam"
+(cd "$out/xwd" && timeout 60 ../xspawn.exe) > "$out/xspawn.out" 2>&1 || true
+grep -q "xspawn 256 calls came back as made" "$out/xspawn.out" || {
+  tail -c 600 "$out/xspawn.out"; echo "::error title=x-entry check::a spawned function was not entered with the arguments it was given, see xspawn.out"; exit 4; }
+(cd "$out/xwd" && XPROBE_OUT="$out/xspawn.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 600 \
+  gdb -q -batch -x "$here/xprobe.py" --args "$out/xspawn.exe" > "$out/xsgdb.log" 2>&1)
+cstatus=0
+python3 "$here/xcheck.py" "$out/xspawn.jsonl" --expect beamrt_process_trampoline --expect-layout --expect-heap --expect-tables --expect-starts \
+  --expect-calls xspawn > "$out/xscheck.txt" || cstatus=$?
+cat "$out/xscheck.txt"
 # LINK-DATA-PROBE and LIT-AREA-LOADED on the same image: every beamc_lit_<n> at its input
 # section's mapped address plus its offset, the read-only bytes there, and both literal areas
 # word for word against the decoded ones once the runtime has started
@@ -103,9 +119,10 @@ case "$istatus" in
 esac
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
-[ "$ustatus" -eq 3 ] && status=3
+[ "$cstatus" -eq 0 ] || [ "$cstatus" -eq 3 ] || exit "$cstatus"
+[ "$ustatus" -eq 3 ] || [ "$cstatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot) and xucheck.txt (user entry)"
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot), xucheck.txt (user entry) and xscheck.txt (spawns)"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -ne 0 ]; then
   exit "$status"
