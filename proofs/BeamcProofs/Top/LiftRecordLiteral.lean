@@ -87,7 +87,7 @@ theorem record_ref_literal
     {st : FnLift} {i : U32} {index : Usize} {r : ssa.RecordRef} {m n : Nat}
     (value : site.context.literals[i.val]?.join = some (.tuple [.atom m, .atom n]))
     (run : FnLift.record_ref st site.lifted.input (.LiteralRef i) index = ok (.Ok r)) :
-    ∃ name, r = .External name ∧ name.mod_atom.val = m ∧ name.name_atom.val = n := by
+    ∃ target, r = .External target ∧ target.mod_atom.val = m ∧ target.name_atom.val = n := by
   have resolved : site.context.literals[i.val]? = some (some (.tuple [.atom m, .atom n])) := by
     cases h : site.context.literals[i.val]? with
     | none => simp [h] at value
@@ -311,7 +311,7 @@ theorem get_record_field_external_decoded
     intro st recordArg fieldArg' r g hR hK run frun
     obtain rfl := Result.ok_injective (argR.symm.trans hR)
     obtain rfl := Result.ok_injective (argK.symm.trans hK)
-    obtain ⟨name, rfl, rfl, rfl⟩ := record_ref_literal setting site linked idDec run
+    obtain ⟨target, rfl, rfl, rfl⟩ := record_ref_literal setting site linked idDec run
     exact ⟨rfl, Option.some.inj ((LiftRecordDecode.global_atom_decoded linked frun).symm.trans fieldDec)⟩
   obtain ⟨label, rfl, failCase⟩ := failTarget_cases flDec
   have argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label) := arg_at (by simp [args])
@@ -383,7 +383,7 @@ theorem put_record_external_decoded
       CoreToFullSsa.putRecordExt (.ofProgram core) r true keys =
         some (.createRecord (Frontend.exportedLayout (real.records m n)) m n keys) := by
     intro r run
-    obtain ⟨name, rfl, rfl, rfl⟩ := record_ref_literal setting site linked idDec run
+    obtain ⟨target, rfl, rfl, rfl⟩ := record_ref_literal setting site linked idDec run
     simp only [CoreToFullSsa.putRecordExt, (layouts _ _).1]
     rfl
   exact LiftRecordFamily.put_record_create_prim_site edgeArgsRead setting codeFits site uncaught stopAt within
