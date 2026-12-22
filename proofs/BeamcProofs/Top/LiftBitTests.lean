@@ -30,6 +30,7 @@ open BeamcProofs.Top.LiftRecordFamilySites (failTarget_cases arg_at read_one)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+open private primitiveBlock continuation_none from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open private bitstringBody testBitSize readBitOperand bitstring_dispatch_parts
   from BeamcProofs.Sim.BeamToSsa.LiftRelocBitstring
 
@@ -61,6 +62,31 @@ theorem test_tail_parts {st after : FnLift} {input : LiftInput} {operands : Slic
   obtain ⟨⟨⟩, last, tested, run⟩ := LiftLiteral.lift_continue_success run
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   exact ⟨container, widthArg, failure, v, ready, width, label, cAt, wAt, fAt, readRun, widthVal, labelAt, tested⟩
+
+/-- The linked row of `bs_test_tail2`: the tail test with a raw-Boolean result. -/
+theorem test_tail_body {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : Option CoreToFullSsa.FunIndexTable} {cond context : ssa.ValId}
+    {width : U64} {instruction : ssa.SsaInstr} {body : LiftSsaExt.Block}
+    (made : ssa.lift.result_primitive cond (.BsTestTail width) (LiftGuard.singletonArgument context) none =
+      ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool)
+    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction
+      (CoreToFullSsa.programLink core link) = some body) :
+    LiftSsaExt.PrimitiveBlock (.bsTestTail width.val) [CoreToFullSsa.operand entry context]
+      [CoreToFullSsa.slot entry cond] none body := by
+  obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec made
+  have argsVal : (LiftGuard.singletonArgument context).val = [context] := by
+    simp [LiftGuard.singletonArgument, alloc.slice.Slice.into_vec, alloc.vec.Vec.val]
+  cases program with
+  | reference old =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+  | extended tables code =>
+    simp only [LiftSsaExt.Program.lowerInstr] at lowered
+    simp [LiftSsaExt.instr, LiftSsaExt.callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim,
+      LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, outputs, continuation_none, argsVal,
+      CoreToFullSsa.boxedFor, condType] at lowered
+    subst lowered
+    exact .extended _ _ _ _
 
 /-- The `effect_of` of `bs_test_tail2` lists its failure label. -/
 theorem test_tail_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
@@ -137,7 +163,7 @@ theorem test_tail_opcode : OpcodeSites .binary 121 := by
     (fun st e0 ran => test_tail_edges p.found opcode ran (by simp [args]) labelOf) p.linked
     (p.inRange (by rw [args]; simp)) src read (P := .bsTestTail width.val) (passes := ctx.remaining == width.val)
     (sourceProcess := s.process) (targetProcess := fun reds => { t.process with reds })
-    (fun _ _ made condType _ lowered => ensure_exactly_body made condType lowered)
+    (fun _ _ made condType _ lowered => test_tail_body made condType lowered)
     (fun caller reds => (LiftBinaryEvalAgree.bsTestTail_agree runtime caller
       (process := { t.process with reds := reds }) liveT).1)
     (test_tail_source_step runtime folded s p.fetched read live)
@@ -165,18 +191,20 @@ theorem check_not_obsolete {m : beam.BeamModule} {defined : Slice Bool} {ins : b
     {info : beam.opcodes.OpInfo} (h : beam.validate.check_instr_operands m defined ins = ok (.Ok ()))
     (known : beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) = ok (some info)) : info.obsolete = false := by
   unfold beam.validate.check_instr_operands at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain rfl : i = UScalar.cast .U32 ins.opcode := (Result.ok_injective hi).symm
-  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [known] at ho
-  cases Result.ok_injective ho
-  try simp only at h
-  split at h
-  · exfalso
-    repeat (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
-    simp at h
-  · rename_i loadable
-    simpa using loadable
+  obtain ⟨i, hi, h⟩ := (Frontend.bind_tc_ok_iff _ _ _).mp h
+  have same : i = UScalar.cast .U32 ins.opcode := (Result.ok_injective hi).symm
+  subst same
+  obtain ⟨o, ho, h⟩ := (Frontend.bind_tc_ok_iff _ _ _).mp h
+  have found : o = some info := Result.ok_injective (ho.symm.trans known)
+  subst found
+  cases loadable : info.obsolete with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [loadable, reduceIte] at h
+    obtain ⟨_, _, h⟩ := (Frontend.bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨_, _, h⟩ := (Frontend.bind_tc_ok_iff _ _ _).mp h
+    cases Result.ok_injective h
 
 /-- **`bs_test_unit`** (131): the decoder refuses it, so no placed instruction has this opcode. -/
 theorem test_unit_opcode : OpcodeSites .binary 131 := by
