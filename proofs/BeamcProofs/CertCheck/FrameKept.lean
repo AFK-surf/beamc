@@ -11,7 +11,7 @@ What the checker establishes of a carried write (`frameCarry_addr`): its address
 `SpEntry + sk` is the call's stack pointer (the barrier's 4th argument, `base_off`). So it is a
 word of the current frame at or above the call's `sp` (`frame_write_kept`).
 
-What the call does (`RowKeepsFrame`, a named premise from BifCmp's row, V1b's
+What the call does (`RowKeepsFrame`, proved from BifCmp's row in `FrameKeptBridge`;
 BIFCMP-ROW-TRUSTED (d) / U-RT-BIFCMP): it writes the `ctx` fields and the return-address slot
 below `sp`, so a frame word at an offset `j` in `[sk, 0]` from `SpEntry` that is apart from every
 `ctx` field keeps its word. The `ctx` fields need not lie below `sp` (a `ctx` address may be
@@ -203,9 +203,9 @@ theorem frameCarry_addr {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
     · cases Result.ok_injective h; intro e he; simp at he
   · cases Result.ok_injective h; intro e he; simp at he
 
-/-- **What BifCmp's row guarantees of the frame** (named premise, a runtime fact; BIFCMP-ROW-TRUSTED
-(d), U-RT-BIFCMP, V1b): the call writes only the `ctx` fields and the return-address slot below the
-machine's stack pointer (`R.reg spR`, register `spR` before the call), so a word at an offset `j`
+/-- **What BifCmp's row guarantees of the frame** (proved from the row by
+`FrameKeptBridge.rowKeepsFrame_of_stack`; BIFCMP-ROW-TRUSTED (d), U-RT-BIFCMP, V1b): the call writes only the
+`ctx` fields and the return-address slot below the machine's stack pointer (`R.reg spR`, register `spR` before the call), so a word at an offset `j`
 from `SpEntry` in `[sk, 0]`, where `SpEntry + sk` **is** the machine's stack pointer (the hypothesis
 `hsp`), in the epoch's stack zone (so no 64-bit wrap: B 12-21 P2), that is apart from every `ctx` field reads the same after the call (`R'`) as before it
 (`R`). The rule is stated on 8-byte aligned offsets (V1b's `bifCmp_stack_kept`), and only
