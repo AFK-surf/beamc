@@ -19,6 +19,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Cut.Word (ArOK Sil)
 open BeamcProofs.Ssa (vidx_ok)
+open BeamcProofs.CertCheck.PathRank (path_loop0_k bne_false)
 
 variable {World : Type}
 
@@ -442,7 +443,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
   obtain ⟨hbar, -⟩ := hall nb
   have finE := fin hpc hpx _ _ _ _ hwalk
   refine ⟨hpc, hpx, ?_⟩
-  obtain ⟨-, -, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
   · -- no src block: every barrier was consumed at the start
     exfalso
     have hp := src_walk_empty_ps hwalk he
