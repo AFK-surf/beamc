@@ -25,7 +25,8 @@ so an assertion whose text changes, or a new one, has no verdict until someone g
                            hello-vacuous already counts it, fail closed);
   untested                 no probe decides it and no row registers it: hello-vacuous should count it
                            but does not yet (listed under "unregistered");
-  see:<assertion ids>      nothing of its own to decide: the assertion is made of others listed here (its
+  see:<assertion ids>      (`RowSat`, `RowSem`: all of them) nothing of its own to decide: the assertion is
+                           made of others listed here (its
                            note names a probe of what is left); not counted as probed;
   model                    a statement about the model alone (the machine state's own bookkeeping,
                            with no beamrt counterpart a run could falsify), or a branch a Lean proof
@@ -49,17 +50,15 @@ VERDICTS = {
         "TCB-ORACLE single process: fs.py on hello88 counts 313 messages / 54 exit signals into 47 processes"),
     "LoadsImage.interned": ("model.InternedAtomsAgree", "untested:U-RT-EVENTS",
         "no probe compares beamrt's interned erlang / load_nif atoms with the loader table"),
-    "LoadsImage.booting": ("model.BootsAtExports", "probe:xprobe",
-        "xprobe.py / xcheck.py in CI (OTP boot, 47 entries; xuser.erl 7): noExit, the exact stackLo / stackTop, world and the heap clauses (args, entered_valid, fresh, offMem, literalsMem, offSep, binsMem, binsSep, youngHp) on every entry; mailbox by a MsgQueue walk on every entry, held 47 / 7, failed 0, undecided 0, unread 0, non-empty 5 / 4 (messages 5 / 10, read all); both lanes in one walk: at xuser's request 4 a PRIO request (sent to the server's own EEP-76 priority alias) and three ORD requests are queued, read PRIO then ORD and taken in that order; the gate fails an empty run and a run without both lanes (closes U-LOAD-WORLD-MAILBOX)"),
+    "LoadsImage.booting": ("model.BootsAtExports", "untested:U-LOAD-ENTRY", "xprobe.py / xcheck.py in CI (OTP boot, 47 entries; xuser.erl 7): noExit, the exact stackLo / stackTop, world and the heap clauses (args, entered_valid, fresh, offMem, literalsMem, offSep, binsMem, binsSep, xsep, youngHp) and entered_fresh (MsgQueue.peeked) on every entry, an undecided one a probe error; mailbox by a MsgQueue walk on every entry, held 47 / 7, failed 0, undecided 0, unread 0, non-empty 5 / 4 (messages 5 / 10, read all); both lanes in one walk: at xuser's request 4 a PRIO request (sent to the server's own EEP-76 priority alias) and three ORD requests are queued, read PRIO then ORD and taken in that order; the gate fails an empty run and a run without both lanes (closes U-LOAD-WORLD-MAILBOX). Not decided: entries whose arity the symbols do not give, entered_valid's image row by the closure key, ExportBoot.nonempty, AArch64"),
     "LoadsImage.marks": ("model.MarksRuntime", "untested:U-RT-EVENTS",
         "the ABI's marks (bifAt / gcAt / otherEvent) are not compared with beamrt's call sites"),
     "LoadsImage.loads": ("model.link.names = obj.atoms", "probe:linkimage",
         "linkimage.py in CI (OTP boot, 15,598 names) and on the certified twinlit image: beamrt's registered program names are the object's beamc_atom_table, in order, at the first entry and at the exit"),
     "LoadsImage.bifTable": ("Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN", "hv:APPLY-NIF-FIRST",
         "nifbt.py (DWARF runtime, hello88): 19 resolve_mfa_impl -> call_nif_xregs_ref before the BIF"),
-    "LoadsImage.thunkReturn": ("thunkRet", "probe:C9,C16,C17",
-        "C9 on hello88 (main 6a9c7958): bifDirect 2367 / applyMfa 635 calls, every argument by arity and the result FullRepr, 0 undecided; C16 / C17 every fun-row capture and argument FullRepr (ROW-REPR-BIFDIRECT-APPLY closed; native records: LIT-VALUE-KINDS-NATIVE-RECORD)"),
-    "LoadsImage.arrivals": ("model.runtime.ArrivalsOk", "probe:F1", "ArrivalsOk = FetchLocal over the admitted F0 builtins (Spec/FullRuntime.lean); F1 (#2056) no fetch_signals inside any admitted call on sfrows / hello88; run-twice differential e2e_admitted_builtins_answer_the_same_after_an_early_drain (#2064) over all ADMITTED rows"),
+    "LoadsImage.thunkReturn": ("thunkRet", "untested:U-RT-CALLS", "every runtime call's whole contract (ThunkReturnX86 / A64): RowSat, listed here clause by clause, and at each return the pc, the registers and the events against the model's (C1-C3 read the pc, SP, ctx and the CSRs), no mark of a return at a thunk, an end only where MachEv has one, always a next step: the marks are U-RT-EVENTS', the rest is read by nothing"),
+    "LoadsImage.arrivals": ("model.runtime.ArrivalsOk", "untested:U-RT-CALLS", "fetchLocal: F1 (#2056) no fetch_signals inside any admitted call on sfrows / hello88, and the run-twice differential e2e_admitted_builtins_answer_the_same_after_an_early_drain (#2064) over all ADMITTED rows; exitFetched (ENV-END-FETCH-LAW, an exit that has reached the process is what the next fetch delivers): none"),
     "LoadsImage.linkData": ("model.LinkData obj", "probe:twin",
         "twin.sh twinlit on a certified image (12-21, main 99a6e652 + #1919 + #1957): gate pass, beamc_lit_n .rodata 1 / .bss 1 and both area symbols agree, 0 mismatches (closes LINK-DATA-PROBE)"),
     "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "probe:twin",
@@ -162,14 +161,14 @@ VERDICTS = {
     "RowSat.22": ("(XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s')", "probe:C22", "ctx.x_extra = Process.stack_lo (so + 8·240 = stackLo) at entry and return of every probed call; the heap-side half of XExtraSep (off / literals / bins apart) is C20's blocks, C30's literal areas and C31's bins"),
     "RowSat.23": ("(XExtraPlaced abi s → XExtraPlaced abi s')", "probe:C22", "the pin at the return; the young / ctx placement as C20"),
     "RowSat.24": ("HeapAlignKept arch s s'", "probe:C24", "HEAP-ALIGN: a heap register aligned at the call is aligned at the return"),
-    "TCB.TCB-LINK": ("the system linker", "probe:linkimage", "linkimage.py on the OTP boot (CI) and the certified twinlit image: code, relocation targets, the runtime functions behind them (bytes against libbeamrt.a), .rodata / .data.rel.ro and their pointers, as the running process has them"),
-    "TCB.META-LOAD": ("ExportBoot.entered", "probe:xprobe", "xprobe.py / xcheck.py in CI: noExit, the stack bounds, world, the heap clauses and a non-empty mailbox (MsgQueue walk, PRIO and ORD lanes in the order the server takes them) on every entry, 0 failed / undecided (closes U-LOAD-WORLD-MAILBOX)"),
+    "TCB.TCB-LINK": ("the system linker", "untested:U-LINK-REST", "linkimage.py on the OTP boot (CI) and the certified twinlit image (by hand): code, relocation targets, the runtime functions the code names and those they name directly (bytes against libbeamrt.a), .rodata / .data.rel.ro and their pointers, as the running process has them; the rest of libbeamrt.a: none. The host's libc, CRT objects, compiler runtime and dynamic loader are trusted by the row's own text"),
+    "TCB.META-LOAD": ("ExportBoot.entered", "untested:U-LOAD-ENTRY", "xprobe.py / xcheck.py in CI: noExit, the stack bounds, world, the heap clauses with xsep (ctx.x_extra the bottom of the reservation, the buffer apart from the rest), no message peeked (entered_fresh) and a non-empty mailbox (MsgQueue walk, PRIO and ORD lanes in the order the server takes them) on every entry, 0 failed / undecided (closes U-LOAD-WORLD-MAILBOX). The row says much more: that beamrt never builds a local fun of another program, the three start paths, that the constant area is restored as emitted, which builtins stand in for OTP's code"),
     "TCB.TCB-ORACLE": ("single-process semantics", "hv:F0-ONE-PROCESS", ""),
     "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),
     "TCB.RT-COLLECT-CONTRACT": ("META-RT, Front B (b)", "untested:RT-COLLECT-DIFF", ""),
     "TCB.TCB-ISA": ("the Lean ISA models", "untested:U-ISA-X86-CI", "no run-dependent behaviour of hello88"),
     "TCB.TCB-ORCH-FUNINDEX": ("the hand-written cross-slice wrapper", "untested:U-ORCH-GLUE", "same class as FunsExternal.lean's other wrappers"),
-    "TCB.R-RT-ROW-DATA": ("META-RT, row family", "probe:C11", "C11 / C12 check the columns on sfrows and hello88; every admitted builtin is called under the probe (halt/2 on sfrows: badarg and the instance's end)"),
+    "TCB.R-RT-ROW-DATA": ("META-RT, row family", "untested:U-RT-CALLS", "red: suspends (C11), fetch_local (F1), ctx_writes (C5), collects = false (C28), on sfrows and hello88, every admitted builtin called (halt/2 on sfrows: badarg and the instance's end); footprint and may_exit: none"),
     "TCB.TCB-REFSEM": ("the reference semantics", "probe:refsem-check", "scripts/refsem-check.sh (SpecFuzz Prim.eval and diff_beam 3-way against OTP 29.1.2 with their known lists), run by the gate's main backstop on every new main (V5's duty loop before 12-17 22:10); first green run main 35de4c77 on tha-1"),
     "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
@@ -370,7 +369,7 @@ def main():
         else:
             verdict, note = v[1], v[2]
             kind, _, ref = verdict.partition(":")
-            if kind == "see" and not (ref == "RowSem" or set(ref.split(",")) <= VERDICTS.keys() - {rid}):
+            if kind == "see" and not (set(ref.split(",")) <= VERDICTS.keys() - {rid} | {"RowSat", "RowSem"}):
                 note = "cites %s, not all in VERDICTS" % ref
                 bad.append(rid)
             if kind == "hv" and ref not in hv_ids or kind == "untested" and ref and ref not in unt_ids:
