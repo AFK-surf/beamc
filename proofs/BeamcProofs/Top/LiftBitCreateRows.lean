@@ -31,7 +31,10 @@ theorem with_utf_string {d : ssa.BsSegment} (kind : d.kind = .String) (ds : List
       (createBinWithUtf ds args).bind fun r => some (op :: r.1, r.2) := by
   obtain ⟨k, unit, flags, bytes⟩ := d
   obtain rfl : k = .String := kind
-  rw [createBinWithUtf]
+  have step : createBinWithUtf (⟨.String, unit, flags, bytes⟩ :: ds) args =
+      ((createBinSegment ⟨.String, unit, flags, bytes⟩).map fun op => (op, ([] : List α), args)).bind fun r =>
+        (createBinWithUtf ds r.2.2).bind fun q => some (r.1 :: q.1, r.2.1 ++ q.2) := rfl
+  rw [step]
   cases createBinSegment ⟨.String, unit, flags, bytes⟩ <;> rfl
 
 theorem with_utf_point {d : ssa.BsSegment} {op : BinSegment} (utf : utfBinSegment d = some op)
@@ -42,7 +45,6 @@ theorem with_utf_point {d : ssa.BsSegment} {op : BinSegment} (utf : utfBinSegmen
   cases k <;> first
     | exact nomatch (show (none : Option BinSegment) = some op from utf)
     | (obtain rfl := Option.some.inj utf
-       rw [createBinWithUtf]
        rfl)
 
 theorem with_utf_sized {d : ssa.BsSegment} {op : BinSegment} (kind : d.kind ≠ .String)
@@ -55,7 +57,6 @@ theorem with_utf_sized {d : ssa.BsSegment} {op : BinSegment} (kind : d.kind ≠ 
     | exact absurd rfl kind
     | (simp [utfBinSegment] at notUtf; done)
     | (obtain rfl := Option.some.inj made
-       rw [createBinWithUtf]
        rfl)
 
 /-- A segment other than a string needs two operands. -/
@@ -63,8 +64,8 @@ theorem with_utf_short {d : ssa.BsSegment} (kind : d.kind ≠ .String) (ds : Lis
     (short : args.length < 2) : createBinWithUtf (d :: ds) args = none := by
   obtain ⟨k, unit, flags, bytes⟩ := d
   match args, short with
-  | [], _ => cases k <;> first | exact absurd rfl kind | (rw [createBinWithUtf]; rfl)
-  | [x], _ => cases k <;> first | exact absurd rfl kind | (rw [createBinWithUtf]; rfl)
+  | [], _ => cases k <;> first | exact absurd rfl kind | rfl
+  | [x], _ => cases k <;> first | exact absurd rfl kind | rfl
   | _ :: _ :: _, short => exact absurd short (by simp)
 
 /-- A UTF segment has no ordinary translation. -/
@@ -91,7 +92,7 @@ theorem with_utf_plain : ∀ (ds : List ssa.BsSegment) (args : List α) {bin tse
     obtain ⟨suffix, rest, plain⟩ := Option.bind_eq_some_iff.mp plain
     obtain rfl := Option.some.inj plain
     by_cases kind : d.kind = .String
-    · rw [with_utf_string kind, made] at split
+    · rw [with_utf_string kind, made, Option.bind_some] at split
       obtain ⟨⟨tail, operands⟩, tailSplit, e⟩ := Option.bind_eq_some_iff.mp split
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj e)
       obtain ⟨rfl, rfl⟩ := with_utf_plain ds args rest tailSplit

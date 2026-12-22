@@ -72,6 +72,7 @@ theorem get_all_eval (runtime : Runtime World) (caller unit : Nat) {p : Process 
       if ctx.remaining % max 1 unit = 0 then
         .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] p [] else .failed badarg p [] := by
   simp only [Prim.eval, evalIndependent, getCtx, live, Option.map_some]
+  rfl
 
 /-- The lifted tail read on a live context. -/
 theorem get_tail_eval (runtime : Runtime World) (caller : Nat) {p : Process World} {address : Nat}
@@ -383,9 +384,8 @@ theorem all_tested_site (p : PlacedAt runtime core real lifted folded entry s t 
       rw [arrivedFrame]; exact tailAt
     have apart : CoreToFullSsa.slot p.site.entry.params.val cond ≠ CoreToFullSsa.slot p.site.entry.params.val v := by
       intro same
-      have number := congrArg (fun id : ssa.ValId => id.val) (CoreToFullSsa.slot_injective _ same)
+      have number : cond.val = v.val := congrArg (fun id : ssa.ValId => id.val) (CoreToFullSsa.slot_injective _ same)
       have small := grows.named
-      simp only at number
       omega
     have contextRead : (CoreToFullSsa.operand p.site.entry.params.val v).read arrived.frame.regs =
         some (.matchCtx address) := by

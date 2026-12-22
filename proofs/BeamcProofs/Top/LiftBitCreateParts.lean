@@ -66,19 +66,19 @@ theorem lower_segments_cons {ctx : Frontend.Context} {kind segment unitArg flags
     {rest : List beam.BeamArg} {segs : List BinSegment} {srcs : List FullBeam.Src}
     (low : lowerBinSegments ctx (kind :: segment :: unitArg :: flags :: value :: size :: rest) =
       some (segs, srcs)) :
-    ∃ (unit : Nat) (name : String) (a : BinSegment) (own : List FullBeam.Src) (tail : List BinSegment)
+    ∃ (unit : Nat) (called : String) (a : BinSegment) (own : List FullBeam.Src) (tail : List BinSegment)
       (restSrcs : List FullBeam.Src),
-      nonnegativeImmediate unitArg = some unit ∧ atomName ctx.module kind = some name ∧
-      lowerBinSegment ctx name unit flags value size = some (a, own) ∧
+      nonnegativeImmediate unitArg = some unit ∧ atomName ctx.module kind = some called ∧
+      lowerBinSegment ctx called unit flags value size = some (a, own) ∧
       lowerBinSegments ctx rest = some (tail, restSrcs) ∧ segs = a :: tail ∧ srcs = own ++ restSrcs := by
   rw [lowerBinSegments] at low
   obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨unit, hunit, low⟩ := Option.bind_eq_some_iff.mp low
-  obtain ⟨name, hname, low⟩ := Option.bind_eq_some_iff.mp low
+  obtain ⟨called, hname, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨⟨a, own⟩, hseg, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨⟨tail, restSrcs⟩, htail, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj low)
-  exact ⟨unit, name, a, own, tail, restSrcs, hunit, hname, hseg, htail, rfl, rfl⟩
+  exact ⟨unit, called, a, own, tail, restSrcs, hunit, hname, hseg, htail, rfl, rfl⟩
 
 /-- The atom that names a segment kind. -/
 def kindName : ssa.BsKind → String
@@ -121,7 +121,7 @@ theorem segment_source {ctx : Frontend.Context} {bk : ssa.BsKind} {unit : Nat} {
     {a : BinSegment} {own : List FullBeam.Src}
     (low : lowerBinSegment ctx (kindName bk) unit flags value size = some (a, own)) :
     ∃ endian signed, bitsFlags ctx flags = some (endian, signed) ∧ SegSource ctx unit value size endian bk a own := by
-  generalize hk : kindName bk = name at low
+  generalize hk : kindName bk = called at low
   unfold lowerBinSegment at low
   obtain ⟨⟨endian, signed⟩, hflags, low⟩ := Option.bind_eq_some_iff.mp low
   refine ⟨endian, signed, hflags, ?_⟩
@@ -173,8 +173,8 @@ theorem str_eq_bytes {a b : Str} {same : Bool} (run : Str.Insts.CoreCmpPartialEq
 
 /-- The lifter's name of an atom operand has the bytes of the source's. -/
 theorem atom_name_bytes {ctx : Frontend.Context} {input : LiftInput} (sameModule : ctx.module = input.m)
-    {st : FnLift} {arg : beam.BeamArg} {nm : Str} {name : String} (named : FnLift.atom_name st input arg = ok nm)
-    (source : atomName ctx.module arg = some name) : nm.val = beamc_core.utf8Bytes name := by
+    {st : FnLift} {arg : beam.BeamArg} {nm : Str} {called : String} (named : FnLift.atom_name st input arg = ok nm)
+    (source : atomName ctx.module arg = some called) : nm.val = beamc_core.utf8Bytes called := by
   cases arg
   case Atom i =>
     simp only [FnLift.atom_name, lift, bind_ok] at named
@@ -192,10 +192,10 @@ theorem atom_name_bytes {ctx : Frontend.Context} {input : LiftInput} (sameModule
   all_goals simp [atomName] at source
 
 /-- One comparison of the lifter's kind test. -/
-theorem kind_test {nm l : Str} {name literal : String} {bk k : ssa.BsKind} {rest : Result (Option ssa.BsKind)}
-    (bytes : nm.val = beamc_core.utf8Bytes name) (known : beamc_core.utf8Bytes literal = l.val)
+theorem kind_test {nm l : Str} {called literal : String} {bk k : ssa.BsKind} {rest : Result (Option ssa.BsKind)}
+    (bytes : nm.val = beamc_core.utf8Bytes called) (known : beamc_core.utf8Bytes literal = l.val)
     (run : (do let same ← Str.Insts.CoreCmpPartialEqStr.eq nm l; if same then ok (some k) else rest) =
-      ok (some bk)) : (name = literal ∧ bk = k) ∨ rest = ok (some bk) := by
+      ok (some bk)) : (called = literal ∧ bk = k) ∨ rest = ok (some bk) := by
   obtain ⟨same, compared, run⟩ := (bind_eq_ok _ _ _).mp run
   have iff := str_eq_bytes compared
   cases same with
@@ -207,8 +207,8 @@ theorem kind_test {nm l : Str} {name literal : String} {bk k : ssa.BsKind} {rest
   | false => exact .inr (by simpa using run)
 
 /-- The lifter's kind is the one the source names. -/
-theorem segment_kind_name {nm : Str} {name : String} {bk : ssa.BsKind} (bytes : nm.val = beamc_core.utf8Bytes name)
-    (run : segmentKind nm = ok (some bk)) : name = kindName bk := by
+theorem segment_kind_name {nm : Str} {called : String} {bk : ssa.BsKind} (bytes : nm.val = beamc_core.utf8Bytes called)
+    (run : segmentKind nm = ok (some bk)) : called = kindName bk := by
   unfold segmentKind at run
   rcases kind_test (literal := "integer") bytes (by first | rfl | decide +kernel) run with ⟨rfl, rfl⟩ | run
   · rfl
@@ -970,10 +970,10 @@ theorem segment_step {ctx : Frontend.Context} {input : LiftInput} (sameModule : 
     (order : ∀ (fa : beam.BeamArg) (endian : Endian) (signed : Bool) (fw : U32),
       bitsFlags ctx fa = some (endian, signed) → FnLift.bs_flags st input fa idx = ok (.Ok fw) →
       CoreToFullSsa.flagEndian fw = endian)
-    {unit : Nat} {name : String} {a : BinSegment} {own : List FullBeam.Src}
+    {unit : Nat} {called : String} {a : BinSegment} {own : List FullBeam.Src}
     (unitSource : nonnegativeImmediate unitArg = some unit) (unitFits : unit ≤ U32.max)
-    (named : atomName ctx.module kind = some name)
-    (low : lowerBinSegment ctx name unit flagsArg value size = some (a, own))
+    (named : atomName ctx.module kind = some called)
+    (low : lowerBinSegment ctx called unit flagsArg value size = some (a, own))
     (run : FnLift.lift_bs_segment st input items k args idx = ok (.Ok d, out, outArgs)) :
     (∃ bytes, a = .string bytes ∧ own = [] ∧ out = st ∧ outArgs = args ∧ d.kind = .String ∧
       ∀ b, createBinSegment d = some b → b = .string bytes) ∨
@@ -1071,7 +1071,7 @@ theorem segments_of_loop {ctx : Frontend.Context} {input : LiftInput} (sameModul
     obtain ⟨kind, segment, unitArg, flagsArg, value, size, dropped, kindAt, unitAt, flagsAt, valueAt, sizeAt⟩ :=
       drop_six items.val k.val (by omega)
     rw [dropped] at low
-    obtain ⟨unit, name, a, own, tail, restSrcs, unitSource, named, lowSegment, lowTail, rfl, rfl⟩ :=
+    obtain ⟨unit, called, a, own, tail, restSrcs, unitSource, named, lowSegment, lowTail, rfl, rfl⟩ :=
       lower_segments_cons low
     rw [loop.eq_1] at run
     obtain ⟨flow, step, run⟩ := (bind_eq_ok _ _ _).mp run

@@ -186,7 +186,7 @@ theorem start4_label_parts {st after : FnLift} {input : LiftInput} {operands : S
 
 /-- The parts of `bs_start_match4` with `no_fail` or `resume`: the subject read, then the primitive without an edge. -/
 theorem start4_atom_parts {st after : FnLift} {input : LiftInput} {operands : Slice beam.BeamArg} {index : Usize}
-    {name : U32} (failAt : Slice.index_usize operands 0#usize = ok (.Atom name))
+    {atom : U32} (failAt : Slice.index_usize operands 0#usize = ok (.Atom atom))
     (run : bitstringBody (.start true) st input operands index = ok (.Ok (), after)) :
     ∃ (source : beam.BeamArg) (v : ssa.ValId) (ready : FnLift),
       Slice.index_usize operands 2#usize = ok source ∧
@@ -275,7 +275,7 @@ theorem start_match4_opcode : OpcodeSites .binary 170 := by
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
   obtain ⟨run, skipZero⟩ := bitstring_dispatch_parts (kind := .start true) p.found
     (opcode.trans (by simp [bitstringOpcode])) dispatch
-  rcases form with ⟨name, rfl, single⟩ | ⟨fl, target, single⟩
+  rcases form with ⟨atom, rfl, single⟩ | ⟨fl, target, single⟩
   · -- `no_fail` or `resume`: no edge
     obtain ⟨rfl, rfl⟩ := List.cons.inj single
     obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
@@ -284,7 +284,7 @@ theorem start_match4_opcode : OpcodeSites .binary 170 := by
     obtain ⟨result, p', eval, target⟩ := start_no_fail_values
       (LiftRecordFamily.not_malformed_of_step_at p.fetched srcsRead (ne_stuck_of_next moves))
     obtain ⟨source, v, readState, sAt, readRun, body⟩ := start4_atom_parts
-      (arg_at (ins := p.ins) (k := 0#usize) (x := .Atom name) (by simp [args])) run
+      (arg_at (ins := p.ins) (k := 0#usize) (x := .Atom atom) (by simp [args])) run
     obtain rfl := Result.ok_injective
       ((arg_at (ins := p.ins) (k := 2#usize) (x := src) (by simp [args])).symm.trans sAt)
     refine (LiftFreeSite.free_prim_site p.setting p.site p.stopAt p.within dispatch skipZero

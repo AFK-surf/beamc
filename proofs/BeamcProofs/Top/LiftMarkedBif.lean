@@ -36,14 +36,14 @@ open private str_test from BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 /-! ## The operand type the lifter records -/
 
 /-- The calls with an operand type: the BIF's name, its arity, the operand's position and the type's bits. -/
-def Operand (name : String) (arity pos : Nat) (ty : U16) : Prop :=
+def Operand (called : String) (arity pos : Nat) (ty : U16) : Prop :=
   (arity = 1 ∧ pos = 0 ∧
-    ((name = "map_size" ∧ ty = 1#u16) ∨ (name = "tuple_size" ∧ ty = 2#u16) ∨
-      ((name = "hd" ∨ name = "tl") ∧ ty = 12#u16) ∨
-      ((name = "bit_size" ∨ name = "byte_size") ∧ ty = 16#u16) ∨
-      ((name = "round" ∨ name = "trunc" ∨ name = "ceil" ∨ name = "floor") ∧ ty = 64#u16) ∨
-      (name = "bnot" ∧ ty = 192#u16))) ∨
-    (arity = 2 ∧ pos = 1 ∧ name = "is_map_key" ∧ ty = 1#u16)
+    ((called = "map_size" ∧ ty = 1#u16) ∨ (called = "tuple_size" ∧ ty = 2#u16) ∨
+      ((called = "hd" ∨ called = "tl") ∧ ty = 12#u16) ∨
+      ((called = "bit_size" ∨ called = "byte_size") ∧ ty = 16#u16) ∨
+      ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ ty = 64#u16) ∨
+      (called = "bnot" ∧ ty = 192#u16))) ∨
+    (arity = 2 ∧ pos = 1 ∧ called = "is_map_key" ∧ ty = 1#u16)
 
 private theorem bytes_erlang : (toStr "erlang").val = beamc_core.utf8Bytes "erlang" := by
   first | rfl | decide +kernel
@@ -109,10 +109,10 @@ private theorem register_operand {self : FnLift} {args : Slice beam.BeamArg} {po
 /-- **`bif_operand_type` records an operand only for the calls of `Operand`.** -/
 theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamArg} {args : Slice beam.BeamArg}
     {r : U32} {ty : U16} (run : FnLift.bif_operand_type self input imported args = ok (some (r, ty))) :
-    ∃ (i : U64) (e : beam.ImportEntry) (name : String) (pos : Nat) (arg : beam.BeamArg),
+    ∃ (i : U64) (e : beam.ImportEntry) (called : String) (pos : Nat) (arg : beam.BeamArg),
       ssa.lift.uval imported = ok i ∧ input.m.imports.val[(UScalar.cast .Usize i).val]? = some e ∧
-      input.m.atoms.val[e.mod_atom.val]? = some "erlang" ∧ input.m.atoms.val[e.fun_atom.val]? = some name ∧
-      Operand name args.val.length pos ty ∧ args.val[pos]? = some arg ∧ FnLift.rid self arg = ok (some r) := by
+      input.m.atoms.val[e.mod_atom.val]? = some "erlang" ∧ input.m.atoms.val[e.fun_atom.val]? = some called ∧
+      Operand called args.val.length pos ty ∧ args.val[pos]? = some arg ∧ FnLift.rid self arg = ok (some r) := by
   unfold FnLift.bif_operand_type at run
   obtain ⟨i, value, run⟩ := (bind_eq_ok _ _ _).mp run
   simp only [lift, bind_ok] at run
@@ -149,33 +149,33 @@ theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamAr
         have equal : beamc_core.utf8Bytes modText = beamc_core.utf8Bytes "erlang" := by simpa using equal
         exact BeamcProofs.Lift.AtomTable.utf8Bytes_inj equal
       rw [erlang] at modIs
-      obtain ⟨name, funAt, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨called, funAt, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨view, viewOf, run⟩ := (bind_eq_ok _ _ _).mp run
-      have viewIs : view.val = beamc_core.utf8Bytes name := by
+      have viewIs : view.val = beamc_core.utf8Bytes called := by
         unfold alloc.string.String.as_str alloc.string.String.Insts.CoreOpsDerefDerefStr.deref at viewOf
         split at viewOf
         · rw [← Result.ok_injective viewOf, Slice.from_val]
         · simp at viewOf
-      have done : ∀ {pos : Usize} {c : U16}, Operand name args.val.length pos.val c →
+      have done : ∀ {pos : Usize} {c : U16}, Operand called args.val.length pos.val c →
           (∃ arg, args.val[pos.val]? = some arg ∧ FnLift.rid self arg = ok (some r) ∧ ty = c) →
-          ∃ (i : U64) (e : beam.ImportEntry) (name : String) (pos : Nat) (arg : beam.BeamArg),
+          ∃ (i : U64) (e : beam.ImportEntry) (called : String) (pos : Nat) (arg : beam.BeamArg),
             ssa.lift.uval imported = ok i ∧ input.m.imports.val[(UScalar.cast .Usize i).val]? = some e ∧
-            input.m.atoms.val[e.mod_atom.val]? = some "erlang" ∧ input.m.atoms.val[e.fun_atom.val]? = some name ∧
-            Operand name args.val.length pos ty ∧ args.val[pos]? = some arg ∧
+            input.m.atoms.val[e.mod_atom.val]? = some "erlang" ∧ input.m.atoms.val[e.fun_atom.val]? = some called ∧
+            Operand called args.val.length pos ty ∧ args.val[pos]? = some arg ∧
             FnLift.rid self arg = ok (some r) := by
         rintro pos c operand ⟨arg, found, named, tyIs⟩
-        exact ⟨i, e, name, pos.val, arg, value, entryAt, modIs, atomAt funAt, by rw [tyIs]; exact operand, found,
+        exact ⟨i, e, called, pos.val, arg, value, entryAt, modIs, atomAt funAt, by rw [tyIs]; exact operand, found,
           named⟩
       by_cases one : Slice.len args = 1#usize
       · rw [if_pos one] at run
         have width : args.val.length = 1 := by
           have := congrArg UScalar.val one
           simpa using this
-        have unary : ∀ {c : U16}, ((name = "map_size" ∧ c = 1#u16) ∨ (name = "tuple_size" ∧ c = 2#u16) ∨
-            ((name = "hd" ∨ name = "tl") ∧ c = 12#u16) ∨
-            ((name = "bit_size" ∨ name = "byte_size") ∧ c = 16#u16) ∨
-            ((name = "round" ∨ name = "trunc" ∨ name = "ceil" ∨ name = "floor") ∧ c = 64#u16) ∨
-            (name = "bnot" ∧ c = 192#u16)) → Operand name args.val.length (0#usize : Usize).val c :=
+        have unary : ∀ {c : U16}, ((called = "map_size" ∧ c = 1#u16) ∨ (called = "tuple_size" ∧ c = 2#u16) ∨
+            ((called = "hd" ∨ called = "tl") ∧ c = 12#u16) ∨
+            ((called = "bit_size" ∨ called = "byte_size") ∧ c = 16#u16) ∨
+            ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ c = 64#u16) ∨
+            (called = "bnot" ∧ c = 192#u16)) → Operand called args.val.length (0#usize : Usize).val c :=
           fun row => .inl ⟨width, rfl, row⟩
         rcases word_test viewIs bytes_map_size run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_map] at run
@@ -224,7 +224,7 @@ theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamAr
         · rw [if_neg two] at run
           cases Result.ok_injective run
 
-theorem Operand.narrow {name : String} {arity pos : Nat} {ty : U16} (operand : Operand name arity pos ty) :
+theorem Operand.narrow {called : String} {arity pos : Nat} {ty : U16} (operand : Operand called arity pos ty) :
     arity = 1 ∨ arity = 2 := operand.imp (·.1) (·.1)
 
 /-! ## The operand type in the effect row -/
@@ -479,8 +479,8 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
     (fn : FnAt real P.mi P.m F) (covers : Covers F P.i) (here : u.val = P.i)
     (run : FnLift.effect_of F.layout F.input u = ok (.Ok e0)) (typeIs : e0.bif_type = some (r, ty))
     (fetched : real.folded.fetch point = some (.reference (.exec prim srcs dsts fail))) :
-    ∃ name pos m n slot, real.link.names[m]? = some "erlang" ∧ real.link.names[n]? = some name ∧
-      Operand name srcs.length pos ty ∧ prim = callPrim srcs.length "erlang" name m n ∧
+    ∃ called pos m n slot, real.link.names[m]? = some "erlang" ∧ real.link.names[n]? = some called ∧
+      Operand called srcs.length pos ty ∧ prim = callPrim srcs.length "erlang" called m n ∧
       srcs[pos]? = some (.reg slot) ∧ slotOf F.base.lay r.val = some slot := by
   have atIndex := spot.code_in fn here
   have isBif : P.ins.opcode.val ∈ bifs := by
@@ -513,7 +513,7 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
   -- the lifter's operands
   obtain ⟨imported, operands, importAt, operandsIs, typed⟩ := effect_type atIndex isBif run
   rw [typeIs] at typed
-  obtain ⟨index', e, name, pos, arg, value, entryAt, modText, funText, operand, argAt, named⟩ := operand_type typed
+  obtain ⟨index', e, called, pos, arg, value, entryAt, modText, funText, operand, argAt, named⟩ := operand_type typed
   rw [operandsIs] at operand argAt
   rcases bif_decoded isBif at_ with three | ⟨index, c, f, indexAt, call⟩
   · have := operand.narrow
@@ -540,7 +540,7 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
   have modNameIs : modName = "erlang" := by
     rw [Option.some.inj (modAt.symm.trans modNamed)]
     exact Option.some.inj (modAt'.symm.trans modText)
-  have funNameIs : funName = name := by
+  have funNameIs : funName = called := by
     rw [Option.some.inj (funAt.symm.trans funNamed)]
     exact Option.some.inj (funAt'.symm.trans funText)
   rw [modNameIs] at modAt opIs
@@ -560,7 +560,7 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
   rw [srcIs] at srcAt
   rw [fn.passes.lay] at slotIs
   rw [width] at operand opIs
-  refine ⟨name, pos, m, n, slot, modAt, funAt, operand, ?_, srcAt, slotIs⟩
+  refine ⟨called, pos, m, n, slot, modAt, funAt, operand, ?_, srcAt, slotIs⟩
   rw [pIs, opIs, image_call] at same
   injection same with same
   injection same with primIs _ _ _
@@ -569,26 +569,26 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
 /-! ## One fact for each name -/
 
 /-- The call of the BIF `name` does not fail on an operand of the type the analysis asks for. -/
-def CallReturns (runtime : Runtime World) (name : String) : Prop :=
+def CallReturns (runtime : Runtime World) (called : String) : Prop :=
   ∀ (m n pos : Nat) (ty : U16) (caller : Nat) (process : Process World) (values : List FullVal) (v : FullVal),
-    runtime.atomNames[m]? = some "erlang" → runtime.atomNames[n]? = some name →
-    Operand name values.length pos ty → values[pos]? = some v → (∀ k, ty.bv.getLsbD k = true → Kind k v) →
-    ∀ exc process' trace, (callPrim values.length "erlang" name m n).eval runtime caller process values ≠
+    runtime.atomNames[m]? = some "erlang" → runtime.atomNames[n]? = some called →
+    Operand called values.length pos ty → values[pos]? = some v → (∀ k, ty.bv.getLsbD k = true → Kind k v) →
+    ∀ exc process' trace, (callPrim values.length "erlang" called m n).eval runtime caller process values ≠
       .failed exc process' trace
 
 /-- **A marked call returns**, from the fact for each name. -/
 theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = real.link.names)
-    (calls : ∀ name, CallReturns runtime name) : MarkedReturns runtime real := by
+    (calls : ∀ called, CallReturns runtime called) : MarkedReturns runtime real := by
   intro point P F u _ e0 r ty prim srcs dsts fail spot fn covers here _ run _ typeIs fetched process regs values read
     kinds exc process' trace
-  obtain ⟨name, pos, m, n, slot, modAt, funAt, operand, primIs, srcAt, slotIs⟩ :=
+  obtain ⟨called, pos, m, n, slot, modAt, funAt, operand, primIs, srcAt, slotIs⟩ :=
     marked_call spot fn covers here run typeIs fetched
   have rel := List.mapM_eq_some_iff_forall₂.mp read
   obtain ⟨v, valueAt, readV⟩ := LiftHopGeneric.forall₂_getElem? rel srcAt
   have width : srcs.length = values.length := rel.length_eq
   rw [width] at operand primIs
   rw [primIs]
-  exact calls name m n pos ty point.modAtom process values v (by rw [names]; exact modAt)
+  exact calls called m n pos ty point.modAtom process values v (by rw [names]; exact modAt)
     (by rw [names]; exact funAt) operand valueAt (fun k on => kinds k slot v on slotIs readV) exc process' trace
 
 /-- The names whose call is not yet shown to return. -/
@@ -616,11 +616,11 @@ private theorem size_returns {runtime : Runtime World} {m n caller : Nat} {proce
 
 /-- **`tuple_size`, `byte_size`, `bit_size`, `hd` and `tl` return** on operands of their type, so only the calls of
 `openNames` are left. -/
-theorem calls_of_rest {runtime : Runtime World} (rest : ∀ name ∈ openNames, CallReturns runtime name) :
-    ∀ name, CallReturns runtime name := by
-  intro name m n pos ty caller process values v modAt funAt operand found kinds
-  by_cases left : name ∈ openNames
-  · exact rest name left m n pos ty caller process values v modAt funAt operand found kinds
+theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames, CallReturns runtime called) :
+    ∀ called, CallReturns runtime called := by
+  intro called m n pos ty caller process values v modAt funAt operand found kinds
+  by_cases left : called ∈ openNames
+  · exact rest called left m n pos ty caller process values v modAt funAt operand found kinds
   simp only [openNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at left
   obtain ⟨noMapSize, noMapKey, noRound, noTrunc, noCeil, noFloor, noBnot⟩ := left
   rcases operand with ⟨one, posIs, row⟩ | ⟨_, _, is, _⟩
@@ -684,7 +684,7 @@ theorem calls_of_rest {runtime : Runtime World} (rest : ∀ name ∈ openNames, 
       unfold pureBif
       rw [modAt, funAt]
       rcases is with is | is <;> rw [is] <;> simp [pureBifByName, pureUnaryByName]
-    rw [show callPrim 1 "erlang" name m n = .callSizeBif m n by
+    rw [show callPrim 1 "erlang" called m n = .callSizeBif m n by
       rcases is with is | is <;> rw [is] <;> simp [callPrim]]
     refine size_returns fun fits => ?_
     obtain ⟨size, ran⟩ := Prim.callSizeBif_bitstring (runtime := runtime) (process := process) (modAtom := m)
