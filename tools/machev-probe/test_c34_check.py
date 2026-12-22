@@ -55,7 +55,11 @@ RIGHT = [
     ("wait, moved by a collection", call("RecvWait", SEEN, q((), (4, 5, 7), co=7, words={4: (w(40), "t4")}), 0, polls=(BLOCK, 0))),
     ("wait, timed out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
     ("wait, infinity", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=INF, polls=(BLOCK, 0))),
-    ("wait 0, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=T0, polls=(0,))),
+    ("wait 0", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0, a priority message", call("RecvWait", SEEN, q((9,), (4, 5), cp=9, co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0 without clauses, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T0, ignore=1, polls=(1,))),
+    ("a message is there at once", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=T5, polls=(0,))),
     ("no clauses, messages kept", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 1, timeout=T5, ignore=1, polls=(BLOCK, 1))),
 ]
 WRONG = [  # (name, call, a clause that must be red)
@@ -88,8 +92,11 @@ WRONG = [  # (name, call, a clause that must be red)
     ("remove an unpeeked message", call("RecvRemove", q((), (4,), co=4), q((), (), co=NIL), w(4)), "queue"),
     ("remove nothing, the scan reset", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=4), NV), "cursor"),
     ("remove nothing, a word returned", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=5), w(4)), "result"),
-    ("wait 0 without a message", call("RecvWait", SEEN, SEEN, 0, timeout=T5, polls=(BLOCK, 0)), "returned 0"),
-    ("wait 0 without clauses", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 0, timeout=T5, ignore=1, polls=(0,)), "returned 0"),
+    ("timeout 0 scans again", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=T0, polls=(0,)), "returned 0"),
+    ("timeout 0, the scan not reset", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 1, timeout=T0, polls=(1,)), "cursor"),
+    ("timeout 0 loses the message", call("RecvWait", SEEN, q((), (4, 5), co=4, len=3), 1, timeout=T0, polls=(1,)), "well formed"),
+    ("returns 0 without a message", call("RecvWait", SEEN, SEEN, 0, timeout=T5, polls=(BLOCK, 0)), "returned 0"),
+    ("returns 0 without clauses", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 0, timeout=T5, ignore=1, polls=(0,)), "returned 0"),
     ("infinite wait times out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=INF, polls=(BLOCK, 1)), "timed out"),
     ("no `after` times out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, polls=(BLOCK, 1)), "timed out"),
     ("times out over an unseen message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1)), "timed out"),
@@ -134,7 +141,7 @@ def main():
         if fails or bool(stats[("rt.RecvWait", "c34-undecided")]) != und or bool(stats[("rt.RecvWait", "c34")]) == und:
             print("FAIL no atom table, timeout %s: %s" % (name, fails)); bad += 1
     rows = collections.Counter(k for _, e in RIGHT for (_, k) in run(e)[0] if k.startswith("c34-row:"))
-    if sorted(rows.values()) != [1, 1, 1, 1, 1, 2]:
+    if sorted(rows.values()) != [1, 1, 1, 2, 4]:
         print("FAIL the cases RowSem has no step for: %s" % dict(rows)); bad += 1
     if bad:
         sys.exit(1)
